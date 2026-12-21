@@ -331,6 +331,9 @@ final class ChatListController: NSObject {
     /// Where the text of each row back from a fold without opening as one
     /// sat in its frame. It settles as the row's height eases.
     private var returningContentTops: [String: CGFloat] = [:]
+    /// The far gap a run's first row drew as it came back from the run, which
+    /// the run's next row takes only as that row's own gap settles.
+    private var farHandovers: [String: (row: String, gap: CGFloat, start: TimeInterval, duration: TimeInterval)] = [:]
     /// When the animator last drew, which every run's `elapsed` counts to.
     private var lastFrame: TimeInterval?
     /// Stands in for Settings ▸ Debug in a test.
@@ -401,7 +404,7 @@ final class ChatListController: NSObject {
 
     private struct Departure {
         let piece: ChatPiece
-        let after: String?
+        var after: String?
         /// Its place in the pieces it left, so several departing after the
         /// same piece keep their order.
         let order: Int
@@ -603,6 +606,7 @@ final class ChatListController: NSObject {
         settleToggle()
         var returned = endFoldsIntoOpenedRows(next)
         var returnedFolds: [String: ChatFoldRun.Frame] = [:]
+        keepOrderPastReturningRows(next)
         for (id, departure) in departing where next[id] != nil {
             if departure.isFold, foldsMove, let host = hosts[id] {
                 returnedFolds[id] = .init(
@@ -614,9 +618,10 @@ final class ChatListController: NSObject {
             animator.cancelEase(id)
             hosts[id]?.view.alphaValue = 1
             returned.insert(id)
-            // The far side of a summary row's gap moves on to the run's next row.
-            if folds.values.contains(where: { $0.summary != nil && $0.rows.first?.id == id }) {
-                model.setGapOffset(0, for: id)
+            // The far side of a summary row's gap moves on to the run's next
+            // row as this one's gap settles.
+            if let key = folds.first(where: { $0.value.summary != nil && $0.value.rows.first?.id == id })?.key {
+                farHandovers[key] = (row: id, gap: model.displayTopInset(of: id), start: lastFrame ?? CACurrentMediaTime(), duration: 0.2)
             }
         }
         let openings = allowsDepartures && foldsMove
@@ -676,6 +681,8 @@ final class ChatListController: NSObject {
         }
         pruneFolds()
         let openingIDs = Set(openings.joined().map(\.id))
+        // A row opening as a run draws no gap of its own to hand over.
+        farHandovers = farHandovers.filter { !openingIDs.contains($0.value.row) }
         for id in returned where !openingIDs.contains(id) {
             animateHeight(of: id, from: model.displayHeight(of: id), to: model.targetHeight(of: id))
             if animator.eases[id] != nil, let top = hosts[id]?.state.foldContentTop {
@@ -701,6 +708,9 @@ final class ChatListController: NSObject {
                 delay: (timing?.fadeDuration ?? 0) / foldSpeed,
                 curve: widensGaps ? .spring : .easeOut
             )
+        }
+        for (key, handover) in farHandovers {
+            if let ease = animator.eases[Self.gapEasePrefix + handover.row] { farHandovers[key]?.duration = ease.duration }
         }
         if let anchorGap { keepReader(pastGap: anchorGap) }
         for (id, departure) in starting where !departure.isFold {
@@ -1502,6 +1512,17 @@ final class ChatListController: NSObject {
         applyFold(key, at: CACurrentMediaTime())
     }
 
+    /// Moves rows still leaving after a row that comes back, which left
+    /// after the same piece they did, so they keep their place below it.
+    private func keepOrderPastReturningRows(_ next: [String: Item]) {
+        let returning = departing.values.filter { next[$0.piece.id] != nil }
+        guard !returning.isEmpty else { return }
+        for (id, departure) in departing where next[id] == nil {
+            let above = returning.filter { $0.after == departure.after && $0.order < departure.order }
+            if let nearest = above.max(by: { $0.order < $1.order }) { departing[id]?.after = nearest.piece.id }
+        }
+    }
+
     /// Ends at once each run folding into a summary row from above that now
     /// opens, since the row's work opens below it. Returns the run's rows
     /// that stay, to open from the row like any other.
@@ -1537,10 +1558,22 @@ final class ChatListController: NSObject {
         let near = min(summary.gap * (1 - run.closed), gap)
         setGap(near, of: summary.id)
         let far = model.displayTopInset(of: first.id)
-        model.setGapOffset(gap - near, for: first.id)
+        let farGap = max(gap - near - farHandover(of: key, at: now), 0)
+        model.setGapOffset(farGap, for: first.id)
         if first.hidden > 0, let anchor = readerAnchor, anchor.id == first.id {
-            readerAnchor = (id: anchor.id, distance: anchor.distance + gap - near - far)
+            readerAnchor = (id: anchor.id, distance: anchor.distance + farGap - far)
         }
+    }
+
+    /// How much of a run's far gap the row that left it still draws.
+    private func farHandover(of key: String, at now: TimeInterval) -> CGFloat {
+        guard let handover = farHandovers[key] else { return 0 }
+        let progress = ChatListAnimator.easeOut(CGFloat(min(max((now - handover.start) / handover.duration, 0), 1)))
+        guard progress < 1 else {
+            farHandovers[key] = nil
+            return 0
+        }
+        return handover.gap * (1 - progress)
     }
 
     /// The whole gap a summary row takes at `now`, on both sides of a run
@@ -1558,6 +1591,7 @@ final class ChatListController: NSObject {
     /// Leaves a run's rows as they are at its end: open and at rest, or
     /// ready to leave the list.
     private func finishFold(_ key: String, at now: TimeInterval) {
+        farHandovers[key] = nil
         guard let run = folds.removeValue(forKey: key) else { return }
         animator.cancelEase(key)
         for row in run.rows where foldOfRow[row.id] == key {
@@ -1612,6 +1646,7 @@ final class ChatListController: NSObject {
             folds[key] = run
             guard run.rows.isEmpty else { continue }
             folds[key] = nil
+            farHandovers[key] = nil
             animator.cancelEase(key)
             release(run, key)
             if let summary = run.summary { model.setGapOffset(0, for: summary.id) }

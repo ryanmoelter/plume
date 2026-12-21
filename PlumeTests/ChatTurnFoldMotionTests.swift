@@ -831,8 +831,9 @@ struct ChatTurnFoldMotionTests {
     }
 
     /// The first row of a run folding into the row below it, coming back
-    /// on its own, leaves the run's far gap to the rows still folding.
-    @Test func aRowBackFromATurnEndFoldLeavesItsGapToTheRun() throws {
+    /// on its own, keeps the far gap it drew and hands it to the rows still
+    /// folding as it settles, whether or not the reader reads from it.
+    @Test(arguments: [false, true]) func aRowBackFromATurnEndFoldLeavesItsGapToTheRun(anchored: Bool) throws {
         let (controller, window) = makeList()
         defer {
             controller.tearDown()
@@ -842,26 +843,47 @@ struct ChatTurnFoldMotionTests {
         let earlier = said("e", 30)
         let work = said("a", 5, topInset: 8)
         let reply = piece("r/0", content: .markdown(.paragraph("The reply."), index: 0), topInset: 40)
-        controller.update(ChatListInputs(pieces: earlier + work + [group, reply]))
+        let after = anchored ? said("b", 40) : []
+        controller.update(ChatListInputs(pieces: earlier + work + [group, reply] + after))
         layOut(controller)
         layOut(controller)
+        if anchored {
+            controller.scroll(to: .itemOffset("a0/0", distance: -100), animated: false)
+            layOut(controller)
+            layOut(controller)
+        }
         let toggle = turnRow(isExpanded: false)
-        controller.update(ChatListInputs(pieces: earlier + [toggle, reply], handoffs: [toggle.id: group.id]))
+        controller.update(ChatListInputs(pieces: earlier + [toggle, reply] + after, handoffs: [toggle.id: group.id]))
         layOut(controller)
         let ease = try #require(controller.heightEase(of: "a0/0"))
         controller.runAnimationFrame(at: ease.start + ease.duration * 0.6)
         layOut(controller)
+        let far = controller.displayGap(of: "a0/0")
+        try #require(far > 1)
+        let clip = controller.scrollView.contentView
+        if anchored {
+            controller.scroll(to: .itemOffset("a0/0", distance: far + 2), animated: false)
+            layOut(controller)
+        }
         func spacing() throws -> CGFloat {
             try #require(rowFrame(of: toggle.id, in: controller)).minY - #require(rowFrame(of: "e29/0", in: controller)).maxY
         }
-        let was = try spacing()
-        try #require(controller.displayGap(of: "a0/0") > 1)
+        func top() throws -> CGFloat {
+            let reference = anchored ? clip.bounds.minY : try #require(rowFrame(of: "e29/0", in: controller)).maxY
+            return try #require(rowFrame(of: "a0/0", in: controller)).minY - reference
+        }
+        let was = (spacing: try spacing(), top: try top())
 
         let target = piece("x/0", content: .markdown(.paragraph("Found."), index: 0))
         controller.scrollWhenPresent(to: target.id)
-        controller.update(ChatListInputs(pieces: earlier + [work[0], toggle, reply, target]))
+        controller.update(ChatListInputs(pieces: earlier + [work[0], toggle, reply] + after + [target]))
         layOut(controller)
-        #expect(abs(try spacing() - was) < 0.5)
+        #expect(abs(try spacing() - was.spacing) < 0.5)
+        #expect(abs(try top() - was.top) < 0.5)
+        #expect(abs(controller.displayGap(of: "a0/0") - far) < 0.5)
+        controller.finishAnimations()
+        layOut(controller)
+        #expect(controller.displayGap(of: "a0/0") == 8)
     }
 
     /// A row's own frame, without the room its host keeps for chips.
