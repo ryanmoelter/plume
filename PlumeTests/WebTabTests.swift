@@ -251,7 +251,8 @@ struct WebTabTests {
         let headed = [site, artifact, login, google].reduce(nil) { WebTabPage.claudeDestination($0, headingTo: $1) }
         #expect(headed == artifact)
         #expect(WebTabPage.claudeDestination(headed, headingTo: site) == nil)
-        #expect(WebTabPage.claudeDestination(nil, headingTo: login) == nil)
+        #expect(WebTabPage.claudeDestination(nil, headingTo: login) == login)
+        #expect(WebTabPage.claudeDestination(nil, headingTo: google) == nil)
     }
 
     @Test func requestsThatOnlyLookAlikeArentRepeats() {

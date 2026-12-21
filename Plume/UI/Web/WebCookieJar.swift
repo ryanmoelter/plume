@@ -189,8 +189,9 @@ private nonisolated final class WebCookieVault: Sendable {
 
     func clear(version: Int) throws {
         try contents.withLock { contents in
+            guard version >= contents.version else { return }
             try secrets.delete(account: account)
-            contents = Contents(version: max(version, contents.version), cookies: [])
+            contents = Contents(version: version, cookies: [])
         }
     }
 

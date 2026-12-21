@@ -106,9 +106,10 @@ final class WebTabPage {
     /// say) may never save, so opening it again still finds this tab.
     @ObservationIgnored private(set) var openedURL: URL?
 
-    /// The claude.ai page the tab last headed for, which a sign-in page may
-    /// stand in front of.
+    /// The claude.ai page the shown page is, or is a sign-in for.
     @ObservationIgnored private var claudeDestination: URL?
+    /// The same for the navigation under way, which may never commit.
+    @ObservationIgnored private var provisionalClaudeDestination: URL?
 
     @ObservationIgnored let webView: WebTabWebView
     @ObservationIgnored private var answerPending: ((Bool) -> Void)?
@@ -206,7 +207,7 @@ final class WebTabPage {
               )
         else { return }
         if displayedURL != settled { displayedURL = settled }
-        headed(to: settled)
+        claudeDestination = Self.claudeDestination(claudeDestination, headingTo: settled)
         if let saved = WebAddress.savedURL(for: settled, isProvisional: false) { didSaveURL(saved) }
     }
 
@@ -250,12 +251,14 @@ final class WebTabPage {
     }
 
     func headed(to url: URL) {
-        claudeDestination = Self.claudeDestination(claudeDestination, headingTo: url)
+        // A redirect continues the navigation under way; anything else starts from the shown page.
+        let previous = hasProvisionalNavigation ? provisionalClaudeDestination : claudeDestination
+        provisionalClaudeDestination = Self.claudeDestination(previous, headingTo: url)
     }
 
     /// A sign-in page is only on the way, so it keeps the destination.
     nonisolated static func claudeDestination(_ previous: URL?, headingTo url: URL) -> URL? {
-        if WebAddress.isSignIn(url) { return previous }
+        if WebAddress.isSignIn(url), let previous { return previous }
         return WebAddress.isClaude(url) ? url : nil
     }
 
@@ -441,6 +444,7 @@ final class WebTabPage {
     fileprivate func committed(_ url: URL) {
         hasProvisionalNavigation = false
         hasCommitted = true
+        claudeDestination = Self.claudeDestination(provisionalClaudeDestination, headingTo: url)
         if displayedURL != url { displayedURL = url }
         // A request belongs to the page that made it.
         answerPendingRequest(allow: false)
