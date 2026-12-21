@@ -39,14 +39,14 @@ A web view can be in only one window. When the same tab shows in two windows, th
 Every web tab shares one in-memory `WKWebsiteDataStore`, owned by `WebCookieJar.shared`, so signing in to claude.ai once signs in every tab. WebKit's own persistent store would write its cookies to a plain file under `~/Library/WebKit`, which any process running as the user can read. The jar instead saves the cookies as one Keychain item (service `com.ryanmoelter.Plume.web-cookies`, with `.debug` added in a debug build) and puts them back before the first page loads, so a sign-in survives a relaunch.
 
 - The item's account is `AppPaths.directoryName`, so each worktree's debug build has its own sign-in.
-- The jar saves 300 ms after the last cookie change. It leaves out cookies that end with the session and partitioned ones (`WebCookie`).
+- The jar saves 300 ms after the last cookie change, and on quit. It leaves out cookies that end with the session and partitioned ones (`WebCookie`).
 - **Everything but cookies lasts until Plume quits**: local storage, IndexedDB and the cache. An artifact that keeps state in local storage starts fresh after a relaunch.
 - **Google sign-in doesn't work.** Google's policy refuses an embedded web view, and forbids claiming another browser's user agent to get past that. Never set `applicationNameForUserAgent` or `customUserAgent` to a browser's name.
 - **Passkeys don't work in a `WKWebView`.** WebKit allows them only for an app's own associated domains.
 
 ### Importing from Firefox
 
-A user who signs in through Google imports the sign-in from Firefox instead. The import runs only on a click: "Use Firefox Sign-In" in the bar a signed-out claude.ai page shows, or "Import from Firefox" under Settings ▸ Labs ▸ Web tabs. Both show only when Firefox has a profile. Remove, in the same Settings row, deletes every web tab cookie and leaves the browser signed in.
+A user who signs in through Google imports the sign-in from Firefox instead. The import runs only on a click: "Use Firefox Sign-In" in the bar a signed-out claude.ai page shows, or "Import from Firefox" under Settings ▸ Labs ▸ Web tabs. Both show only when Firefox has a profile. Clear Web Data, in the same Settings row, deletes every site's cookies and data from Plume and leaves the browser signed in.
 
 - `FirefoxCookies` reads a private copy of each profile's `cookies.sqlite` (`SQLitePrivateCopy`), since Firefox may be writing to it. Firefox doesn't encrypt it.
 - **It imports only claude.ai cookies, and of those only the ones a sign-in needs** (`signInNames`). Never widen the query to another site.

@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import os
+import Synchronization
 import WebKit
 
 /// The website data every web tab shares. WebKit keeps it in memory only,
@@ -22,34 +23,31 @@ final class WebCookieJar: NSObject {
     private(set) var isSignedInToClaude: Bool?
 
     @ObservationIgnored let dataStore = WKWebsiteDataStore.nonPersistent()
-    @ObservationIgnored private let secrets: any SecretStore
-    @ObservationIgnored private let account: String
+    /// Whether web tabs hold any site's saved cookies.
+    private(set) var hasCookies = false
+    @ObservationIgnored private let vault: WebCookieVault
     @ObservationIgnored private var restoration: Task<Void, Never>?
     @ObservationIgnored private(set) var isRestored = false
     @ObservationIgnored private var pendingSave: Task<Void, Never>?
-    @ObservationIgnored private var lastWrite: Task<Void, Never>?
-    @ObservationIgnored private var saved: [WebCookie] = []
+    /// What the vault should hold, numbered so a late write never replaces a newer one.
+    @ObservationIgnored private var latest: (version: Int, cookies: [WebCookie]) = (0, [])
 
     private var cookieStore: WKHTTPCookieStore { dataStore.httpCookieStore }
 
     init(secrets: any SecretStore, account: String) {
-        self.secrets = secrets
-        self.account = account
+        vault = WebCookieVault(secrets: secrets, account: account)
         super.init()
     }
 
     /// Puts the saved cookies back, once.
     func restore() async {
         if let restoration { return await restoration.value }
-        let task = Task { [secrets, account] in
-            let cookies = await Task.detached {
-                secrets.read(account: account).flatMap { try? JSONDecoder().decode([WebCookie].self, from: Data($0.utf8)) }
-            }.value ?? []
-            saved = cookies
+        let task = Task { [vault] in
+            let cookies = await Task.detached { vault.read() }.value
             await add(cookies)
             isRestored = true
             cookieStore.add(self)
-            await readSignIn()
+            await refresh()
         }
         restoration = task
         await task.value
@@ -70,22 +68,32 @@ final class WebCookieJar: NSObject {
             await cookieStore.deleteCookie(cookie)
         }
         await add(imported)
-        await save()
+        try await save()
     }
 
     /// Forgets every web tab sign-in and all other website data.
-    func clear() async {
+    func clear() async throws {
         await restore()
         await dataStore.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
-        await save()
+        try await save()
     }
 
     /// Writes the current cookies now rather than after the usual pause.
-    func save() async {
+    private func save() async throws {
         pendingSave?.cancel()
-        let cookies = await readSignIn()
-        write(cookies)
-        await lastWrite?.value
+        await refresh()
+        try await writeLatest()
+    }
+
+    private func writeLatest() async throws {
+        let (version, cookies) = latest
+        try await Task.detached { [vault] in try vault.write(cookies, version: version) }.value
+    }
+
+    /// Writes what a quit would otherwise drop, on the calling thread.
+    static func flushForQuit() {
+        guard shared.isRestored else { return }
+        try? shared.vault.write(shared.latest.cookies, version: shared.latest.version)
     }
 
     private func add(_ cookies: [WebCookie]) async {
@@ -94,31 +102,14 @@ final class WebCookieJar: NSObject {
         }
     }
 
-    @discardableResult
-    private func readSignIn() async -> [WebCookie] {
+    private func refresh() async {
         let cookies = await cookieStore.allCookies().compactMap(WebCookie.init)
+            .sorted { ($0.domain, $0.path, $0.name) < ($1.domain, $1.path, $1.name) }
+        latest = (latest.version + 1, cookies)
+        if hasCookies != !cookies.isEmpty { hasCookies = !cookies.isEmpty }
         let now = Date.now
         let signedIn = cookies.contains { $0.signsInToClaude(at: now) }
         if isSignedInToClaude != signedIn { isSignedInToClaude = signedIn }
-        return cookies
-    }
-
-    private func write(_ cookies: [WebCookie]) {
-        let cookies = cookies.sorted { ($0.domain, $0.path, $0.name) < ($1.domain, $1.path, $1.name) }
-        guard cookies != saved else { return }
-        saved = cookies
-        lastWrite = Task.detached { [secrets, account, lastWrite] in
-            await lastWrite?.value
-            do {
-                if cookies.isEmpty {
-                    try secrets.delete(account: account)
-                } else {
-                    try secrets.write(String(decoding: try JSONEncoder().encode(cookies), as: UTF8.self), account: account)
-                }
-            } catch {
-                Log.app.error("Couldn't save web tab cookies: \(error.localizedDescription, privacy: .public)")
-            }
-        }
     }
 }
 
@@ -127,10 +118,56 @@ extension WebCookieJar: WKHTTPCookieStoreObserver {
     func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
         pendingSave?.cancel()
         pendingSave = Task {
-            let cookies = await readSignIn()
+            await refresh()
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
-            write(cookies)
+            do {
+                try await writeLatest()
+            } catch {
+                Log.app.error("Couldn't save web tab cookies: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+}
+
+/// The Keychain item the jar's cookies are saved in.
+private nonisolated final class WebCookieVault: Sendable {
+    private struct Contents {
+        var version = 0
+        var cookies: [WebCookie] = []
+    }
+
+    private let secrets: any SecretStore
+    private let account: String
+    /// The last write that succeeded. Held through a write, so writes from
+    /// different threads never overlap.
+    private let contents = Mutex(Contents())
+
+    init(secrets: any SecretStore, account: String) {
+        self.secrets = secrets
+        self.account = account
+    }
+
+    func read() -> [WebCookie] {
+        contents.withLock { contents in
+            let saved = secrets.read(account: account)
+            contents.cookies = saved.flatMap { try? JSONDecoder().decode([WebCookie].self, from: Data($0.utf8)) } ?? []
+            return contents.cookies
+        }
+    }
+
+    func write(_ cookies: [WebCookie], version: Int) throws {
+        try contents.withLock { contents in
+            guard version > contents.version else { return }
+            if cookies != contents.cookies {
+                if cookies.isEmpty {
+                    try secrets.delete(account: account)
+                } else {
+                    let json = String(decoding: try JSONEncoder().encode(cookies), as: UTF8.self)
+                    try secrets.write(json, account: account)
+                }
+            }
+            contents = Contents(version: version, cookies: cookies)
         }
     }
 }

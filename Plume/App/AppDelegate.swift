@@ -193,6 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         TaskOpenStamps.shared.flush()
         // Before teardown, whose statuses describe the quit rather than the work.
         StatusPersistence.current?.flush()
+        WebCookieJar.flushForQuit()
         LastOpenTask.shared.flush()
         SlashCommandMemory.existing?.flush()
         ReviewDraftStore.shared.flushNow()

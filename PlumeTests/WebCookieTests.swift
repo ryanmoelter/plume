@@ -1,5 +1,6 @@
 import Foundation
 import SQLite3
+import Synchronization
 import Testing
 import WebKit
 @testable import Plume
@@ -120,8 +121,36 @@ struct FirefoxCookiesTests {
         #expect(cookies.first?.isSecure == true)
         #expect(relaunched.isSignedInToClaude == true)
 
-        await relaunched.clear()
+        #expect(relaunched.hasCookies)
+        try await relaunched.clear()
         #expect(relaunched.isSignedInToClaude == false)
+        #expect(secrets.read(account: "test") == nil)
+    }
+
+    /// A Keychain that refuses writes while `isLocked`.
+    private final class LockableStore: SecretStore {
+        let isLocked = Mutex(false)
+        let inner = InMemorySecretStore()
+        func read(account: String) -> String? { inner.read(account: account) }
+        func write(_ secret: String, account: String) throws { try check(); try inner.write(secret, account: account) }
+        func delete(account: String) throws { try check(); try inner.delete(account: account) }
+        private func check() throws { if isLocked.withLock({ $0 }) { throw KeychainError(status: errSecInteractionNotAllowed) } }
+    }
+
+    @MainActor
+    @Test func aRefusedClearSaysSoAndTheNextOneDeletes() async throws {
+        defer { clean() }
+        try profile("a", [Row()])
+        let secrets = LockableStore()
+        let jar = WebCookieJar(secrets: secrets, account: "test")
+        try await jar.importFromFirefox(folder: folder)
+
+        secrets.isLocked.withLock { $0 = true }
+        await #expect(throws: KeychainError.self) { try await jar.clear() }
+        #expect(secrets.read(account: "test") != nil)
+
+        secrets.isLocked.withLock { $0 = false }
+        try await jar.clear()
         #expect(secrets.read(account: "test") == nil)
     }
 

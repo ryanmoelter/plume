@@ -2,12 +2,12 @@ import SwiftUI
 
 /// The web tabs' Claude sign-in, under their Labs switch.
 struct WebSignInRow: View {
-    @State private var importer = FirefoxImport()
+    @State private var actions = WebSignInActions()
 
     private var jar: WebCookieJar { .shared }
 
     private var status: String {
-        if let error = importer.error { return error }
+        if let error = actions.error { return error }
         return switch jar.isSignedInToClaude {
         case true?: "Signed in. Kept in your Keychain."
         case false?: "Signed out"
@@ -18,16 +18,17 @@ struct WebSignInRow: View {
     var body: some View {
         LabeledContent {
             HStack(spacing: 8) {
-                if importer.isAvailable {
+                if actions.canImport {
                     Button("Import from Firefox", action: importSignIn)
                         .plumeID(AccessibilityID.labsWebImportSignInButton, value: status, invoke: importSignIn)
-                        .disabled(importer.isImporting)
+                        .disabled(actions.isWorking)
                         .help("Copies only your claude.ai sign-in")
                 }
-                if jar.isSignedInToClaude == true {
-                    Button("Remove", action: clear)
+                if jar.hasCookies {
+                    Button("Clear Web Data", action: clear)
                         .plumeID(AccessibilityID.labsWebClearSignInButton, invoke: clear)
-                        .help("Removes every web tab sign-in from Plume. Your browser stays signed in.")
+                        .disabled(actions.isWorking)
+                        .help("Signs web tabs out of every site. Your browser stays signed in.")
                 }
             }
         } label: {
@@ -35,11 +36,11 @@ struct WebSignInRow: View {
             Text(status)
         }
         .task {
-            await importer.checkAvailability()
+            await actions.checkAvailability()
             await jar.restore()
         }
     }
 
-    private func importSignIn() { importer.run() }
-    private func clear() { Task { await jar.clear() } }
+    private func importSignIn() { actions.importFromFirefox() }
+    private func clear() { actions.clear() }
 }

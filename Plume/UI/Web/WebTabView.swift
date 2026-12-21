@@ -455,17 +455,17 @@ private struct WebSignInOffer: View {
     let page: WebTabPage
     let label: String
 
-    @State private var importer = FirefoxImport()
+    @State private var actions = WebSignInActions()
 
     var body: some View {
-        let isOffered = importer.isAvailable && page.wantsClaudeSignIn && WebCookieJar.shared.isSignedInToClaude == false
+        let isOffered = actions.canImport && page.wantsClaudeSignIn && WebCookieJar.shared.isSignedInToClaude == false
         VStack(spacing: 0) {
             if isOffered {
                 bar.transition(.move(edge: .top).combined(with: .opacity))
             }
         }
         .animation(.snappy(duration: 0.2), value: isOffered)
-        .task { await importer.checkAvailability() }
+        .task { await actions.checkAvailability() }
     }
 
     private var bar: some View {
@@ -474,7 +474,7 @@ private struct WebSignInOffer: View {
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 1) {
                 Text("You're signed out of Claude here")
-                Text(importer.error ?? "Google sign-in doesn't work in Plume.")
+                Text(actions.error ?? "Google sign-in doesn't work in Plume.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .contentTransition(.opacity)
@@ -484,7 +484,7 @@ private struct WebSignInOffer: View {
             Spacer(minLength: 8)
             Button("Use Firefox Sign-In", action: importSignIn)
                 .plumeID(AccessibilityID.webImportSignInButton, label: label, invoke: importSignIn)
-                .disabled(importer.isImporting)
+                .disabled(actions.isWorking)
                 .help("Copies only your claude.ai sign-in from Firefox, and keeps it in your Keychain")
                 .layoutPriority(1)
         }
@@ -495,12 +495,12 @@ private struct WebSignInOffer: View {
         .frame(maxWidth: .infinity)
         .background { WebChromeBackground() }
         .overlay(alignment: .bottom) { Divider() }
-        .animation(.easeInOut(duration: 0.2), value: importer.error)
-        .plumeID(AccessibilityID.webSignInOffer, label: label, value: importer.error)
+        .animation(.easeInOut(duration: 0.2), value: actions.error)
+        .plumeID(AccessibilityID.webSignInOffer, label: label, value: actions.error)
     }
 
     private func importSignIn() {
-        importer.run { page.reloadAfterSignIn() }
+        actions.importFromFirefox { page.reloadAfterSignIn() }
     }
 }
 
