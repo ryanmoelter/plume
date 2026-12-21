@@ -28,6 +28,7 @@ struct ChatLayoutModel {
         /// How far the gap above the item, as drawn, is from its
         /// `topInset` while it eases there.
         var gapOffset: CGFloat = 0
+        var isWithheld = false
         var generation: Int = 0
         var hasMeasurement: Bool = false
 
@@ -111,7 +112,7 @@ struct ChatLayoutModel {
             guard let index = indexByID[id], !entries[index].hasMeasurement else { continue }
             entries[index].item.estimatedHeight = height
             entries[index].targetHeight = height
-            entries[index].displayHeight = height
+            if !entries[index].isWithheld { entries[index].displayHeight = height }
             changed = true
         }
         if changed { invalidate() }
@@ -139,6 +140,28 @@ struct ChatLayoutModel {
     func displayTopInset(of id: String) -> CGFloat {
         guard let index = indexByID[id] else { return 0 }
         return entries[index].displayTopInset
+    }
+
+    /// Keeps items at no height, and out of the realized window, until they
+    /// take their place.
+    mutating func setWithheld(_ isWithheld: Bool, for ids: [String]) {
+        guard !ids.isEmpty else { return }
+        for index in ids.compactMap({ indexByID[$0] }) {
+            entries[index].isWithheld = isWithheld
+            entries[index].displayHeight = isWithheld ? 0 : entries[index].targetHeight
+            entries[index].gapOffset = isWithheld ? -entries[index].item.topInset : 0
+        }
+        invalidate()
+    }
+
+    func isWithheld(_ id: String) -> Bool {
+        indexByID[id].map { entries[$0].isWithheld } ?? false
+    }
+
+    /// The gap above the item once it settles.
+    func topInset(of id: String) -> CGFloat {
+        guard let index = indexByID[id] else { return 0 }
+        return entries[index].item.topInset
     }
 
     var hasGapOffsets: Bool { entries.contains { $0.gapOffset != 0 } }
@@ -273,7 +296,9 @@ struct ChatLayoutModel {
         var lo = start
         var hi = lastInclusive + 1
         var dropFront = true
-        while hi - lo > maxRealized {
+        var realized = entries[lo..<hi].count { !$0.isWithheld }
+        while realized > maxRealized {
+            if !entries[dropFront ? lo : hi - 1].isWithheld { realized -= 1 }
             if dropFront { lo += 1 } else { hi -= 1 }
             dropFront.toggle()
         }

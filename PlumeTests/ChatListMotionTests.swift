@@ -55,24 +55,26 @@ struct ChatListMotionTests {
         #expect(ChatListMotion.foldDuration(height: -10) == 0.3)
     }
 
-    /// Three 40 pt rows close from the top: halfway through, the first is
-    /// gone, the second half gone, and the last still whole.
-    @Test func aFoldClosesItsRunFromTheTop() {
-        let heights = [0, 40, 80].map { ChatListMotion.foldingHeight(top: $0, span: 40, run: 120, progress: 0.5) }
-        #expect(heights == [0, 20, 40])
-        #expect([0, 40, 80].map { ChatListMotion.foldingHeight(top: $0, span: 40, run: 120, progress: 1) } == [0, 0, 0])
-        #expect([0, 40, 80].map { ChatListMotion.foldingHeight(top: $0, span: 40, run: 120, progress: 0) } == [40, 40, 40])
-    }
-
-    /// The first 60 pt sat above the viewport, so only the other 60 close
-    /// over the fold.
-    @Test func aFoldStartsWithTheHiddenPartOfItsRunClosed() {
-        func heights(at progress: CGFloat) -> [CGFloat] {
-            [0, 40, 80].map { ChatListMotion.foldingHeight(top: $0, span: 40, run: 120, hidden: 60, progress: progress) }
+    /// `fade` empties the run before it closes any of it, the row nearest the
+    /// summary row last; `gather` fades and closes every row together.
+    @Test(arguments: [ChatFoldRun.Edge.above, .below]) func onlyTheFadingStylesFade(edge: ChatFoldRun.Edge) {
+        func frames(_ style: ChatFoldStyle, at elapsed: CGFloat) -> [ChatFoldRun.Frame] {
+            let rows = ["a", "b", "c"].map { ChatFoldRun.Row(id: $0, gap: 0, height: 40) }
+            let open = ChatFoldRun.Frame(height: 40, contentTop: 0, opacity: 1)
+            var run = ChatFoldRun(
+                style: style, edge: edge, isOpening: false, rows: rows, start: 0, drawn: [open, open, open]
+            )
+            run.elapsed = elapsed
+            return edge == .above ? run.frames : run.frames.reversed()
         }
-        #expect(heights(at: 0) == [0, 20, 40])
-        #expect(heights(at: 0.5) == [0, 0, 30])
-        #expect(heights(at: 1) == [0, 0, 0])
+        let fading = frames(.fade, at: 0.2)
+        #expect(fading.map(\.height) == [40, 40, 40])
+        #expect(fading[0].opacity > fading[1].opacity && fading[1].opacity > fading[2].opacity)
+        #expect(frames(.fade, at: 0.36).allSatisfy { $0.opacity == 0 })
+        #expect(frames(.gather, at: 0.5) == Array(repeating: frames(.gather, at: 0.5)[0], count: 3))
+        #expect(frames(.gather, at: 0.5)[0].opacity == 0.5)
+        #expect(frames(.slide, at: 0.5).map(\.height) == [0, 20, 40])
+        #expect(frames(.slide, at: 0.5).allSatisfy { $0.opacity == 1 })
     }
 
     /// A row closed to zero clips everything; one that isn't folding keeps

@@ -6,8 +6,8 @@ import Testing
 /// fading and closing up; it never vanishes in one frame.
 @MainActor
 struct ChatTurnFoldMotionTests {
-    @Test func aFoldedRowDepartsWhileTheTurnRowStays() throws {
-        let (controller, window) = makeList()
+    @Test(arguments: ChatFoldStyle.allCases) func aFoldedRowDepartsWhileTheTurnRowStays(style: ChatFoldStyle) throws {
+        let (controller, window) = makeList(style)
         defer {
             controller.tearDown()
             window.close()
@@ -54,8 +54,8 @@ struct ChatTurnFoldMotionTests {
 
     /// Every row of a fold closes up on one symmetric curve, timed by the
     /// height of all of them together.
-    @Test func aFoldTimesEveryRowByTheirHeightTogether() throws {
-        let (controller, window) = makeList()
+    @Test(arguments: ChatFoldStyle.allCases) func aFoldTimesEveryRowByTheirHeightTogether(style: ChatFoldStyle) throws {
+        let (controller, window) = makeList(style)
         defer {
             controller.tearDown()
             window.close()
@@ -87,8 +87,8 @@ struct ChatTurnFoldMotionTests {
     /// The list follows the bottom, so rows above the viewport come into
     /// view as the fold closes. They must already be gone by then: the rows
     /// still open are always the last ones, whole but for the first.
-    @Test func aFoldPastTheViewportTopClosesInOrder() throws {
-        let (controller, window) = makeList()
+    @Test(arguments: ChatFoldStyle.allCases) func aFoldPastTheViewportTopClosesInOrder(style: ChatFoldStyle) throws {
+        let (controller, window) = makeList(style)
         defer {
             controller.tearDown()
             window.close()
@@ -118,7 +118,9 @@ struct ChatTurnFoldMotionTests {
             controller.runAnimationFrame(at: ease.start + ease.duration * fraction)
             let open = realized.filter { controller.displayHeight(of: $0) > 0 }
             #expect(open == Array(realized.suffix(open.count)), "at \(fraction)")
-            #expect(open.dropFirst().allSatisfy { controller.displayHeight(of: $0) == full[$0] }, "at \(fraction)")
+            if style != .gather {
+                #expect(open.dropFirst().allSatisfy { controller.displayHeight(of: $0) == full[$0] }, "at \(fraction)")
+            }
             #expect(above.allSatisfy { controller.displayHeight(of: $0) == 0 }, "at \(fraction)")
             let nowBottom = try #require(controller.hostFrame(of: reply.id)).maxY - controller.scrollView.contentView.bounds.maxY
             #expect(abs(nowBottom - bottom) < 1, "at \(fraction)")
@@ -127,8 +129,8 @@ struct ChatTurnFoldMotionTests {
 
     /// A reader partway up a folding turn keeps the row under the top edge
     /// where it is when the fold starts.
-    @Test func aFoldStartsWithoutMovingAReaderWhoIsNotFollowing() throws {
-        let (controller, window) = makeList()
+    @Test(arguments: ChatFoldStyle.allCases) func aFoldStartsWithoutMovingAReaderWhoIsNotFollowing(style: ChatFoldStyle) throws {
+        let (controller, window) = makeList(style)
         defer {
             controller.tearDown()
             window.close()
@@ -160,8 +162,8 @@ struct ChatTurnFoldMotionTests {
     /// The turn's row and the reply take wider gaps than the group and the
     /// text they follow, and the list hangs from its bottom, so a gap that
     /// widened at once would throw every row above it up as the fold starts.
-    @Test func theGapsAFoldWidensOpenWithIt() throws {
-        let (controller, window) = makeList()
+    @Test(arguments: ChatFoldStyle.allCases) func theGapsAFoldWidensOpenWithIt(style: ChatFoldStyle) throws {
+        let (controller, window) = makeList(style)
         defer {
             controller.tearDown()
             window.close()
@@ -215,8 +217,8 @@ struct ChatTurnFoldMotionTests {
 
     /// A turn that made one run of calls folds no rows at its end: its row
     /// takes over the group's, and only the gaps around it widen.
-    @Test func theGapsOpenWhenOnlyTheGroupsRowChangesHands() throws {
-        let (controller, window) = makeList()
+    @Test(arguments: ChatFoldStyle.allCases) func theGapsOpenWhenOnlyTheGroupsRowChangesHands(style: ChatFoldStyle) throws {
+        let (controller, window) = makeList(style)
         defer {
             controller.tearDown()
             window.close()
@@ -250,8 +252,8 @@ struct ChatTurnFoldMotionTests {
 
     /// The rows a scroll in flight is passing hold still when a fold closes
     /// what sits above them.
-    @Test func aFoldDuringAScrollMovesNothing() throws {
-        let (controller, window) = makeList()
+    @Test(arguments: ChatFoldStyle.allCases) func aFoldDuringAScrollMovesNothing(style: ChatFoldStyle) throws {
+        let (controller, window) = makeList(style)
         defer {
             controller.tearDown()
             window.close()
@@ -288,8 +290,8 @@ struct ChatTurnFoldMotionTests {
 
     /// Opening a turn while it still folds, and folding it again while it
     /// still opens, carries every gap on from what was drawn.
-    @Test func togglingMidFoldKeepsEveryGapContinuous() throws {
-        let (controller, window) = makeList()
+    @Test(arguments: ChatFoldStyle.allCases) func togglingMidFoldKeepsEveryGapContinuous(style: ChatFoldStyle) throws {
+        let (controller, window) = makeList(style)
         defer {
             controller.tearDown()
             window.close()
@@ -369,8 +371,8 @@ struct ChatTurnFoldMotionTests {
 
     /// A reader part way down the reply keeps their line while the gap above
     /// the reply widens out of sight.
-    @Test func aGapWideningAboveTheViewportMovesNoReader() throws {
-        let (controller, window) = makeList()
+    @Test(arguments: ChatFoldStyle.allCases) func aGapWideningAboveTheViewportMovesNoReader(style: ChatFoldStyle) throws {
+        let (controller, window) = makeList(style)
         defer {
             controller.tearDown()
             window.close()
@@ -402,8 +404,8 @@ struct ChatTurnFoldMotionTests {
 
     /// The working indicator can still be waiting to grow in when the turn
     /// ends. It must not show for the frame the fold starts on.
-    @Test func aWaitingIndicatorNeverShowsAsAFoldStarts() throws {
-        let (controller, window) = makeList()
+    @Test(arguments: ChatFoldStyle.allCases) func aWaitingIndicatorNeverShowsAsAFoldStarts(style: ChatFoldStyle) throws {
+        let (controller, window) = makeList(style)
         defer {
             controller.tearDown()
             window.close()
@@ -424,8 +426,265 @@ struct ChatTurnFoldMotionTests {
         #expect(controller.opacity(of: indicator.id) == 0)
     }
 
-    private func makeList() -> (ChatListController, NSWindow) {
+    /// The rows a turn folds away meet the row that sums them up, wherever it
+    /// sits: below them as the turn ends, above them as the reader folds it.
+    /// Neither it nor the reply is ever drawn over.
+    @Test(arguments: ChatFoldStyle.allCases, [ChatFoldRun.Edge.above, .below])
+    func rowsVanishAtTheSummaryRowsEdge(style: ChatFoldStyle, edge: ChatFoldRun.Edge) throws {
+        let (controller, window) = makeList(style)
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+
+        let earlier = said("e", 30)
+        let work = said("a", 5, topInset: 8)
+        let reply = piece("r/0", content: .markdown(.paragraph("The reply."), index: 0), topInset: 40)
+        let toggle = turnRow(isExpanded: false)
+        if edge == .above {
+            controller.update(ChatListInputs(pieces: earlier + [turnRow(isExpanded: true)] + work + [reply]))
+        } else {
+            controller.update(ChatListInputs(pieces: earlier + work + [group, reply]))
+        }
+        layOut(controller)
+        layOut(controller)
+        let full = Dictionary(uniqueKeysWithValues: work.map { ($0.id, controller.displayHeight(of: $0.id) + 8) })
+        controller.update(ChatListInputs(
+            pieces: earlier + [toggle, reply], handoffs: edge == .below ? [toggle.id: group.id] : [:]
+        ))
+        layOut(controller)
+        let ease = try #require(controller.heightEase(of: "a0/0"))
+
+        let foldsUp = edge == .above || style == .intoRowAbove
+        var lastTotal = CGFloat.infinity
+        for step in 1..<20 {
+            controller.runAnimationFrame(at: ease.start + ease.duration * Double(step) / 20)
+            let heights = work.map { controller.displayHeight(of: $0.id) }
+            let total = heights.reduce(0, +)
+            #expect(total <= lastTotal + 0.01, "step \(step)")
+            lastTotal = total
+
+            // The cut runs across the side the summary row is on.
+            for (row, height) in zip(work, heights) where height > 0 {
+                let top = try #require(controller.foldContentTop(of: row.id))
+                let cut = full[row.id]! - height
+                #expect(abs(top - (foldsUp ? 8 - cut : 8)) < 0.5, "\(row.id) at step \(step)")
+            }
+            if style != .gather {
+                let open = work.indices.filter { heights[$0] > 0 }
+                #expect(open == (foldsUp ? Array(work.indices.suffix(open.count)) : Array(work.indices.prefix(open.count))))
+            }
+
+            let row = try #require(rowFrame(of: toggle.id, in: controller))
+            let replyTop = try #require(rowFrame(of: reply.id, in: controller)).minY
+            #expect(row.maxY <= replyTop + 0.5)
+            for id in work.map(\.id) where controller.displayHeight(of: id) > 0 {
+                let frame = try #require(rowFrame(of: id, in: controller))
+                #expect(edge == .above ? frame.minY >= row.maxY - 0.5 && frame.maxY <= replyTop + 0.5 : frame.maxY <= row.minY + 0.5)
+            }
+        }
+        if edge == .below, style != .intoRowAbove {
+            // Nothing is left between the rows and the row they fold into.
+            #expect(controller.displayGap(of: toggle.id) < 1)
+        }
+
+        controller.finishAnimations()
+        layOut(controller)
+        #expect(!controller.realizedIDs.contains("a0/0"))
+        #expect(controller.displayGap(of: toggle.id) == 40)
+    }
+
+    /// Opening a turn plays its fold backwards.
+    @Test(arguments: ChatFoldStyle.allCases) func openingMirrorsClosing(style: ChatFoldStyle) throws {
+        let (controller, window) = makeList(style)
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+
+        let earlier = said("e", 30)
+        let work = said("a", 5, topInset: 8)
+        let reply = piece("r/0", content: .markdown(.paragraph("The reply."), index: 0), topInset: 40)
+        let open = earlier + [turnRow(isExpanded: true)] + work + [reply]
+        let closed = earlier + [turnRow(isExpanded: false), reply]
+        func sample() throws -> [[CGFloat]] {
+            let ease = try #require(work.lazy.compactMap { controller.heightEase(of: $0.id) }.first)
+            return (1..<10).map { step in
+                controller.runAnimationFrame(at: ease.start + ease.duration * Double(step) / 10)
+                return work.map { controller.displayHeight(of: $0.id) }
+            }
+        }
+        controller.update(ChatListInputs(pieces: open))
+        layOut(controller)
+        layOut(controller)
+        let heights = work.map { controller.displayHeight(of: $0.id) }
+        controller.update(ChatListInputs(pieces: closed))
+        layOut(controller)
+        let closing = try sample()
+        controller.finishAnimations()
+        layOut(controller)
+
+        controller.update(ChatListInputs(pieces: open, arrivals: Set(work.map(\.id))))
+        layOut(controller)
+        #expect(work.allSatisfy { controller.displayHeight(of: $0.id) < 1 })
+        let opening = try sample()
+        for (opened, closed) in zip(opening, closing.reversed()) {
+            for (opened, closed) in zip(opened, closed) { #expect(abs(opened - closed) < 1) }
+        }
+        controller.finishAnimations()
+        layOut(controller)
+        for (row, height) in zip(work, heights) {
+            #expect(controller.displayHeight(of: row.id) == height)
+            #expect(controller.displayGap(of: row.id) == 8)
+            #expect(controller.opacity(of: row.id) == 1)
+            #expect(controller.foldContentTop(of: row.id) == nil)
+        }
+    }
+
+    /// Opening a turn while its end still folds turns every row around from
+    /// where it is, though the fold then goes to the row's other side.
+    @Test(arguments: ChatFoldStyle.allCases) func openingATurnAsItsEndFoldsJumpsNothing(style: ChatFoldStyle) throws {
+        let (controller, window) = makeList(style)
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+
+        let earlier = said("e", 30)
+        let work = said("a", 5, topInset: 8)
+        let reply = piece("r/0", content: .markdown(.paragraph("The reply."), index: 0), topInset: 40)
+        controller.update(ChatListInputs(pieces: earlier + work + [group, reply]))
+        layOut(controller)
+        layOut(controller)
+        let toggle = turnRow(isExpanded: false)
+        controller.update(ChatListInputs(pieces: earlier + [toggle, reply], handoffs: [toggle.id: group.id]))
+        layOut(controller)
+        let ease = try #require(controller.heightEase(of: "a0/0"))
+        controller.runAnimationFrame(at: ease.start + ease.duration * 0.5)
+        let was = work.map { ($0.id, controller.displayHeight(of: $0.id), controller.opacity(of: $0.id)) }
+
+        controller.update(ChatListInputs(pieces: earlier + [turnRow(isExpanded: true)] + work + [reply]))
+        layOut(controller)
+        let back = try #require(controller.heightEase(of: "a0/0"))
+        controller.runAnimationFrame(at: back.start)
+        for (id, height, opacity) in was {
+            #expect(abs(controller.displayHeight(of: id) - height) < 1, "\(id)")
+            #expect(abs(controller.opacity(of: id)! - opacity!) < 0.05, "\(id)")
+        }
+        controller.finishAnimations()
+        layOut(controller)
+        #expect(work.allSatisfy { controller.displayGap(of: $0.id) == 8 && controller.foldContentTop(of: $0.id) == nil })
+        #expect(controller.displayGap(of: toggle.id) == 40)
+    }
+
+    /// Turning motion off mid-fold leaves no folded row behind.
+    @Test func turningMotionOffEndsAFold() throws {
+        let (controller, window) = makeList()
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+
+        let work = said("a", 3)
+        controller.update(ChatListInputs(pieces: [turnRow(isExpanded: true)] + work))
+        layOut(controller)
+        controller.update(ChatListInputs(pieces: [turnRow(isExpanded: false)]))
+        layOut(controller)
+        try #require(controller.realizedIDs.contains("a0/0"))
+        controller.update(ChatListInputs(pieces: [turnRow(isExpanded: false)], animate: false))
+        layOut(controller)
+        #expect(!controller.realizedIDs.contains("a0/0"))
+    }
+
+    /// Slowing folds stretches them, and nothing else about them.
+    @Test func theSpeedSettingStretchesAFold() throws {
+        var durations: [TimeInterval] = []
+        for speed in [1, 0.25] {
+            let (controller, window) = makeList()
+            defer {
+                controller.tearDown()
+                window.close()
+            }
+            controller.foldSpeedOverride = speed
+            controller.update(ChatListInputs(pieces: [turnRow(isExpanded: true)] + said("a", 3)))
+            layOut(controller)
+            controller.update(ChatListInputs(pieces: [turnRow(isExpanded: false)]))
+            layOut(controller)
+            durations.append(try #require(controller.heightEase(of: "a0/0")).duration)
+        }
+        #expect(abs(durations[1] - durations[0] * 4) < 0.001)
+    }
+
+    /// Opening a turn taller than the viewport moves only the rows the reader
+    /// sees, and draws them the whole way.
+    @Test(arguments: [true, false]) func openingALongTurnKeepsTheViewportDrawn(follows: Bool) throws {
+        let (controller, window) = makeList()
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+
+        let earlier = said("e", 30)
+        let work = said("a", 300, topInset: 8)
+        let reply = piece("r/0", content: .markdown(.paragraph("The reply."), index: 0), topInset: 40)
+        let after = follows ? [] : said("b", 60)
+        controller.update(ChatListInputs(pieces: earlier + [turnRow(isExpanded: false), reply] + after))
+        layOut(controller)
+        let row = turnRow(isExpanded: false).id
+        if !follows {
+            controller.scroll(to: .itemOffset(row, distance: -100), animated: false)
+            layOut(controller)
+            layOut(controller)
+        }
+        controller.toggle(rowID: row, turnKey: "u1", isExpanding: true)
+        controller.update(ChatListInputs(
+            pieces: earlier + [turnRow(isExpanded: true)] + work + [reply] + after, arrivals: Set(work.map(\.id))
+        ))
+        layOut(controller)
+        let shown = follows ? "a299/0" : "a0/0"
+        let ease = try #require(controller.heightEase(of: shown))
+        #expect(controller.displayHeight(of: follows ? "a0/0" : "a299/0") == 0)
+
+        let clip = controller.scrollView.contentView
+        for step in 1...20 {
+            controller.runAnimationFrame(at: ease.start + ease.duration * Double(step) / 20)
+            let covered = controller.realizedIDs.compactMap { rowFrame(of: $0, in: controller) }
+                .map { $0.intersection(clip.bounds).height }.filter { $0.isFinite }.reduce(0, +)
+            #expect(covered > clip.bounds.height * 0.6, "step \(step)")
+        }
+        controller.finishAnimations()
+        layOut(controller)
+        #expect(controller.displayHeight(of: "a150/0") > 0)
+        #expect(controller.displayGap(of: "a150/0") == 8)
+        if follows {
+            #expect(abs(try #require(rowFrame(of: reply.id, in: controller)).maxY - clip.bounds.maxY) < 1)
+        } else {
+            #expect(abs(try #require(rowFrame(of: row, in: controller)).minY - 40 - clip.bounds.minY) < 41)
+        }
+    }
+
+    /// A row's own frame, without the room its host keeps for chips.
+    private func rowFrame(of id: String, in controller: ChatListController) -> CGRect? {
+        controller.hostFrame(of: id)?.insetBy(dx: 0, dy: ChatListItemState.overhang)
+    }
+
+    private func turnRow(isExpanded: Bool) -> ChatPiece {
+        piece(ChatTurnCollapse.toggleID("u1"), content: .turnToggle(ChatTurnCollapse.Toggle(
+            turnKey: "u1", isExpanded: isExpanded, duration: 9
+        )), topInset: 40)
+    }
+
+    private var group: ChatPiece {
+        piece("a9/0/group", content: .turnGroup(ChatTurnCollapse.Group(
+            id: "a9/0/group", turnKey: "u1", isExpanded: false,
+            first: .init(messageID: "a9", block: 0), last: .init(messageID: "a9", block: 0), duration: 3
+        )), topInset: 8)
+    }
+
+    private func makeList(_ style: ChatFoldStyle = .standard) -> (ChatListController, NSWindow) {
         let controller = ChatListController()
+        controller.foldStyleOverride = style
+        controller.foldSpeedOverride = 1
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 400, height: 600),
             styleMask: [.titled],

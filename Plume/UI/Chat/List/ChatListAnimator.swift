@@ -29,6 +29,12 @@ final class ChatListAnimator: NSObject {
             return isSymmetric ? ChatListAnimator.easeInOut(t) : ChatListAnimator.easeOut(t)
         }
 
+        /// The share of the duration that has passed, uneased.
+        func elapsed(at now: TimeInterval) -> CGFloat {
+            guard duration > 0 else { return 1 }
+            return CGFloat(min(max((now - start) / duration, 0), 1))
+        }
+
         func isFinished(at now: TimeInterval) -> Bool {
             now - start >= duration
         }

@@ -23,16 +23,6 @@ enum ChatListMotion {
     /// Reaches the cap at 900 pt, about a laptop viewport of folded rows.
     static let foldPerRootPoint: TimeInterval = 0.015
 
-    /// A folding row's height at `progress` through its fold: the row
-    /// spans `top` to `top + span` of a run `run` high, and the run closes
-    /// from its top, so the row shrinks only once the rows above it are gone.
-    /// The run's first `hidden` points are gone from the start.
-    static func foldingHeight(
-        top: CGFloat, span: CGFloat, run: CGFloat, hidden: CGFloat = 0, progress: CGFloat
-    ) -> CGFloat {
-        min(max(top + span - hidden - (run - hidden) * progress, 0), span)
-    }
-
     /// The arrivals that wait `indicatorHandoffDelay` before growing in:
     /// the working indicator, when the live group above it settled in the
     /// same build because text followed it. The group's caption is still

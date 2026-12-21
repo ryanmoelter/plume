@@ -106,6 +106,22 @@ struct ChatPiece: Identifiable, Equatable {
         var isActivityIndicator: Bool {
             self == .working || self == .waitingOnSubagents
         }
+
+        /// A turn's row or a group's, which the work it covers folds into.
+        var isFoldSummary: Bool {
+            switch self {
+            case .turnToggle, .turnGroup: true
+            default: false
+            }
+        }
+
+        var isExpandedFoldSummary: Bool {
+            switch self {
+            case .turnToggle(let toggle): toggle.isExpanded
+            case .turnGroup(let group): group.isExpanded
+            default: false
+            }
+        }
     }
 
     /// The background a message's pieces share, drawn per piece with only the
