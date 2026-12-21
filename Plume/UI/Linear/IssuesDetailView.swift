@@ -1,8 +1,9 @@
 import AppKit
 import SwiftUI
 
-struct IssuesDetailView: View {
-    static let linkColor = Color(nsColor: .linkColor)
+struct IssuesDetailView: View, ThemedView {
+    @Environment(\.theme) var theme
+
     @Bindable var state: IssueDetailState
     let detail: LinearBrowserDetail
     let resolveIssue: (LinearBrowserIssue) -> LinearIssue
@@ -54,8 +55,6 @@ struct IssuesDetailView: View {
                     .frame(maxWidth: .infinity)
                 }
             }
-            .environment(\.markdownLinkColor, Self.linkColor)
-            .tint(Self.linkColor)
             .environment(\.openURL, OpenURLAction { [isFixture = state.isFixture] url in
                 guard !isFixture, Self.webURL(url.absoluteString) != nil else { return .discarded }
                 return .systemAction
@@ -126,7 +125,8 @@ struct IssuesDetailView: View {
                 let open: () -> Void = { if let url { openURL(url) } }
                 Button(link.title, systemImage: "link", action: open)
                     .buttonStyle(.link)
-                    .foregroundStyle(Self.linkColor)
+                    .tint(colors.selection)
+                    .foregroundStyle(colors.selection)
                     .help(link.url)
                     .plumeID("issues-link", label: link.title, value: link.url, invoke: open)
                     .disabled(state.isFixture || url == nil)
@@ -155,11 +155,13 @@ struct IssuesDetailView: View {
     }
 }
 
-struct IssueMarkdownView: View {
+struct IssueMarkdownView: View, ThemedView {
+    @Environment(\.theme) var theme
     let source: String
 
     var body: some View {
         MarkdownView(blocks: MarkdownCache.blocks(for: source).map { $0.mappingInline(Self.linkingURLs) })
+            .environment(\.markdownLinkUnderlineColor, colors.selection)
     }
 
     static func linkingURLs(_ source: String) -> String {

@@ -62,7 +62,7 @@ struct IssuePropertiesView: View, ThemedView {
                             HStack(alignment: .firstTextBaseline, spacing: 7) {
                                 LinearIssueGlyph(resolveIssue(other), changeKey: other.id).frame(width: 16)
                                 Text(other.issue.title)
-                                    .foregroundStyle(IssuesDetailView.linkColor)
+                                    .foregroundStyle(colors.selection)
                                     .multilineTextAlignment(.leading)
                                     .lineLimit(3)
                             }
