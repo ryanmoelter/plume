@@ -29,6 +29,8 @@ struct ChatFoldRun {
         var hidden: CGFloat = 0
         /// The opacity the row starts at.
         fileprivate var opacity: CGFloat = 1
+        /// When the row starts to fade in, for an opening run.
+        fileprivate var fadeIn: TimeInterval = 0
         /// What the row drew as the run began, less what the run draws
         /// there. It runs out as the space moves, so nothing jumps.
         fileprivate var leftover = Frame(height: 0, contentTop: 0, opacity: 0)
@@ -69,8 +71,6 @@ struct ChatFoldRun {
     /// Extra closed height, from rows that measured other than their
     /// estimate as they opened.
     private var lag: CGFloat = 0
-    /// When each row starts to fade in, for an opening run.
-    private var fadeIns: [TimeInterval] = []
 
     /// `count` is how many rows the whole fold moves, which sets its pace.
     init(edge: Edge, isOpening: Bool, rows: [Row], count: Int, drawn: [Frame?]) {
@@ -87,11 +87,12 @@ struct ChatFoldRun {
             spaceDuration = HomeSectionReveal.expandDuration(count: count)
             fadeDuration = 0
             var top: CGFloat = 0
-            for row in rows {
-                fadeIns.append(Self.time(opening: top + row.visible / 2, of: total, from: startClosed, in: spaceDuration))
-                top += row.visible
+            for index in self.rows.indices {
+                let visible = self.rows[index].visible
+                self.rows[index].fadeIn = Self.time(opening: top + visible / 2, of: total, from: startClosed, in: spaceDuration)
+                top += visible
             }
-            duration = max(spaceDuration, (fadeIns.max() ?? 0) + HomeSectionReveal.rowFadeDuration)
+            duration = max(spaceDuration, (self.rows.map(\.fadeIn).max() ?? 0) + HomeSectionReveal.rowFadeDuration)
         } else {
             spaceDuration = HomeSectionReveal.collapseDuration(count: count)
             fadeDuration = HomeSectionReveal.collapseFadeDuration
@@ -131,24 +132,30 @@ struct ChatFoldRun {
         return min(max(total * closed + lag * (1 - spaceProgress), 0), total)
     }
 
-    var frames: [Frame] {
+    /// How much of each row is open, before what it drew as the run began.
+    private var openHeights: [CGFloat] {
         let total = visibleHeight
         let closedHeight = closedHeight
-        let remaining = 1 - spaceProgress
-        let fadeOut = 1 - CGFloat(UnitCurve.easeIn.value(at: min(max(time / fadeDuration, 0), 1)))
         var top: CGFloat = 0
-        return rows.enumerated().map { index, row in
+        return rows.map { row in
             let visible = row.visible
             defer { top += visible }
             // The rows hold still against the summary row, and the space
             // opens or closes on the far side.
-            let height = edge == .above
+            return edge == .above
                 ? min(max(total - closedHeight - top, 0), visible)
                 : min(max(top + visible - closedHeight, 0), visible)
-            let cut = row.hidden + (edge == .below ? visible - height : 0)
+        }
+    }
+
+    var frames: [Frame] {
+        let remaining = 1 - spaceProgress
+        let fadeOut = 1 - CGFloat(UnitCurve.easeIn.value(at: min(max(time / fadeDuration, 0), 1)))
+        return zip(rows, openHeights).map { row, height in
+            let cut = row.hidden + (edge == .below ? row.visible - height : 0)
             let opacity: CGFloat = if isOpening {
                 row.opacity + (1 - row.opacity) * CGFloat(HomeSectionReveal.springProgress(
-                    (time - fadeIns[index]) / HomeSectionReveal.rowFadeDuration
+                    (time - row.fadeIn) / HomeSectionReveal.rowFadeDuration
                 ))
             } else {
                 row.opacity * fadeOut
@@ -159,6 +166,17 @@ struct ChatFoldRun {
                 opacity: min(max(opacity, 0), 1)
             )
         }
+    }
+
+    /// Changes the rows, such as dropping those a rebuild took from the run,
+    /// while every row that stays keeps the height it draws.
+    mutating func reshape(_ change: (inout [Row]) -> Void) {
+        let open = Dictionary(zip(rows.map(\.id), openHeights), uniquingKeysWith: { first, _ in first })
+        change(&rows)
+        let remaining = 1 - spaceProgress
+        guard remaining > 0 else { return }
+        let stillOpen = rows.reduce(0) { $0 + min(open[$1.id] ?? 0, $1.visible) }
+        lag = (visibleHeight - stillOpen - visibleHeight * closed) / remaining
     }
 
     /// Takes in a row's real height, keeping the space the run draws.

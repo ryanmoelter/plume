@@ -1575,13 +1575,17 @@ final class ChatListController: NSObject {
     private func pruneFolds() {
         for (key, run) in folds {
             var run = run
-            run.rows.removeAll { items[$0.id] == nil || (departing[$0.id] != nil) == run.isOpening }
-            if run.isOpening {
-                for index in run.rows.indices {
-                    guard case .piece(let piece)? = items[run.rows[index].id] else { continue }
-                    run.rows[index].gap = Self.outerGap(of: piece)
-                    model.setGapOffset(-run.rows[index].gap, for: piece.id)
+            let isOpening = run.isOpening
+            run.reshape { rows in
+                rows.removeAll { items[$0.id] == nil || (departing[$0.id] != nil) == isOpening }
+                guard isOpening else { return }
+                for index in rows.indices {
+                    guard case .piece(let piece)? = items[rows[index].id] else { continue }
+                    rows[index].gap = Self.outerGap(of: piece)
                 }
+            }
+            if isOpening {
+                for row in run.rows { model.setGapOffset(-row.gap, for: row.id) }
             }
             let kept = Set(run.rows.map(\.id))
             for row in folds[key]?.rows ?? [] where !kept.contains(row.id) { foldOfRow[row.id] = nil }

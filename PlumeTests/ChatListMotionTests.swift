@@ -79,6 +79,32 @@ struct ChatListMotionTests {
         #expect(opening.frames == Array(repeating: open, count: 3))
     }
 
+    /// Dropping a row from a run mid-fold leaves every other row drawn as
+    /// it was: its height, its place in the fade and where its content sits.
+    @Test(arguments: [
+        (true, ChatFoldRun.Edge.above, 0), (true, .above, 2), (false, .above, 1), (false, .below, 0), (false, .below, 3),
+    ]) func droppingARowMidFoldMovesNoOther(isOpening: Bool, edge: ChatFoldRun.Edge, dropped: Int) {
+        let rows = ["a", "b", "c", "d"].map { ChatFoldRun.Row(id: $0, gap: 8, height: 40) }
+        let open = ChatFoldRun.Frame(height: 48, contentTop: 8, opacity: 1)
+        let shut = ChatFoldRun.Frame(height: 0, contentTop: 0, opacity: 0)
+        var run = ChatFoldRun(
+            edge: edge, isOpening: isOpening, rows: rows, count: 4, drawn: Array(repeating: isOpening ? shut : open, count: 4)
+        )
+        run.elapsed = isOpening ? 0.3 : 0.55
+        var expected = run.frames
+        let partial = expected.filter { $0.height > 0.5 && $0.height < 47.5 }
+        #expect(!partial.isEmpty)
+        run.reshape { $0.remove(at: dropped) }
+        expected.remove(at: dropped)
+        for (frame, was) in zip(run.frames, expected) {
+            #expect(abs(frame.height - was.height) < 0.01)
+            #expect(abs(frame.contentTop - was.contentTop) < 0.01)
+            #expect(abs(frame.opacity - was.opacity) < 0.01)
+        }
+        run.elapsed = 1
+        #expect(run.frames.allSatisfy { $0.height == (isOpening ? 48 : 0) })
+    }
+
     /// A row closed to zero clips everything; one that isn't folding keeps
     /// its overhang for chips.
     @Test func aClosedFoldingRowDrawsNothing() {
