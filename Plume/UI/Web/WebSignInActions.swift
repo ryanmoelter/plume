@@ -13,12 +13,8 @@ final class WebSignInActions {
         canImport = await Task.detached { FirefoxCookies.isInstalled() }.value
     }
 
-    func importFromFirefox(then finish: @escaping @MainActor () -> Void = {}) {
-        perform {
-            // A sign-in the Keychain refused to save still works until quit.
-            defer { if WebCookieJar.shared.isSignedInToClaude == true { finish() } }
-            try await WebCookieJar.shared.importFromFirefox()
-        }
+    func importFromFirefox() {
+        perform { try await WebCookieJar.shared.importFromFirefox() }
     }
 
     func clear() {
@@ -35,7 +31,10 @@ final class WebSignInActions {
                 try await action()
             } catch {
                 self.error = error.localizedDescription
+                // Any other failure is the Keychain's, after the web tabs changed.
+                if error is FirefoxCookies.Failure { return }
             }
+            WebTabStore.shared.reloadClaudePages()
         }
     }
 }

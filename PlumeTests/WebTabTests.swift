@@ -244,6 +244,16 @@ struct WebTabTests {
         #expect(answers == ["a false", "b true"])
     }
 
+    @Test func aSignInPageKeepsTheClaudePageItStandsInFrontOf() throws {
+        let login = try #require(URL(string: "https://claude.ai/login?returnTo=x"))
+        let google = try #require(URL(string: "https://accounts.google.com/o/oauth2"))
+        let site = try #require(URL(string: "https://example.com"))
+        let headed = [site, artifact, login, google].reduce(nil) { WebTabPage.claudeDestination($0, headingTo: $1) }
+        #expect(headed == artifact)
+        #expect(WebTabPage.claudeDestination(headed, headingTo: site) == nil)
+        #expect(WebTabPage.claudeDestination(nil, headingTo: login) == nil)
+    }
+
     @Test func requestsThatOnlyLookAlikeArentRepeats() {
         func request(_ url: String) -> WebPendingRequest {
             WebPendingRequest(kind: .openApp, name: "Zoom", target: "zoommtg://x/join", url: URL(string: url))

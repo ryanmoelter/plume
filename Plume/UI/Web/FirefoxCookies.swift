@@ -10,7 +10,7 @@ nonisolated enum FirefoxCookies {
         var errorDescription: String? {
             switch self {
             case .unreadable: "Plume couldn't read Firefox's cookies."
-            case .signedOut: "Firefox isn't signed in to Claude."
+            case .signedOut: "Sign in to Claude in Firefox first."
             }
         }
     }

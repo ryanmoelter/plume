@@ -323,6 +323,7 @@ enum AccessibilityID {
     static let webImportSignInButton = "web-import-sign-in-button"
     static let labsWebImportSignInButton = "labs-web-import-sign-in-button"
     static let labsWebClearSignInButton = "labs-web-clear-sign-in-button"
+    static let labsWebConfirmClearButton = "labs-web-confirm-clear-button"
     /// The page itself; `value` is its URL.
     static let webView = "web-view"
     static let webLoadError = "web-load-error"

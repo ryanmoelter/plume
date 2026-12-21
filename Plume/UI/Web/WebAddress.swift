@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// What a web tab's address field and its links mean, kept apart from WebKit
@@ -73,6 +74,11 @@ nonisolated enum WebAddress {
     private static func isSavable(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return false }
         return !isSignIn(url)
+    }
+
+    /// Off the main thread, which a cold browser launch would block.
+    static func openExternally(_ url: URL) {
+        Task.detached(priority: .userInitiated) { NSWorkspace.shared.open(url) }
     }
 
     static func isClaude(_ url: URL) -> Bool {

@@ -121,17 +121,16 @@ struct FirefoxCookiesTests {
         #expect(cookies.first?.isSecure == true)
         #expect(relaunched.isSignedInToClaude == true)
 
-        #expect(relaunched.hasCookies)
         try await relaunched.clear()
         #expect(relaunched.isSignedInToClaude == false)
         #expect(secrets.read(account: "test") == nil)
     }
 
-    /// A Keychain that refuses writes while `isLocked`.
+    /// A Keychain that refuses everything while `isLocked`.
     private final class LockableStore: SecretStore {
         let isLocked = Mutex(false)
         let inner = InMemorySecretStore()
-        func read(account: String) -> String? { inner.read(account: account) }
+        func load(account: String) throws -> String? { try check(); return try inner.load(account: account) }
         func write(_ secret: String, account: String) throws { try check(); try inner.write(secret, account: account) }
         func delete(account: String) throws { try check(); try inner.delete(account: account) }
         private func check() throws { if isLocked.withLock({ $0 }) { throw KeychainError(status: errSecInteractionNotAllowed) } }
@@ -147,11 +146,38 @@ struct FirefoxCookiesTests {
 
         secrets.isLocked.withLock { $0 = true }
         await #expect(throws: KeychainError.self) { try await jar.clear() }
-        #expect(secrets.read(account: "test") != nil)
+        #expect(!jar.isSaved)
+        #expect(secrets.inner.read(account: "test") != nil)
 
         secrets.isLocked.withLock { $0 = false }
         try await jar.clear()
         #expect(secrets.read(account: "test") == nil)
+    }
+
+    @MainActor
+    @Test func aFailedReadNeverReplacesTheSavedCookies() async throws {
+        defer { clean() }
+        let secrets = LockableStore()
+        let saved = [("site", "example.com"), ("sessionKeyV3", ".claude.ai")].map {
+            WebCookie(
+                name: $0.0, value: "saved", domain: $0.1, path: "/", expires: .distantFuture, isSecure: true, isHTTPOnly: true
+            )
+        }
+        try secrets.inner.write(String(decoding: try JSONEncoder().encode(saved), as: UTF8.self), account: "test")
+        try profile("a", [Row(value: "new")])
+
+        secrets.isLocked.withLock { $0 = true }
+        let jar = WebCookieJar(secrets: secrets, account: "test")
+        await #expect(throws: KeychainError.self) { try await jar.importFromFirefox(folder: folder) }
+        #expect(jar.isSignedInToClaude == true)
+        #expect(!jar.isSaved)
+        #expect(secrets.inner.read(account: "test")?.contains("sessionKeyV3") == true)
+
+        secrets.isLocked.withLock { $0 = false }
+        try await jar.importFromFirefox(folder: folder)
+        #expect(jar.isSaved)
+        let kept = try JSONDecoder().decode([WebCookie].self, from: Data(try #require(secrets.read(account: "test")).utf8))
+        #expect(kept.map(\.name).sorted() == ["sessionKey", "site"])
     }
 
     @MainActor

@@ -29,18 +29,33 @@ private struct WebTabPageView: View {
     let isVisible: Bool
     let isFocused: Bool
 
+    @State private var signIn = WebSignInActions()
+
     private var label: String { page.tabID.uuidString }
+
+    /// Google refuses to sign in inside a web view, so a signed-out tab
+    /// offers the browser's sign-in.
+    private var offersSignIn: Bool {
+        signIn.canImport && page.wantsClaudeSignIn && WebCookieJar.shared.isSignedInToClaude == false
+    }
 
     var body: some View {
         let state = page.navigationState
         VStack(spacing: 0) {
-            WebNavigationBar(page: page, tab: tab, state: state, isVisible: isVisible)
-            WebProgressLine(page: page, isLoading: state.showsLoading)
+            // Above the bars that slide out from under it.
+            VStack(spacing: 0) {
+                WebNavigationBar(page: page, tab: tab, state: state, isVisible: isVisible)
+                WebProgressLine(page: page, isLoading: state.showsLoading)
+            }
+            .zIndex(1)
             if let request = page.pendingRequest {
                 WebRequestBar(label: label, request: request) { page.answerPendingRequest(request.id, allow: $0) }
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
-            WebSignInOffer(page: page, label: label)
+            if offersSignIn {
+                WebSignInOffer(actions: signIn, label: label)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
             ZStack {
                 WebViewSlot(page: page)
                 if let error = page.loadError {
@@ -70,6 +85,8 @@ private struct WebTabPageView: View {
             .animation(.snappy(duration: 0.2), value: page.pendingDialog)
         }
         .animation(.snappy(duration: 0.2), value: page.pendingRequest)
+        .animation(.snappy(duration: 0.2), value: offersSignIn)
+        .task { await signIn.checkAvailability() }
         .claimsPaneFocus(isVisible: isVisible, isFocused: isFocused) {
             if page.pendingDialog != nil {
                 page.focusDialog()
@@ -266,7 +283,7 @@ private struct WebNavigationBar: View {
 
     private func openInBrowser() {
         guard let url = shownURL else { return }
-        NSWorkspace.shared.open(url)
+        WebAddress.openExternally(url)
     }
 }
 
@@ -449,28 +466,13 @@ private struct WebRequestBar: View {
     private func ignore() { answer(false) }
 }
 
-/// Offers the browser's Claude sign-in while the tab is signed out, since
-/// Google refuses to sign in inside a web view.
 private struct WebSignInOffer: View {
-    let page: WebTabPage
+    let actions: WebSignInActions
     let label: String
 
-    @State private var actions = WebSignInActions()
-
     var body: some View {
-        let isOffered = actions.canImport && page.wantsClaudeSignIn && WebCookieJar.shared.isSignedInToClaude == false
-        VStack(spacing: 0) {
-            if isOffered {
-                bar.transition(.move(edge: .top).combined(with: .opacity))
-            }
-        }
-        .animation(.snappy(duration: 0.2), value: isOffered)
-        .task { await actions.checkAvailability() }
-    }
-
-    private var bar: some View {
         HStack(spacing: 8) {
-            Image(systemName: "person.crop.circle.badge.questionmark")
+            Image(systemName: actions.error == nil ? "person.crop.circle.badge.questionmark" : "exclamationmark.triangle")
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 1) {
                 Text("You're signed out of Claude here")
@@ -500,7 +502,7 @@ private struct WebSignInOffer: View {
     }
 
     private func importSignIn() {
-        actions.importFromFirefox { page.reloadAfterSignIn() }
+        actions.importFromFirefox()
     }
 }
 

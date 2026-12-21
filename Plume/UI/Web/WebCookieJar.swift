@@ -23,11 +23,14 @@ final class WebCookieJar: NSObject {
     private(set) var isSignedInToClaude: Bool?
 
     @ObservationIgnored let dataStore = WKWebsiteDataStore.nonPersistent()
-    /// Whether web tabs hold any site's saved cookies.
-    private(set) var hasCookies = false
+    /// Whether the last save reached the Keychain, so the cookies outlive a quit.
+    private(set) var isSaved = true
     @ObservationIgnored private let vault: WebCookieVault
     @ObservationIgnored private var restoration: Task<Void, Never>?
     @ObservationIgnored private(set) var isRestored = false
+    /// Whether the saved cookies were read. Until they are, nothing is
+    /// written, since a write would replace them.
+    @ObservationIgnored private var hasLoadedSaved = false
     @ObservationIgnored private var pendingSave: Task<Void, Never>?
     /// What the vault should hold, numbered so a late write never replaces a newer one.
     @ObservationIgnored private var latest: (version: Int, cookies: [WebCookie]) = (0, [])
@@ -42,15 +45,34 @@ final class WebCookieJar: NSObject {
     /// Puts the saved cookies back, once.
     func restore() async {
         if let restoration { return await restoration.value }
-        let task = Task { [vault] in
-            let cookies = await Task.detached { vault.read() }.value
-            await add(cookies)
+        let task = Task {
+            do {
+                try await loadSaved()
+            } catch {
+                isSaved = false
+                Log.app.error("Couldn't read web tab cookies: \(error.localizedDescription, privacy: .public)")
+            }
             isRestored = true
             cookieStore.add(self)
             await refresh()
         }
         restoration = task
         await task.value
+    }
+
+    /// Adds the saved cookies to those set since launch, which win. A saved
+    /// Claude sign-in is dropped when there is a newer one, so two accounts
+    /// never mix.
+    private func loadSaved() async throws {
+        guard !hasLoadedSaved else { return }
+        let saved = try await Task.detached { [vault] in try vault.read() }.value
+        let current = await cookieStore.allCookies().compactMap(WebCookie.init)
+        let hasNewerSignIn = current.contains { $0.signsInToClaude(at: .now) }
+        await add(saved.filter { cookie in
+            !(hasNewerSignIn && WebCookie.isClaudeDomain(cookie.domain))
+                && !current.contains { ($0.domain, $0.path, $0.name) == (cookie.domain, cookie.path, cookie.name) }
+        })
+        hasLoadedSaved = true
     }
 
     /// Replaces the claude.ai cookies with the ones Firefox is signed in with.
@@ -75,7 +97,17 @@ final class WebCookieJar: NSObject {
     func clear() async throws {
         await restore()
         await dataStore.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
-        try await save()
+        pendingSave?.cancel()
+        await refresh()
+        let version = latest.version
+        do {
+            try await Task.detached { [vault] in try vault.clear(version: version) }.value
+            hasLoadedSaved = true
+            isSaved = true
+        } catch {
+            isSaved = false
+            throw error
+        }
     }
 
     /// Writes the current cookies now rather than after the usual pause.
@@ -86,13 +118,23 @@ final class WebCookieJar: NSObject {
     }
 
     private func writeLatest() async throws {
-        let (version, cookies) = latest
-        try await Task.detached { [vault] in try vault.write(cookies, version: version) }.value
+        do {
+            if !hasLoadedSaved {
+                try await loadSaved()
+                await refresh()
+            }
+            let (version, cookies) = latest
+            try await Task.detached { [vault] in try vault.write(cookies, version: version) }.value
+            if !isSaved { isSaved = true }
+        } catch {
+            if isSaved { isSaved = false }
+            throw error
+        }
     }
 
     /// Writes what a quit would otherwise drop, on the calling thread.
     static func flushForQuit() {
-        guard shared.isRestored else { return }
+        guard shared.isRestored, shared.hasLoadedSaved else { return }
         try? shared.vault.write(shared.latest.cookies, version: shared.latest.version)
     }
 
@@ -106,7 +148,6 @@ final class WebCookieJar: NSObject {
         let cookies = await cookieStore.allCookies().compactMap(WebCookie.init)
             .sorted { ($0.domain, $0.path, $0.name) < ($1.domain, $1.path, $1.name) }
         latest = (latest.version + 1, cookies)
-        if hasCookies != !cookies.isEmpty { hasCookies = !cookies.isEmpty }
         let now = Date.now
         let signedIn = cookies.contains { $0.signsInToClaude(at: now) }
         if isSignedInToClaude != signedIn { isSignedInToClaude = signedIn }
@@ -148,11 +189,18 @@ private nonisolated final class WebCookieVault: Sendable {
         self.account = account
     }
 
-    func read() -> [WebCookie] {
-        contents.withLock { contents in
-            let saved = secrets.read(account: account)
-            contents.cookies = saved.flatMap { try? JSONDecoder().decode([WebCookie].self, from: Data($0.utf8)) } ?? []
+    func read() throws -> [WebCookie] {
+        try contents.withLock { contents in
+            let saved = try secrets.load(account: account)
+            contents.cookies = try saved.map { try JSONDecoder().decode([WebCookie].self, from: Data($0.utf8)) } ?? []
             return contents.cookies
+        }
+    }
+
+    func clear(version: Int) throws {
+        try contents.withLock { contents in
+            try secrets.delete(account: account)
+            contents = Contents(version: max(version, contents.version), cookies: [])
         }
     }
 

@@ -50,6 +50,11 @@ final class WebTabStore {
         return page
     }
 
+    /// Loads every tab on claude.ai again, after its sign-in changed.
+    func reloadClaudePages() {
+        for page in pages.values where page.wantsClaudeSignIn { page.reloadAfterSignInChange() }
+    }
+
     func existingPage(for tabID: UUID) -> WebTabPage? {
         pages[tabID]
     }
@@ -100,6 +105,10 @@ final class WebTabPage {
     /// The URL the tab was last told to load, which a redirect (to sign in,
     /// say) may never save, so opening it again still finds this tab.
     @ObservationIgnored private(set) var openedURL: URL?
+
+    /// The claude.ai page the tab last headed for, which a sign-in page may
+    /// stand in front of.
+    @ObservationIgnored private var claudeDestination: URL?
 
     @ObservationIgnored let webView: WebTabWebView
     @ObservationIgnored private var answerPending: ((Bool) -> Void)?
@@ -236,13 +245,28 @@ final class WebTabPage {
     var wantsClaudeSignIn: Bool {
         guard let displayedURL else { return false }
         return WebAddress.isClaude(displayedURL)
-            || WebAddress.isSignIn(displayedURL) && openedURL.map(WebAddress.isClaude) == true
+            || WebAddress.isSignIn(displayedURL) && claudeDestination != nil
     }
 
-    /// Loads what the tab was opened for again, now that the sign-in is there.
-    func reloadAfterSignIn() {
-        if let displayedURL, WebAddress.isSignIn(displayedURL), let openedURL {
-            start(openedURL)
+    func headed(to url: URL) {
+        claudeDestination = Self.claudeDestination(claudeDestination, headingTo: url)
+    }
+
+    /// A sign-in page is only on the way, so it keeps the destination.
+    nonisolated static func claudeDestination(_ previous: URL?, headingTo url: URL) -> URL? {
+        if WebAddress.isSignIn(url) { return previous }
+        return WebAddress.isClaude(url) ? url : nil
+    }
+
+    /// The page to load once the sign-in is there, or nil to reload this one.
+    var destinationAfterSignIn: URL? {
+        guard let displayedURL, WebAddress.isSignIn(displayedURL) else { return nil }
+        return claudeDestination
+    }
+
+    func reloadAfterSignInChange() {
+        if let destinationAfterSignIn {
+            start(destinationAfterSignIn)
         } else {
             reload()
         }
@@ -563,6 +587,7 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
         switch policy {
         case .allowInTab:
             if navigationAction.targetFrame?.isMainFrame == true {
+                page?.headed(to: url)
                 navigationGestures.record(activeGesture(in: webView), for: Self.mainFrameNavigation(of: navigationAction))
             }
             decisionHandler(.allow)
@@ -601,7 +626,7 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
         if name.hasSuffix(".app") { name = String(name.dropLast(4)) }
         let request = WebPendingRequest(kind: .openApp, name: name, target: WebAddress.requestTarget(for: url), url: url)
         page?.ask(request) { allow in
-            if allow { NSWorkspace.shared.open(url) }
+            if allow { WebAddress.openExternally(url) }
         }
     }
 
@@ -696,7 +721,7 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
         guard let url = navigationAction.request.url else { return nil }
         let userActivated = spendGesture(in: webView)
         switch WebAddress.newWindowPolicy(for: url, userActivated: userActivated) {
-        case .openExternally: NSWorkspace.shared.open(url)
+        case .openExternally: WebAddress.openExternally(url)
         case .askToOpen: askToOpen(url, in: webView, userActivated: userActivated)
         case .allowInTab, .cancel: break
         }
