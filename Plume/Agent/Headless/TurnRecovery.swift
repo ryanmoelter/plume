@@ -159,6 +159,9 @@ final class TurnRecovery {
     @ObservationIgnored private let sleep: Sleep
     @ObservationIgnored private(set) var autoContinueTask: Task<Void, Never>?
     @ObservationIgnored private var autoContinueCountsTowardCap = false
+    /// A continue a failed relaunch could not schedule, for the next one to
+    /// take over.
+    @ObservationIgnored private var heldContinueAt: Date?
 
     init(
         now: @escaping @MainActor () -> Date = { Date() },
@@ -274,16 +277,23 @@ final class TurnRecovery {
 
     /// Takes over the banner, its pending continue and the cap's count from
     /// the session this one replaces. The previous one's timer is stopped, so
-    /// only this one sends.
-    func inherit(from previous: TurnRecovery) {
+    /// only this one sends. A session that `canContinue` false can't send, so
+    /// it only holds the pending continue.
+    func inherit(from previous: TurnRecovery, canContinue: Bool = true) {
         consecutiveAutoContinues = previous.consecutiveAutoContinues
         guard reason == nil, let inherited = previous.reason else { return }
-        let pendingAt = previous.autoContinueAt
+        let pendingAt = previous.autoContinueAt ?? previous.heldContinueAt
         let countsTowardCap = previous.autoContinueCountsTowardCap
         previous.suspend()
         reason = inherited
         coveredError = previous.coveredError
-        if let pendingAt { scheduleContinue(at: pendingAt, countsTowardCap: countsTowardCap) }
+        guard let pendingAt else { return }
+        if canContinue {
+            scheduleContinue(at: pendingAt, countsTowardCap: countsTowardCap)
+        } else {
+            heldContinueAt = pendingAt
+            autoContinueCountsTowardCap = countsTowardCap
+        }
     }
 
     private func scheduleContinue(at date: Date, countsTowardCap: Bool) {
@@ -311,5 +321,6 @@ final class TurnRecovery {
         autoContinueTask?.cancel()
         autoContinueTask = nil
         autoContinueAt = nil
+        heldContinueAt = nil
     }
 }

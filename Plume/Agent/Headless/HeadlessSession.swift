@@ -772,6 +772,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             requeue(turn, atFront: requeueAtFront)
             isWorking = false
             turnRecovery.recordTurnInFlight(nil)
+            if hasExited { reportStatus(.error, notifiable: false) }
             return false
         }
         // A slash command may write no row under the uuid.
@@ -1015,6 +1016,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         // The user stopped the work in progress, so the subagents settling
         // afterwards is no turn ending worth announcing.
         reportStatus(.interrupted)
+        turnRecovery.cancelAutoContinue()
     }
 
     var hasWorkingSubagents: Bool {
@@ -1154,7 +1156,11 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         contextUsedTokens = contextUsedTokens ?? previous.contextUsedTokens
         if previous.restartedAtTurnEnd { requestTitleIfDue() }
         hostMessagesToContinue = previous.hostMessagesToContinue
-        turnRecovery.inherit(from: previous.turnRecovery)
+        turnRecovery.inherit(from: previous.turnRecovery, canContinue: !hasExited)
+        // A cancel after the old session closed could not report itself.
+        if !isWorking, !hasExited, turnRecovery.autoContinueAt == nil, statusEngine.ownStatus(forTab: tabID) == .monitoring {
+            reportStatus(.awaitingReply, notifiable: false)
+        }
     }
 
     /// The mode the CLI last confirmed, which decides Plume's own tool
@@ -1700,7 +1706,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// process that has already exited keeps whatever `handleExit` decided.
     private func reportPendingPermissions() {
         guard !hasExited else { return }
-        let resting: TaskStatus = isWorking ? .working : .awaitingReply
+        let resting: TaskStatus = isWorking ? .working : statusUnlessContinuing(.awaitingReply)
         let status = Self.attentionStatus(for: pendingPermissions, hasPendingOffer: !pendingOffers.isEmpty) ?? resting
         reportStatus(status)
     }
@@ -1718,7 +1724,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         // A turn that ended while the offer waited reported its own status
         // over the offer's, as an interrupt does, and that status stands.
         guard statusEngine.ownStatus(forTab: tabID) == .questionAsked else { return }
-        reportStatus(.awaitingReply, notifiable: false)
+        reportStatus(statusUnlessContinuing(.awaitingReply), notifiable: false)
     }
 
     /// What the tab is waiting on, or nil when it is waiting on nothing.

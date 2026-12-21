@@ -238,8 +238,9 @@ struct StatusEngineBackgroundTaskTests {
         #expect(!UnreadStore.showsUnread(taskStatus: .waitingOnBackgroundTasks, hasUnreadTab: true))
     }
 
-    @Test func monitoringNeverSurvivesARelaunch() {
-        #expect(TaskStatus.monitoring.afterRelaunch == .notStarted)
+    /// Only a turn due to continue is ever stored as monitoring.
+    @Test func monitoringReadsAsInterruptedAfterARelaunch() {
+        #expect(TaskStatus.monitoring.afterRelaunch == .interruptedByRestart)
         #expect(!TaskStatus.monitoring.wantsAttention)
         #expect(!TaskStatus.monitoring.isActive)
     }

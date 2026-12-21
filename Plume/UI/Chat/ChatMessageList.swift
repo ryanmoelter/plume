@@ -453,7 +453,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
             jumping: jumping,
             rebasing: rebasing
         )
-        let turnEnded = status == .awaitingReply || status == .waitingOnSubagents
+        let turnEnded = status == .awaitingReply || status == .waitingOnSubagents || status == .monitoring
         heldTurnTargets = turnEnded ? revealModel?.unsettledTargets ?? [:] : [:]
         if !heldTurnTargets.isEmpty { rebuilt = split(.working) }
         // Only now is `turns` the plan whose pieces the list draws.

@@ -759,6 +759,77 @@ struct HeadlessSessionTurnRecoveryTests {
         #expect(status() == .working)
     }
 
+    private func makeSession(replacing old: HeadlessSession, engine: StatusEngine) -> HeadlessSession {
+        let session = HeadlessSession(tabID: old.tabID, taskID: old.taskID, statusEngine: engine, quotaStore: QuotaStore())
+        session.debugLineSink = { _ in }
+        return session
+    }
+
+    private func limited(_ engine: StatusEngine) -> HeadlessSession {
+        let store = QuotaStore()
+        store.record(RateLimitInfo(
+            fiveHour: nil, sevenDay: nil, isUsingOverage: false,
+            status: .rejected, rateLimitType: "five_hour", resetsAt: Date().addingTimeInterval(3600)
+        ))
+        let session = HeadlessSession(tabID: UUID(), taskID: UUID(), statusEngine: engine, quotaStore: store)
+        session.debugLineSink = { _ in }
+        session.submit(text: "go")
+        session.handle(.result(limitResult()))
+        return session
+    }
+
+    @Test func aFailedRelaunchHoldsTheContinueForTheNextOne() {
+        let engine = StatusEngine()
+        let session = limited(engine)
+        let due = session.turnRecovery.autoContinueAt
+
+        let failed = makeSession(replacing: session, engine: engine)
+        failed.failToLaunch(reason: "claude: command not found")
+        failed.inherit(from: session)
+        #expect(engine.ownStatus(forTab: session.tabID) == .error)
+        #expect(failed.turnRecovery.autoContinueAt == nil)
+        #expect(failed.turnRecovery.reason?.offersContinue == true)
+
+        let resumed = makeSession(replacing: session, engine: engine)
+        resumed.inherit(from: failed)
+        #expect(due != nil)
+        #expect(resumed.turnRecovery.autoContinueAt == due)
+        #expect(engine.ownStatus(forTab: session.tabID) == .monitoring)
+        resumed.turnRecovery.clear()
+    }
+
+    @Test func aMessageNoProcessTakesDoesNotReadAsWorking() {
+        let engine = StatusEngine()
+        let session = HeadlessSession(tabID: UUID(), taskID: UUID(), statusEngine: engine, quotaStore: QuotaStore())
+        session.failToLaunch(reason: "claude: command not found")
+
+        session.submit(text: "go")
+
+        #expect(engine.ownStatus(forTab: session.tabID) == .error)
+    }
+
+    @Test func aCancelDuringARestartSettlesTheTab() {
+        let engine = StatusEngine()
+        let session = limited(engine)
+        session.stop()
+        engine.setStatus(.monitoring, taskID: session.taskID, tabID: session.tabID)
+
+        makeSession(replacing: session, engine: engine).inherit(from: session)
+
+        #expect(engine.ownStatus(forTab: session.tabID) == .awaitingReply)
+    }
+
+    @Test func stoppingSubagentsStopsTheContinue() {
+        let engine = StatusEngine()
+        let session = limited(engine)
+        engine.setSubagentActivity(tabID: session.tabID, working: true)
+
+        session.interrupt()
+
+        #expect(session.turnRecovery.autoContinueAt == nil)
+        #expect(engine.ownStatus(forTab: session.tabID) == .interrupted)
+    }
+
     @Test func anExitDueToContinueReadsMonitoring() {
         let (session, status) = makeStatusSession()
         session.turnRecovery.autoContinuesStoppedReplies = { true }

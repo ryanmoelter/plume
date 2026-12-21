@@ -155,16 +155,18 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
     /// - A tab that was waiting on an answer never got one, and quitting is
     ///   what stopped it. That reads as `interruptedByRestart` — the question
     ///   or plan is still there in the transcript, unanswered.
-    /// - `working`, `waitingOnSubagents`, `waitingOnBackgroundTasks`,
-    ///   `monitoring` and `awaitingReply` claimed a live process and say nothing that outlives
+    /// - A stored `monitoring` is a stopped turn that was due to continue,
+    ///   which quitting drops, so it reads as `interruptedByRestart` too.
+    /// - `working`, `waitingOnSubagents`, `waitingOnBackgroundTasks` and
+    ///   `awaitingReply` claimed a live process and say nothing that outlives
     ///   it, so they read as `notStarted`.
     /// - `drafted` reads as `notStarted` too: the draft is persisted on its
     ///   own, and `StatusEngine` derives `drafted` from it again.
     var afterRelaunch: TaskStatus {
         switch self {
         case .interrupted, .interruptedByRestart, .error, .done: self
-        case .planApproval, .questionAsked, .permissionNeeded, .needsTerminalInput: .interruptedByRestart
-        case .notStarted, .working, .waitingOnSubagents, .waitingOnBackgroundTasks, .monitoring, .awaitingReply, .drafted:
+        case .planApproval, .questionAsked, .permissionNeeded, .needsTerminalInput, .monitoring: .interruptedByRestart
+        case .notStarted, .working, .waitingOnSubagents, .waitingOnBackgroundTasks, .awaitingReply, .drafted:
             .notStarted
         }
     }
