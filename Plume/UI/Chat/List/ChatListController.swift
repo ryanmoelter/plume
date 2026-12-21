@@ -328,6 +328,8 @@ final class ChatListController: NSObject {
     private var folds: [String: ChatFoldRun] = [:]
     private var foldOfRow: [String: String] = [:]
     private var foldCount = 0
+    /// When the animator last drew, which every run's `elapsed` counts to.
+    private var lastFrame: TimeInterval?
     /// Stands in for Settings ▸ Debug in a test.
     var foldSpeedOverride: Double?
     private var foldSpeed: Double { foldSpeedOverride ?? ChatFoldRun.speed }
@@ -674,10 +676,14 @@ final class ChatListController: NSObject {
         let opening = openingRuns(of: openings, drawn: returnedFolds)
         let runs = closing + opening
         if carriesGaps {
-            // The gaps move with the space, after the rows fade.
+            // The gaps move with the space, after the rows fade. A run
+            // already folding into a row shares out that row's gap itself.
             let timing = closing.first ?? opening.first
+            let summaries = Set(folds.values.compactMap(\.summary?.id))
             easeGaps(
-                of: layoutItems.filter { foldOfRow[$0.id] == nil && !openingIDs.contains($0.id) }, from: previousGaps,
+                of: layoutItems.filter {
+                    foldOfRow[$0.id] == nil && !openingIDs.contains($0.id) && !summaries.contains($0.id)
+                }, from: previousGaps,
                 duration: widensGaps ? (timing?.spaceDuration ?? HomeSectionReveal.collapseDuration(count: 0)) / foldSpeed : 0.2,
                 delay: (timing?.fadeDuration ?? 0) / foldSpeed,
                 curve: widensGaps ? .spring : .easeOut
@@ -689,6 +695,7 @@ final class ChatListController: NSObject {
             fadeOut(id)
         }
         for run in runs { begin(run) }
+        for key in folds.keys { applyFold(key, at: lastFrame ?? CACurrentMediaTime()) }
         if let scrolledRow { keepScroll(on: scrolledRow) }
         for id in Array(hosts.keys) where next[id] == nil { free(id, force: true) }
         consumedArrivals = consumedArrivals.intersection(next.keys)
@@ -1209,6 +1216,7 @@ final class ChatListController: NSObject {
     }
 
     private func tickNow(at now: TimeInterval) {
+        lastFrame = now
         for (key, ease) in animator.eases where folds[key] == nil {
             let value = ease.value(at: now)
             if key == Self.insetEaseKey {

@@ -699,6 +699,56 @@ struct ChatTurnFoldMotionTests {
         #expect(alsoOpened.work.allSatisfy { controller.foldContentTop(of: $0.id) == nil && controller.heightEase(of: $0.id) == nil })
     }
 
+    /// A rebuild while a turn's end folds into its row moves nothing: the
+    /// row's gap stays split around the run, on the run's own curve.
+    @Test func aRebuildDuringATurnEndFoldMovesNothing() throws {
+        var lists: [(ChatListController, NSWindow)] = []
+        defer {
+            for (controller, window) in lists {
+                controller.tearDown()
+                window.close()
+            }
+        }
+        let work = said("a", 5, topInset: 8)
+        let reply = piece("r/0", content: .markdown(.paragraph("The reply."), index: 0), topInset: 40)
+        let toggle = turnRow(isExpanded: false)
+        var eases: [ChatListAnimator.Ease] = []
+        for _ in 0..<2 {
+            let (controller, window) = makeList()
+            lists.append((controller, window))
+            controller.update(ChatListInputs(pieces: said("e", 30) + work + [group, reply]))
+            layOut(controller)
+            layOut(controller)
+            controller.update(ChatListInputs(pieces: said("e", 30) + [toggle, reply], handoffs: [toggle.id: group.id]))
+            layOut(controller)
+            let ease = try #require(controller.heightEase(of: "a0/0"))
+            eases.append(ease)
+            controller.runAnimationFrame(at: ease.start + ease.duration * 0.3)
+            layOut(controller)
+        }
+        // Different text, the same height.
+        var earlier = said("e", 30)
+        earlier[0].content = .markdown(.paragraph("A line long enough to wrap onto a second line in here!"), index: 0)
+        let rebuilt = lists[1].0
+        rebuilt.update(ChatListInputs(pieces: earlier + [toggle, reply]))
+        layOut(rebuilt)
+
+        func spacing(in controller: ChatListController) throws -> CGFloat {
+            try #require(rowFrame(of: toggle.id, in: controller)).minY - #require(rowFrame(of: "e29/0", in: controller)).maxY
+        }
+        #expect(abs(try spacing(in: rebuilt) - spacing(in: lists[0].0)) < 0.5, "at the rebuild")
+        for fraction in [0.4, 0.5, 0.6, 0.8, 0.95] {
+            for ((controller, _), ease) in zip(lists, eases) {
+                controller.runAnimationFrame(at: ease.start + ease.duration * fraction)
+                layOut(controller)
+            }
+            #expect(abs(try spacing(in: rebuilt) - spacing(in: lists[0].0)) < 0.5, "at \(fraction)")
+        }
+        rebuilt.finishAnimations()
+        layOut(rebuilt)
+        #expect(rebuilt.displayGap(of: toggle.id) == 40)
+    }
+
     /// A row's own frame, without the room its host keeps for chips.
     private func rowFrame(of id: String, in controller: ChatListController) -> CGRect? {
         controller.hostFrame(of: id)?.insetBy(dx: 0, dy: ChatListItemState.overhang)
