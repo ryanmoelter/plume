@@ -81,7 +81,7 @@ final class GhosttyRuntime {
             resolvedCodeFontFamily = GhosttyConfigLoader.resolvedFontFamily(in: expanded)
             resolvedCodeFontWeight = GhosttyConfigLoader.resolvedFontWeight(in: expanded)
             resolvedCodeFontStyle = GhosttyConfigLoader.resolvedFontStyle(in: expanded)
-            detectsShellIntegration = (GhosttyConfigLoader.resolvedShellIntegration(in: expanded) ?? "detect") == "detect"
+            detectsShellIntegration = GhosttyConfigLoader.detectsShellIntegration(in: expanded)
 
             // The config reaches libghostty as generated contents, not as a
             // file path, so the `theme` directive can be stripped first — see

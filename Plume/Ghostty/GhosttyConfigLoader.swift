@@ -100,52 +100,46 @@ enum GhosttyConfigLoader {
         expanded.lines.last { directiveValue(in: $0.content, key: "theme") != nil }?.sourcePath
     }
 
-    /// The `font-family` ghostty would end up using: the last directive in
-    /// expansion order, matching ghostty's last-wins semantics for a repeated
-    /// key. An include applies after the file that named it, so a value set
-    /// there beats one set earlier in the including file — the same ordering
-    /// `winningThemeSourcePath` relies on.
+    /// The value ghostty would end up using for `key`: the last directive in
+    /// expansion order. An include applies after the file that named it, so a
+    /// value set there beats one set earlier in the including file. Nil when
+    /// unset or empty, since an empty value resets a key to its default.
+    private static func resolvedValue(for key: String, in expanded: ExpandedConfig) -> String? {
+        expanded.lines
+            .compactMap { directiveValue(in: $0.content, key: key) }
+            .last
+            .map(unquoted)
+            .flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// The `font-family` ghostty would end up using.
     static func resolvedFontFamily(in expanded: ExpandedConfig) -> String? {
-        expanded.lines
-            .compactMap { directiveValue(in: $0.content, key: "font-family") }
-            .last
-            .map(unquoted)
+        resolvedValue(for: "font-family", in: expanded)
     }
 
-    /// The `shell-integration` ghostty would end up using, last-wins like
-    /// `resolvedFontFamily`. Nil when unset, which means `detect`.
-    static func resolvedShellIntegration(in expanded: ExpandedConfig) -> String? {
-        expanded.lines
-            .compactMap { directiveValue(in: $0.content, key: "shell-integration") }
-            .last
-            .map(unquoted)
+    /// Whether ghostty picks its shell integration from the command, its
+    /// default.
+    static func detectsShellIntegration(in expanded: ExpandedConfig) -> Bool {
+        (resolvedValue(for: "shell-integration", in: expanded) ?? "detect") == "detect"
     }
 
-    /// The `font-style` ghostty would end up using, last-wins like
-    /// `resolvedFontFamily`.
+    /// The `font-style` ghostty would end up using.
     ///
     /// This names a face within the family ("SemiLight", "SemiBold"), which is
     /// how a variable font's named instances are asked for. `false` is
     /// ghostty's way of saying "no styled face", and reads here as unset.
     static func resolvedFontStyle(in expanded: ExpandedConfig) -> String? {
-        expanded.lines
-            .compactMap { directiveValue(in: $0.content, key: "font-style") }
-            .last
-            .map(unquoted)
+        resolvedValue(for: "font-style", in: expanded)
             .flatMap { $0.lowercased() == "false" ? nil : $0 }
     }
 
-    /// The `font-weight` ghostty would end up using, last-wins like
-    /// `resolvedFontFamily`.
+    /// The `font-weight` ghostty would end up using.
     ///
     /// ghostty takes either a name or a number, so both are read. A value it
     /// would reject is ignored rather than guessed at, leaving the face's own
     /// regular weight.
     static func resolvedFontWeight(in expanded: ExpandedConfig) -> Font.Weight? {
-        expanded.lines
-            .compactMap { directiveValue(in: $0.content, key: "font-weight") }
-            .last
-            .map(unquoted)
+        resolvedValue(for: "font-weight", in: expanded)
             .flatMap(fontWeight)
     }
 

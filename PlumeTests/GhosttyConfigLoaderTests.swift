@@ -316,6 +316,21 @@ struct GhosttyConfigLoaderTests {
         #expect(GhosttyConfigLoader.resolvedFontStyle(in: expanded) == nil)
     }
 
+    @Test(arguments: [
+        ("", true),
+        ("shell-integration = detect", true),
+        ("shell-integration = none", false),
+        ("shell-integration = zsh", false),
+        ("shell-integration =", true),
+        ("shell-integration = \"\"", true),
+        ("shell-integration = none\nshell-integration =", true),
+        ("shell-integration =\nshell-integration = none", false),
+    ])
+    func anEmptyShellIntegrationMeansDetect(contents: String, detects: Bool) throws {
+        let expanded = try #require(GhosttyConfigLoader.expandConfig(rootPath: "/config", readFile: { _ in contents }))
+        #expect(GhosttyConfigLoader.detectsShellIntegration(in: expanded) == detects)
+    }
+
     @Test func resolvedFontWeightReadsAName() throws {
         let expanded = try #require(GhosttyConfigLoader.expandConfig(rootPath: "/a/config") { _ in
             "font-weight = bold"
