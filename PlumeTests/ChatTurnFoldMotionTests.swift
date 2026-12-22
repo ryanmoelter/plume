@@ -1091,13 +1091,104 @@ struct ChatTurnFoldMotionTests {
         layOut(controller)
         controller.runAnimationFrame(at: ease.start + ease.duration * 0.35)
         layOut(controller)
+        let returned = try #require(controller.layoutFrame(of: "a0/0"))
         let successor = piece("z0/0", content: .markdown(.paragraph("Taken over."), index: 0), topInset: 8)
         controller.update(ChatListInputs(pieces: earlier + [successor, toggle, reply], handoffs: [successor.id: "a0/0"]))
         layOut(controller)
-        let replyTop = try #require(rowFrame(of: reply.id, in: controller)).minY
+        let taken = try #require(controller.layoutFrame(of: successor.id))
+        #expect(abs(taken.minY - returned.minY) < 0.5)
+        let replyTop = try #require(controller.layoutFrame(of: reply.id)).minY
         for row in work.dropFirst() {
-            #expect(try #require(rowFrame(of: row.id, in: controller)).maxY <= replyTop + 0.5, "\(row.id)")
+            let frame = try #require(controller.layoutFrame(of: row.id))
+            #expect(taken.maxY <= frame.minY + 0.5, "\(row.id)")
+            #expect(frame.maxY <= replyTop + 0.5, "\(row.id)")
         }
+    }
+
+    /// Rows still folding after two rows that came back in turn keep their
+    /// place below the first when the second leaves without departing.
+    @Test func rowsFoldingPastTwoReturnedRowsKeepTheirPlaceWhenTheSecondLeaves() throws {
+        let (controller, window) = makeList()
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+
+        let earlier = said("e", 30)
+        let work = said("a", 5, topInset: 8)
+        let reply = piece("r/0", content: .markdown(.paragraph("The reply."), index: 0), topInset: 40)
+        controller.update(ChatListInputs(pieces: earlier + work + [group, reply]))
+        layOut(controller)
+        layOut(controller)
+        let toggle = turnRow(isExpanded: false)
+        controller.update(ChatListInputs(pieces: earlier + [toggle, reply], handoffs: [toggle.id: group.id]))
+        layOut(controller)
+        let ease = try #require(controller.heightEase(of: "a0/0"))
+        controller.runAnimationFrame(at: ease.start + ease.duration * 0.3)
+        layOut(controller)
+        controller.update(ChatListInputs(pieces: earlier + [work[0], toggle, reply]))
+        layOut(controller)
+        controller.runAnimationFrame(at: ease.start + ease.duration * 0.35)
+        layOut(controller)
+        controller.update(ChatListInputs(pieces: earlier + [work[0], work[1], toggle, reply]))
+        layOut(controller)
+        controller.runAnimationFrame(at: ease.start + ease.duration * 0.4)
+        layOut(controller)
+
+        let host = try #require(controller.scrollView.superview)
+        controller.scrollView.removeFromSuperview()
+        controller.update(ChatListInputs(pieces: earlier + [work[0], toggle, reply]))
+        host.addSubview(controller.scrollView)
+        layOut(controller)
+        let first = try #require(controller.layoutFrame(of: "a0/0"))
+        let replyTop = try #require(controller.layoutFrame(of: reply.id)).minY
+        for row in work.dropFirst(2) {
+            let frame = try #require(controller.layoutFrame(of: row.id))
+            #expect(first.maxY <= frame.minY + 0.5, "\(row.id)")
+            #expect(frame.maxY <= replyTop + 0.5, "\(row.id)")
+        }
+    }
+
+    /// A jump or find whose target is a row still folding away turns the
+    /// whole run back, so no row, the target included, waits at no height.
+    @Test(arguments: [false, true]) func aJumpIntoARowStillFoldingWithholdsNothing(find: Bool) throws {
+        let (controller, window) = makeList()
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+
+        let earlier = said("e", 10)
+        let work = said("a", 60, topInset: 8)
+        let reply = piece("r/0", content: .markdown(.paragraph("The reply."), index: 0), topInset: 40)
+        let after = said("b", 40)
+        controller.update(ChatListInputs(pieces: earlier + work + [group, reply] + after))
+        layOut(controller)
+        layOut(controller)
+        controller.scroll(to: .itemOffset("a50/0", distance: -100), animated: false)
+        layOut(controller)
+        layOut(controller)
+        let toggle = turnRow(isExpanded: false)
+        controller.update(ChatListInputs(pieces: earlier + [toggle, reply] + after, handoffs: [toggle.id: group.id]))
+        layOut(controller)
+        let ease = try #require(controller.heightEase(of: "a50/0"))
+        controller.runAnimationFrame(at: ease.start + ease.duration * 0.6)
+        layOut(controller)
+        let drawn = work.map(\.id).filter(controller.realizedIDs.contains)
+        let target = try #require(drawn.last)
+
+        if find {
+            controller.revealText(0..<4, in: target, obstructedTop: 0)
+        } else {
+            controller.scrollWhenPresent(to: target)
+        }
+        controller.update(ChatListInputs(pieces: earlier + [turnRow(isExpanded: true)] + work + [reply] + after))
+        layOut(controller)
+        #expect(drawn.filter(controller.isWithheld).isEmpty, "of \(drawn.count)")
+        #expect(controller.displayHeight(of: target) > 1)
+        controller.finishAnimations()
+        layOut(controller)
+        #expect(work.allSatisfy { controller.displayGap(of: $0.id) == 8 && !controller.isWithheld($0.id) })
     }
 
     /// A row's own frame, without the room its host keeps for chips.

@@ -343,6 +343,10 @@ final class ChatListController: NSObject {
     /// A find match to scroll to once a rebuild brings its piece, or once
     /// a scroll to the piece realizes it and its text lays out.
     private var pendingText: TextTarget?
+    /// A jump or find just asked for, which the next build of the pieces,
+    /// such as the one opening the turn it reaches into, is part of. Its
+    /// target may already be in the list, so nothing else is pending.
+    private var jumpsIntoNextBuild = false
 
     private struct TextTarget: Equatable {
         let pieceID: String
@@ -415,9 +419,9 @@ final class ChatListController: NSObject {
         var height: CGFloat = 0
         var drawn = ChatFoldRun.Frame(height: 0, contentTop: 0, opacity: 1)
         var isCollapsing = false
-        /// The piece it first left after, for when a row it was moved
-        /// below leaves the list without departing.
-        var leftAfter: String?
+        /// What it left after before each row it was moved below, oldest
+        /// first, for when such a row leaves the list without departing.
+        var leftAfter: [String?] = []
     }
 
     private struct Measurement {
@@ -537,6 +541,7 @@ final class ChatListController: NSObject {
         if new.pieces != old.pieces || new.tabID != old.tabID
             || (new.leadingInset == 0) != (old.leadingInset == 0) {
             stale.formUnion(rebuildItems(previous: old.pieces, allowsDepartures: new.tabID == old.tabID))
+            jumpsIntoNextBuild = false
             if let id = pendingJump, items[id] != nil {
                 pendingJump = nil
                 scroll(to: .item(id), animated: true)
@@ -623,10 +628,17 @@ final class ChatListController: NSObject {
             ? openingPieces(previous: previous, returned: Set(returnedFolds.keys), toggled: toggledRow) : []
         var departuresAfter: [String?: [Departure]] = [:]
         // One leaving after a piece that leaves too goes right after it.
+        let successors = handoffSuccessors(among: next)
+        func place(_ departure: Departure) -> String? {
+            for after in [departure.after] + departure.leftAfter.reversed() {
+                guard let after else { return nil }
+                if next[after] != nil || departing[after] != nil { return after }
+                if let successor = successors[after] { return successor }
+            }
+            return nil
+        }
         for departure in departing.values {
-            let after = [departure.after, departure.leftAfter].lazy.compactMap { $0 }
-                .first { next[$0] != nil || departing[$0] != nil }
-            departuresAfter[after, default: []].append(departure)
+            departuresAfter[place(departure), default: []].append(departure)
         }
         func appendDepartures(after id: String?) {
             for piece in (departuresAfter[id] ?? []).sorted(by: { $0.order < $1.order }).map(\.piece) {
@@ -719,13 +731,18 @@ final class ChatListController: NSObject {
     /// Moves the pin, a pending jump and the reader's anchor from an
     /// optimistic piece onto the transcript's piece that replaces it, so the
     /// swap moves nothing.
-    private func handAnchorsOver(among next: [String: Item]) {
-        guard !inputs.handoffs.isEmpty else { return }
+    private func handoffSuccessors(among next: [String: Item]) -> [String: String] {
         var successors: [String: String] = [:]
         for piece in inputs.pieces {
             guard let old = inputs.handoffs[piece.id], next[old] == nil, successors[old] == nil else { continue }
             successors[old] = piece.id
         }
+        return successors
+    }
+
+    private func handAnchorsOver(among next: [String: Item]) {
+        guard !inputs.handoffs.isEmpty else { return }
+        let successors = handoffSuccessors(among: next)
         if let pin = model.anchorID, let successor = successors[pin] { model.moveAnchor(to: successor) }
         if let pin = pendingPin, let successor = successors[pin] { pendingPin = successor }
         if let jump = pendingJump, let successor = successors[jump] { pendingJump = successor }
@@ -860,6 +877,7 @@ final class ChatListController: NSObject {
     /// Jumps to the piece now if the list holds it, or after the rebuild
     /// that brings it. A scroll by the reader drops the wait.
     func scrollWhenPresent(to pieceID: String) {
+        jumpsIntoNextBuild = true
         if items[pieceID] != nil {
             pendingJump = nil
             scroll(to: .item(pieceID), animated: true)
@@ -876,6 +894,7 @@ final class ChatListController: NSObject {
     func revealText(
         _ range: Range<Int>, in pieceID: String, obstructedTop: CGFloat, direction: ChatTextRevealDirection? = nil
     ) {
+        jumpsIntoNextBuild = true
         guard items[pieceID] != nil else {
             pendingText = TextTarget(pieceID: pieceID, range: range, obstructedTop: obstructedTop, direction: direction)
             return
@@ -1297,6 +1316,7 @@ final class ChatListController: NSObject {
     /// Where the layout puts a row, which a pass skipped over its budget
     /// has yet to move its host to.
     func layoutFrame(of id: String) -> CGRect? { model.frame(of: id) }
+    func isWithheld(_ id: String) -> Bool { model.isWithheld(id) }
     func displayHeight(of id: String) -> CGFloat { model.displayHeight(of: id) }
     func displayGap(of id: String) -> CGFloat { model.displayTopInset(of: id) }
     var isEasingGaps: Bool { animator.eases.keys.contains { $0.hasPrefix(Self.gapEasePrefix) } }
@@ -1453,7 +1473,7 @@ final class ChatListController: NSObject {
         return isFollowing ? pieces.count - count..<pieces.count : 0..<count
     }
 
-    private var isJumping: Bool { pendingJump != nil || pendingText != nil }
+    private var isJumping: Bool { pendingJump != nil || pendingText != nil || jumpsIntoNextBuild }
 
     private func openingRuns(of openings: [[ChatPiece]], drawn: [String: ChatFoldRun.Frame]) -> [ChatFoldRun] {
         // A jump's target may be any of the rows, so none waits unrealized.
@@ -1513,7 +1533,7 @@ final class ChatListController: NSObject {
         for (id, departure) in departing where next[id] == nil {
             let above = returning.filter { $0.after == departure.after && $0.order < departure.order }
             guard let nearest = above.max(by: { $0.order < $1.order }) else { continue }
-            departing[id]?.leftAfter = departure.leftAfter ?? departure.after
+            departing[id]?.leftAfter = departure.leftAfter + [departure.after]
             departing[id]?.after = nearest.piece.id
         }
     }
