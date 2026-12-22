@@ -32,6 +32,8 @@ nonisolated enum CLIRequest: Equatable, Sendable {
     case vmInstalled(VMInstalled)
     case listAgents(ListAgents)
     case messageAgent(MessageAgent)
+    case watchQuota(WatchQuota)
+    case unwatchQuota(UnwatchQuota)
 
     struct Notify: Codable, Equatable, Sendable {
         var tabID: UUID
@@ -228,6 +230,8 @@ nonisolated extension CLIRequest: Codable {
         case vmInstalled = "vms.installed"
         case listAgents = "agent.list"
         case messageAgent = "agent.message"
+        case watchQuota = "quota.watch"
+        case unwatchQuota = "quota.unwatch"
     }
 
     init(from decoder: any Decoder) throws {
@@ -265,6 +269,8 @@ nonisolated extension CLIRequest: Codable {
         case .vmInstalled: self = .vmInstalled(try container.decode(VMInstalled.self, forKey: .params))
         case .listAgents: self = .listAgents(try container.decode(ListAgents.self, forKey: .params))
         case .messageAgent: self = .messageAgent(try container.decode(MessageAgent.self, forKey: .params))
+        case .watchQuota: self = .watchQuota(try container.decode(WatchQuota.self, forKey: .params))
+        case .unwatchQuota: self = .unwatchQuota(try container.decode(UnwatchQuota.self, forKey: .params))
         }
     }
 
@@ -346,6 +352,12 @@ nonisolated extension CLIRequest: Codable {
         case .messageAgent(let params):
             try container.encode(Command.messageAgent, forKey: .command)
             try container.encode(params, forKey: .params)
+        case .watchQuota(let params):
+            try container.encode(Command.watchQuota, forKey: .command)
+            try container.encode(params, forKey: .params)
+        case .unwatchQuota(let params):
+            try container.encode(Command.unwatchQuota, forKey: .command)
+            try container.encode(params, forKey: .params)
         }
     }
 }
@@ -378,6 +390,10 @@ nonisolated struct CLIResponse: Codable, Equatable, Sendable {
     var agents: [AgentListing]?
     /// Whom `agent.message` reached, and how.
     var agentReceipt: AgentMessageReceipt?
+    /// The calling tab's watch, from `quota.watch`.
+    var quotaWatch: QuotaWatchReport?
+    /// Whether `quota.unwatch` had a watch to end.
+    var endedQuotaWatch: Bool?
 
     /// The way `devices.rotate` left the device held, such as `landscape`.
     var orientation: String?

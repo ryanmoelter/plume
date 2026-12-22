@@ -906,6 +906,17 @@ final class ChildSessionCoordinator {
         return waiting.waitsForUser(note) ? .heldForUser : .sent
     }
 
+    /// Drops the quota alerts the tab hasn't read. See
+    /// `ChildSessionWakePolicy.withdrawQuotaAlerts`.
+    func withdrawQuotaAlerts(from tabID: UUID, on windows: Set<String>?) {
+        policies[tabID]?.withdrawQuotaAlerts(on: windows)
+        let session = AgentSessionManager.shared.existingSession(for: tabID) as? HeadlessSession
+        session?.removeMessagesAwaitingToolCall { message in
+            guard case .outsideNotes(let notes) = message.origin else { return false }
+            return notes.allSatisfy { $0.isQuotaAlert(on: windows) }
+        }
+    }
+
     private func recheckWake(of parent: TaskTab, excluding childID: UUID? = nil) {
         guard var policy = policies[parent.id] else { return }
         let due = policy.childrenChanged(activity(of: parent, excluding: childID))

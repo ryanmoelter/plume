@@ -8,6 +8,9 @@ nonisolated enum CLIInvocation: Equatable, Sendable {
     case notify(title: String, body: String)
     case presence(json: Bool)
     case quota(json: Bool)
+    /// `thresholds` nil means the defaults.
+    case quotaWatch(thresholds: [Int]?, quiet: Bool)
+    case quotaUnwatch
     case newTab(directory: String?, taskID: String?, select: Bool)
     /// `path` as typed, resolved against the working directory by the tool.
     case open(path: String, taskID: String?, select: Bool)
@@ -56,6 +59,11 @@ nonisolated enum CLICommandLine {
           notify <title> [body]     Send a desktop notification for this tab
           presence [--json]         Print whether the Mac is awake, asleep or locked
           quota [--json]            Print the Claude 5h and 7d quota Plume last heard
+          quota watch [--at 70,90] [--quiet]
+                                    Alert this agent as its quota runs down, waking
+                                    it if it is idle, until the shortest window
+                                    resets; --quiet never starts a turn
+          quota unwatch             Stop those alerts
           tab new [--cwd DIR] [--task ID] [--select]
                                     Open a terminal tab in this task, print its ID
           open <file|URL> [--task ID] [--select]
@@ -181,14 +189,6 @@ nonisolated enum CLICommandLine {
             throw CLIUsageError(message: "a title is required", usage: notifyUsage)
         }
         return .notify(title: title, body: body ?? "")
-    }
-
-    static func parseQuota(_ arguments: [String]) throws -> CLIInvocation {
-        switch arguments {
-        case []: return .quota(json: false)
-        case ["--json"]: return .quota(json: true)
-        default: throw CLIUsageError(message: "unexpected argument '\(arguments[0])'", usage: "usage: plume quota [--json]")
-        }
     }
 
     static func parsePresence(_ arguments: [String]) throws -> CLIInvocation {

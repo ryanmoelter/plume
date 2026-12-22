@@ -31,6 +31,13 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
         var kind: Kind = .turnReport
         /// The child's chat message this turn report quotes, if any.
         var replyID: String?
+        /// The quota windows an alert reports on. Empty for any other note.
+        var quotaWindows: Set<String> = []
+
+        /// Whether it is an alert on none but `windows`, or any alert for nil.
+        func isQuotaAlert(on windows: Set<String>?) -> Bool {
+            !quotaWindows.isEmpty && windows.map(quotaWindows.isSubset(of:)) ?? true
+        }
     }
 
     /// What decides whether a batch may wake the parent now.
@@ -84,6 +91,14 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
             held.append(note)
         }
         return dueWake(activity)
+    }
+
+    /// Drops the waiting quota alerts on `windows` alone, or all of them for
+    /// nil: a newer alert replaces them, or nothing watches any more.
+    mutating func withdrawQuotaAlerts(on windows: Set<String>?) {
+        held.removeAll { $0.isQuotaAlert(on: windows) }
+        waking.removeAll { $0.isQuotaAlert(on: windows) }
+        if !waking.contains(where: { $0.kind != .turnReport }) { messageWaitingSince = nil }
     }
 
     /// The notes to deliver now that the parent's turn has ended, or nil.

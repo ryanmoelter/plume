@@ -14,6 +14,8 @@ nonisolated struct ForkCutPoint: Equatable {
     private var openToolUseIDs: Set<String> = []
     private var promptUUID: String?
 
+    var hasOpenToolCall: Bool { !openToolUseIDs.isEmpty }
+
     /// A prompt that starts a new turn, so no tool call is open.
     mutating func promptSent(_ uuid: String) {
         openToolUseIDs.removeAll()

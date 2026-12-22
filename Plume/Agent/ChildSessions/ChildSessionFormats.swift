@@ -248,6 +248,23 @@ nonisolated enum ChildSessionFormats {
         return wrap(reminder, event)
     }
 
+    /// To an agent whose tab watches its quota. Several windows can pass a
+    /// threshold in one reading.
+    static func quotaAlertNote(_ alerts: [QuotaWatch.Alert], provider: String, now: Date, timeZone: TimeZone = .current) -> String {
+        let readings = alerts.map { alert in
+            "the \(neutralized(alert.label)) window is at \(alert.percent)%\(QuotaReport.resetSuffix(alert.resetsAt, now: now, timeZone: timeZone))"
+        }.joined(separator: "; ")
+        let advice = alerts.contains { $0.threshold >= 100 }
+            ? "The included quota is used up, so work from here on spends the user's usage credits. If they have not accepted that, consider pausing cleanly and leaving a handoff: what is done, what is left and how to resume."
+            : "Judge whether the work you have left fits before the reset. If it fits, carry on. If it may not, consider finishing or pausing cleanly and leaving a handoff: what is done, what is left and how to resume."
+        let reminder = "Plume sent you this quota alert because this tab watches its \(provider) quota; the user did not write it. Usage now: \(readings). \(advice) If you have no work in progress, there is nothing to do."
+        let sentence = alerts.map { alert in
+            let reset = alert.resetsAt.map { ", resets in \(QuotaReport.duration($0.timeIntervalSince(now)))" } ?? ""
+            return "\(alert.label) quota at \(alert.percent)%\(reset)"
+        }.joined(separator: "; ")
+        return wrap(reminder, SideSessionEvent(kind: .quotaAlert, text: sentence))
+    }
+
     enum Removal {
         /// The user took the message off the child's queue.
         case removed

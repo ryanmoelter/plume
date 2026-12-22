@@ -143,6 +143,7 @@ nonisolated enum InjectedContent: Equatable {
         case .interrupted: return StatusSymbol.interruption.name
         case .systemNote: return "info.circle"
         case .compactSummary: return "arrow.down.right.and.arrow.up.left"
+        case .sideSessionEvent(let event) where event.kind == .quotaAlert: return "gauge.with.dots.needle.67percent"
         case .sideSessionEvent(let event): return event.fromParent ? "arrow.turn.left.up" : "arrow.turn.down.right"
         case .limitContinue: return "arrow.clockwise"
         }

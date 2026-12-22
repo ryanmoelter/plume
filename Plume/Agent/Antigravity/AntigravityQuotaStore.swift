@@ -312,6 +312,8 @@ final class AntigravityQuotaStore {
     private(set) var credits: AntigravityCredits?
     private(set) var receivedAt: Date?
 
+    @ObservationIgnored var onReading: ((QuotaReadingEvent) -> Void)?
+
     var hasDisplayableUsage: Bool { windows.contains { $0.usedPercent > 0 } }
     var visibleWindows: [AntigravityQuotaWindow] { windows.filter { $0.usedPercent > 0 } }
     /// No meter to click, so the dash opens the credits instead.
@@ -332,10 +334,22 @@ final class AntigravityQuotaStore {
     }
 
     func record(windows: [AntigravityQuotaWindow], credits: AntigravityCredits?, at now: Date = .now) {
-        self.windows = windows
-        self.credits = credits
-        self.receivedAt = now
-        persist()
+        let snapshot = AntigravityQuotaSnapshot(windows: windows, credits: credits, receivedAt: now)
+        persist(snapshot)
+#if DEBUG
+        if realReadings != nil {
+            realReadings = .some(snapshot)
+            return
+        }
+#endif
+        show(snapshot)
+        onReading?(.recorded(at: now))
+    }
+
+    private func show(_ snapshot: AntigravityQuotaSnapshot?) {
+        windows = snapshot?.windows ?? []
+        credits = snapshot?.credits
+        receivedAt = snapshot?.receivedAt
     }
 
     @discardableResult
@@ -350,24 +364,34 @@ final class AntigravityQuotaStore {
         return QuotaFreshness.isStale(receivedAt: receivedAt, now: now)
     }
 
-    private func persist() {
-        guard let defaults, let receivedAt else { return }
-        let snapshot = AntigravityQuotaSnapshot(windows: windows, credits: credits, receivedAt: receivedAt)
-        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+    private func persist(_ snapshot: AntigravityQuotaSnapshot) {
+        guard let defaults, let data = try? JSONEncoder().encode(snapshot) else { return }
         defaults.set(data, forKey: Self.defaultsKey)
     }
 
 #if DEBUG
+    /// The readings an injection stands in for, which keep taking what `agy`
+    /// reports. The inner nil means there were none yet.
+    @ObservationIgnored private var realReadings: AntigravityQuotaSnapshot??
+
     func inject(windows: [AntigravityQuotaWindow], credits: AntigravityCredits? = nil, at now: Date = .now) {
-        self.windows = windows
-        self.credits = credits
-        self.receivedAt = now
+        if realReadings == nil {
+            realReadings = .some(receivedAt.map { .init(windows: self.windows, credits: self.credits, receivedAt: $0) })
+        }
+        show(.init(windows: windows, credits: credits, receivedAt: now))
+        onReading?(.recorded(at: now))
+    }
+
+    func endInjection() {
+        guard let realReadings else { return }
+        show(realReadings)
+        self.realReadings = nil
+        onReading?(.injectionEnded)
     }
 
     func clear() {
-        windows = []
-        credits = nil
-        receivedAt = nil
+        realReadings = nil
+        show(nil)
         defaults?.removeObject(forKey: Self.defaultsKey)
     }
 #endif

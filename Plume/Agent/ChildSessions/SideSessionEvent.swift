@@ -14,6 +14,8 @@ nonisolated struct SideSessionEvent: Equatable, Codable {
         /// The user started a session from the parent's offer after the
         /// parent's call had stopped waiting for the answer.
         case offerStarted = "offer_started"
+        /// Plume's own: the tab's quota watch passed a threshold.
+        case quotaAlert = "quota_alert"
         case other
     }
 
@@ -29,6 +31,9 @@ nonisolated struct SideSessionEvent: Equatable, Codable {
     var fromParent: Bool = false
     /// True when the other session is neither this one's parent nor its child.
     var fromUnrelated: Bool = false
+
+    /// Whether another session wrote it, rather than Plume.
+    var isFromSession: Bool { kind != .other && kind != .quotaAlert }
 
     private enum CodingKeys: String, CodingKey {
         case kind = "event"
@@ -95,7 +100,7 @@ nonisolated struct SideSessionEvent: Equatable, Codable {
     var summary: String {
         switch kind {
         case .turnFinished, .message, .proposalStarted, .offerStarted: "\(fromParent ? "↑" : "↳") \(sentence)"
-        case .other: sentence
+        case .quotaAlert, .other: sentence
         }
     }
 
@@ -114,6 +119,8 @@ nonisolated struct SideSessionEvent: Equatable, Codable {
             return "\(who) started from its proposal"
         case .offerStarted:
             return "\(who) started from its offer"
+        case .quotaAlert:
+            return firstLine.isEmpty ? "Quota alert" : firstLine
         case .other:
             return firstLine.isEmpty ? "Sessions update" : firstLine
         }

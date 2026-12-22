@@ -99,7 +99,7 @@ nonisolated struct AgentPeerLink: Equatable {
             peer = subagentID == nil ? .unknown : .subagent(id)
             self.name = name ?? id
             event = "Message"
-        case .sideSessionEvent(let event) where event.kind != .other:
+        case .sideSessionEvent(let event) where event.isFromSession:
             peer = event.fromUnrelated ? .unrelatedSession(event.sessionID) : .session(event.sessionID, isParent: event.fromParent)
             name = event.displayName
             self.event = Self.eventText(event.kind)
@@ -131,7 +131,7 @@ nonisolated struct AgentPeerLink: Equatable {
         case .message: "Message"
         case .proposalStarted: "Started from its proposal"
         case .offerStarted: "Started from its offer"
-        case .other: "Update"
+        case .quotaAlert, .other: "Update"
         }
     }
 }

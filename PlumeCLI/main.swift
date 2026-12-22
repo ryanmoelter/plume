@@ -26,6 +26,10 @@ func run(_ invocation: CLIInvocation) -> Int32 {
         }
     case .quota(let json):
         return Quota.run(json: json)
+    case .quotaWatch(let thresholds, let quiet):
+        return AgentCommands.watchQuota(thresholds: thresholds, quiet: quiet)
+    case .quotaUnwatch:
+        return AgentCommands.unwatchQuota()
     case .newTab(let directory, let taskID, let select):
         return NewTab.run(directory: directory, taskID: taskID, select: select)
     case .open(let path, let taskID, let select):

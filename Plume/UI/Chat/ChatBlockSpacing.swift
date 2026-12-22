@@ -35,7 +35,7 @@ enum ChatBlockSpacing {
         switch block {
         case .toolCall(let call): return call.deliveredSend != nil || call.directoryMove != nil ? .bubbleOrMove : .toolCall
         case .injected(.skill, _), .injected(.systemNote, _): return .toolCall
-        case .injected(.sideSessionEvent(let event), _): return event.kind == .other ? .toolCall : .bubbleOrMove
+        case .injected(.sideSessionEvent(let event), _): return event.isFromSession ? .bubbleOrMove : .toolCall
         case .thinking: return .toolCall
         default: return .other
         }

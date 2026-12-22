@@ -407,6 +407,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// The continue's turn finishes their work, so its end reports to whoever
     /// sent them.
     @ObservationIgnored private var hostMessagesToContinue = HostMessageTally()
+    /// Steered with `startsNoTurn` while no tool call was open.
+    @ObservationIgnored private(set) var hostMessagesAwaitingToolCall: [HostMessage] = []
 
     @ObservationIgnored private let statusEngine: StatusEngine
     @ObservationIgnored private let quotaStore: QuotaStore
@@ -616,6 +618,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         isRestarting = true
         latestRemoteControlRequestID = nil
         requeue(delivering: deliveringMessages.filter { $0.state != .absorbed })
+        returnToHost(takeMessagesAwaitingToolCall())
         turnHostMessages = HostMessageTally()
         hostMessagesAwaitingTurn = HostMessageTally()
         let stopping = close(markingExited: false, detachingIntent: false)
@@ -894,11 +897,49 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     @discardableResult
     private func sendIntoRunningTurn(_ messages: [QueuedMessage], requeueAtFront: Bool) -> Bool {
         let turn = outgoing(messages)
-        let message = DeliveringMessage(id: UUID().uuidString.lowercased(), turn: turn)
-        guard send(StreamJSONEncoder.userTurn(blocks: turn.wire, priority: .next, uuid: message.id)) else {
+        guard writeIntoRunningTurn(turn) else {
             requeue(turn, atFront: requeueAtFront)
             return false
         }
+        return true
+    }
+
+    /// Sends one host message into the running turn, where the model reads it
+    /// after its current tool call, and leaves the queue alone. False when no
+    /// turn can take it.
+    ///
+    /// The CLI runs a message that misses the turn's last request as a turn
+    /// of its own. With `startsNoTurn` the message is therefore written only
+    /// while a tool call is open, since another request must follow it, and
+    /// goes back to the host if the turn ends without one.
+    func steer(_ message: HostMessage, startsNoTurn: Bool) -> Bool {
+        guard isWorking, !isRestarting, !hasExited, !wasInterrupted, heldResult == nil, message.wire.hasContent
+        else { return false }
+        guard !startsNoTurn || forkCutPoint.hasOpenToolCall else {
+            hostMessagesAwaitingToolCall.append(message)
+            return true
+        }
+        return writeIntoRunningTurn(OutgoingTurn(parts: [.host(message)]))
+    }
+
+    private func steerMessagesAwaitingToolCall() {
+        guard !hostMessagesAwaitingToolCall.isEmpty, forkCutPoint.hasOpenToolCall else { return }
+        let messages = takeMessagesAwaitingToolCall()
+        returnToHost(messages.filter { !steer($0, startsNoTurn: true) })
+    }
+
+    func removeMessagesAwaitingToolCall(where shouldRemove: (HostMessage) -> Bool) {
+        hostMessagesAwaitingToolCall.removeAll(where: shouldRemove)
+    }
+
+    private func takeMessagesAwaitingToolCall() -> [HostMessage] {
+        defer { if !hostMessagesAwaitingToolCall.isEmpty { hostMessagesAwaitingToolCall = [] } }
+        return hostMessagesAwaitingToolCall
+    }
+
+    private func writeIntoRunningTurn(_ turn: OutgoingTurn) -> Bool {
+        let message = DeliveringMessage(id: UUID().uuidString.lowercased(), turn: turn)
+        guard send(StreamJSONEncoder.userTurn(blocks: turn.wire, priority: .next, uuid: message.id)) else { return false }
         turnHostMessages += HostMessageTally(turn.hosts)
         deliveringMessages.append(message)
         onHostMessagesWritten?(turn.preamble + turn.hosts)
@@ -1645,6 +1686,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             guard envelope.parentToolUseID == nil else { break }
             forkCutPoint.assistant(envelope)
             if !isWorking, !hasExited { beginUnpromptedTurn() }
+            steerMessagesAwaitingToolCall()
             if let id = envelope.raw["id"]?.stringValue {
                 if id == streamingMessageID { streamingWrittenAt = Date() }
                 lastAssistantMessageID = id
@@ -2052,6 +2094,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
 
     private func finishTurn(_ result: TurnResult) {
         retireSentMessagesAfterGrace()
+        // Before the queue moves on, so they can ride its next message.
+        returnToHost(takeMessagesAwaitingToolCall())
         var outcome = AgentTurnOutcome(
             text: result.text,
             isError: result.isError && !wasInterrupted,
@@ -2160,6 +2204,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         endDeliveryHold()
         // Never delivered, so a reconnect still can.
         requeue(delivering: deliveringMessages)
+        returnToHost(takeMessagesAwaitingToolCall())
         dropSentMessages()
         streamingText = ""
         streamingThinking = ""

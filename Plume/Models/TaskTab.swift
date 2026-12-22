@@ -152,6 +152,9 @@ final class TaskTab {
     /// A child session's replies that reached its parent, read through
     /// `RepliesSentToParent`.
     var repliesSentToParentRaw: String = ""
+    /// JSON for the tab's `QuotaWatch`, or empty while it watches nothing.
+    /// `QuotaWatchCoordinator` owns it.
+    var quotaWatchJSON: String = ""
     /// The tab's Linear issue links and pinned pull requests, as `TaskIntegrations`.
     var integrationsData: Data? = nil
 

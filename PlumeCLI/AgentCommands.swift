@@ -26,6 +26,30 @@ enum AgentCommands {
         }
     }
 
+    static func watchQuota(thresholds: [Int]?, quiet: Bool) -> Int32 {
+        guard let tabID = tabForQuota() else { return CLIExitCode.failure }
+        return send(.watchQuota(.init(tabID: tabID, thresholds: thresholds, quiet: quiet))) { response in
+            guard let report = response.quotaWatch else { return false }
+            print(report.text())
+            return true
+        }
+    }
+
+    static func unwatchQuota() -> Int32 {
+        guard let tabID = tabForQuota() else { return CLIExitCode.failure }
+        return send(.unwatchQuota(.init(tabID: tabID))) { response in
+            guard let ended = response.endedQuotaWatch else { return false }
+            print(ended ? "Stopped watching the quota for this tab." : "This tab wasn't watching the quota.")
+            return true
+        }
+    }
+
+    private static func tabForQuota() -> UUID? {
+        if let callingTab { return callingTab }
+        printError("plume: not inside a Plume agent tab, so there is no agent to alert")
+        return nil
+    }
+
     private static var callingTab: UUID? {
         environment[CLISocket.tabIDEnvironmentKey].flatMap(UUID.init(uuidString:))
     }

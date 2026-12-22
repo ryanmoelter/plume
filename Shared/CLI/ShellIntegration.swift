@@ -25,7 +25,17 @@ nonisolated enum ShellIntegration {
               '1:title:' '2:body:'
             """),
         Command(name: "quota", summary: "Print the Claude 5h and 7d quota Plume last heard", completion: """
-            _arguments '--json[Print JSON]'
+            if (( CURRENT == 2 )); then
+              local -a quota_commands=('watch:Alert this agent as its quota runs down' 'unwatch:Stop those alerts')
+              _describe -t commands 'quota command' quota_commands
+              _arguments '--json[Print JSON]'
+            else
+              shift words
+              (( CURRENT-- ))
+              case $words[1] in
+                watch) _arguments '--at[Percentages to alert at, such as 70,90]:percentages:' '--quiet[Never start a turn]' ;;
+              esac
+            fi
             """),
         Command(name: "presence", summary: "Print whether the Mac is awake, asleep or locked", completion: """
             _arguments '--json[Print JSON]'
