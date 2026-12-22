@@ -58,16 +58,19 @@ struct IssuePropertiesView: View, ThemedView {
                 VStack(alignment: .leading, spacing: 12) {
                     section("Related")
                     ForEach(detail.related) { other in
+                        let chevron = Text(Image(systemName: "chevron.right"))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                         Button { openIssue(other) } label: {
                             HStack(alignment: .firstTextBaseline, spacing: 7) {
                                 LinearIssueGlyph(resolveIssue(other), changeKey: other.id).frame(width: 16)
-                                Text(other.issue.title)
-                                    .foregroundStyle(colors.selection)
+                                Text("\(Text(verbatim: other.issue.title))\u{00A0}\(chevron)")
                                     .multilineTextAlignment(.leading)
-                                    .lineLimit(3)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel(other.issue.title)
                         .help("\(other.issue.identifier) · \(other.issue.title)")
                         .plumeID("issues-related", label: other.issue.identifier, value: other.issue.title, invoke: { openIssue(other) })
                     }
