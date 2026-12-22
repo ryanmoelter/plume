@@ -274,6 +274,30 @@ struct ReviewImageLayoutTests {
         #expect(tall.width == 48)
     }
 
+    @Test(arguments: [400, 527, 529, 1000])
+    func aLoneSideTakesTheWholeWidth(width: CGFloat) {
+        for pair in [DiffImagePair(after: side(1904, 200)), DiffImagePair(before: side(1904, 200)), DiffImagePair(after: side(1904, 200), isUnchanged: true)] {
+            let slot = layout(pair, width: width).slots[0]
+            #expect(slot.caption.width == width - 32)
+            #expect(slot.content.width == width - 32)
+        }
+        let note = layout(DiffImagePair(after: DiffImageSide(content: .tooLarge)), width: width).slots[0]
+        #expect(note.content.width == width - 32)
+    }
+
+    @Test @MainActor func aCaptionShortOfRoomDropsTheFileSizeFirst() {
+        let appearance = ReviewDocumentControllerTests.appearance
+        func length(_ side: DiffImageSide, width: CGFloat) -> Int {
+            CTLineGetStringRange(ReviewImageCell.caption("Before", details: side.details, color: .red, width: width, appearance: appearance)).length
+        }
+        let large = side(30000, 30000)
+        #expect(large.details == ["30000 × 30000 · 340 kB", "30000 × 30000"])
+        #expect(length(large, width: 1000) == "Before  30000 × 30000 · 340 kB".count)
+        #expect(length(large, width: ReviewImageLayout.minHalfWidth) >= "Before  30000 × 30000".count)
+        let narrow = CGFloat("Before  30000 × 30000 ·".count) * ReviewDocumentMetrics(font: appearance.font).characterWidth
+        #expect(length(large, width: narrow) == "Before  30000 × 30000".count)
+    }
+
     @Test func narrowPanesStackTheBeforeOnTop() {
         let layout = layout(DiffImagePair(before: side(400, 200), after: side(400, 200)), width: 400)
         #expect(layout.slots[0].content.minX == layout.slots[1].content.minX)
@@ -346,8 +370,36 @@ struct ReviewImageDocumentTests {
         #expect(controller.tableView.rect(ofRow: 1).height != wide)
     }
 
-    private func side(_ width: Int, _ height: Int) -> DiffImageSide {
-        DiffImageSide(content: .image(width: width, height: height, pixels: nil))
+    private func side(_ width: Int, _ height: Int, hash: String? = nil) -> DiffImageSide {
+        DiffImageSide(content: .image(width: width, height: height, pixels: nil), hash: hash)
+    }
+
+    /// The row keeps its cell, or a rewrite would have nothing to fade from.
+    @Test func onlyARewrittenImageFades() throws {
+        let controller = ReviewDocumentController(appearance: ReviewDocumentControllerTests.appearance)
+        let window = ReviewDocumentControllerTests.makeWindow(controller)
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+        func show(_ path: String, _ side: DiffImageSide, version: Int) throws -> ReviewImageCell {
+            controller.setSegments([imageSegment(path, DiffImagePair(after: side), version: version)])
+            let cell = try #require(controller.tableView.view(atColumn: 0, row: 1, makeIfNecessary: true) as? ReviewImageCell)
+            return cell
+        }
+        func fades(_ cell: ReviewImageCell) -> Bool { cell.layer?.animation(forKey: kCATransition) != nil }
+
+        let first = try show("a.png", side(40, 20, hash: "1"), version: 1)
+        ReviewDocumentControllerTests.settle(window, controller)
+        #expect(!fades(first))
+        #expect(!fades(try show("a.png", DiffImageSide(content: .image(width: 40, height: 20, pixels: nil), hash: "1"), version: 2)))
+
+        let rewritten = try show("a.png", side(40, 20, hash: "2"), version: 3)
+        #expect(rewritten === first)
+        #expect(fades(rewritten) != NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+
+        rewritten.layer?.removeAllAnimations()
+        #expect(!fades(try show("b.png", side(40, 20, hash: "3"), version: 1)))
     }
 
     private func imageSegment(_ path: String, _ pair: DiffImagePair, version: Int = 1) -> ReviewDocumentSegment {

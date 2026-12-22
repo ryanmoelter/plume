@@ -28,6 +28,8 @@ struct ReviewDocumentAppearance: Equatable {
     var number: NSColor
     var type: NSColor
 
+    var imageBackdrop: ImageBackdrop { ImageBackdrop(background: background, check: emptySideTint, edge: divider) }
+
     @MainActor
     init(palette colors: Palette, font: NSFont) {
         self.font = font

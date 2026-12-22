@@ -837,6 +837,7 @@ final class ReviewPlaceholderCell: ReviewDocumentCell {
 final class ReviewImageCell: ReviewDocumentCell {
     static let reuseIdentifier = NSUserInterfaceItemIdentifier("review-image")
 
+    private var path: String?
     private var pair = DiffImagePair()
     private let tiles = [ReviewImageTile(), ReviewImageTile()]
     private lazy var registration = AppKitControlRegistration(view: self)
@@ -848,6 +849,7 @@ final class ReviewImageCell: ReviewDocumentCell {
 
     func configure(path: String, pair: DiffImagePair, controller: ReviewDocumentController) {
         self.controller = controller
+        self.path = path
         self.pair = pair
         registration.set(id: AccessibilityID.reviewImageDiff, label: path, value: pair.summary, invoke: nil)
         needsLayout = true
@@ -857,6 +859,15 @@ final class ReviewImageCell: ReviewDocumentCell {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         registration.sync()
+    }
+
+    /// Shows a newer `pair` of the same file, fading from the last when the
+    /// files' bytes differ. False when the cell shows another file.
+    func update(path: String, pair: DiffImagePair, controller: ReviewDocumentController) -> Bool {
+        guard path == self.path else { return false }
+        if window != nil, pair.withoutPixels != self.pair.withoutPixels { ImageCrossfade.begin(on: layer) }
+        configure(path: path, pair: pair, controller: controller)
+        return true
     }
 
     private var imageLayout: ReviewImageLayout? {
@@ -886,7 +897,7 @@ final class ReviewImageCell: ReviewDocumentCell {
             case .after, .added: appearance.success
             case .unchanged: appearance.subtle
             }
-            draw(slot.role.title, detail: slot.side.detail, color: color, in: slot.caption.offsetBy(dx: pinX, dy: 0), context: context)
+            draw(slot.role.title, details: slot.side.details, color: color, in: slot.caption.offsetBy(dx: pinX, dy: 0), context: context)
             guard let note = slot.side.note else { continue }
             let box = slot.content.offsetBy(dx: pinX, dy: 0)
             appearance.emptySideTint.setFill()
@@ -903,24 +914,30 @@ final class ReviewImageCell: ReviewDocumentCell {
         }
     }
 
-    private func draw(_ title: String, detail: String, color: NSColor, in rect: CGRect, context: CGContext) {
+    private func draw(_ title: String, details: [String], color: NSColor, in rect: CGRect, context: CGContext) {
         guard let appearance = appearanceValues, let metrics else { return }
-        let string = NSMutableAttributedString(string: title, attributes: [.font: appearance.font, .foregroundColor: color])
-        if !detail.isEmpty {
-            string.append(NSAttributedString(string: "  \(detail)", attributes: [.font: appearance.font, .foregroundColor: appearance.subtle]))
+        let line = Self.caption(title, details: details, color: color, width: rect.width, appearance: appearance)
+        ReviewDocumentText.draw(line, at: rect.origin, baseline: metrics.baseline, in: context)
+    }
+
+    /// The title and the first of `details` that fits beside it in `width`,
+    /// or the last when none does.
+    static func caption(_ title: String, details: [String], color: NSColor, width: CGFloat, appearance: ReviewDocumentAppearance) -> CTLine {
+        let lines = details.map { detail in
+            let string = NSMutableAttributedString(string: title, attributes: [.font: appearance.font, .foregroundColor: color])
+            if !detail.isEmpty {
+                string.append(NSAttributedString(string: "  \(detail)", attributes: [.font: appearance.font, .foregroundColor: appearance.subtle]))
+            }
+            return CTLineCreateWithAttributedString(string)
         }
-        let line = CTLineCreateWithAttributedString(string)
-        ReviewDocumentText.draw(
-            ReviewDocumentText.fitted(line, width: rect.width, truncation: .end, appearance: appearance),
-            at: rect.origin, baseline: metrics.baseline, in: context
-        )
+        let line = lines.first { CGFloat(CTLineGetTypographicBounds($0, nil, nil, nil)) <= width } ?? lines[lines.count - 1]
+        return ReviewDocumentText.fitted(line, width: width, truncation: .end, appearance: appearance)
     }
 }
 
 /// One image over a checkerboard, so transparent pixels and white edges show.
 final class ReviewImageTile: NSView {
     static let cornerRadius: CGFloat = 6
-    private static let checkSize: CGFloat = 8
 
     var image: CGImage? {
         didSet { if image !== oldValue { needsDisplay = true } }
@@ -953,23 +970,11 @@ final class ReviewImageTile: NSView {
         layer.contents = image
         layer.contentsGravity = .resize
         layer.minificationFilter = .trilinear
-        layer.backgroundColor = Self.checkerboard(appearanceValues).cgColor
-        layer.borderColor = appearanceValues.divider.cgColor
-        layer.borderWidth = 1
+        layer.backgroundColor = appearanceValues.imageBackdrop.checkerboard.cgColor
+        layer.borderColor = appearanceValues.imageBackdrop.edge.cgColor
+        layer.borderWidth = ImageBackdrop.edgeWidth
         layer.cornerRadius = Self.cornerRadius
         layer.masksToBounds = true
-    }
-
-    private static func checkerboard(_ appearance: ReviewDocumentAppearance) -> NSColor {
-        let side = checkSize * 2
-        return NSColor(patternImage: NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
-            appearance.background.setFill()
-            rect.fill()
-            appearance.emptySideTint.setFill()
-            NSRect(x: 0, y: 0, width: checkSize, height: checkSize).fill(using: .sourceOver)
-            NSRect(x: checkSize, y: checkSize, width: checkSize, height: checkSize).fill(using: .sourceOver)
-            return true
-        })
     }
 }
 

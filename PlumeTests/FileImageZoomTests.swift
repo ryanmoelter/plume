@@ -194,10 +194,47 @@ struct FileImageZoomTests {
     @Test func theLayerHoldsEveryPixel() throws {
         let view = FileImageScrollView(zoom: FileImageZoom())
         view.show(try image(CGSize(width: 400, height: 200), size: CGSize(width: 200, height: 100)), isAnimated: false)
-        let contents = try #require(view.documentView?.layer?.contents)
+        let contents = try #require(view.documentView?.subviews.first?.layer?.contents)
         #expect(CFGetTypeID(contents as CFTypeRef) == CGImage.typeID)
         #expect((contents as! CGImage).width == 400)
         #expect(view.documentView?.frame.size == CGSize(width: 200, height: 100))
+    }
+
+    private var reducesMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+    @Test func onlyARewrittenImageFades() throws {
+        let view = try scrollView()
+        let window = window(showing: view)
+        #expect(view.layer?.animation(forKey: kCATransition) == nil)
+
+        view.show(try image(CGSize(width: 1000, height: 500)), isAnimated: false)
+        let fade = view.layer?.animation(forKey: kCATransition)
+        #expect((fade == nil) == reducesMotion)
+        #expect(reducesMotion || fade?.duration == ImageCrossfade.duration)
+        withExtendedLifetime(window) {}
+    }
+
+    /// The layers under the image's scale undo it, and stay near the size of
+    /// the view however large the zoomed image is.
+    @Test(arguments: [0.5, 1, 8])
+    func theChecksAndTheEdgeIgnoreTheZoom(magnification: CGFloat) throws {
+        let view = FileImageScrollView(zoom: FileImageZoom())
+        view.show(try image(CGSize(width: 20, height: 300), size: CGSize(width: 2000, height: 30_000)), isAnimated: false)
+        view.setFrameSize(CGSize(width: 548, height: 448))
+        view.zoom(to: magnification, keeping: CGPoint(x: 0, y: 12_345), animated: false)
+
+        let layers = try #require(view.documentView?.layer?.sublayers)
+        let checks = try #require(layers.first { $0.zPosition < 0 }), edge = try #require(layers.first { $0.zPosition > 0 })
+        for layer in [checks, edge] {
+            #expect(isClose(layer.affineTransform().a * magnification, 1))
+            #expect(layer.bounds.width < 1000 && layer.bounds.height < 1000)
+            #expect(layer.frame.intersection(view.contentView.bounds) == view.contentView.bounds.intersection(CGRect(x: 0, y: 0, width: 2000, height: 30_000)))
+        }
+        let pattern = ImageBackdrop.checkSize * 2 / magnification
+        #expect(isClose((checks.frame.minY / pattern).rounded(), checks.frame.minY / pattern))
+        #expect(edge.frame.minX == 0)
+        // Off screen, so no line crosses the image.
+        #expect(edge.frame.minY < view.contentView.bounds.minY - 1 && edge.frame.maxY > view.contentView.bounds.maxY + 1)
     }
 
     private func key(_ characters: String, _ modifiers: NSEvent.ModifierFlags = .command) throws -> NSEvent {

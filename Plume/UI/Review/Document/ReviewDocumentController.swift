@@ -151,11 +151,21 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
             if !changes.inserted.isEmpty { tableView.insertRows(at: changes.inserted, withAnimation: []) }
             tableView.endUpdates()
             if !changes.reloaded.isEmpty {
-                tableView.reloadData(forRowIndexes: changes.reloaded, columnIndexes: IndexSet(integer: 0))
+                let reloaded = changes.reloaded.filteredIndexSet { !updateImageCell(atRow: $0) }
+                tableView.reloadData(forRowIndexes: reloaded, columnIndexes: IndexSet(integer: 0))
                 tableView.noteHeightOfRows(withIndexesChanged: changes.reloaded)
             }
         }
         didUpdate(changedRows: changes.inserted.union(changes.reloaded))
+    }
+
+    /// Reloading a row can swap its cell, which would leave a rewritten image
+    /// nothing to fade from.
+    private func updateImageCell(atRow row: Int) -> Bool {
+        guard case .images(let pair) = rows[row].kind,
+              let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? ReviewImageCell
+        else { return false }
+        return cell.update(path: rows[row].path, pair: pair, controller: self)
     }
 
     func setAppearance(_ new: ReviewDocumentAppearance) {

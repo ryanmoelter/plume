@@ -13,7 +13,9 @@ struct FileImageCanvas: View, ThemedView {
     let isFocused: Bool
 
     var body: some View {
-        FileImageScroller(image: image, isAnimated: isAnimated, zoom: zoom, isFocused: isFocused)
+        FileImageScroller(
+            image: image, isAnimated: isAnimated, backdrop: ImageBackdrop(palette: colors), zoom: zoom, isFocused: isFocused
+        )
             .accessibilityLabel(fileName)
             .plumeID(AccessibilityID.fileImageCanvas, label: fileName, value: zoom.isFitted ? "\(zoom.percent)% fitted" : "\(zoom.percent)%")
             .overlay(alignment: .bottomTrailing) {
@@ -48,17 +50,20 @@ struct FileImageCanvas: View, ThemedView {
 private struct FileImageScroller: NSViewRepresentable {
     let image: NSImage
     let isAnimated: Bool
+    let backdrop: ImageBackdrop
     let zoom: FileImageZoom
     let isFocused: Bool
 
     func makeNSView(context: Context) -> FileImageScrollView {
         let view = FileImageScrollView(zoom: zoom)
         view.claimsFocusOnArrival = isFocused
+        view.backdrop = backdrop
         view.show(image, isAnimated: isAnimated)
         return view
     }
 
     func updateNSView(_ view: FileImageScrollView, context: Context) {
+        view.backdrop = backdrop
         view.show(image, isAnimated: isAnimated)
     }
 
@@ -75,6 +80,11 @@ final class FileImageScrollView: NSScrollView {
     /// loads after its tab was shown missed the tab's own claim.
     var claimsFocusOnArrival = false
 
+    var backdrop: ImageBackdrop? {
+        get { picture.backdrop }
+        set { picture.backdrop = newValue }
+    }
+
     private let picture = FileImageDocumentView()
     private(set) var isFitted = true
     /// Where an animated zoom is heading, which `magnification` lags.
@@ -90,6 +100,7 @@ final class FileImageScrollView: NSScrollView {
         super.init(frame: .zero)
         contentView = CenteringClipView()
         documentView = picture
+        wantsLayer = true
         drawsBackground = false
         contentView.drawsBackground = false
         automaticallyAdjustsContentInsets = false
@@ -114,9 +125,11 @@ final class FileImageScrollView: NSScrollView {
 
     private var hasLayout: Bool { contentView.frame.width > 0 && contentView.frame.height > 0 && picture.frame.width > 0 }
 
-    /// Keeps the zoom when `image` has the size of the one it replaces.
+    /// Keeps the zoom when `image` has the size of the one it replaces, and
+    /// fades from that one.
     func show(_ image: NSImage, isAnimated: Bool) {
         guard picture.image !== image else { return }
+        if picture.image != nil, window != nil { ImageCrossfade.begin(on: layer) }
         adjust {
             picture.show(image, isAnimated: isAnimated)
             if picture.frame.size != image.size { picture.setFrameSize(image.size) }
@@ -230,11 +243,17 @@ final class FileImageScrollView: NSScrollView {
         bounds.origin = CGPoint(x: center.x - bounds.width / 2, y: center.y - bounds.height / 2)
         contentView.scroll(to: contentView.constrainBoundsRect(bounds).origin)
         reflectScrolledClipView(contentView)
+        fitBackdrop()
         isAdjusting = wasAdjusting
         if !isAdjusting { record() }
     }
 
+    private func fitBackdrop() {
+        picture.fitBackdrop(to: contentView.bounds, magnification: magnification)
+    }
+
     @objc private func boundsChanged() {
+        fitBackdrop()
         if !isAdjusting { record() }
     }
 
@@ -347,20 +366,39 @@ private final class CenteringClipView: NSClipView {
     }
 }
 
-/// A still image is a layer's contents, so zooming scales a texture instead
-/// of drawing again.
+/// The image between its checkerboard and its edge. A still image is a
+/// layer's contents, so zooming scales a texture instead of drawing again.
 private final class FileImageDocumentView: NSView {
     private(set) var image: NSImage?
     private(set) var pixelSize = CGSize.zero
+    var backdrop: ImageBackdrop? {
+        didSet { if backdrop != oldValue { colorBackdrop() } }
+    }
+
+    private let still = NSView()
     private var animation: PausingImageView?
+    private let checks = UnanimatedLayer()
+    private let edge = UnanimatedLayer()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         layerContentsRedrawPolicy = .never
-        layer?.contentsGravity = .resize
-        layer?.minificationFilter = .trilinear
+        clipsToBounds = true
         focusRingType = .none
+        still.wantsLayer = true
+        still.layerContentsRedrawPolicy = .never
+        still.layer?.contentsGravity = .resize
+        still.layer?.minificationFilter = .trilinear
+        fill(with: still)
+        // Subviews' layers sit at 0, whenever AppKit adds them.
+        checks.zPosition = -1
+        edge.zPosition = 1
+        edge.borderWidth = ImageBackdrop.edgeWidth
+        for backdrop in [checks, edge] {
+            backdrop.anchorPoint = .zero
+            layer?.addSublayer(backdrop)
+        }
     }
 
     @available(*, unavailable)
@@ -372,25 +410,64 @@ private final class FileImageDocumentView: NSView {
     /// Leaves clicks to the scroll view.
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        colorBackdrop()
+    }
+
     func show(_ image: NSImage, isAnimated: Bool) {
         self.image = image
         pixelSize = image.representations.first.map { CGSize(width: $0.pixelsWide, height: $0.pixelsHigh) } ?? image.size
         if isAnimated {
-            layer?.contents = nil
+            still.layer?.contents = nil
             let view = animation ?? PausingImageView(frame: bounds)
             if animation == nil {
                 view.imageScaling = .scaleAxesIndependently
-                view.autoresizingMask = [.width, .height]
-                addSubview(view)
+                fill(with: view)
                 animation = view
             }
             view.image = image
         } else {
             animation?.removeFromSuperview()
             animation = nil
-            layer?.contents = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+            still.layer?.contents = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
         }
     }
+
+    private func fill(with view: NSView) {
+        view.frame = bounds
+        view.autoresizingMask = [.width, .height]
+        addSubview(view)
+    }
+
+    private func colorBackdrop() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            checks.backgroundColor = backdrop?.checkerboard.cgColor
+            edge.borderColor = backdrop?.edge.cgColor
+        }
+    }
+
+    /// Undoes `magnification` for the checks and the edge, which look the same
+    /// at every zoom. They reach just past `visible` rather than all the way
+    /// around, since a tall image zoomed in is larger than a layer can be.
+    func fitBackdrop(to visible: CGRect, magnification: CGFloat) {
+        let point = 1 / magnification
+        let shown = bounds.intersection(visible.insetBy(dx: -64 * point, dy: -64 * point))
+        guard !shown.isEmpty else { return }
+        // Starts on a whole pattern, so the checks pan with the image.
+        let pattern = ImageBackdrop.checkSize * 2 * point
+        let minX = (shown.minX / pattern).rounded(.down) * pattern, maxX = (shown.maxX / pattern).rounded(.up) * pattern
+        let minY = (shown.minY / pattern).rounded(.down) * pattern, maxY = (shown.maxY / pattern).rounded(.up) * pattern
+        for (layer, rect) in [(checks, CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)), (edge, shown)] {
+            layer.position = rect.origin
+            layer.bounds.size = CGSize(width: rect.width * magnification, height: rect.height * magnification)
+            layer.setAffineTransform(CGAffineTransform(scaleX: point, y: point))
+        }
+    }
+}
+
+private nonisolated final class UnanimatedLayer: CALayer {
+    override func action(forKey event: String) -> (any CAAction)? { nil }
 }
 
 extension View {

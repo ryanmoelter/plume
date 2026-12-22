@@ -43,7 +43,7 @@ nonisolated struct ReviewImageLayout: Equatable, Sendable {
         }
         let available = max(width - 2 * Self.margin, 1)
         let half = floor((available - Self.gap) / 2)
-        let isSideBySide = half >= Self.minHalfWidth
+        let isSideBySide = sides.count > 1 && half >= Self.minHalfWidth
         let slotWidth = isSideBySide ? half : available
         let naturals = sides.map { $0.side.naturalSize }
         let scale = Self.scale(fitting: naturals.compactMap { $0 }, width: slotWidth)
@@ -80,12 +80,12 @@ nonisolated struct ReviewImageLayout: Equatable, Sendable {
 }
 
 nonisolated extension DiffImageSide {
-    /// Such as `1200 × 800 · 340 KB`.
-    var detail: String {
-        var parts: [String] = []
-        if case .image(let width, let height, _) = content { parts.append("\(width) × \(height)") }
-        if let byteCount { parts.append(byteCount.formatted(.byteCount(style: .file))) }
-        return parts.joined(separator: " · ")
+    /// Such as `1200 × 800 · 340 KB`, then the same without the file's size,
+    /// for a caption short of room.
+    var details: [String] {
+        let dimensions = pixelSize.map { "\(Int($0.width)) × \(Int($0.height))" }
+        let full = [dimensions, byteCount?.formatted(.byteCount(style: .file))].compactMap { $0 }.joined(separator: " · ")
+        return [full, dimensions ?? ""]
     }
 
     /// What stands in for the image, or nil when there is one.
