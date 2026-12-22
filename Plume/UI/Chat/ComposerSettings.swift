@@ -149,14 +149,14 @@ struct ComposerSettings {
     }
     private var claudeCatalog: ClaudeModelCatalog? {
         (session as? HeadlessSession)?.modelCatalog
-            ?? claudeCatalogs.catalog(in: workingDirectory)
+            ?? claudeCatalogs.catalogOrUserLevel(in: workingDirectory)
     }
 
     /// Read from the directory's catalog even while a session runs: a
     /// session's own settings reply names the model it is on, not the default.
     private var claudeStartingModel: ClaudeStartingModel? {
         ClaudeStartingModel.resolve(
-            catalog: claudeCatalogs.catalog(in: workingDirectory) ?? claudeCatalog,
+            catalog: claudeCatalogs.catalogOrUserLevel(in: workingDirectory) ?? claudeCatalog,
             configuredID: defaults.claudeConfiguredModelID
         )
     }
@@ -171,9 +171,14 @@ struct ComposerSettings {
     }
 
     private func refreshClaudeModels(ifInstalled installed: Bool) async {
-        guard installed, let workingDirectory else { return }
-        let listsOwnModels = (session as? HeadlessSession)?.modelCatalog != nil
-        await claudeCatalogs.refresh(in: workingDirectory, maximumAge: listsOwnModels ? .seconds(60) : .zero)
+        guard installed else { return }
+        if let workingDirectory {
+            let listsOwnModels = (session as? HeadlessSession)?.modelCatalog != nil
+            await claudeCatalogs.refresh(in: workingDirectory, maximumAge: listsOwnModels ? .seconds(60) : .zero)
+        }
+        if claudeCatalogs.catalog(in: workingDirectory) == nil {
+            await claudeCatalogs.refreshUserLevel(maximumAge: .seconds(60))
+        }
     }
 
     private func refreshCodexModels(ifInstalled installed: Bool) async {

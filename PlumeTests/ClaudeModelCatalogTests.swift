@@ -188,6 +188,17 @@ struct ClaudeModelCatalogTests {
         ])
     }
 
+    @Test @MainActor func aTabWithoutItsOwnCatalogUsesTheUserLevelOne() throws {
+        let catalog = try Self.catalog(launch: .init(configuredID: "opus[1m]", modelID: "claude-opus-5-6"))
+        let state = ComposerSettings(
+            session: nil, tab: TaskTab(kind: .agent, orderIndex: 0),
+            defaults: .init(permissionMode: .auto, effort: .medium, model: .opus, followsClaudeCode: true),
+            claudeCatalogs: ClaudeModelCatalogStore(catalogs: [ClaudeModelCatalogStore.userLevelDirectory.path: catalog])
+        )
+        #expect(state.defaultModel(for: .claudeCode)?.label == "Opus 5.6")
+        #expect(state.topLevelModels(for: .claudeCode).map(\.label) == ["Opus 5.6", "Fable 5.2", "Sonnet 5.6", "Haiku 5.5"])
+    }
+
     @Test @MainActor func cycleCoversTheCurrentModels() throws {
         let tab = TaskTab(kind: .agent, orderIndex: 0)
         let state = composer(try Self.catalog(launch: .init(configuredID: nil, modelID: "claude-opus-5-6")), tab: tab)

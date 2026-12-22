@@ -110,7 +110,7 @@ Full IDs of Opus 4.7 and later, Sonnet 5 and later, and Fable 5 and later are 1M
 
 `ANTHROPIC_DEFAULT_OPUS_MODEL` changes what `opus` and `default` resolve to. The CLI doesn't read `~/.claude/settings.local.json`. A configured `"model": "default"` comes back as the literal `default` in both `applied.model` and `init`.
 
-**What Plume does with this.** Catalog discovery sends `get_settings` beside `initialize`, and `ClaudeStartingModel` resolves the Default row from the two. Choosing Default in a running chat sends that model's token through `set_model`, never `default`, and the tab keeps following the default. Settings ▸ Agents has no project, so it reads a catalog discovered in Plume's own folder.
+**What Plume does with this.** Catalog discovery sends `get_settings` beside `initialize`, and `ClaudeStartingModel` resolves the Default row from the two. Choosing Default in a running chat sends that model's token through `set_model`, never `default`, and the tab keeps following the default. Settings ▸ Agents has no project, so it reads a catalog discovered in Plume's own folder. A tab with no folder, or an untrusted one, uses that catalog too.
 
 ### Plan mode swaps some aliases
 

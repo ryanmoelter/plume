@@ -289,6 +289,7 @@ private struct ModelControl: View, ThemedView {
         .plumeMenuItem("composer.model.default", value: state.defaultModel(for: state.provider)?.label) {
             state.clearModel(for: state.provider)
         }
+        .plumeMenuItem("composer.model.next") { state.cycleModel() }
         .plumeMenuItem("composer.model.refresh") {
             Task {
                 let installed = await AgentCLIAvailability.shared.load()

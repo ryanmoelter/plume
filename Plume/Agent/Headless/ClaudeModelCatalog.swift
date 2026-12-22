@@ -198,7 +198,7 @@ final class ClaudeModelCatalogStore {
     @ObservationIgnored private var pending: [String: Task<Void, Never>] = [:]
 
     /// Plume's own folder, where no project's settings apply.
-    private static let userLevelDirectory = AppPaths.applicationSupport.appending(path: "usage")
+    static let userLevelDirectory = AppPaths.applicationSupport.appending(path: "usage")
 
     init(catalogs: [String: ClaudeModelCatalog] = [:]) {
         self.catalogs = catalogs
@@ -207,13 +207,20 @@ final class ClaudeModelCatalogStore {
     /// Carries the user's own default, apart from any project's.
     var userLevelCatalog: ClaudeModelCatalog? { catalogs[Self.userLevelDirectory.path] }
 
-    func refreshUserLevel() async {
+    /// Does nothing in a test host, where it would read the developer's settings.
+    func refreshUserLevel(maximumAge: Duration = .zero) async {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         try? FileManager.default.createDirectory(at: Self.userLevelDirectory, withIntermediateDirectories: true)
-        await refresh(in: Self.userLevelDirectory.path, requiresTrust: false)
+        await refresh(in: Self.userLevelDirectory.path, requiresTrust: false, maximumAge: maximumAge)
     }
 
     func catalog(in directory: String?) -> ClaudeModelCatalog? {
         directory.flatMap { catalogs[$0] }
+    }
+
+    /// A tab with no folder, or one not trusted yet, has no catalog of its own.
+    func catalogOrUserLevel(in directory: String?) -> ClaudeModelCatalog? {
+        catalog(in: directory) ?? userLevelCatalog
     }
 
     /// Skips a catalog refreshed within `maximumAge`.
