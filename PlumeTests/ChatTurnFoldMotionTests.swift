@@ -1097,12 +1097,58 @@ struct ChatTurnFoldMotionTests {
         layOut(controller)
         let taken = try #require(controller.layoutFrame(of: successor.id))
         #expect(abs(taken.minY - returned.minY) < 0.5)
-        let replyTop = try #require(controller.layoutFrame(of: reply.id)).minY
-        for row in work.dropFirst() {
-            let frame = try #require(controller.layoutFrame(of: row.id))
-            #expect(taken.maxY <= frame.minY + 0.5, "\(row.id)")
-            #expect(frame.maxY <= replyTop + 0.5, "\(row.id)")
+        func expectBelowSuccessor(_ label: String) throws {
+            let taken = try #require(controller.layoutFrame(of: successor.id))
+            let replyTop = try #require(controller.layoutFrame(of: reply.id)).minY
+            for row in work.dropFirst() {
+                let frame = try #require(controller.layoutFrame(of: row.id))
+                #expect(taken.maxY <= frame.minY + 0.5, "\(label): \(row.id)")
+                #expect(frame.maxY <= replyTop + 0.5, "\(label): \(row.id)")
+            }
         }
+        try expectBelowSuccessor("the handoff")
+        let more = piece("r/1", content: .markdown(.paragraph("More."), index: 1))
+        controller.update(ChatListInputs(pieces: earlier + [successor, toggle, reply, more]))
+        layOut(controller)
+        try expectBelowSuccessor("the build after")
+    }
+
+    /// A find in open text expands nothing, so the reader's next click on
+    /// a collapsed turn still springs it open.
+    @Test func aToggleAfterAFindInOpenTextOpensAsARun() throws {
+        let (controller, window) = makeList()
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+
+        let earlier = said("e", 30)
+        let work = said("a", 5, topInset: 8)
+        let reply = piece("r/0", content: .markdown(.paragraph("The reply."), index: 0), topInset: 40)
+        let open = earlier + [turnRow(isExpanded: true)] + work + [reply]
+        controller.update(ChatListInputs(pieces: open))
+        layOut(controller)
+        layOut(controller)
+        controller.update(ChatListInputs(pieces: earlier + [turnRow(isExpanded: false), reply]))
+        layOut(controller)
+        controller.finishAnimations()
+        layOut(controller)
+
+        controller.revealText(0..<4, in: "e29/0", obstructedTop: 0)
+        layOut(controller)
+        controller.finishAnimations()
+        layOut(controller)
+        // The test host draws no text, so the line never places itself.
+        controller.cancelTextReveal()
+        layOut(controller)
+
+        controller.toggle(rowID: turnRow(isExpanded: true).id, turnKey: "u1", isExpanding: true)
+        controller.update(ChatListInputs(pieces: open, arrivals: Set(work.map(\.id))))
+        layOut(controller)
+        let ease = try #require(controller.heightEase(of: "a0/0"))
+        #expect(ease.duration >= HomeSectionReveal.expandDuration(count: work.count), "\(ease.duration)")
+        controller.runAnimationFrame(at: ease.start)
+        #expect(work.allSatisfy { (controller.opacity(of: $0.id) ?? 0) < 0.01 })
     }
 
     /// Rows still folding after two rows that came back in turn keep their
@@ -1177,6 +1223,7 @@ struct ChatTurnFoldMotionTests {
         let drawn = work.map(\.id).filter(controller.realizedIDs.contains)
         let target = try #require(drawn.last)
 
+        controller.jumpIntoNextBuild()
         if find {
             controller.revealText(0..<4, in: target, obstructedTop: 0)
         } else {

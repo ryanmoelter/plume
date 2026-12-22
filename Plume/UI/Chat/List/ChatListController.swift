@@ -79,6 +79,7 @@ final class ChatListCommands {
         let expanded = reopening
             ? reopenForFind(turnKey, group: group)
             : expandForFindIfCollapsed(turnKey, group: group)
+        if expanded { controller?.jumpIntoNextBuild() }
         controller?.revealText(match.range, in: match.pieceID, obstructedTop: obstructedTop, direction: direction)
         return expanded
     }
@@ -164,18 +165,22 @@ final class ChatListCommands {
     /// (`ChatTurnCollapse.groupID(hiding:messageID:in:among:)`), opens too,
     /// and alone in a live turn, which has no row.
     func reveal(pieceID: String, turnKey: String?, group: String? = nil) {
-        expandIfCollapsed(turnKey, group: group)
+        if expandIfCollapsed(turnKey, group: group) { controller?.jumpIntoNextBuild() }
         controller?.scrollWhenPresent(to: pieceID)
     }
 
-    private func expandIfCollapsed(_ turnKey: String?, group: String?) {
-        guard let turnKey, let controller, let tabID = controller.inputs.tabID else { return }
+    /// Returns whether it changed an override.
+    private func expandIfCollapsed(_ turnKey: String?, group: String?) -> Bool {
+        guard let turnKey, let controller, let tabID = controller.inputs.tabID else { return false }
         if controller.isCollapsed(turn: turnKey) {
             ChatTurnExpansion.forTab(tabID).setExpanded(true, turn: turnKey)
             if let group { ChatTurnExpansion.forTab(tabID).setExpanded(true, group: group, turn: turnKey) }
+            return true
         } else if let group, controller.isCollapsed(group: group) {
             ChatTurnExpansion.forTab(tabID).setExpanded(true, group: group, turn: turnKey)
+            return true
         }
+        return false
     }
 
     private func expandForFindIfCollapsed(_ turnKey: String?, group: String?) -> Bool {
@@ -343,9 +348,9 @@ final class ChatListController: NSObject {
     /// A find match to scroll to once a rebuild brings its piece, or once
     /// a scroll to the piece realizes it and its text lays out.
     private var pendingText: TextTarget?
-    /// A jump or find just asked for, which the next build of the pieces,
-    /// such as the one opening the turn it reaches into, is part of. Its
-    /// target may already be in the list, so nothing else is pending.
+    /// A jump or find that expanded a turn or group, which the next build
+    /// of the pieces opens. Its target may already be in the list, so
+    /// nothing else is pending.
     private var jumpsIntoNextBuild = false
 
     private struct TextTarget: Equatable {
@@ -629,16 +634,22 @@ final class ChatListController: NSObject {
         var departuresAfter: [String?: [Departure]] = [:]
         // One leaving after a piece that leaves too goes right after it.
         let successors = handoffSuccessors(among: next)
-        func place(_ departure: Departure) -> String? {
+        for (id, departure) in departing {
+            var place: String?
             for after in [departure.after] + departure.leftAfter.reversed() {
-                guard let after else { return nil }
-                if next[after] != nil || departing[after] != nil { return after }
-                if let successor = successors[after] { return successor }
+                guard let after else { break }
+                if next[after] != nil || departing[after] != nil {
+                    place = after
+                    break
+                }
+                if let successor = successors[after] {
+                    departing[id]?.leftAfter.append(departure.after)
+                    departing[id]?.after = successor
+                    place = successor
+                    break
+                }
             }
-            return nil
-        }
-        for departure in departing.values {
-            departuresAfter[place(departure), default: []].append(departure)
+            departuresAfter[place, default: []].append(departing[id] ?? departure)
         }
         func appendDepartures(after id: String?) {
             for piece in (departuresAfter[id] ?? []).sorted(by: { $0.order < $1.order }).map(\.piece) {
@@ -728,10 +739,8 @@ final class ChatListController: NSObject {
         return Set(inputs.pieces.filter { self.hosts[$0.id] != nil && before[$0.id] != $0 }.map(\.id))
     }
 
-    /// Moves the pin, a pending jump and the reader's anchor from an
-    /// optimistic piece onto the transcript's piece that replaces it, so the
-    /// swap moves nothing.
     private func handoffSuccessors(among next: [String: Item]) -> [String: String] {
+        guard !inputs.handoffs.isEmpty else { return [:] }
         var successors: [String: String] = [:]
         for piece in inputs.pieces {
             guard let old = inputs.handoffs[piece.id], next[old] == nil, successors[old] == nil else { continue }
@@ -740,6 +749,9 @@ final class ChatListController: NSObject {
         return successors
     }
 
+    /// Moves the pin, a pending jump and the reader's anchor from an
+    /// optimistic piece onto the transcript's piece that replaces it, so the
+    /// swap moves nothing.
     private func handAnchorsOver(among next: [String: Item]) {
         guard !inputs.handoffs.isEmpty else { return }
         let successors = handoffSuccessors(among: next)
@@ -874,10 +886,15 @@ final class ChatListController: NSObject {
 
     private static let pageOverlap: CGFloat = 20
 
+    /// Marks the next build as part of a jump or find that expanded what it
+    /// reaches into. A toggle or a scroll by the reader drops the mark.
+    func jumpIntoNextBuild() {
+        jumpsIntoNextBuild = true
+    }
+
     /// Jumps to the piece now if the list holds it, or after the rebuild
     /// that brings it. A scroll by the reader drops the wait.
     func scrollWhenPresent(to pieceID: String) {
-        jumpsIntoNextBuild = true
         if items[pieceID] != nil {
             pendingJump = nil
             scroll(to: .item(pieceID), animated: true)
@@ -894,7 +911,6 @@ final class ChatListController: NSObject {
     func revealText(
         _ range: Range<Int>, in pieceID: String, obstructedTop: CGFloat, direction: ChatTextRevealDirection? = nil
     ) {
-        jumpsIntoNextBuild = true
         guard items[pieceID] != nil else {
             pendingText = TextTarget(pieceID: pieceID, range: range, obstructedTop: obstructedTop, direction: direction)
             return
@@ -1045,6 +1061,7 @@ final class ChatListController: NSObject {
     func toggle(rowID: String, turnKey: String?, isExpanding: Bool) {
         pendingToggle = nil
         toggledItem = nil
+        jumpsIntoNextBuild = false
         if case .itemOffset(rowID, _)? = animator.scroll?.target {
             animator.cancelScroll()
             easedOffset = nil
@@ -1186,6 +1203,7 @@ final class ChatListController: NSObject {
         pendingPin = nil
         pendingJump = nil
         pendingText = nil
+        jumpsIntoNextBuild = false
         pendingRestore = nil
         toggledItem = nil
         lastPlacedOffset = offset
@@ -1530,9 +1548,11 @@ final class ChatListController: NSObject {
     private func keepOrderPastReturningRows(_ next: [String: Item]) {
         let returning = departing.values.filter { next[$0.piece.id] != nil }
         guard !returning.isEmpty else { return }
+        // Where each still sits in the list the last build laid out.
+        func position(_ departure: Departure) -> Int { model.index(of: departure.piece.id) ?? departure.order }
         for (id, departure) in departing where next[id] == nil {
-            let above = returning.filter { $0.after == departure.after && $0.order < departure.order }
-            guard let nearest = above.max(by: { $0.order < $1.order }) else { continue }
+            let above = returning.filter { $0.after == departure.after && position($0) < position(departure) }
+            guard let nearest = above.max(by: { position($0) < position($1) }) else { continue }
             departing[id]?.leftAfter = departure.leftAfter + [departure.after]
             departing[id]?.after = nearest.piece.id
         }
