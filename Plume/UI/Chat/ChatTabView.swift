@@ -1130,6 +1130,7 @@ struct ChatTabView: View, ThemedView {
         stage: StatuslineStage
     ) -> some View {
         let meters = stage.meters
+        let alertTab = QuotaWatchCoordinator.canWatch(tab) ? tab : nil
         return HStack(alignment: .top, spacing: dimensions.panelContentInset) {
             workspaceGroup(branchWidth: stage.branchWidth)
             // In every candidate, not just the widest: without it a row
@@ -1158,11 +1159,12 @@ struct ChatTabView: View, ThemedView {
                     antigravityWindows: tab.provider == .antigravity ? AntigravityQuotaStore.shared.windows : [],
                     antigravityCredits: tab.provider == .antigravity ? AntigravityQuotaStore.shared.credits : nil,
                     headlessSession: headlessSession as? HeadlessSession,
-                    compact: compactAction
+                    compact: compactAction,
+                    alertTab: alertTab
                 )
                 if meters == .wide, tab.provider == .codex,
                    CodexQuotaStore.shared.windows.contains(where: { $0.usedPercent > 0 }) {
-                    CodexQuotaStrip(windows: CodexQuotaStore.shared.windows)
+                    CodexQuotaStrip(windows: CodexQuotaStore.shared.windows, alertTab: alertTab)
                         .transition(.opacity)
                 }
                 if meters == .wide, tab.provider == .antigravity,
@@ -1170,13 +1172,14 @@ struct ChatTabView: View, ThemedView {
                     AntigravityQuotaStrip(
                         windows: AntigravityQuotaStore.shared.windows,
                         credits: AntigravityQuotaStore.shared.credits,
-                        receivedAt: AntigravityQuotaStore.shared.receivedAt
+                        receivedAt: AntigravityQuotaStore.shared.receivedAt,
+                        alertTab: alertTab
                     )
                     .transition(.opacity)
                 } else if meters == .wide, tab.provider == .antigravity,
                           AntigravityQuotaStore.shared.showsCreditsOnly,
                           let credits = AntigravityQuotaStore.shared.credits {
-                    AntigravityCreditsDash(credits: credits)
+                    AntigravityCreditsDash(credits: credits, alertTab: alertTab)
                         .transition(.opacity)
                 }
             }

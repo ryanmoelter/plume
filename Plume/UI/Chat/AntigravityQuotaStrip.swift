@@ -15,6 +15,7 @@ struct AntigravityQuotaStrip: View, ThemedView {
     var sidebar = false
     /// False inside a control that opens its own popover for every meter.
     var isInteractive = true
+    var alertTab: TaskTab?
 
     private var visibleWindows: [AntigravityQuotaWindow] { windows.filter { $0.usedPercent > 0 } }
     private var isStale: Bool {
@@ -65,7 +66,7 @@ struct AntigravityQuotaStrip: View, ThemedView {
         .plumeID(sidebar ? "sidebar.antigravity-quota" : "statusline.antigravity-quota")
         .onAppear { clock.startTicking() }
         .popover(isPresented: $showingDetails) {
-            AntigravityQuotaPopover(summaries: summaries, credits: credits)
+            AntigravityQuotaPopover(summaries: summaries, credits: credits, alertTab: alertTab)
                 .environment(\.theme, theme)
         }
     }
@@ -132,6 +133,7 @@ struct AntigravityCreditsDash: View, ThemedView {
 
     let credits: AntigravityCredits
     var sidebar = false
+    var alertTab: TaskTab?
 
     var body: some View {
         Button(action: showDetails) {
@@ -145,7 +147,7 @@ struct AntigravityCreditsDash: View, ThemedView {
         .accessibilityLabel("Antigravity credits")
         .accessibilityValue(AntigravityCreditsFormat.summaryLine(credits) ?? "")
         .popover(isPresented: $showingDetails) {
-            AntigravityQuotaPopover(summaries: [], credits: credits)
+            AntigravityQuotaPopover(summaries: [], credits: credits, alertTab: alertTab)
                 .environment(\.theme, theme)
                 .plumeID(
                     sidebar ? "sidebar.antigravity-credits-popover" : "statusline.antigravity-credits-popover",
@@ -184,6 +186,7 @@ struct AntigravityQuotaPopover: View, ThemedView {
 
     let summaries: [QuotaWindowSummary]
     var credits: AntigravityCredits? = nil
+    var alertTab: TaskTab?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -194,6 +197,10 @@ struct AntigravityQuotaPopover: View, ThemedView {
             if let credits {
                 if !summaries.isEmpty { Divider() }
                 AntigravityCreditsSection(credits: credits)
+            }
+            if let alertTab {
+                Divider()
+                QuotaAlertToggle(tab: alertTab)
             }
         }
         .usagePopoverStyle(typography: typography)

@@ -527,6 +527,8 @@ enum AccessibilityID {
     static let statuslineUsageCredit = "statusline-usage-credit"
     static let statuslineCost = "statusline-cost"
     static let statuslineBranch = "statusline-branch"
+    static let quotaAlertToggle = "quota-alert-toggle"
+    static let quotaAlertCaption = "quota-alert-caption"
 
     // MARK: Chat start failure
 
