@@ -379,12 +379,52 @@ nonisolated enum InjectedContent: Equatable {
         }
     }
 
-    /// The notes from other sessions in front of `text`, and the text after
-    /// them. Nil when it starts with none.
-    static func splittingLeadingSessionNotes(_ text: String) -> (notes: [ChatBlock], rest: String)? {
-        let split = splittingLeadingSystemReminders(text)
-        guard split.reminders.contains(where: { $0.hasPrefix("<\(SideSessionEvent.tag)") }) else { return nil }
-        return (classifyingLeading(split.reminders).map { .injected($0.kind, text: $0.text) }, split.rest)
+    /// A run of a user turn's text: Plume's notes, or what surrounds them.
+    enum SessionNoteRun: Equatable {
+        case notes([ChatBlock])
+        case text(String)
+    }
+
+    /// `text` split at the notes from other sessions and Plume, which open a
+    /// paragraph wherever a merged turn put them. Nil when it holds none.
+    static func splittingSessionNotes(_ text: String) -> [SessionNoteRun]? {
+        let event = "<\(SideSessionEvent.tag)>"
+        guard text.contains(event) else { return nil }
+        var runs: [SessionNoteRun] = []
+        var pending = ""
+        func closeText() {
+            let trimmed = pending.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { runs.append(.text(trimmed)) }
+            pending = ""
+        }
+        var remaining = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        while !remaining.isEmpty {
+            let split = splittingLeadingSystemReminders(remaining)
+            if split.reminders.contains(where: { $0.hasPrefix(event) }) {
+                closeText()
+                runs.append(.notes(classifyingLeading(split.reminders).map { .injected($0.kind, text: $0.text) }))
+                remaining = split.rest
+            } else if let paragraph = remaining.range(of: "\n\n<") {
+                pending += remaining[..<paragraph.lowerBound] + "\n\n"
+                remaining = String(remaining[remaining.index(before: paragraph.upperBound)...])
+            } else {
+                pending += remaining
+                remaining = ""
+            }
+        }
+        closeText()
+        return runs.contains { if case .notes = $0 { true } else { false } } ? runs : nil
+    }
+
+    /// The blocks of a user turn that holds notes, with `textBlocks` drawing
+    /// the text around them. Nil when it holds none.
+    static func blocksSplittingSessionNotes(_ text: String, textBlocks: (String) -> [ChatBlock]) -> [ChatBlock]? {
+        splittingSessionNotes(text)?.flatMap { run in
+            switch run {
+            case .notes(let notes): notes
+            case .text(let text): textBlocks(text)
+            }
+        }
     }
 
     var isSideSessionEvent: Bool {

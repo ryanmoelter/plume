@@ -331,7 +331,7 @@ struct AgentMessagingTests {
         #expect(note.contains("not the user's instruction"))
         #expect(note.components(separatedBy: "</system-reminder>").count == 2)
         #expect(note.components(separatedBy: "</side-sessions-event>").count == 2)
-        #expect(InjectedContent.splittingLeadingSessionNotes(note)?.rest == "")
+        #expect(InjectedContent.splittingSessionNotes(note)?.count == 1)
 
         let oneWay = ChildSessionFormats.messageFromAgentNote(sender: sender, relation: .unrelated, canReply: false, text: "Hi")
         #expect(!oneWay.contains("plume agent message"))

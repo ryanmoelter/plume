@@ -312,8 +312,8 @@ enum ChatPieceSplitter {
             let isNote = context.isNote(block)
             let leading = if result.isEmpty {
                 context.leadingInset
-            } else if previousWasNote, !isNote {
-                // The user's own words after the notes open their own bubble.
+            } else if previousWasNote != isNote {
+                // The notes and the user's own words draw apart.
                 ChatBlockSpacing.rowTopInset(
                     previous: previousBlockKind,
                     current: ChatBlockSpacing.kind(of: block),

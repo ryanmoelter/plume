@@ -821,8 +821,7 @@ final class CodexItemStore {
     }
 
     private nonisolated static func userTextBlocks(_ text: String) -> [ChatBlock] {
-        guard let split = InjectedContent.splittingLeadingSessionNotes(text) else { return [userTextBlock(text)] }
-        return split.rest.isEmpty ? split.notes : split.notes + [userTextBlock(split.rest)]
+        InjectedContent.blocksSplittingSessionNotes(text) { [userTextBlock($0)] } ?? [userTextBlock(text)]
     }
 
     private nonisolated static func plumeToolCall(_ item: JSONValue, id: String) -> ToolCall? {

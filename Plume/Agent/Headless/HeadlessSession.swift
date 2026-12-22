@@ -2351,7 +2351,7 @@ struct HostMessage: Equatable {
     var origin: HostMessageOrigin?
 
     var isSessionNote: Bool {
-        InjectedContent.splittingLeadingSessionNotes(wire.plainText) != nil
+        InjectedContent.splittingSessionNotes(wire.plainText) != nil
     }
 
     var isFromParent: Bool {

@@ -446,8 +446,8 @@ final class AntigravityItemStore {
     // MARK: - Mapping to ChatMessage
 
     private static func splittingSessionNotes(_ block: ChatBlock) -> [ChatBlock] {
-        guard case .markdown(let text) = block, let split = InjectedContent.splittingLeadingSessionNotes(text) else { return [block] }
-        return split.rest.isEmpty ? split.notes : split.notes + [.markdown(split.rest)]
+        guard case .markdown(let text) = block else { return [block] }
+        return InjectedContent.blocksSplittingSessionNotes(text) { [.markdown($0)] } ?? [block]
     }
 
     private static func chatMessage(from entry: Entry) -> ChatMessage? {
