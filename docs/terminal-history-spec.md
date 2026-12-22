@@ -6,7 +6,7 @@ This spec covers storing a terminal tab's output and showing it again when the t
 
 1. No wrapper change. Capture reads plain text through the public `readCells` of the 2.2.2026120701 pin.
 2. Plain text only. The sanitizer still keeps SGR and OSC 8, so colors can follow without changing the store.
-3. The prelude sets the package's documented injection variables itself (the gate result below). `GhosttyShellIntegrationContractTests` guards them. A `shell-integration` other than `detect` in the user's ghostty config turns this off.
+3. The prelude sets the package's documented injection variables itself (the gate result below). `GhosttyShellIntegrationContractTests` guards them. It injects when the user's `shell-integration` is `detect` or names the shell that runs. `none`, or the name of another shell, turns it off.
 4. Agent tabs are excluded.
 5. A dim "Restored · <date>" line follows the restored output. The date is the checkpoint's capture time. A capture drops the line its own restore printed, so relaunching twice shows one marker, not two.
 6. Settings ▸ General ▸ Terminals has the toggle, on by default. Turning it off deletes every checkpoint.
@@ -16,7 +16,10 @@ Where the design below differs from the code, these rules hold:
 
 - **A blank screen never replaces or deletes a checkpoint.** A shell that has not printed yet looks the same as one with nothing to save.
 - **A restored tab keeps its checkpoint until its replay is on screen.** `TerminalReplay.isPrinted` looks for the marker. After 10 seconds a deleted replay copy also counts, because the user can clear the marker away.
-- **Command boundaries capture too.** Ghostty's shell integration sets the title when a command starts and ends, and each title report captures the tab, at most once a second. This is what saves the output from just before `vim` opens. It can miss output that prints less than a second before, or on the same command line as `vim` (`make; vim`), because the capture can run first. A shell without the integration relies on the 60 second pass.
+- **Command boundaries capture too.** Ghostty's shell integration sets the title when a command starts and ends, and those reports capture the tab, at most once a second. A program that keeps changing the title gets one capture, on its first report (`CommandBoundaries`), because each capture reads the screen on the main actor. This is what saves the output from just before `vim` opens. It can miss output that prints less than a second before, or on the same command line as `vim` (`make; vim`), because the capture can run first. A shell without the integration relies on the 60 second pass.
+- **The tab's own shell is judged by its place under `login` and by its name** (`TerminalForeground.isTabShell`). `exec vim` takes the shell's place in the process tree, so the place alone would let vim's screen replace the saved output.
+- **`login`'s "Last login" lines at the top are dropped from a capture**, because the new shell prints its own. A line that only resembles one stays.
+- **The launch sweep keeps every tab's file for 30 days after a store was moved aside.** The user can still put that store back. The time comes from the name of the `Plume.store.<timestamp>.bak` copy, so deleting the copy resumes the sweep. The age limit applies throughout.
 - **A capture reads only the end of the scrollback** (`TerminalScreenTail`), enough for the line and byte limits. The read runs on the main actor, because the surface lives there.
 - **A capture of unchanged text still moves the file's date**, which the marker shows and the launch sweep reads.
 - **The replay copy is sanitized again**, so a checkpoint changed on disk can't make the terminal answer a query into the shell.
