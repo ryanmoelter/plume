@@ -415,6 +415,9 @@ final class ChatListController: NSObject {
         var height: CGFloat = 0
         var drawn = ChatFoldRun.Frame(height: 0, contentTop: 0, opacity: 1)
         var isCollapsing = false
+        /// The piece it first left after, for when a row it was moved
+        /// below leaves the list without departing.
+        var leftAfter: String?
     }
 
     private struct Measurement {
@@ -598,8 +601,9 @@ final class ChatListController: NSObject {
         if allowsDepartures { startDepartures(from: previous, staying: next) }
         let toggledRow = pendingToggle.flatMap { $0.isExpanding ? $0.rowID : nil }
         settleToggle()
-        var returned = endFoldsIntoOpenedRows(next)
-        var returnedFolds: [String: ChatFoldRun.Frame] = [:]
+        var (returned, returnedFolds) = endFoldsIntoOpenedRows(
+            next, inMotion: allowsDepartures && foldsMove, toggled: isJumping ? nil : toggledRow
+        )
         keepOrderPastReturningRows(next)
         for (id, departure) in departing where next[id] != nil {
             if departure.isFold, foldsMove, let host = hosts[id] {
@@ -607,6 +611,8 @@ final class ChatListController: NSObject {
                     height: model.displayHeight(of: id), contentTop: host.state.foldContentTop ?? 0,
                     opacity: host.view.alphaValue
                 )
+            } else {
+                model.setGapOffset(0, for: id)
             }
             departing[id] = nil
             animator.cancelEase(id)
@@ -618,7 +624,8 @@ final class ChatListController: NSObject {
         var departuresAfter: [String?: [Departure]] = [:]
         // One leaving after a piece that leaves too goes right after it.
         for departure in departing.values {
-            let after = departure.after.flatMap { next[$0] != nil || departing[$0] != nil ? $0 : nil }
+            let after = [departure.after, departure.leftAfter].lazy.compactMap { $0 }
+                .first { next[$0] != nil || departing[$0] != nil }
             departuresAfter[after, default: []].append(departure)
         }
         func appendDepartures(after id: String?) {
@@ -1287,6 +1294,9 @@ final class ChatListController: NSObject {
     var realizedIDs: Set<String> { Set(hosts.keys) }
     func opacity(of id: String) -> CGFloat? { hosts[id]?.view.alphaValue }
     func hostFrame(of id: String) -> CGRect? { hosts[id]?.view.frame }
+    /// Where the layout puts a row, which a pass skipped over its budget
+    /// has yet to move its host to.
+    func layoutFrame(of id: String) -> CGRect? { model.frame(of: id) }
     func displayHeight(of id: String) -> CGFloat { model.displayHeight(of: id) }
     func displayGap(of id: String) -> CGFloat { model.displayTopInset(of: id) }
     var isEasingGaps: Bool { animator.eases.keys.contains { $0.hasPrefix(Self.gapEasePrefix) } }
@@ -1502,26 +1512,41 @@ final class ChatListController: NSObject {
         guard !returning.isEmpty else { return }
         for (id, departure) in departing where next[id] == nil {
             let above = returning.filter { $0.after == departure.after && $0.order < departure.order }
-            if let nearest = above.max(by: { $0.order < $1.order }) { departing[id]?.after = nearest.piece.id }
+            guard let nearest = above.max(by: { $0.order < $1.order }) else { continue }
+            departing[id]?.leftAfter = departure.leftAfter ?? departure.after
+            departing[id]?.after = nearest.piece.id
         }
     }
 
     /// Ends at once each run folding into a summary row from above that now
     /// opens, since the row's work opens below it. Returns the run's rows
-    /// that stay, to open from the row like any other.
-    private func endFoldsIntoOpenedRows(_ next: [String: Item]) -> Set<String> {
+    /// that stay, to open from the row like any other, and how each was
+    /// drawn when the row opened with no toggle to open them from.
+    private func endFoldsIntoOpenedRows(
+        _ next: [String: Item], inMotion: Bool, toggled: String?
+    ) -> (ended: Set<String>, drawn: [String: ChatFoldRun.Frame]) {
         var ended: Set<String> = []
+        var drawn: [String: ChatFoldRun.Frame] = [:]
         for (key, run) in folds where !run.isOpening {
             guard let summary = run.summary, case .piece(let piece)? = next[summary.id],
                   piece.content.isExpandedFoldSummary else { continue }
+            let reverses = inMotion && summary.id != toggled
+            for row in run.rows where reverses && next[row.id] != nil {
+                guard let host = hosts[row.id] else { continue }
+                drawn[row.id] = .init(
+                    height: model.displayHeight(of: row.id), contentTop: host.state.foldContentTop ?? 0,
+                    opacity: host.view.alphaValue
+                )
+            }
             finishFold(key, at: lastFrame ?? CACurrentMediaTime())
             for row in run.rows where next[row.id] != nil {
+                ended.insert(row.id)
+                guard drawn[row.id] == nil else { continue }
                 model.setGapOffset(0, for: row.id)
                 hosts[row.id]?.view.alphaValue = 1
-                ended.insert(row.id)
             }
         }
-        return ended
+        return (ended, drawn)
     }
 
     /// Draws a run where it stands.

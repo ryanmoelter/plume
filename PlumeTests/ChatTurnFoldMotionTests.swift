@@ -785,7 +785,7 @@ struct ChatTurnFoldMotionTests {
     }
 
     /// Rows a jump brings back from a fold come back without moving their
-    /// text, though they open the plain way rather than as a fold.
+    /// text, turning the fold back as an opening run.
     @Test func rowsAJumpBringsBackFromAFoldKeepTheirText() throws {
         let (controller, window) = makeList()
         defer {
@@ -918,7 +918,7 @@ struct ChatTurnFoldMotionTests {
         let start = CACurrentMediaTime()
         controller.runAnimationFrame(at: start)
         func spacing() throws -> CGFloat {
-            try #require(rowFrame(of: toggle.id, in: controller)).minY - #require(rowFrame(of: "e29/0", in: controller)).maxY
+            try #require(controller.layoutFrame(of: toggle.id)).minY - #require(controller.layoutFrame(of: "e29/0")).maxY
         }
         var last = try spacing()
 
@@ -952,6 +952,152 @@ struct ChatTurnFoldMotionTests {
             #expect(controller.displayGap(of: row.id) == row.topInset, "\(row.id)")
         }
         #expect(controller.displayGap(of: toggle.id) == 40)
+    }
+
+    enum OpeningMidFold: CaseIterable { case jumpWhileFading, jumpWhileClosing, findWhileFading, findWhileClosing }
+
+    /// A jump or find that opens a turn whose end fold is still running
+    /// turns the fold back from where it is drawn.
+    @Test(arguments: OpeningMidFold.allCases) func aTurnOpenedMidFoldWithNoToggleTurnsTheFoldBack(_ kind: OpeningMidFold) throws {
+        let (controller, window) = makeList()
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+
+        let earlier = said("e", 30)
+        let work = said("a", 5, topInset: 8)
+        let reply = piece("r/0", content: .markdown(.paragraph("The reply."), index: 0), topInset: 40)
+        controller.update(ChatListInputs(pieces: earlier + work + [group, reply]))
+        layOut(controller)
+        layOut(controller)
+        let toggle = turnRow(isExpanded: false)
+        controller.update(ChatListInputs(pieces: earlier + [toggle, reply], handoffs: [toggle.id: group.id]))
+        layOut(controller)
+        let ease = try #require(controller.heightEase(of: "a0/0"))
+        let fading = kind == .jumpWhileFading || kind == .findWhileFading
+        // On the real clock, so the eases the opening starts share the fold's.
+        let midway = ease.start + ease.duration * (fading ? 0.15 : 0.6)
+        while CACurrentMediaTime() < midway { usleep(1000) }
+        let start = CACurrentMediaTime()
+        controller.runAnimationFrame(at: start)
+        let opacity0 = try #require(controller.opacity(of: "a0/0"))
+        try #require(fading ? opacity0 > 0.2 : opacity0 < 0.01)
+        struct Drawn { var below: CGFloat; var opacity: [CGFloat]; var top: [CGFloat]; var text: [CGFloat?] }
+        func drawn() throws -> Drawn {
+            let replyTop = try #require(controller.layoutFrame(of: reply.id)).minY
+            let tops = work.map { controller.foldContentTop(of: $0.id) ?? 0 }
+            return try Drawn(
+                below: replyTop - #require(controller.layoutFrame(of: "e29/0")).maxY,
+                opacity: work.map { controller.opacity(of: $0.id) ?? 0 },
+                top: tops,
+                text: zip(work, tops).map { row, top in controller.layoutFrame(of: row.id).map { $0.minY + top - replyTop } }
+            )
+        }
+        var last = try drawn()
+
+        let target = piece("x/0", content: .markdown(.paragraph("Found."), index: 0))
+        switch kind {
+        case .jumpWhileFading, .jumpWhileClosing: controller.scrollWhenPresent(to: target.id)
+        case .findWhileFading, .findWhileClosing: controller.revealText(0..<4, in: target.id, obstructedTop: 0)
+        }
+        controller.update(ChatListInputs(pieces: earlier + [turnRow(isExpanded: true)] + work + [reply, target]))
+        layOut(controller)
+        let opened = try drawn()
+        #expect(abs(opened.below - last.below) < 0.5, "at the opening")
+        for i in work.indices {
+            #expect(abs(opened.opacity[i] - last.opacity[i]) < 0.01, "opacity of \(work[i].id) at the opening")
+            #expect(abs(opened.top[i] - last.top[i]) < 0.5, "text of \(work[i].id) at the opening")
+        }
+        last = opened
+        for step in 1...400 {
+            controller.runAnimationFrame(at: start + 0.002 * Double(step))
+            let now = try drawn()
+            #expect(abs(now.below - last.below) < 6, "step \(step): \(last.below) to \(now.below)")
+            for i in work.indices {
+                #expect(abs(now.opacity[i] - last.opacity[i]) < 0.15, "step \(step): opacity of \(work[i].id)")
+                if let text = now.text[i], let was = last.text[i] {
+                    #expect(abs(text - was) < 6, "step \(step): text of \(work[i].id)")
+                }
+            }
+            last = now
+        }
+        controller.finishAnimations()
+        layOut(controller)
+        #expect(work.allSatisfy { controller.displayGap(of: $0.id) == 8 && controller.opacity(of: $0.id) == 1 })
+        #expect(work.allSatisfy { controller.foldContentTop(of: $0.id) == nil })
+    }
+
+    /// A run's first row coming back when nothing moves takes only its own
+    /// gap, leaving the run's far gap to the summary row.
+    @Test func aFirstRowBackWithNothingMovingTakesOnlyItsOwnGap() throws {
+        let (controller, window) = makeList()
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+
+        let earlier = said("e", 30)
+        let work = said("a", 5, topInset: 8)
+        let reply = piece("r/0", content: .markdown(.paragraph("The reply."), index: 0), topInset: 40)
+        controller.update(ChatListInputs(pieces: earlier + work + [group, reply]))
+        layOut(controller)
+        layOut(controller)
+        let toggle = turnRow(isExpanded: false)
+        controller.update(ChatListInputs(pieces: earlier + [toggle, reply], handoffs: [toggle.id: group.id]))
+        layOut(controller)
+        let ease = try #require(controller.heightEase(of: "a0/0"))
+        controller.runAnimationFrame(at: ease.start + ease.duration * 0.6)
+        layOut(controller)
+        try #require(controller.displayGap(of: "a0/0") > 1)
+
+        let host = try #require(controller.scrollView.superview)
+        controller.scrollView.removeFromSuperview()
+        controller.update(ChatListInputs(pieces: earlier + [work[0], toggle, reply]))
+        host.addSubview(controller.scrollView)
+        layOut(controller)
+        for step in 0...150 {
+            controller.runAnimationFrame(at: CACurrentMediaTime() + 0.002 * Double(step))
+            #expect(controller.displayGap(of: "a0/0") <= 8.5, "step \(step)")
+        }
+        controller.finishAnimations()
+        layOut(controller)
+        #expect(controller.displayGap(of: "a0/0") == 8)
+        #expect(controller.displayGap(of: toggle.id) == 40)
+    }
+
+    /// Rows still folding after a row that came back keep their place when
+    /// that row leaves without departing.
+    @Test func rowsFoldingPastAReturnedRowKeepTheirPlaceWhenItIsReplaced() throws {
+        let (controller, window) = makeList()
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+
+        let earlier = said("e", 30)
+        let work = said("a", 5, topInset: 8)
+        let reply = piece("r/0", content: .markdown(.paragraph("The reply."), index: 0), topInset: 40)
+        controller.update(ChatListInputs(pieces: earlier + work + [group, reply]))
+        layOut(controller)
+        layOut(controller)
+        let toggle = turnRow(isExpanded: false)
+        controller.update(ChatListInputs(pieces: earlier + [toggle, reply], handoffs: [toggle.id: group.id]))
+        layOut(controller)
+        let ease = try #require(controller.heightEase(of: "a0/0"))
+        controller.runAnimationFrame(at: ease.start + ease.duration * 0.3)
+        layOut(controller)
+        controller.update(ChatListInputs(pieces: earlier + [work[0], toggle, reply]))
+        layOut(controller)
+        controller.runAnimationFrame(at: ease.start + ease.duration * 0.35)
+        layOut(controller)
+        let successor = piece("z0/0", content: .markdown(.paragraph("Taken over."), index: 0), topInset: 8)
+        controller.update(ChatListInputs(pieces: earlier + [successor, toggle, reply], handoffs: [successor.id: "a0/0"]))
+        layOut(controller)
+        let replyTop = try #require(rowFrame(of: reply.id, in: controller)).minY
+        for row in work.dropFirst() {
+            #expect(try #require(rowFrame(of: row.id, in: controller)).maxY <= replyTop + 0.5, "\(row.id)")
+        }
     }
 
     /// A row's own frame, without the room its host keeps for chips.
