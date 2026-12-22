@@ -9,7 +9,18 @@ Plume's tabs export `PLUME=1`, plus `PLUME_SOCKET`, `PLUME_TAB_ID` and `PLUME_TA
 
 If `plume` is not on PATH, run `"$PLUME_CLI"` instead.
 
-If `plume` says the system blocked the connection to Plume, your sandbox stopped it; Plume may well be running. This is normal in Codex's Workspace sandbox. Run the same command again with permission to run outside the sandbox, which may ask the user. Don't change the sandbox settings, and don't report that Plume isn't running.
+If `plume` says the system blocked the connection to Plume, your sandbox stopped it; Plume may well be running. This is normal in Codex's Workspace sandbox. If the message names a tool, call it. Otherwise run the same command again with permission to run outside the sandbox, which may ask the user. Don't change the sandbox settings, and don't report that Plume isn't running.
+
+In Codex, use these tools instead of the commands when you have them. They work inside the sandbox, and Plume may ask the user first. Everything below applies to them too.
+
+| Command | Tool |
+|---|---|
+| `plume agent list` | `plume_list_agents` |
+| `plume agent message` | `plume_message_agent` |
+| `plume quota watch` | `plume_watch_quota` |
+| `plume quota unwatch` | `plume_unwatch_quota` |
+
+A conversation keeps the tools it started with, so an older one doesn't have these. Use the commands there.
 
 ## Commands
 

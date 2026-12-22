@@ -8,7 +8,7 @@ For example, a Claude Code parent can ask Codex to review a change with `mcp__pl
 {"title":"Review login","prompt":"Review the login diff for regressions and report your findings.","initiation":"user_asked","provider":"codex","presentation":"subagent"}
 ```
 
-A tab can start child tabs down to three generations below the original tab. A great-grandchild can still run a subagent. A subagent can message its parent but cannot start sessions. Any tab can send a follow-up to its direct child by session ID, even after the child finishes. A child addresses its own parent as `"parent"`. This relationship works across providers and tasks. `mcp__plume__send_message` reaches only a parent or a direct child; any other pair of agents uses `plume agent message` (see Messages between any agents).
+A tab can start child tabs down to three generations below the original tab. A great-grandchild can still run a subagent. A subagent can message its parent but cannot start sessions. Any tab can send a follow-up to its direct child by session ID, even after the child finishes. A child addresses its own parent as `"parent"`. This relationship works across providers and tasks. `mcp__plume__send_message` reaches only a parent or a direct child; any other pair of agents uses `plume agent message`, or `plume_message_agent` in Codex (see Messages between any agents).
 
 `PlumeSubagentStore` keeps subagents in memory. A subagent has no tab in the task, and its permission requests appear in the parent's chat. For direct subagent starts, the approval heading names the provider, such as “Start Codex subagent”. Like a native subagent, it uses its parent’s `PLUME_TAB_ID` for CLI commands and device leases. `PLUME_SUBAGENT` marks it, so `plume quota watch` can refuse to change its parent's watch. Closing a subagent or its parent releases the subagent. Closing a parent leaves separate child tabs open.
 
@@ -22,6 +22,7 @@ The code lives in `Plume/Agent/ChildSessions/`. Claude Code uses `mcp_message` a
 - **`ChildSessionWakePolicy`** is the pure state machine for one parent's notes.
 - **`HostMessageDelivery`** submits a message no user typed to a tab's session, resuming its conversation first if its process has exited. The coordinator sends everything through it.
 - **`AgentMessaging`** is the app side of `plume agent list` and `plume agent message`: it finds the recipient, refuses what can't work, and hands the coordinator a note.
+- **`CodexAgentTools`** offers the same two commands, and `plume quota watch` and `unwatch`, to a Codex tab as dynamic tools, because its sandbox blocks the CLI's socket. It calls the same `CLICommandHandler` methods. `docs/codex-protocol.md` covers the approvals and what a subagent gets.
 - **`ChildSessionFormats`** holds every piece of text the models see.
 - **`ChildSessionProposalStore`** holds one parent's proposals, as pure rules over the JSON in `TaskTab.childProposalsJSON`.
 - **`SideSessionEvent`** is the `<side-sessions-event>` footer under a note, which the chat renders as the note's text in a bubble beside the other session's row.
@@ -206,7 +207,7 @@ A session whose process has exited is resumed to take a note through `AgentLaunc
 
 ## Messages between any agents
 
-`plume agent message <name|id> <text> [--quiet]` sends text from the calling agent tab to any other headless agent tab, whatever their providers, tasks or relation. `docs/cli.md` covers the command. `AgentMessaging` turns the text into a note of kind `.fromOutside` and calls `ChildSessionCoordinator.deliver(_:to:wakes:)`, so the recipient's `ChildSessionWakePolicy` decides when it arrives, with the rules of a child's `send_message`:
+`plume agent message <name|id> <text> [--quiet]` sends text from the calling agent tab to any other headless agent tab, whatever their providers, tasks or relation. `docs/cli.md` covers the command. A Codex agent sends with `plume_message_agent` instead. `AgentMessaging` turns the text into a note of kind `.fromOutside` and calls `ChildSessionCoordinator.deliver(_:to:wakes:)`, so the recipient's `ChildSessionWakePolicy` decides when it arrives, with the rules of a child's `send_message`:
 
 - **An idle agent wakes at once.** While one of its own children works, the message waits out the 2 s debounce.
 - **A working agent reads it when its turn ends.**

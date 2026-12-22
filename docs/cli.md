@@ -103,7 +103,7 @@ A new subcommand adds its completion to `ShellIntegration.commands`.
 | 1 | The command failed: the app is unreachable, a sandbox blocked the connection, the task or directory doesn't exist, or the app refused. |
 | 2 | Bad arguments. The usage goes to stderr. |
 
-**A sandbox that blocks the socket is not an absent app.** Codex's default Workspace sandbox refuses the connection with `EPERM`, whether or not Plume runs. The tool reports `EPERM` and `EACCES` as `CLISocket.ClientError.notPermitted`, and says to run the command again with permission to run outside the sandbox. A best-effort command, such as `notify`, `wt` opening a tab or `devices list`, prints that on stderr and then carries on as if the app were unreachable. `devices release` keeps a remote lease instead and exits 1, since dropping it would leave a billed reservation running. `release --mine` still releases everything else, prints what it released and names what it could not.
+**A sandbox that blocks the socket is not an absent app.** Codex's default Workspace sandbox refuses the connection with `EPERM`, whether or not Plume runs. The tool reports `EPERM` and `EACCES` as `CLISocket.ClientError.notPermitted`, and says to run the command again with permission to run outside the sandbox. `agent list`, `agent message`, `quota watch` and `quota unwatch` have a Codex tool that does the same from inside the sandbox (`CodexAgentTool`; `docs/codex-protocol.md`, Plume dynamic tools). When `CODEX_SANDBOX` is set, their message names that tool first. A best-effort command, such as `notify`, `wt` opening a tab or `devices list`, prints that on stderr and then carries on as if the app were unreachable. `devices release` keeps a remote lease instead and exits 1, since dropping it would leave a billed reservation running. `release --mine` still releases everything else, prints what it released and names what it could not.
 
 **`plume devices` keeps `device-pool`'s codes instead:** 0 success, 1 failure or bad arguments, 2 the device is leased by another owner, 3 nothing free matches the filters, the VM pool is full, or a simulator, emulator, VM, or total boot cap is reached.
 
@@ -119,6 +119,7 @@ The app exports these into every tab's process, terminal and agent alike, and in
 | `PLUME_TAB_ID` | The tab's UUID |
 | `PLUME_TASK_ID` | The task's UUID |
 | `PLUME_SUBAGENT` | `1` for a subagent Plume started, whose `PLUME_TAB_ID` names the tab hosting it. Absent everywhere else. |
+| `CODEX_SANDBOX` | Set by Codex, not Plume, on each command it runs in its sandbox. A blocked `agent` or `quota watch` command reads it to name the Codex tool instead. |
 | `PLUME_BUNDLE_ID` | The app's bundle ID, so `wt` reads this build's Projects settings from its defaults domain. Outside Plume the tool falls back to the release ID, `com.ryanmoelter.Plume`. |
 
 Every child Plume launches also has the app's `Contents/Helpers` appended to its `PATH`, after any inherited `*.app/Contents/MacOS` or `*.app/Contents/Helpers` entry is dropped, with or without the Command line tool switch: `TerminalSession.pinningPath` for terminal surfaces, `LoginShellCommand.childEnvironment` for agent and `!` processes that set no `PATH` of their own. It goes last, so a `plume` the user linked into `~/.local/bin` still wins, and `PLUME_CLI` names the tool when a login shell's profile reorders `PATH`.

@@ -122,14 +122,49 @@ Plume also registers `plume_start_session`, `plume_dismiss_task`,
 `plume_send_message` from this set and can address their own parent. See [Child sessions](child-sessions.md)
 for launch settings, approvals, cards and reports.
 
+### Messaging and quota tools
+
+Codex's Workspace and Read Only sandboxes block the `plume` command's socket, so
+Plume registers four more tools that do what the blocked commands do.
+`CodexAgentTools` parses the call, and `CLICommandHandler` does the work.
+
+| Tool | Command | Arguments |
+|---|---|---|
+| `plume_list_agents` | `plume agent list` | none |
+| `plume_message_agent` | `plume agent message` | `to`, `text`, `quiet` |
+| `plume_watch_quota` | `plume quota watch` | `at` (whole percentages), `quiet` |
+| `plume_unwatch_quota` | `plume quota unwatch` | none |
+
+The caller is always the tab the thread belongs to. No argument names it.
+
+**A call needs the approval that the command would need.** The command reaches
+Plume only from outside the sandbox. `CodexAgentTools.gate` decides:
+
+- In Full Access, the call runs without asking. Both the running turn's profile
+  and the selected one must be Full Access, and a turn Plume didn't start counts
+  as unknown.
+- In Workspace, Read Only or a custom profile, the chat shows an approval card.
+- In those profiles, the call fails if `approvalPolicy` is `never`, or granular
+  with `sandbox_approval` off.
+- If `approvalPolicy` is `untrusted` or unknown, the card shows in Full Access too.
+
+Plan mode changes nothing here, because it doesn't change the sandbox. The card
+names the recipient, and the message goes to that agent even if its name changes
+before the user answers.
+
+A Plume subagent gets only the list and message tools. Both act as the agent that
+started it, as its `plume` commands do.
+
+### Dispatch
+
 Codex asks for each tool through `item/tool/call`. Plume checks the root
 thread and active turn before dispatching. An unknown tool or invalid
 arguments produce a failed tool result. Native subagent threads and
 remote-control attachments do not run Plume's tool.
 
 Codex stores the registration with its thread. Resuming a thread created
-with the tool keeps it available. The 0.153.4 protocol only accepts dynamic
-tool definitions on `thread/start`. A thread created without the tool cannot
+with the tool keeps it available. The protocol only accepts dynamic tool
+definitions on `thread/start`, still true in 0.177.4. A thread created without the tool cannot
 gain it through `thread/resume`.
 
 ## History
