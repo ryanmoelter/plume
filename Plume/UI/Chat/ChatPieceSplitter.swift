@@ -408,7 +408,7 @@ enum ChatPieceSplitter {
                 body.removeLast()
                 tailLineLimit = nil
             }
-            body[body.count - 1].collapsedTail = ChatPiece.CollapsedTail(lineLimit: tailLineLimit)
+            markCollapsedTail(&body, lineCounts: lineCounts, lineLimit: tailLineLimit)
         }
         var toggle = ChatPiece(
             id: userMessageToggleID(message.id),
@@ -629,7 +629,7 @@ enum ChatPieceSplitter {
                 body.removeLast()
                 tailLineLimit = nil
             }
-            body[body.count - 1].collapsedTail = ChatPiece.CollapsedTail(lineLimit: tailLineLimit)
+            markCollapsedTail(&body, lineCounts: lineCounts, lineLimit: tailLineLimit)
         }
         let toggle = ChatPiece(
             id: agentMessageToggleID(key),
@@ -787,6 +787,16 @@ enum ChatPieceSplitter {
             wash: .none,
             topInset: leading
         )
+    }
+
+    /// Fades out the last of `body`, which a fold cut short of `lineCounts`.
+    private static func markCollapsedTail(_ body: inout [ChatPiece], lineCounts: [Int], lineLimit: Int?) {
+        let tails = ChatPiece.CollapsedTail.fade(
+            lastLines: lineLimit ?? lineCounts[body.count - 1], lineLimit: lineLimit, pieceCount: body.count
+        )
+        for (index, tail) in zip(body.indices.suffix(tails.count), tails) {
+            body[index].collapsedTail = tail
+        }
     }
 
     /// The row closing a foldable user message. A block's pieces are named

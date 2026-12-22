@@ -68,10 +68,30 @@ struct ChatPiece: Identifiable, Equatable {
     /// command's name.
     var accentedPrefix = 0
 
-    /// The last piece of a collapsed agent message: faded out toward the
-    /// "Show more" row, and clipped where it alone runs past the budget.
+    /// The end of a folded message: faded out toward the "Show more" row,
+    /// and clipped where one piece alone runs past the budget.
     struct CollapsedTail: Equatable {
         var lineLimit: Int?
+        var part: Part = .whole
+
+        /// Where a piece sits in the fade, which spans about `fadeLines`.
+        enum Part: Equatable {
+            case whole
+            /// The piece above a last piece too short to carry the fade,
+            /// where the fade starts.
+            case upper
+            /// A last piece too short to carry the fade, where it ends.
+            case lower
+        }
+
+        static let fadeLines = 2
+
+        /// The tails of a folded message's last one or two pieces, top to
+        /// bottom, for a last piece of `lastLines`.
+        static func fade(lastLines: Int, lineLimit: Int?, pieceCount: Int) -> [CollapsedTail] {
+            guard lastLines < fadeLines, pieceCount > 1 else { return [CollapsedTail(lineLimit: lineLimit)] }
+            return [CollapsedTail(part: .upper), CollapsedTail(lineLimit: lineLimit, part: .lower)]
+        }
     }
 
     enum Content: Equatable {

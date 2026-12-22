@@ -61,9 +61,15 @@ private struct CollapsedTailFade: ViewModifier, ThemedView {
     @Environment(\.theme) var theme
 
     let tail: ChatPiece.CollapsedTail?
+    /// The last part this piece took in a fade, kept so the gradient holds
+    /// still while it fades away on unfolding.
+    @State private var lastPart = ChatPiece.CollapsedTail.Part.whole
 
     func body(content: Content) -> some View {
         content
+            .onChange(of: tail?.part, initial: true) { _, part in
+                if let part { lastPart = part }
+            }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxHeight: maxHeight, alignment: .top)
             .clipShape(TailClip(clips: maxHeight != nil))
@@ -91,14 +97,34 @@ private struct CollapsedTailFade: ViewModifier, ThemedView {
 
     /// Opaque down to the last two lines or so, then clear at the bottom
     /// edge. A piece shorter than that fades over most of its height.
+    ///
+    /// A fade split over two pieces runs one line in the upper and the
+    /// whole lower, and the opacities either side of the gap between them
+    /// sit on one straight ramp across it.
     private func stops(height: CGFloat) -> [Gradient.Stop] {
         guard height > 0 else { return [.init(color: .black, location: 0)] }
-        let fade = min(proseTypography.body.lineHeight * 2.5, height * 0.8)
-        return [
-            .init(color: .black, location: 0),
-            .init(color: .black, location: 1 - fade / height),
-            .init(color: .clear, location: 1)
-        ]
+        let line = proseTypography.body.lineHeight
+        switch tail?.part ?? lastPart {
+        case .whole:
+            let fade = min(line * 2.5, height * 0.8)
+            return [
+                .init(color: .black, location: 0),
+                .init(color: .black, location: 1 - fade / height),
+                .init(color: .clear, location: 1)
+            ]
+        case .upper:
+            let fade = min(line, height)
+            return [
+                .init(color: .black, location: 0),
+                .init(color: .black, location: 1 - fade / height),
+                .init(color: .black.opacity(0.55), location: 1)
+            ]
+        case .lower:
+            return [
+                .init(color: .black.opacity(0.4), location: 0),
+                .init(color: .clear, location: 1)
+            ]
+        }
     }
 }
 

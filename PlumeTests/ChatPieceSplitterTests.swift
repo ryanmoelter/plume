@@ -248,8 +248,8 @@ struct ChatPieceSplitterTests {
             direction: .from, peer: .subagent("a1"), name: "Explore: look", event: "Message"
         )))
         #expect(result[3].content == .agentMessageToggle(isExpanded: false))
-        #expect(result.filter { $0.collapsedTail != nil }.map(\.id) == ["m/0/2"])
-        #expect(result[2].collapsedTail == ChatPiece.CollapsedTail(lineLimit: nil))
+        #expect(result.filter { $0.collapsedTail != nil }.map(\.id) == ["m/0/1", "m/0/2"])
+        #expect(result[2].collapsedTail == ChatPiece.CollapsedTail(lineLimit: nil, part: .lower))
         #expect(result.dropLast().allSatisfy { $0.agentMessageKey == "m/0" })
         #expect(result.dropLast().allSatisfy { $0.wash == .agentBubble })
         #expect(result[3].segment == .last)
@@ -326,9 +326,37 @@ struct ChatPieceSplitterTests {
         let result = userPieces([.markdown(lines(20))])
         #expect(result.map(\.id) == (0..<10).map { "u/0/\($0)" } + ["u/toggle"])
         #expect(result.last?.content == .userMessageToggle(isExpanded: false))
-        #expect(result.filter { $0.collapsedTail != nil }.map(\.id) == ["u/0/9"])
+        #expect(result.filter { $0.collapsedTail != nil }.map(\.id) == ["u/0/8", "u/0/9"])
         #expect(result.allSatisfy { $0.wash == .bubble })
         #expect(result.last?.segment == .last)
+    }
+
+    /// A one-line last piece is too short to carry a fade of two lines, so
+    /// the fade starts in the piece above it. The cut stays where it was.
+    @Test func aOneLineTailCarriesTheFadeIntoThePieceAbove() {
+        let result = userPieces([.markdown(lines(20))])
+        #expect(result.map(\.id) == (0..<10).map { "u/0/\($0)" } + ["u/toggle"])
+        #expect(result[8].collapsedTail == ChatPiece.CollapsedTail(part: .upper))
+        #expect(result[9].collapsedTail == ChatPiece.CollapsedTail(part: .lower))
+        #expect(result[..<8].allSatisfy { $0.collapsedTail == nil })
+    }
+
+    /// Three lines a paragraph: the fold shows three of them, and the last
+    /// carries the whole fade itself.
+    @Test func aTallTailCarriesTheFadeAlone() {
+        let paragraphs = (1...6).map { "First \($0).\nSecond \($0).\nThird \($0)." }.joined(separator: "\n\n")
+        let result = userPieces([.markdown(paragraphs)])
+        #expect(result.map(\.id) == ["u/0/0", "u/0/1", "u/0/2", "u/toggle"])
+        #expect(result.filter { $0.collapsedTail != nil }.map(\.id) == ["u/0/2"])
+        #expect(result[2].collapsedTail == ChatPiece.CollapsedTail(lineLimit: nil))
+    }
+
+    @Test func theFadeSplitsOnlyBelowItsLineSpan() {
+        typealias Tail = ChatPiece.CollapsedTail
+        #expect(Tail.fade(lastLines: 1, lineLimit: nil, pieceCount: 3) == [Tail(part: .upper), Tail(part: .lower)])
+        #expect(Tail.fade(lastLines: Tail.fadeLines, lineLimit: nil, pieceCount: 3) == [Tail()])
+        #expect(Tail.fade(lastLines: 1, lineLimit: nil, pieceCount: 1) == [Tail()])
+        #expect(Tail.fade(lastLines: 4, lineLimit: 4, pieceCount: 3) == [Tail(lineLimit: 4)])
     }
 
     @Test func anUnfoldedUserMessageShowsEveryPieceAndAHideRow() {

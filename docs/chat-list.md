@@ -93,7 +93,7 @@ A note from another session that rode in front of the user's message is one of t
 
 ## Collapsing an agent message
 
-A long message from another agent, or to one, collapses to its first few pieces, about three lines (`AgentMessageCollapse.lineLimit`), with the last one faded (and clipped, when one block alone runs past the budget) and a "Show more" row below. Expanded, it shows every piece and the same row reads "Hide message". `ChatPieceSplitter` builds both states from the same pieces with the same ids, and the row keeps one id (`<message>/<block>/toggle`) in both, so a toggle only adds or removes rows between the faded piece and the row:
+A long message from another agent, or to one, collapses to its first few pieces, about three lines (`AgentMessageCollapse.lineLimit`), with the last one faded (and clipped, when one block alone runs past the budget) and a "Show more" row below. The fade spans about two lines (`ChatPiece.CollapsedTail.fadeLines`), so a last piece shorter than that starts it in the piece above, on one ramp across the gap between them. Expanded, it shows every piece and the same row reads "Hide message". `ChatPieceSplitter` builds both states from the same pieces with the same ids, and the row keeps one id (`<message>/<block>/toggle`) in both, so a toggle only adds or removes rows between the faded piece and the row:
 
 - **Expanding** inserts pieces, which grow in through the ordinary arrival path.
 - **Collapsing** removes them. Realized ones leave as departures, the same fade-and-collapse a working indicator gets, keyed after the nearest piece that stays and kept in their original order. An unrealized one simply goes.
