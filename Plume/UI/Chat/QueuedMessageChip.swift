@@ -69,7 +69,7 @@ struct QueuedMessageItem: Identifiable {
     let id: String
     let text: String
     /// Who sent it, on a line of its own. Nil for the user's own message.
-    var sender: String?
+    var sender: WaitingAgentMessage.Sender?
     var isQuotaAlert = false
     var imageCount = 0
     let state: State
@@ -84,8 +84,8 @@ struct QueuedMessageItem: Identifiable {
 extension QueuedMessageItem {
     init(_ message: WaitingAgentMessage, awaitingPlanAnswer: Bool, onRemove: @escaping () -> Void) {
         let state = State.waiting(message.timing(awaitingPlanAnswer: awaitingPlanAnswer))
-        var sender: String?
-        if case .message(let name) = message.kind { sender = name }
+        var sender: WaitingAgentMessage.Sender?
+        if case .message(let from) = message.kind { sender = from }
         let isQuotaAlert = message.kind == .quotaAlert
         self.init(
             id: message.id.uuidString,
@@ -231,11 +231,7 @@ private struct QueuedMessageChip: View, ThemedView {
             if !item.text.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
                     if let sender = item.sender {
-                        Text(sender)
-                            .font(typography.caption.semibold)
-                            .foregroundStyle(supportingColor)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                        senderLine(sender)
                     }
                     text
                     if let caption = item.state.caption {
@@ -262,6 +258,30 @@ private struct QueuedMessageChip: View, ThemedView {
         .accessibilityAddTraits(canToggle ? .isButton : [])
         .accessibilityHint(canToggle ? toggleHelp : "")
         .accessibilityAction { if canToggle { onToggle() } }
+    }
+
+    private func senderLine(_ sender: WaitingAgentMessage.Sender) -> some View {
+        HStack(spacing: 6) {
+            Text("From \(sender.name)")
+                .font(typography.caption.semibold)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            if let relation = sender.relation {
+                Label {
+                    Text(relation.title)
+                } icon: {
+                    Image(systemName: relation.symbol).imageScale(.small)
+                }
+                .labelStyle(.titleAndIcon)
+                .font(typography.caption.font)
+                .padding(.horizontal, 6)
+                .background(colors.surfaceTint, in: .capsule)
+                .fixedSize()
+            }
+        }
+        .foregroundStyle(supportingColor)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(sender.accessibilityLabel)
     }
 
     private var text: some View {

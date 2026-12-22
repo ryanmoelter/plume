@@ -287,7 +287,7 @@ struct AgentMessagingTests {
         _ = try send("Schema is final", from: ana, to: "Ben").get()
         _ = try send("Read later", from: ana, to: "Ben", quiet: true).get()
         #expect(waiting(for: ben).map(\.text) == ["Read later", "Schema is final"])
-        #expect(waiting(for: ben).map(\.kind) == [.message(sender: "From Ana"), .message(sender: "From Ana")])
+        #expect(waiting(for: ben).map(\.kind) == [.message(sender: .init(name: "Ana")), .message(sender: .init(name: "Ana"))])
         #expect(waiting(for: ben).map(\.timing) == [.whenAgentIsFree, .whenAgentIsFree])
         #expect(ben.session.queue.isEmpty)
 
@@ -316,7 +316,7 @@ struct AgentMessagingTests {
 
         _ = try send("From the command", from: child, to: "Ben").get()
         _ = try send("Carry on", from: ben, to: "Child").get()
-        #expect(waiting(for: ben).map(\.kind) == [.message(sender: "From Child · child session")])
+        #expect(waiting(for: ben).map(\.kind) == [.message(sender: .init(name: "Child", relation: .childSession))])
     }
 
     @Test func aWaitingMessageFromTheParentSaysSo() throws {
@@ -325,8 +325,19 @@ struct AgentMessagingTests {
         defer { forget(child, ben) }
         child.session.submit(text: "busy")
         _ = try send("Carry on", from: ben, to: "Child", quiet: true).get()
-        #expect(waiting(for: child).map(\.kind) == [.message(sender: "From Ben · parent")])
+        #expect(waiting(for: child).map(\.kind) == [.message(sender: .init(name: "Ben", relation: .parent))])
         #expect(waiting(for: child).map(\.timing) == [.withNextMessage])
+    }
+
+    @Test func aTitleThatImitatesARelationStaysAName() throws {
+        let (ana, ben) = (try agent("Main · parent"), try agent("Ben"))
+        defer { forget(ana, ben) }
+        ben.session.submit(text: "busy")
+        _ = try send("Carry on", from: ana, to: "Ben").get()
+        let sender = WaitingAgentMessage.Sender(name: "Main · parent")
+        #expect(waiting(for: ben).map(\.kind) == [.message(sender: sender)])
+        #expect(sender.accessibilityLabel == "From another session, named “Main · parent”")
+        #expect(WaitingAgentMessage.Sender(name: "Main", relation: .parent).accessibilityLabel == "From parent, named “Main”")
     }
 
     /// Removing it discards every line, so the chip has to hold every line.

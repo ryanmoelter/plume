@@ -41,7 +41,7 @@ struct QueuedMessageStackTests {
 
     private func item(_ text: String) -> QueuedMessageItem {
         QueuedMessageItem(
-            WaitingAgentMessage(id: UUID(), kind: .message(sender: "From fix-login"), text: text, timing: .whenAgentIsFree),
+            WaitingAgentMessage(id: UUID(), kind: .message(sender: .init(name: "fix-login")), text: text, timing: .whenAgentIsFree),
             awaitingPlanAnswer: false
         ) {}
     }

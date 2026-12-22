@@ -5,10 +5,47 @@ import Observation
 /// has reached no session yet.
 nonisolated struct WaitingAgentMessage: Identifiable, Equatable {
     enum Kind: Equatable {
-        /// `sender` reads "From fix-login · parent", or is nil when the
-        /// message names none.
-        case message(sender: String?)
+        /// `sender` is nil when the message names none.
+        case message(sender: Sender?)
         case quotaAlert
+    }
+
+    struct Sender: Equatable {
+        /// Any text the sender's title holds, so a view must never let it
+        /// pass for the relation.
+        let name: String
+        var relation: Relation?
+
+        /// Puts the relation first, where a name can't imitate it.
+        var accessibilityLabel: String {
+            "From \(relation?.noun ?? "another session"), named “\(name)”"
+        }
+    }
+
+    enum Relation: Equatable {
+        case parent
+        case childSession
+
+        var noun: String {
+            switch self {
+            case .parent: "parent"
+            case .childSession: "child session"
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .parent: "Parent"
+            case .childSession: "Child session"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .parent: "arrow.turn.left.up"
+            case .childSession: "arrow.turn.down.right"
+            }
+        }
     }
 
     /// What sends it.
@@ -81,15 +118,14 @@ nonisolated extension WaitingAgentMessage {
             (kind, text) = (.message(sender: nil), note.text)
             return
         }
-        kind = event.kind == .quotaAlert ? .quotaAlert : .message(sender: Self.senderLine(of: event))
+        kind = event.kind == .quotaAlert ? .quotaAlert : .message(sender: Self.sender(of: event))
         text = AgentPeerLink.messageText(of: event)
     }
 
-    private static func senderLine(of event: SideSessionEvent) -> String? {
-        guard let name = event.displayName,
-              let link = AgentPeerLink(receiving: .sideSessionEvent(event))
-        else { return nil }
-        return event.fromUnrelated ? "From \(name)" : "From \(name) · \(link.relationNoun())"
+    private static func sender(of event: SideSessionEvent) -> Sender? {
+        guard event.isFromSession, let name = event.displayName else { return nil }
+        let relation: Relation? = event.fromUnrelated ? nil : event.fromParent ? .parent : .childSession
+        return Sender(name: name, relation: relation)
     }
 }
 
