@@ -47,21 +47,30 @@ nonisolated struct AgentMessageReceipt: Codable, Equatable, Sendable {
     /// Nil unless `delivery` is `held`, or when Plume can't tell why it is.
     var holdReason: AgentHoldReason?
 
-    var text: String {
+    var text: String { text(for: .commandLine) }
+
+    func text(for surface: AgentCommandSurface) -> String {
         let recipient = "\"\(name)\" (\(id.uuidString))"
         return switch delivery {
         case .sent: "Sent to \(recipient)."
         case .soon: "Sent to \(recipient); it reads the message within a few seconds."
         case .queued: "Queued for \(recipient); it reads the message when its current turn ends."
-        case .held: "Held for \(recipient)\(because); it reads the message with its next turn, and this message doesn't start one."
+        case .held: "Held for \(recipient)\(because(surface)); it reads the message with its next turn, and this message doesn't start one."
         }
     }
 
-    private var because: String {
+    /// The recipient a receipt's text names, for a chat that kept only the text.
+    static func recipient(in text: String) -> (id: UUID, name: String)? {
+        let pattern = /(?:Sent to|Queued for|Held for) "(.*)" \(([0-9A-F-]{36})\)/.dotMatchesNewlines()
+        guard let match = text.prefixMatch(of: pattern), let id = UUID(uuidString: String(match.2)) else { return nil }
+        return (id, String(match.1))
+    }
+
+    private func because(_ surface: AgentCommandSurface) -> String {
         switch holdReason {
         case .stoppedByUser: ", because the user stopped it"
         case .planAwaitsAnswer: ", because its plan waits for the user's answer"
-        case .quiet: ", because you sent it with --quiet"
+        case .quiet: ", because you sent it with \(surface.quietOption)"
         case nil: ""
         }
     }
@@ -81,6 +90,12 @@ nonisolated extension CLIRequest {
         var text: String
         /// Holds the text for the recipient's next turn instead of waking it.
         var quiet: Bool
+
+        /// What a call that names no agent or carries no text is told.
+        static func missing(to: String?, text: String?) -> String? {
+            if to?.isEmpty ?? true { return "an agent's name or id is required" }
+            return text?.isEmpty ?? true ? "a message is required" : nil
+        }
     }
 }
 
@@ -150,15 +165,12 @@ nonisolated extension CLICommandLine {
             }
         }
         positionals = positionals.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        guard let recipient = positionals.first, !recipient.isEmpty else {
-            throw CLIUsageError(message: "an agent's name or id is required", usage: agentUsage)
-        }
-        guard positionals.count > 1, !positionals[1].isEmpty else {
-            throw CLIUsageError(message: "a message is required", usage: agentUsage)
+        if let missing = CLIRequest.MessageAgent.missing(to: positionals.first, text: positionals.dropFirst().first) {
+            throw CLIUsageError(message: missing, usage: agentUsage)
         }
         guard positionals.count == 2 else {
             throw CLIUsageError(message: "too many arguments; quote the name and the message", usage: agentUsage)
         }
-        return .agentMessage(to: recipient, text: positionals[1], quiet: quiet)
+        return .agentMessage(to: positionals[0], text: positionals[1], quiet: quiet)
     }
 }

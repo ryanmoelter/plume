@@ -2,7 +2,7 @@ import Foundation
 
 enum AgentCommands {
     static func list(json: Bool) -> Int32 {
-        send(.listAgents(.init(tabID: callingTab))) { response in
+        send(.listAgents(.init(tabID: callingTab)), replacedBy: .listAgents) { response in
             guard let agents = response.agents else { return false }
             if json {
                 guard let line = try? CLILineCodec.encode(agents) else { return false }
@@ -19,7 +19,7 @@ enum AgentCommands {
             printError("plume: not inside a Plume agent tab, so there is no agent to send this from")
             return CLIExitCode.failure
         }
-        return send(.messageAgent(.init(tabID: tabID, to: recipient, text: text, quiet: quiet))) { response in
+        return send(.messageAgent(.init(tabID: tabID, to: recipient, text: text, quiet: quiet)), replacedBy: .messageAgent) { response in
             guard let receipt = response.agentReceipt else { return false }
             print(receipt.text)
             return true
@@ -28,7 +28,7 @@ enum AgentCommands {
 
     static func watchQuota(thresholds: [Int]?, quiet: Bool) -> Int32 {
         guard let tabID = tabForQuota() else { return CLIExitCode.failure }
-        return send(.watchQuota(.init(tabID: tabID, thresholds: thresholds, quiet: quiet))) { response in
+        return send(.watchQuota(.init(tabID: tabID, thresholds: thresholds, quiet: quiet)), replacedBy: .watchQuota) { response in
             guard let report = response.quotaWatch else { return false }
             print(report.text())
             return true
@@ -37,9 +37,9 @@ enum AgentCommands {
 
     static func unwatchQuota() -> Int32 {
         guard let tabID = tabForQuota() else { return CLIExitCode.failure }
-        return send(.unwatchQuota(.init(tabID: tabID))) { response in
+        return send(.unwatchQuota(.init(tabID: tabID)), replacedBy: .unwatchQuota) { response in
             guard let ended = response.endedQuotaWatch else { return false }
-            print(ended ? "Stopped watching the quota for this tab." : "This tab wasn't watching the quota.")
+            print(QuotaWatchCommand.endedText(wasWatching: ended))
             return true
         }
     }
@@ -59,7 +59,8 @@ enum AgentCommands {
     }
 
     /// `show` prints the answer, or returns false when the app left it out.
-    private static func send(_ request: CLIRequest, show: (CLIResponse) -> Bool) -> Int32 {
+    /// `tool` does the same from inside Codex's sandbox.
+    private static func send(_ request: CLIRequest, replacedBy tool: CodexAgentTool, show: (CLIResponse) -> Bool) -> Int32 {
         guard let path = CLISocket.resolvedPath(environment: environment) else {
             printError("plume: this tab's Plume exported no \(CLISocket.pathEnvironmentKey), so it can't be reached")
             return CLIExitCode.failure
@@ -73,6 +74,9 @@ enum AgentCommands {
             return CLIExitCode.success
         } catch CLISocket.ClientError.unreachable {
             printError("plume: Plume isn't running")
+            return CLIExitCode.failure
+        } catch CLISocket.ClientError.notPermitted(let detail) {
+            printError("plume: \(CLISocket.blockedMessage(detail, tool: tool, environment: environment))")
             return CLIExitCode.failure
         } catch {
             printError("plume: \(error.localizedDescription)")

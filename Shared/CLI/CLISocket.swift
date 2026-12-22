@@ -14,6 +14,8 @@ nonisolated enum CLISocket {
     static let taskIDEnvironmentKey = "PLUME_TASK_ID"
     /// Set for a subagent, whose `PLUME_TAB_ID` names the tab hosting it.
     static let subagentEnvironmentKey = "PLUME_SUBAGENT"
+    /// Codex sets it on every command it runs in its sandbox.
+    static let codexSandboxEnvironmentKey = "CODEX_SANDBOX"
 
     /// `sun_path` holds 104 bytes including the terminator.
     static let maxPathLength = 103
@@ -73,10 +75,8 @@ nonisolated enum CLISocket {
         var errorDescription: String? {
             switch self {
             case .unreachable(let detail): "Plume isn't running (\(detail))"
-            case .notPermitted(let detail): """
-                the system blocked the connection to Plume (\(detail)), most likely because this command runs in a sandbox. \
-                Run it again with permission to run outside the sandbox
-                """
+            case .notPermitted(let detail):
+                CLISocket.blocked(detail) + "Run it again with permission to run outside the sandbox"
             case .io(let detail): detail
             case .noReply(let detail): "Plume did not answer (\(detail))"
             case .badResponse: "Plume sent an unreadable reply"
@@ -146,6 +146,23 @@ nonisolated enum CLISocket {
     static func blockedMessage(for error: any Error) -> String? {
         guard case ClientError.notPermitted = error else { return nil }
         return error.localizedDescription
+    }
+
+    /// The message for a command that `tool` can stand in for. The tool may be
+    /// missing even in Codex, because a thread keeps the tools it started with.
+    static func blockedMessage(_ detail: String, tool: CodexAgentTool, environment: [String: String]) -> String {
+        guard environment[codexSandboxEnvironmentKey]?.isEmpty == false else {
+            return ClientError.notPermitted(detail).localizedDescription
+        }
+        return blocked(detail) + """
+            Call your \(tool.rawValue) tool instead, which works inside the sandbox. If you don't have it, this conversation \
+            can't get it, most likely because it started before Plume had the tool: run this command again with permission to \
+            run outside the sandbox, or ask the user to start a new conversation
+            """
+    }
+
+    private static func blocked(_ detail: String) -> String {
+        "the system blocked the connection to Plume (\(detail)), most likely because this command runs in a sandbox. "
     }
 
     struct Retry: Sendable {

@@ -59,8 +59,20 @@ nonisolated enum QuotaWatchCommand {
     /// Why this process can't change the watch of the tab it names, or nil.
     /// A subagent's tab belongs to the agent that started it.
     static func refusal(environment: [String: String]) -> String? {
-        guard environment[CLISocket.subagentEnvironmentKey] != nil else { return nil }
-        return "a subagent can't watch the quota, because the watch belongs to the tab of the agent that started it"
+        environment[CLISocket.subagentEnvironmentKey] == nil ? nil : subagentRefusal
+    }
+
+    static let subagentRefusal =
+        "a subagent can't watch the quota, because the watch belongs to the tab of the agent that started it"
+
+    /// Sorted, each once. Nil unless every value is a whole percentage from 1 to 100.
+    static func thresholds(_ values: [Int?]) -> [Int]? {
+        guard !values.isEmpty, values.allSatisfy({ $0.map((1...100).contains) ?? false }) else { return nil }
+        return Set(values.compactMap(\.self)).sorted()
+    }
+
+    static func endedText(wasWatching: Bool) -> String {
+        wasWatching ? "Stopped watching the quota for this tab." : "This tab wasn't watching the quota."
     }
 }
 
@@ -125,13 +137,13 @@ nonisolated extension CLICommandLine {
     }
 
     private static func parseThresholds(_ value: String) throws -> [Int] {
-        let thresholds = value.split(separator: ",", omittingEmptySubsequences: false).map {
+        let values = value.split(separator: ",", omittingEmptySubsequences: false).map {
             Int($0.trimmingCharacters(in: .whitespaces))
         }
-        guard thresholds.allSatisfy({ $0.map((1...100).contains) ?? false }) else {
+        guard let thresholds = QuotaWatchCommand.thresholds(values) else {
             throw CLIUsageError(message: "--at takes percentages from 1 to 100, such as 70,90", usage: quotaUsage)
         }
-        return Set(thresholds.compactMap(\.self)).sorted()
+        return thresholds
     }
 
     private static func unexpectedQuotaArgument(_ argument: String) -> CLIUsageError {
