@@ -102,4 +102,18 @@ final class TabDirectoryStore {
     func startingDirectory(for task: WorkTask, excluding excludedTabID: UUID? = nil) -> String? {
         workspaceSource(in: task, excluding: excludedTabID).flatMap(directory(for:))
     }
+
+    /// The folder a review of `task` covers: the review tab's own, else the
+    /// one a review tab added now would copy. Everything that shows or
+    /// reveals into a review asks here, since `ReviewStore` keys a local
+    /// review by its folder. A deleted folder is skipped, unless none is
+    /// left, when the review reports the first one's error.
+    func reviewDirectory(for reviewTab: TaskTab?, in task: WorkTask) -> String? {
+        let candidates = [
+            reviewTab.flatMap(directory(for:)),
+            startingDirectory(for: task, excluding: reviewTab?.id),
+            task.ownedWorktrees.last?.path,
+        ].compactMap { $0 }
+        return candidates.first { existingFolder($0) != nil } ?? candidates.first
+    }
 }

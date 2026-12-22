@@ -10,10 +10,11 @@ struct ReviewTabView: View {
     var body: some View {
         switch tab.reviewTarget {
         case .local:
-            LocalReviewTabView(task: task, isFocused: isFocused)
+            LocalReviewTabView(task: task, tab: tab, isFocused: isFocused)
         case .pullRequest(let reference):
             PullRequestTabView(
-                tab: tab, reference: reference, directory: task.workingDirectoryPath,
+                tab: tab, reference: reference,
+                directory: TabDirectoryStore.shared.reviewDirectory(for: tab, in: task),
                 candidates: cloneCandidates, isFocused: isFocused
             )
             .id(reference)
@@ -27,7 +28,7 @@ extension ReviewTabView {
     var cloneCandidates: [String] {
         let directories = TabDirectoryStore.shared
         let tabs = [tab] + task.orderedTabs.filter { $0.id != tab.id }
-        let folders = tabs.compactMap { directories.directory(for: $0) } + [task.workingDirectoryPath].compactMap { $0 }
+        let folders = tabs.compactMap { directories.directory(for: $0) }
         let projects = AppSettings.shared.projectsConfiguration.repositories.keys.sorted()
         var seen = Set<String>()
         return (folders + projects).filter { seen.insert($0).inserted }
@@ -50,11 +51,12 @@ struct ReviewLabOffPlaceholder: View {
 /// branch, as a file list beside every file's diff.
 private struct LocalReviewTabView: View {
     let task: WorkTask
+    let tab: TaskTab
     let isFocused: Bool
 
     var body: some View {
         Group {
-            if let directory = task.workingDirectoryPath {
+            if let directory = TabDirectoryStore.shared.reviewDirectory(for: tab, in: task) {
                 ReviewTabContent(task: task, model: ReviewStore.shared.model(for: directory), isFocused: isFocused)
                     .id(directory)
             } else {

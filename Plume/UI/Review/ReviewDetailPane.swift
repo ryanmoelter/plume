@@ -12,17 +12,26 @@ final class ReviewPaneVisibility {
 }
 
 enum ReviewNavigation {
+    /// The task's review of its own folder, which the pane stands in for.
+    static func localReviewTab(in task: WorkTask) -> TaskTab? {
+        task.orderedLiveTabs.first { $0.kind == .review && $0.reviewTarget == .local }
+    }
+
     /// Selects the task's review tab, adding one if it has none, and shows
     /// `path` in it. The tab replaces the pane, which shows the same review.
     static func open(path: String, in task: WorkTask, context: ModelContext) {
         ReviewPaneVisibility.shared.isShown = false
-        if let directory = task.workingDirectoryPath {
-            ReviewStore.shared.model(for: directory).reveal(path)
-        }
-        if let tab = task.orderedTabs.first(where: { $0.kind == .review && $0.reviewTarget == .local }) {
-            TaskStore.selectTab(tab, in: task)
+        let tab: TaskTab
+        if let existing = localReviewTab(in: task) {
+            tab = existing
+            TaskStore.selectTab(existing, in: task)
         } else {
-            TaskStore.addTab(to: task, kind: .review, in: context)
+            tab = TaskStore.addTab(to: task, kind: .review, in: context)
+        }
+        // A tab with no folder follows the task's selection, so the folder
+        // it shows is known only once it is selected.
+        if let directory = TabDirectoryStore.shared.reviewDirectory(for: tab, in: task) {
+            ReviewStore.shared.model(for: directory).reveal(path)
         }
     }
 
@@ -39,7 +48,7 @@ struct ReviewDetailPane: View {
 
     var body: some View {
         Group {
-            if let directory = task.workingDirectoryPath {
+            if let directory = TabDirectoryStore.shared.reviewDirectory(for: ReviewNavigation.localReviewTab(in: task), in: task) {
                 ReviewDetailPaneContent(task: task, model: ReviewStore.shared.model(for: directory))
                     .id(directory)
             } else {
