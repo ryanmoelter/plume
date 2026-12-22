@@ -1,0 +1,183 @@
+import Foundation
+import SwiftData
+
+/// `plume agent list` and `plume agent message`: text one agent tab sends
+/// another, related or not. `ChildSessionCoordinator` decides when it
+/// arrives. `docs/child-sessions.md` is the reference.
+@MainActor
+struct AgentMessaging {
+    var context: ModelContext
+    var coordinator: ChildSessionCoordinator = .shared
+
+    nonisolated enum Refusal: Error, Equatable {
+        case noCallingAgent
+        case unknownAgent(String)
+        /// Several agents share the name.
+        case ambiguous(String, [Match])
+        case messagesItself
+        case cannotReceive(name: String, Obstacle)
+
+        struct Match: Equatable {
+            let id: UUID
+            let task: String
+        }
+
+        var message: String {
+            switch self {
+            case .noCallingAgent:
+                return "not called from an open Plume agent tab, so there is no agent to send this from"
+            case .unknownAgent(let reference):
+                return "no open agent is called \"\(reference)\"; run 'plume agent list'"
+            case .ambiguous(let name, let matches):
+                let lines = matches.map { "\n  \($0.id.uuidString)  task: \($0.task)" }.joined()
+                return "\(matches.count) agents are called \"\(name)\"; use an id:\(lines)"
+            case .messagesItself:
+                return "that is this agent; an agent can't message itself"
+            case .cannotReceive(let name, let obstacle):
+                return "\"\(name)\" can't receive messages: \(obstacle.reason)"
+            }
+        }
+    }
+
+    /// Why nothing can reach a tab's agent.
+    nonisolated enum Obstacle: Equatable {
+        case terminalTransport
+        case noConversation
+
+        @MainActor init?(of tab: TaskTab) {
+            if tab.transport != .headless {
+                self = .terminalTransport
+            } else if !HostMessageDelivery.canReach(tab) {
+                self = .noConversation
+            } else {
+                return nil
+            }
+        }
+
+        var reason: String {
+            switch self {
+            case .terminalTransport: "it runs in a terminal"
+            case .noConversation: "it has no conversation to resume"
+            }
+        }
+    }
+
+    func list(calledFrom callerID: UUID?) -> [AgentListing] {
+        agents().map { tab, task in
+            let status = StatusEngine.shared.agentStatus(forTab: tab.id)
+            let obstacle = Obstacle(of: tab)
+            return AgentListing(
+                id: tab.id,
+                name: TitleStore.shared.chipTitle(for: tab),
+                provider: tab.provider.rawValue,
+                task: TitleStore.shared.displayTitle(for: task),
+                taskID: task.id,
+                status: status.rawValue,
+                statusLabel: status.label,
+                isCaller: tab.id == callerID,
+                canReceive: obstacle == nil && tab.id != callerID,
+                reason: obstacle?.reason ?? (tab.id == callerID ? "it is this agent" : nil)
+            )
+        }
+    }
+
+    func send(_ request: CLIRequest.MessageAgent) -> Result<AgentMessageReceipt, Refusal> {
+        let agents = agents().map(\.tab)
+        guard let sender = agents.first(where: { $0.id == request.tabID }) else { return .failure(.noCallingAgent) }
+        let recipient: TaskTab
+        switch resolve(request.to, among: agents) {
+        case .success(let found): recipient = found
+        case .failure(let refusal): return .failure(refusal)
+        }
+        guard recipient.id != sender.id else { return .failure(.messagesItself) }
+        let name = TitleStore.shared.chipTitle(for: recipient)
+        if let obstacle = Obstacle(of: recipient) { return .failure(.cannotReceive(name: name, obstacle)) }
+
+        let isChild = sender.parentTabID == recipient.id
+        let relation: ChildSessionFormats.SenderRelation = if recipient.parentTabID == sender.id {
+            .parent
+        } else {
+            isChild ? .child : .unrelated
+        }
+        let text = ChildSessionFormats.messageFromAgentNote(
+            sender: .init(
+                sessionID: ChildSessionCoordinator.sessionID(of: sender),
+                title: TitleStore.shared.chipTitle(for: sender),
+                name: nil
+            ),
+            relation: relation,
+            canReply: Obstacle(of: sender) == nil,
+            text: request.text
+        )
+        // The policy forgets an interrupt when Plume quits; the status does not.
+        let isInterrupted = StatusEngine.shared.ownStatus(forTab: recipient.id) == .interrupted
+        let delivery = coordinator.deliver(
+            .init(childID: sender.id, text: text, kind: isChild ? .message : .fromOutside),
+            to: recipient,
+            wakes: !request.quiet && !isInterrupted
+        )
+        return .success(AgentMessageReceipt(id: recipient.id, name: name, delivery: .init(delivery)))
+    }
+
+    /// An ID, else a whole name in any case. Never a prefix, so a message
+    /// can't land on an agent whose name only starts the same.
+    private func resolve(_ reference: String, among agents: [TaskTab]) -> Result<TaskTab, Refusal> {
+        let reference = reference.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let id = UUID(uuidString: reference), let tab = agents.first(where: { $0.id == id }) { return .success(tab) }
+        let named = agents.filter {
+            TitleStore.shared.chipTitle(for: $0).trimmingCharacters(in: .whitespacesAndNewlines)
+                .compare(reference, options: .caseInsensitive) == .orderedSame
+        }
+        guard let only = named.first else { return .failure(.unknownAgent(reference)) }
+        guard named.count == 1 else {
+            return .failure(.ambiguous(reference, named.map { .init(id: $0.id, task: $0.task.map(TitleStore.shared.displayTitle(for:)) ?? "") }))
+        }
+        return .success(only)
+    }
+
+    /// The open agent tabs, in sidebar order.
+    private func agents() -> [(tab: TaskTab, task: WorkTask)] {
+        let tasks = (try? context.fetch(FetchDescriptor<WorkTask>(predicate: #Predicate { !$0.isArchived }))) ?? []
+        return tasks
+            .sorted { ($0.group?.orderIndex ?? -1, $0.orderIndex) < ($1.group?.orderIndex ?? -1, $1.orderIndex) }
+            .flatMap { task in
+                task.orderedLiveTabs.filter { $0.kind == .agent && !$0.isPlumeSubagent }.map { (tab: $0, task: task) }
+            }
+    }
+}
+
+private extension AgentDeliveryState {
+    init(_ delivery: ChildSessionFormats.Delivery) {
+        self = switch delivery {
+        case .sent, .sentNow: .sent
+        case .wakingShortly: .soon
+        case .queued, .queuedNotSentNow: .queued
+        case .heldForUser: .held
+        }
+    }
+}
+
+extension CLICommandHandler {
+    func listAgents(_ params: CLIRequest.ListAgents) -> CLIResponse {
+        guard let messaging = agentMessaging else { return .failure("Plume has no open window") }
+        var response = CLIResponse.success
+        response.agents = messaging.list(calledFrom: params.tabID)
+        return response
+    }
+
+    func messageAgent(_ params: CLIRequest.MessageAgent) -> CLIResponse {
+        guard let messaging = agentMessaging else { return .failure("Plume has no open window") }
+        switch messaging.send(params) {
+        case .success(let receipt):
+            var response = CLIResponse.success
+            response.agentReceipt = receipt
+            return response
+        case .failure(let refusal):
+            return .failure(refusal.message)
+        }
+    }
+
+    private var agentMessaging: AgentMessaging? {
+        (modelContext ?? frontmostWindow?.context).map { AgentMessaging(context: $0, coordinator: agentCoordinator) }
+    }
+}

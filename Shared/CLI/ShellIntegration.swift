@@ -59,6 +59,19 @@ nonisolated enum ShellIntegration {
               _arguments '--task[Task ID]:task ID:' '1:issue identifier or URL:'
             fi
             """),
+        Command(name: "agent", summary: "List agents, or message one", completion: """
+            if (( CURRENT == 2 )); then
+              local -a agent_commands=('list:List the open agents' 'message:Message another agent')
+              _describe -t commands 'agent command' agent_commands
+            else
+              shift words
+              (( CURRENT-- ))
+              case $words[1] in
+                list) _arguments '--json[Print JSON]' ;;
+                message) _arguments '--quiet[Wait for its next turn instead of waking it]' '1:agent name or ID:' '2:message:' ;;
+              esac
+            fi
+            """),
         Command(name: "wt", summary: "Manage worktrees", completion: wtCompletion),
         Command(name: "stack", summary: "Manage stacked branches", completion: stackCompletion),
         Command(name: "devices", summary: "Lease Android devices between agents", completion: devicesCompletion),

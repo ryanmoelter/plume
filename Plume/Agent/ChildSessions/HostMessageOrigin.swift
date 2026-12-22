@@ -5,6 +5,9 @@ import Foundation
 enum HostMessageOrigin: Equatable {
     /// Notes from child sessions, waking their parent.
     case notes([ChildSessionWakePolicy.Note])
+    /// Notes from outside the recipient's child sessions, waking it. Each
+    /// names its sender in `childID`.
+    case outsideNotes([ChildSessionWakePolicy.Note])
     /// Notes riding in front of a message the user wrote.
     case preamble(ChildSessionWakePolicy.Taken)
     /// The parent's brief or message to a child.

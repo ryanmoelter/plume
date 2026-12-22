@@ -20,9 +20,13 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
             case turnReport
             /// What a child sent with `send_message`.
             case message
+            /// What no child sent: another agent's `plume agent message`,
+            /// or Plume's own text. It waits and wakes as a message does.
+            case fromOutside
         }
 
-        let childID: UUID
+        /// The tab it came from, or nil for Plume's own text.
+        let childID: UUID?
         let text: String
         var kind: Kind = .turnReport
         /// The child's chat message this turn report quotes, if any.
@@ -75,7 +79,7 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
         }
         if wakes {
             waking.append(note)
-            if note.kind == .message, messageWaitingSince == nil { messageWaitingSince = activity.now }
+            if note.kind != .turnReport, messageWaitingSince == nil { messageWaitingSince = activity.now }
         } else {
             held.append(note)
         }
@@ -107,7 +111,7 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
     mutating func userMessageWithdrawn(_ taken: Taken, _ activity: Activity) -> [Note]? {
         held = taken.held.filter(isNotSuperseded) + held
         waking = taken.waking.filter(isNotSuperseded) + waking
-        if messageWaitingSince == nil, waking.contains(where: { $0.kind == .message }) {
+        if messageWaitingSince == nil, waking.contains(where: { $0.kind != .turnReport }) {
             messageWaitingSince = activity.now
         }
         return dueWake(activity)
@@ -115,13 +119,18 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
 
     /// Whether `note` is not a turn report older than one already waiting.
     private func isNotSuperseded(_ note: Note) -> Bool {
-        note.kind == .message || !(held + waking).contains { $0.isTurnReport(from: note.childID) }
+        note.kind != .turnReport || !(held + waking).contains { $0.isTurnReport(from: note.childID) }
     }
 
     /// Whether `note` is waiting for the user's next message rather than
     /// for a turn to end.
     func waitsForUser(_ note: Note) -> Bool {
         held.contains(note) || (isInterrupted && waking.contains(note))
+    }
+
+    /// Whether `note` goes out on its own, with no message from the user.
+    func waitsForTurnEnd(_ note: Note) -> Bool {
+        !isInterrupted && waking.contains(note)
     }
 
     /// The notes taken in one go, split by whether they were waking.
@@ -135,6 +144,14 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
     mutating func userWillSend() -> Taken {
         isInterrupted = false
         return takeAll()
+    }
+
+    /// The held notes no child sent, for a turn someone other than the user
+    /// starts. None while the tab is interrupted.
+    mutating func takeHeldFromOutside() -> [Note] {
+        guard !isInterrupted else { return [] }
+        defer { held.removeAll { $0.kind == .fromOutside } }
+        return held.filter { $0.kind == .fromOutside }
     }
 
     private mutating func dueWake(_ activity: Activity) -> [Note]? {
@@ -156,7 +173,7 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
 }
 
 nonisolated private extension ChildSessionWakePolicy.Note {
-    func isTurnReport(from child: UUID) -> Bool {
+    func isTurnReport(from child: UUID?) -> Bool {
         kind == .turnReport && childID == child
     }
 }

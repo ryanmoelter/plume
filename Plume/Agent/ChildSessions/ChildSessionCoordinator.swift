@@ -503,7 +503,7 @@ final class ChildSessionCoordinator {
                 return true
             }
         }
-        Self.submit(opening, to: session)
+        HostMessageDelivery.submit([opening], to: session)
         if request.presentation == .subagent { PlumeSubagentStore.shared.didLaunch(child) }
         return .success(child)
     }
@@ -604,7 +604,7 @@ final class ChildSessionCoordinator {
                     let name = childNames[child.id] ?? WorkspaceProvisioner.slugify(request.title)
                     if withdrawn() {
                         let note = ChildSessionFormats.offerStartedNote(title: request.title, child: participant(child))
-                        deliver(.init(childID: child.id, text: note, kind: .message), toParent: parent, wakes: false)
+                        deliver(.init(childID: child.id, text: note, kind: .message), to: parent, wakes: false)
                     }
                     board.settle(toolUseID, .started(sessionID: Self.sessionID(of: child), name: name), result: text)
                     return .success(text)
@@ -693,7 +693,7 @@ final class ChildSessionCoordinator {
 
         if byUser {
             let note = ChildSessionFormats.proposalStartedNote(taskID: id, title: proposal.title, child: participant(child))
-            deliver(.init(childID: child.id, text: note, kind: .message), toParent: parent, wakes: request.wakeWhenDone)
+            deliver(.init(childID: child.id, text: note, kind: .message), to: parent, wakes: request.wakeWhenDone)
         }
         return .success(startedText(for: child, request: request, parent: parent))
     }
@@ -774,15 +774,7 @@ final class ChildSessionCoordinator {
             }
             let text = ChildSessionFormats.messageFromChildNote(child: participant(sender), text: message)
             let note = ChildSessionWakePolicy.Note(childID: sender.id, text: text, kind: .message)
-            deliver(note, toParent: parent, wakes: true)
-            let policy = policies[parent.id]
-            let delivery: ChildSessionFormats.Delivery = if policy?.waitsForUser(note) == true {
-                .heldForUser
-            } else if policy?.waking.contains(note) != true {
-                .sent
-            } else {
-                activity(of: parent).parentIsWorking ? .queued : .wakingShortly
-            }
+            let delivery = deliver(note, to: parent, wakes: true)
             return .success(ChildSessionFormats.delivered(to: TitleStore.shared.chipTitle(for: parent), delivery))
         }
         guard let id = UUID(uuidString: to), let target = PlumeSubagentStore.shared.child(id: id) ?? TaskStore.openTab(id, in: sender.modelContext) else {
@@ -791,7 +783,7 @@ final class ChildSessionCoordinator {
         guard target.parentTabID == sender.id else { return .failure(.notRelated(to)) }
         let note = ChildSessionFormats.messageFromParentNote(parent: participant(sender), text: message)
         let origin = HostMessageOrigin.fromParent(text: message)
-        let working = isWorking(target)
+        let working = HostMessageDelivery.isWorking(target)
         var sentNow = false
         if working, request.sendNow, let codex = AgentSessionManager.shared.existingSession(for: target.id) as? CodexSession {
             sentNow = await codex.steer(HostMessage(display: [.text(message)], wire: [.text(note)], origin: origin))
@@ -799,7 +791,7 @@ final class ChildSessionCoordinator {
         }
         if !sentNow {
             guard let targetTask = target.task ?? sender.task,
-                  submitFromHost(note, display: message, origin: origin, to: target, in: targetTask)
+                  submit(note, display: message, origin: origin, toChild: target, in: targetTask)
             else {
                 return .failure(.failed("Session \(to) could not be reached."))
             }
@@ -834,7 +826,7 @@ final class ChildSessionCoordinator {
         }
         guard target.parentTabID == sender.id else { return .failure(.notRelated(request.sessionID)) }
         let title = TitleStore.shared.chipTitle(for: target)
-        if isWorking(target) {
+        if HostMessageDelivery.isWorking(target) {
             guard request.force else { return .failure(.failed(ChildSessionFormats.closeRefusedWhileWorking(title: title))) }
             guard await interruptTurn(of: target, timeout: timeout) else {
                 return .failure(.failed(ChildSessionFormats.closeTimedOut(title: title, after: timeout)))
@@ -885,7 +877,7 @@ final class ChildSessionCoordinator {
                     child: participant(tab), text: ChildSessionFormats.reportText(of: outcome)
                 )
                 let wakes = !outcome.wasInterrupted && !silentChildren.contains(tab.id)
-                deliver(.init(childID: tab.id, text: note, replyID: outcome.replyID), toParent: parent, wakes: wakes)
+                deliver(.init(childID: tab.id, text: note, replyID: outcome.replyID), to: parent, wakes: wakes)
             } else {
                 recheckWake(of: parent)
             }
@@ -899,11 +891,19 @@ final class ChildSessionCoordinator {
         settle(tab, due)
     }
 
-    private func deliver(_ note: ChildSessionWakePolicy.Note, toParent parent: TaskTab, wakes: Bool) {
-        var policy = policies[parent.id] ?? ChildSessionWakePolicy()
-        let due = policy.noteArrived(note, wakes: wakes, activity(of: parent))
-        policies[parent.id] = policy
-        settle(parent, due)
+    /// Delivers `note` to any headless tab, its parent or not: at once when
+    /// the tab is idle, else when `ChildSessionWakePolicy` lets it go.
+    @discardableResult
+    func deliver(_ note: ChildSessionWakePolicy.Note, to tab: TaskTab, wakes: Bool) -> ChildSessionFormats.Delivery {
+        var policy = policies[tab.id] ?? ChildSessionWakePolicy()
+        let due = policy.noteArrived(note, wakes: wakes, activity(of: tab))
+        policies[tab.id] = policy
+        settle(tab, due)
+        guard let waiting = policies[tab.id] else { return .sent }
+        if waiting.waitsForTurnEnd(note) {
+            return HostMessageDelivery.isWorking(tab) ? .queued : .wakingShortly
+        }
+        return waiting.waitsForUser(note) ? .heldForUser : .sent
     }
 
     private func recheckWake(of parent: TaskTab, excluding childID: UUID? = nil) {
@@ -941,7 +941,7 @@ final class ChildSessionCoordinator {
         let working = workingChildren(of: parent).filter { session in
             session.tabID != childID && ChildSessionWakePolicy.holdsWakes(workingSince: session.workingSince, now: now)
         }
-        return .init(parentIsWorking: isWorking(parent), childIsWorking: !working.isEmpty, now: now)
+        return .init(parentIsWorking: HostMessageDelivery.isWorking(parent), childIsWorking: !working.isEmpty, now: now)
     }
 
     /// The running sessions of `parent`'s open children that are mid-turn.
@@ -968,13 +968,39 @@ final class ChildSessionCoordinator {
         guard !notes.isEmpty else { return }
         let joined = Self.joined(notes)
         let display = ChildSessionFormats.summary(ofNotes: joined)
-        let stillWorking = workingChildren(of: parent).contains { $0.tabID != childID }
-        let wire = joined + "\n\n" + ChildSessionFormats.wakeFooter(sessionsStillWorking: stillWorking)
-        if let task = parent.task, submitFromHost(wire, display: display, origin: .notes(notes), to: parent, in: task) {
+        let origin: HostMessageOrigin
+        let wire: String
+        if notes.allSatisfy({ $0.kind == .fromOutside }) {
+            origin = .outsideNotes(notes)
+            wire = joined
+        } else {
+            let stillWorking = workingChildren(of: parent).contains { $0.tabID != childID }
+            origin = .notes(notes)
+            wire = joined + "\n\n" + ChildSessionFormats.wakeFooter(sessionsStillWorking: stillWorking)
+        }
+        if let task = parent.task, HostMessageDelivery.submit(wire, display: display, origin: origin, to: parent, in: task) {
             return
         }
-        Log.agent.error("Could not deliver child-session notes to tab \(parent.id, privacy: .public)")
+        Log.agent.error("Could not deliver notes to tab \(parent.id, privacy: .public)")
         hold(notes, for: parent)
+    }
+
+    /// Submits the parent's message with whatever other agents left for the
+    /// child's next turn in front, since no message of the user's may follow.
+    private func submit(
+        _ text: String, display: String, origin: HostMessageOrigin, toChild child: TaskTab, in task: WorkTask
+    ) -> Bool {
+        let waiting = policies[child.id]?.takeHeldFromOutside() ?? []
+        let carried = waiting.isEmpty ? nil : HostMessage(
+            display: [.text(ChildSessionFormats.summary(ofNotes: Self.joined(waiting)))],
+            wire: [.text(Self.joined(waiting))],
+            origin: .outsideNotes(waiting)
+        )
+        if HostMessageDelivery.submit(text, display: display, origin: origin, carrying: carried, to: child, in: task) {
+            return true
+        }
+        if !waiting.isEmpty { hold(waiting, for: child) }
+        return false
     }
 
     private func hold(_ notes: [ChildSessionWakePolicy.Note], for parent: TaskTab) {
@@ -992,7 +1018,7 @@ final class ChildSessionCoordinator {
         recordReplies(in: messages, sent: false, toParent: tab)
         for message in messages {
             switch message.origin {
-            case .notes(let notes):
+            case .notes(let notes), .outsideNotes(let notes):
                 hold(notes, for: tab)
             case .preamble(let taken):
                 var policy = policies[tab.id] ?? ChildSessionWakePolicy()
@@ -1026,15 +1052,14 @@ final class ChildSessionCoordinator {
             switch message.origin {
             case .notes(let notes): notes
             case .preamble(let taken): taken.all
-            case .fromParent, nil: []
+            case .outsideNotes, .fromParent, nil: []
             }
         }
         var changed = false
         for note in notes {
             // The child's tab may be closed or its task archived by the time
             // the report is written, and it still keeps the tag.
-            let childID = note.childID
-            guard let replyID = note.replyID,
+            guard let replyID = note.replyID, let childID = note.childID,
                   let child = try? parent.modelContext?.fetch(
                       FetchDescriptor<TaskTab>(predicate: #Predicate { $0.id == childID })
                   ).first
@@ -1055,47 +1080,6 @@ final class ChildSessionCoordinator {
 
     nonisolated static func joined(_ notes: [ChildSessionWakePolicy.Note]) -> String {
         notes.map(\.text).joined(separator: "\n\n")
-    }
-
-    // MARK: - Reaching a tab's session
-
-    /// Submits to the tab's running session, or resumes its conversation
-    /// first. False when nothing could take it.
-    @discardableResult
-    private func submitFromHost(
-        _ text: String, display: String, origin: HostMessageOrigin, to tab: TaskTab, in task: WorkTask
-    ) -> Bool {
-        guard tab.transport == .headless else { return false }
-        let existing = AgentSessionManager.shared.existingSession(for: tab.id)
-        let session: any AgentSession
-        if let existing, !existing.hasExited {
-            session = existing
-        } else {
-            guard let sessionID = tab.agentSessionID, !sessionID.isEmpty,
-                  let resumed = AgentLauncher.relaunchHeadless(task: task, tab: tab),
-                  !resumed.hasExited
-            else { return false }
-            session = resumed
-        }
-        Self.submit(HostMessage(display: [.text(display)], wire: [.text(text)], origin: origin), to: session)
-        return true
-    }
-
-    private static func submit(_ message: HostMessage, to session: any AgentSession) {
-        if let session = session as? HeadlessSession {
-            session.submitFromHost(blocks: message.wire, display: message.display, origin: message.origin)
-        } else if let session = session as? CodexSession {
-            session.submit(QueuedMessage(parts: [.host(message)]))
-        } else if let session = session as? AntigravitySession {
-            session.submit(QueuedMessage(parts: [.host(message)]))
-        }
-    }
-
-    private func isWorking(_ tab: TaskTab) -> Bool {
-        let session = AgentSessionManager.shared.existingSession(for: tab.id)
-        return session?.isWorking == true
-            || (session as? CodexSession)?.hasPendingParentBrief == true
-            || (session as? AntigravitySession)?.hasPendingParentBrief == true
     }
 
     /// The open tab that started `tab`, in any task.

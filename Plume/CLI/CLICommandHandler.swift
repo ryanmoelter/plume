@@ -41,6 +41,7 @@ final class CLICommandHandler {
     var vms: VMManager = .shared
     var physicalDiscovery: PhysicalDeviceDiscovery = .shared
     var remoteDevices = RemoteDeviceDefaults()
+    var agentCoordinator: ChildSessionCoordinator = .shared
     var webTabsEnabled: () -> Bool = { AppSettings.shared.labsWebTabsEnabled }
     var clock: () -> Date = Date.init
     /// Device tabs a claim opened and the user hasn't changed, with the device each opened on.
@@ -166,6 +167,10 @@ final class CLICommandHandler {
             return linkIssue(params, action: .link)
         case .unlinkIssue(let params):
             return linkIssue(params, action: .unlink)
+        case .listAgents(let params):
+            return listAgents(params)
+        case .messageAgent(let params):
+            return messageAgent(params)
         case .claimVM, .vmStatus, .releaseVM, .evictIdleVM, .renewVM, .listVMs, .resetVM, .vmInstalled:
             return await handleVM(request)
         }

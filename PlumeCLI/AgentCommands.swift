@@ -1,0 +1,54 @@
+import Foundation
+
+enum AgentCommands {
+    static func list(json: Bool) -> Int32 {
+        send(.listAgents(.init(tabID: callingTab))) { response in
+            guard let agents = response.agents else { return false }
+            if json {
+                guard let line = try? CLILineCodec.encode(agents) else { return false }
+                FileHandle.standardOutput.write(line)
+            } else {
+                print(AgentListText.text(agents))
+            }
+            return true
+        }
+    }
+
+    static func message(to recipient: String, text: String, quiet: Bool) -> Int32 {
+        guard let tabID = callingTab else {
+            printError("plume: not inside a Plume agent tab, so there is no agent to send this from")
+            return CLIExitCode.failure
+        }
+        return send(.messageAgent(.init(tabID: tabID, to: recipient, text: text, quiet: quiet))) { response in
+            guard let receipt = response.agentReceipt else { return false }
+            print(receipt.text)
+            return true
+        }
+    }
+
+    private static var callingTab: UUID? {
+        environment[CLISocket.tabIDEnvironmentKey].flatMap(UUID.init(uuidString:))
+    }
+
+    /// `show` prints the answer, or returns false when the app left it out.
+    private static func send(_ request: CLIRequest, show: (CLIResponse) -> Bool) -> Int32 {
+        guard let path = CLISocket.resolvedPath(environment: environment) else {
+            printError("plume: this tab's Plume exported no \(CLISocket.pathEnvironmentKey), so it can't be reached")
+            return CLIExitCode.failure
+        }
+        do {
+            let response = try CLISocket.send(request, to: path, replyTimeout: 30)
+            guard response.ok, show(response) else {
+                printError("plume: \(response.error ?? "Plume returned no answer")")
+                return CLIExitCode.failure
+            }
+            return CLIExitCode.success
+        } catch CLISocket.ClientError.unreachable {
+            printError("plume: Plume isn't running")
+            return CLIExitCode.failure
+        } catch {
+            printError("plume: \(error.localizedDescription)")
+            return CLIExitCode.failure
+        }
+    }
+}

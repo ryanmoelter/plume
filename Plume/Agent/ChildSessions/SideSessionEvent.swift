@@ -27,21 +27,25 @@ nonisolated struct SideSessionEvent: Equatable, Codable {
     var text: String
     /// True when the note came from the session that started this one.
     var fromParent: Bool = false
+    /// True when the other session is neither this one's parent nor its child.
+    var fromUnrelated: Bool = false
 
     private enum CodingKeys: String, CodingKey {
         case kind = "event"
         case sessionID = "session_id"
         case name, title, text
         case fromParent = "from_parent"
+        case fromUnrelated = "from_unrelated"
     }
 
-    init(kind: Kind, sessionID: String? = nil, name: String? = nil, title: String? = nil, text: String, fromParent: Bool = false) {
+    init(kind: Kind, sessionID: String? = nil, name: String? = nil, title: String? = nil, text: String, fromParent: Bool = false, fromUnrelated: Bool = false) {
         self.kind = kind
         self.sessionID = sessionID
         self.name = name
         self.title = title
         self.text = text
         self.fromParent = fromParent
+        self.fromUnrelated = fromUnrelated
     }
 
     init(from decoder: Decoder) throws {
@@ -52,6 +56,18 @@ nonisolated struct SideSessionEvent: Equatable, Codable {
         title = try container.decodeIfPresent(String.self, forKey: .title)
         text = try container.decodeIfPresent(String.self, forKey: .text) ?? ""
         fromParent = try container.decodeIfPresent(Bool.self, forKey: .fromParent) ?? false
+        fromUnrelated = try container.decodeIfPresent(Bool.self, forKey: .fromUnrelated) ?? false
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(kind, forKey: .kind)
+        try container.encodeIfPresent(sessionID, forKey: .sessionID)
+        try container.encodeIfPresent(name, forKey: .name)
+        try container.encodeIfPresent(title, forKey: .title)
+        try container.encode(text, forKey: .text)
+        try container.encode(fromParent, forKey: .fromParent)
+        if fromUnrelated { try container.encode(true, forKey: .fromUnrelated) }
     }
 
     /// A footer's body: Plume's JSON, or anything else as prose.

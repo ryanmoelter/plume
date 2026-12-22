@@ -30,6 +30,8 @@ nonisolated enum CLIRequest: Equatable, Sendable {
     case listVMs
     case resetVM(VMKey)
     case vmInstalled(VMInstalled)
+    case listAgents(ListAgents)
+    case messageAgent(MessageAgent)
 
     struct Notify: Codable, Equatable, Sendable {
         var tabID: UUID
@@ -224,6 +226,8 @@ nonisolated extension CLIRequest: Codable {
         case listVMs = "vms.list"
         case resetVM = "vms.reset"
         case vmInstalled = "vms.installed"
+        case listAgents = "agent.list"
+        case messageAgent = "agent.message"
     }
 
     init(from decoder: any Decoder) throws {
@@ -259,6 +263,8 @@ nonisolated extension CLIRequest: Codable {
         case .listVMs: self = .listVMs
         case .resetVM: self = .resetVM(try container.decode(VMKey.self, forKey: .params))
         case .vmInstalled: self = .vmInstalled(try container.decode(VMInstalled.self, forKey: .params))
+        case .listAgents: self = .listAgents(try container.decode(ListAgents.self, forKey: .params))
+        case .messageAgent: self = .messageAgent(try container.decode(MessageAgent.self, forKey: .params))
         }
     }
 
@@ -334,6 +340,12 @@ nonisolated extension CLIRequest: Codable {
         case .vmInstalled(let params):
             try container.encode(Command.vmInstalled, forKey: .command)
             try container.encode(params, forKey: .params)
+        case .listAgents(let params):
+            try container.encode(Command.listAgents, forKey: .command)
+            try container.encode(params, forKey: .params)
+        case .messageAgent(let params):
+            try container.encode(Command.messageAgent, forKey: .command)
+            try container.encode(params, forKey: .params)
         }
     }
 }
@@ -362,6 +374,10 @@ nonisolated struct CLIResponse: Codable, Equatable, Sendable {
     var poolFull: Bool?
     /// A `vms.*` command refused because another owner holds the lease.
     var conflict: Bool?
+    /// Every open agent tab, from `agent.list`.
+    var agents: [AgentListing]?
+    /// Whom `agent.message` reached, and how.
+    var agentReceipt: AgentMessageReceipt?
 
     /// The way `devices.rotate` left the device held, such as `landscape`.
     var orientation: String?

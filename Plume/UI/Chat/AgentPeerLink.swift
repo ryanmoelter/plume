@@ -21,6 +21,9 @@ nonisolated struct AgentPeerLink: Equatable {
         /// A Plume session, by session id or `"parent"`. `isParent` is nil
         /// when only the session's own tab can tell.
         case session(String?, isParent: Bool?)
+        /// A Plume session that messaged this one without being its parent
+        /// or its child.
+        case unrelatedSession(String?)
         /// A session Plume cannot reach, such as a Claude Code Desktop peer.
         case unknown
     }
@@ -38,14 +41,14 @@ nonisolated struct AgentPeerLink: Equatable {
     /// whichever way the message travels. Any other agent's row sits where
     /// the message starts from: above a message received, below one sent.
     ///
-    /// A Plume session that is neither parent nor child reads as a child,
-    /// since only its tab can tell the two apart and a piece's place can't
-    /// wait on that.
+    /// A message sent to a Plume session that is neither parent nor child
+    /// reads as one to a child, since only its tab can tell the two apart
+    /// and a piece's place can't wait on that. One received says so itself.
     var sitsAbove: Bool {
         switch peer {
         case .session(let id, let isParent): isParent ?? (id == Self.parentAlias)
         case .subagent: false
-        case .unknown: direction == .from
+        case .unrelatedSession, .unknown: direction == .from
         }
     }
 
@@ -57,7 +60,7 @@ nonisolated struct AgentPeerLink: Equatable {
         case .session(let id, let known):
             !isRelated ? "another session"
                 : (isParent ?? known ?? (id == Self.parentAlias)) ? "parent" : "child session"
-        case .unknown: "another session"
+        case .unrelatedSession, .unknown: "another session"
         }
         return (direction == .to ? "To " : "From ") + noun
     }
@@ -70,7 +73,7 @@ nonisolated struct AgentPeerLink: Equatable {
         if let name { return name }
         switch peer {
         case .subagent: return "A subagent"
-        case .session: return "Another session"
+        case .session, .unrelatedSession: return "Another session"
         case .unknown: return "Another agent"
         }
     }
@@ -97,7 +100,7 @@ nonisolated struct AgentPeerLink: Equatable {
             self.name = name ?? id
             event = "Message"
         case .sideSessionEvent(let event) where event.kind != .other:
-            peer = .session(event.sessionID, isParent: event.fromParent)
+            peer = event.fromUnrelated ? .unrelatedSession(event.sessionID) : .session(event.sessionID, isParent: event.fromParent)
             name = event.displayName
             self.event = Self.eventText(event.kind)
             joinsMessage = !Self.messageText(of: event).isEmpty

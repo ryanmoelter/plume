@@ -12,6 +12,9 @@ nonisolated enum CLIInvocation: Equatable, Sendable {
     /// `path` as typed, resolved against the working directory by the tool.
     case open(path: String, taskID: String?, select: Bool)
     case issue(IssueAction, issue: String, taskID: String?)
+    case agentList(json: Bool)
+    /// `to` is an agent's name or ID, as typed.
+    case agentMessage(to: String, text: String, quiet: Bool)
     /// `aliasNames` are the bare commands to define, in the order asked.
     case shellInit(aliasNames: [String])
     /// `plume wt …`, or any arguments when invoked as `wt`.
@@ -61,6 +64,10 @@ nonisolated enum CLICommandLine {
                                     its ID
           issue link|unlink <ID|URL> [--task ID]
                                     Link a Linear issue to this task, or unlink it
+          agent list [--json]       List the open agents: id, name, status and task
+          agent message <name|id> <text> [--quiet]
+                                    Message another agent, waking it if it is idle;
+                                    --quiet waits for its next turn instead
           wt <command>              Manage worktrees (`plume wt help`)
           stack <command>           Manage stacked branches (`plume stack help`)
           devices <command>         Lease Android devices between agents (`plume devices help`)
@@ -117,6 +124,8 @@ nonisolated enum CLICommandLine {
             return try parseOpen(rest)
         case "issue":
             return try parseIssue(rest)
+        case "agent":
+            return try parseAgent(rest)
         case "init":
             return try parseInit(rest)
         case "wt":

@@ -32,6 +32,10 @@ func run(_ invocation: CLIInvocation) -> Int32 {
         return OpenFile.run(path: path, taskID: taskID, select: select)
     case .issue(let action, let issue, let taskID):
         return IssueLink.run(action, issue: issue, taskID: taskID)
+    case .agentList(let json):
+        return AgentCommands.list(json: json)
+    case .agentMessage(let recipient, let text, let quiet):
+        return AgentCommands.message(to: recipient, text: text, quiet: quiet)
     case .shellInit(let aliasNames):
         print(ShellIntegration.zsh(aliasNames: aliasNames), terminator: "")
     case .wt(let arguments):

@@ -56,7 +56,7 @@ struct AgentPeerRow: View, ThemedView {
                     open: { subagentOpener.open(subagent) }
                 )
             }
-        case .session(let reference, _):
+        case .session(let reference, _), .unrelatedSession(let reference):
             if let subagentOpener, let reference, let subagent = subagentOpener.plumeSubagent(sessionID: reference) {
                 return Resolved(
                     title: subagent.descriptor?.description ?? subagent.title,
