@@ -64,6 +64,17 @@ A turn is `turn/start`, ended by a `turn/completed` notification.
 `turn/interrupt` is a request, never a signal. `turn/steer` amends a turn
 already in flight, which stream-json has no equivalent of.
 
+Codex reads a steered message in the turn's next model request. If the turn has
+no further request to make, the message causes one, and that reply becomes the
+turn's last `agentMessage`. So `CodexSession.steerAfterToolCall` steers a quota
+alert only while a tool item that Codex runs itself is open
+(`CodexItemStore.isLocalToolCall`), and otherwise keeps it until a tool item
+opens or the turn ends. The tool item can still close before Codex reads the
+alert. If the alert's `userMessage` item then comes after a finished
+`agentMessage` with no tool item between them, the session keeps the earlier
+reply as the turn's report. That order was read from recorded items, not
+measured against a live app-server.
+
 ## What the server asks the client
 
 Server requests are the `can_use_tool` analogue, and every one of them **must
