@@ -113,6 +113,10 @@ extension QueuedMessageItem {
 /// It stays mounted while empty, or the last chip could not fade out. Its
 /// height changes in one step even while the chips animate, because the chat
 /// list eases each change of its bottom inset itself.
+///
+/// The scroll view is always `maxHeight` tall, past the top of the stack, and
+/// the chips sit at its bottom. A scroll view that grew with them would carry
+/// a chip that is only fading up from behind the composer.
 struct QueuedMessageStack: View, ThemedView {
     @Environment(\.theme) var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -124,43 +128,60 @@ struct QueuedMessageStack: View, ThemedView {
     let bottomSpacing: CGFloat
 
     @State private var expandedIDs: Set<String> = []
-    @State private var chipWidths: [String: CGFloat] = [:]
-    @State private var contentHeight: CGFloat = 0
+    @State private var chipSizes: [String: CGSize] = [:]
+    @State private var toggle: Toggle?
+    @State private var position = ScrollPosition(edge: .bottom)
+    @State private var isAtBottom = true
 
     var body: some View {
+        Color.clear
+            .frame(height: min(contentHeight, viewportHeight))
+            .overlay(alignment: .bottom) { chips }
+    }
+
+    private var chips: some View {
         ScrollView {
-            VStack(spacing: 6) {
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
                 ForEach(items) { item in
-                    QueuedMessageChip(item: item, isExpanded: expandedIDs.contains(item.id)) {
-                        expandedIDs.formSymmetricDifference([item.id])
+                    QueuedMessageChip(item: item, isExpanded: expandedIDs.contains(item.id)) { hiddenHeight in
+                        toggleChip(item.id, hiddenHeight: hiddenHeight)
                     }
-                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { chipWidths[item.id] = $0 }
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { chipSizes[item.id] = $0 }
                     .frame(maxWidth: dimensions.contentWidth, alignment: .trailing)
                     .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.top, item.id == items.first?.id ? 0 : spacing)
                     .transition(.opacity)
                     .onDisappear {
-                        chipWidths[item.id] = nil
+                        chipSizes[item.id] = nil
                         expandedIDs.remove(item.id)
                     }
                 }
             }
             .padding(.bottom, items.isEmpty ? 0 : bottomSpacing)
-            .frame(maxWidth: .infinity)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+            .frame(maxWidth: .infinity, minHeight: viewportHeight)
+            .animation(animation, value: items.map(\.id))
         }
-        // The newest stays in view, except while the user reads a long one,
-        // which must grow downward from where they clicked it.
-        .defaultScrollAnchor(hasExpandedChip ? .top : .bottom)
+        .scrollPosition($position)
+        // The newest stays in view until the user scrolls away from it.
+        .defaultScrollAnchor(isAtBottom ? .bottom : .top)
+        .onScrollGeometryChange(for: ScrollState.self) { ScrollState($0) } action: { old, new in
+            if new.hasSizes(of: old) {
+                isAtBottom = new.isAtBottom
+            } else {
+                keepPlace(new)
+            }
+        }
         .scrollBounceBehavior(.basedOnSize)
         .scrollIndicators(isOverflowing ? .automatic : .never)
         .scrollIndicatorsFlash(trigger: isOverflowing)
         .scrollClipDisabled(!isOverflowing)
-        .frame(maxHeight: maxHeight)
-        .fixedSize(horizontal: false, vertical: true)
-        // The chat keeps its clicks and scrolling beside the chips.
-        .contentShape(TrailingStrip(width: items.compactMap { chipWidths[$0.id] }.max() ?? 0))
-        .animation(animation, value: items.map(\.id))
-        .animation(animation, value: expandedIDs)
+        .frame(height: viewportHeight)
+        // The chat keeps its clicks and scrolling beside and above the chips.
+        .contentShape(BottomTrailingArea(
+            size: CGSize(width: items.compactMap { chipSizes[$0.id]?.width }.max() ?? 0, height: contentHeight)
+        ))
+        .allowsHitTesting(!items.isEmpty)
     }
 
     /// The share of the chat's height the chips may take. It leaves some
@@ -169,17 +190,82 @@ struct QueuedMessageStack: View, ThemedView {
         height > 0 ? max(80, height * 0.4) : nil
     }
 
+    private let spacing: CGFloat = 6
+
     private var animation: Animation? { reduceMotion ? nil : .easeOut(duration: 0.2) }
 
-    private var isOverflowing: Bool { maxHeight.map { contentHeight > $0 + 0.5 } ?? false }
+    private var viewportHeight: CGFloat { maxHeight ?? 0 }
 
-    private var hasExpandedChip: Bool { items.contains { expandedIDs.contains($0.id) } }
+    /// What the chips take once a chip that is opening or closing is done.
+    private var contentHeight: CGFloat {
+        let heights = items.compactMap { item in
+            toggle?.chipID == item.id ? toggle?.restingHeight : chipSizes[item.id]?.height
+        }
+        guard !heights.isEmpty else { return 0 }
+        return heights.reduce(bottomSpacing + spacing * CGFloat(heights.count - 1), +)
+    }
 
-    private nonisolated struct TrailingStrip: Shape {
-        let width: CGFloat
+    private var isOverflowing: Bool { contentHeight > viewportHeight + 0.5 }
+
+    // MARK: - Opening and closing a chip
+
+    /// A chip on its way to showing more or less of its text.
+    private struct Toggle: Equatable {
+        let token = UUID()
+        let chipID: String
+        let restingHeight: CGFloat
+    }
+
+    private func toggleChip(_ id: String, hiddenHeight: CGFloat) {
+        // A chip clicked again before it is done has a height between the two.
+        let movingTo = toggle?.chipID == id ? toggle?.restingHeight : nil
+        guard let height = movingTo ?? chipSizes[id]?.height else { return }
+        let toggle = Toggle(
+            chipID: id, restingHeight: height + (expandedIDs.contains(id) ? -hiddenHeight : hiddenHeight)
+        )
+        self.toggle = toggle
+        withAnimation(animation) {
+            expandedIDs.formSymmetricDifference([id])
+        } completion: {
+            if self.toggle == toggle { self.toggle = nil }
+        }
+    }
+
+    /// Follows each step of a chip's opening or closing, and each resize.
+    private func keepPlace(_ scroll: ScrollState) {
+        if let toggle {
+            // As near the top as the chips below it allow, so an opened
+            // message reads from its start and a closed one stays in view.
+            position.scrollTo(id: toggle.chipID, anchor: .top)
+        } else if isAtBottom, !scroll.isAtBottom {
+            position.scrollTo(edge: .bottom)
+        }
+    }
+
+    private nonisolated struct ScrollState: Equatable {
+        let offset: CGFloat
+        let contentHeight: CGFloat
+        let viewportSize: CGSize
+
+        init(_ geometry: ScrollGeometry) {
+            offset = geometry.contentOffset.y
+            contentHeight = geometry.contentSize.height
+            viewportSize = geometry.containerSize
+        }
+
+        var isAtBottom: Bool { offset + viewportSize.height >= contentHeight - 1 }
+
+        func hasSizes(of other: Self) -> Bool {
+            contentHeight == other.contentHeight && viewportSize == other.viewportSize
+        }
+    }
+
+    private nonisolated struct BottomTrailingArea: Shape {
+        let size: CGSize
 
         func path(in rect: CGRect) -> Path {
-            Path(CGRect(x: rect.maxX - width, y: rect.minY, width: width, height: rect.height))
+            Path(CGRect(x: rect.maxX - size.width, y: rect.maxY - size.height, width: size.width, height: size.height)
+                .intersection(rect))
         }
     }
 }
@@ -188,15 +274,16 @@ struct QueuedMessageStack: View, ThemedView {
 /// buttons are always visible rather than hover-revealed: reserving their
 /// width while they're invisible most of the time reads as a layout bug.
 ///
-/// Text past four lines is cut off, and a click shows the rest.
+/// Text past four lines fades out, and a click shows the rest.
 private struct QueuedMessageChip: View, ThemedView {
     @Environment(\.theme) var theme
 
     let item: QueuedMessageItem
     let isExpanded: Bool
-    let onToggle: () -> Void
+    /// Passed the height of the text past the fourth line.
+    let onToggle: (CGFloat) -> Void
 
-    @State private var shownTextHeight: CGFloat = 0
+    @State private var shortTextHeight: CGFloat = 0
     @State private var fullTextHeight: CGFloat = 0
 
     var body: some View {
@@ -217,7 +304,7 @@ private struct QueuedMessageChip: View, ThemedView {
         .glassEffect(Glass.regular.tint(colors.surfaceTint), in: .rect(cornerRadius: 10))
         .plumeID(
             item.control.id, label: item.control.label, value: item.control.value,
-            invoke: canToggle ? onToggle : nil
+            invoke: canToggle ? { toggle() } : nil
         )
     }
 
@@ -251,13 +338,13 @@ private struct QueuedMessageChip: View, ThemedView {
             }
         }
         .contentShape(.rect)
-        .onTapGesture { if canToggle { onToggle() } }
+        .onTapGesture { if canToggle { toggle() } }
         .pointerStyle(canToggle ? .link : nil)
         .help(canToggle ? "\(item.state.help)\n\(toggleHelp)" : item.state.help)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(canToggle ? .isButton : [])
         .accessibilityHint(canToggle ? toggleHelp : "")
-        .accessibilityAction { if canToggle { onToggle() } }
+        .accessibilityAction { if canToggle { toggle() } }
     }
 
     private func senderLine(_ sender: WaitingAgentMessage.Sender) -> some View {
@@ -284,19 +371,24 @@ private struct QueuedMessageChip: View, ThemedView {
         .accessibilityLabel(sender.accessibilityLabel)
     }
 
+    /// One `Text` in both states: SwiftUI moves a truncated text's last words
+    /// across the chip when its line limit animates.
     private var text: some View {
-        styledText
-            .lineLimit(isExpanded ? nil : 4)
-            .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shownTextHeight = $0 }
-            .background(alignment: .top) {
-                if !isExpanded {
-                    styledText
-                        .fixedSize(horizontal: false, vertical: true)
-                        .hidden()
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullTextHeight = $0 }
-                }
+        OpeningText(openFraction: isExpanded ? 1 : 0) {
+            styledText
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullTextHeight = $0 }
+            styledText
+                .lineLimit(4)
+                .hidden()
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shortTextHeight = $0 }
+        }
+        .mask {
+            VStack(spacing: 0) {
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: isTruncated && !isExpanded ? typography.body.lineHeight : 0)
             }
+        }
     }
 
     private var styledText: some View {
@@ -305,7 +397,11 @@ private struct QueuedMessageChip: View, ThemedView {
             .lineSpacing(typography.body.lineSpacing)
     }
 
-    private var canToggle: Bool { isExpanded || fullTextHeight > shownTextHeight + 1 }
+    private var isTruncated: Bool { fullTextHeight > shortTextHeight + 1 }
+
+    private var canToggle: Bool { isExpanded || isTruncated }
+
+    private func toggle() { onToggle(fullTextHeight - shortTextHeight) }
 
     private var toggleHelp: String { isExpanded ? "Click to show less" : "Click to show all of it" }
 
@@ -331,6 +427,37 @@ private struct QueuedMessageChip: View, ThemedView {
     private var sendNowHelp: String {
         guard let chord = AppSettings.shared.shortcutBindings[.sendNow] else { return "Send now" }
         return "Send now (\(chord.displayName))"
+    }
+}
+
+/// Shows its first subview as tall as its second, or more of it as it opens.
+/// The fraction animates, so everything around the text is laid out again for
+/// each frame and moves with the text's edge.
+private struct OpeningText: Layout {
+    var openFraction: CGFloat
+
+    var animatableData: CGFloat {
+        get { openFraction }
+        set { openFraction = newValue }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let full = subviews[0].sizeThatFits(.init(width: proposal.width, height: nil))
+        let short = min(full.height, subviews[1].sizeThatFits(.init(width: full.width, height: nil)).height)
+        return CGSize(width: full.width, height: short + (full.height - short) * openFraction)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for subview in subviews {
+            subview.place(at: bounds.origin, proposal: .init(width: bounds.width, height: nil))
+        }
+    }
+
+    func explicitAlignment(
+        of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) -> CGFloat? {
+        guard guide == .firstTextBaseline else { return nil }
+        return bounds.minY + subviews[0].dimensions(in: .init(width: bounds.width, height: nil))[guide]
     }
 }
 
