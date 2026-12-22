@@ -128,6 +128,55 @@ struct FileImageZoomTests {
         #expect(saved.position?.magnification == 4)
     }
 
+    private func window(showing view: NSView) -> NSWindow {
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 548, height: 448), styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView?.addSubview(view)
+        return window
+    }
+
+    @Test func anAnimatedZoomOutlivesALayoutThatKeepsItsSize() async throws {
+        let view = try scrollView()
+        let window = window(showing: view)
+        view.zoom(to: 2, animated: true)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while view.magnification < 2, .now < deadline {
+            view.setFrameSize(view.frame.size)
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(isClose(view.magnification, 2))
+        #expect(view.zoom.percent == 200)
+        withExtendedLifetime(window) {}
+    }
+
+    @Test func aResizeFinishesAnAnimatedZoom() throws {
+        let saved = FileImageSavedZoom()
+        let view = try scrollView(FileImageZoom(saved: saved))
+        let window = window(showing: view)
+        view.zoom(to: 2, keeping: CGPoint(x: 800, y: 300), animated: true)
+        view.setFrameSize(CGSize(width: 648, height: 448))
+        #expect(isClose(view.magnification, 2))
+        #expect(isClose(view.contentView.bounds.midX, 725))
+        #expect(saved.position?.magnification == 2)
+
+        view.zoomToFit(animated: true)
+        view.setFrameSize(CGSize(width: 848, height: 648))
+        #expect(view.isFitted)
+        #expect(isClose(view.magnification, 0.8))
+        #expect(saved.position == nil)
+        withExtendedLifetime(window) {}
+    }
+
+    @Test func leavingTheWindowFinishesAnAnimatedZoom() throws {
+        let saved = FileImageSavedZoom()
+        let view = try scrollView(FileImageZoom(saved: saved))
+        let window = window(showing: view)
+        view.zoom(to: 2, animated: true)
+        view.removeFromSuperview()
+        #expect(saved.position?.magnification == 2)
+        withExtendedLifetime(window) {}
+    }
+
     @Test func aDriverFindsTheZoomOnScreen() throws {
         let saved = FileImageSavedZoom()
         let hidden = try scrollView(FileImageZoom(saved: saved)), shown = try scrollView(FileImageZoom(saved: saved))

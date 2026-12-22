@@ -78,7 +78,7 @@ final class FileImageScrollView: NSScrollView {
     private let picture = FileImageDocumentView()
     private(set) var isFitted = true
     /// Where an animated zoom is heading, which `magnification` lags.
-    private var target: CGFloat?
+    private var target: (magnification: CGFloat, center: CGPoint)?
     private var animation: Timer?
     /// While the view's own size or image changes, its bounds say nothing
     /// about what the user chose.
@@ -124,10 +124,13 @@ final class FileImageScrollView: NSScrollView {
     }
 
     override func setFrameSize(_ newSize: NSSize) {
+        // SwiftUI sets the same size again on layouts that don't change it.
+        guard newSize != frame.size else { return super.setFrameSize(newSize) }
         adjust { super.setFrameSize(newSize) }
     }
 
     private func adjust(_ change: () -> Void) {
+        finishAnimation()
         isAdjusting = true
         change()
         restore()
@@ -136,7 +139,7 @@ final class FileImageScrollView: NSScrollView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        guard window != nil else { return cancelAnimation() }
+        guard window != nil else { return finishAnimation() }
         zoom.scrollView = self
         guard claimsFocusOnArrival else { return }
         DispatchQueue.main.async { [weak self] in
@@ -148,7 +151,6 @@ final class FileImageScrollView: NSScrollView {
     /// Puts back the zoom the tab had, or fits.
     private func restore() {
         guard hasLayout else { return }
-        cancelAnimation()
         let fit = fit
         if minMagnification != fit { minMagnification = fit }
         if let position = zoom.position, position.pixelSize == picture.pixelSize, position.naturalSize == picture.frame.size,
@@ -157,10 +159,7 @@ final class FileImageScrollView: NSScrollView {
         } else {
             place(fit, center: CGPoint(x: picture.frame.midX, y: picture.frame.midY))
         }
-        // Layout can run inside a SwiftUI update, which must not write
-        // observable state.
-        record(byUser: false)
-        DispatchQueue.main.async { [weak self] in self?.publish() }
+        record(byUser: false, afterUpdate: true)
     }
 
     // MARK: Zooming
@@ -170,7 +169,7 @@ final class FileImageScrollView: NSScrollView {
     }
 
     func step(zoomingIn: Bool) {
-        zoom(to: FileImageZoomMath.stepped(target ?? magnification, zoomingIn: zoomingIn, fit: fit), animated: true)
+        zoom(to: FileImageZoomMath.stepped(target?.magnification ?? magnification, zoomingIn: zoomingIn, fit: fit), animated: true)
     }
 
     /// `anchor`, in the image's points, stays where it is on screen. Without
@@ -189,7 +188,7 @@ final class FileImageScrollView: NSScrollView {
             place(value, center: center(value))
             return
         }
-        target = value
+        target = (value, center(value))
         let began = CACurrentMediaTime()
         let timer = Timer(timeInterval: 1 / 120, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -208,6 +207,17 @@ final class FileImageScrollView: NSScrollView {
         animation?.invalidate()
         animation = nil
         target = nil
+    }
+
+    /// Jumps to where the animation was heading, so nothing keeps a zoom from
+    /// halfway there.
+    private func finishAnimation() {
+        guard let target else { return }
+        cancelAnimation()
+        isAdjusting = true
+        place(target.magnification, center: target.center)
+        isAdjusting = false
+        record(afterUpdate: true)
     }
 
     /// `setMagnification(_:centeredAt:)` misses its point when the clip view
@@ -229,7 +239,9 @@ final class FileImageScrollView: NSScrollView {
     }
 
     /// Notes where the image is now, so a remount or a reload can go back.
-    private func record(byUser: Bool = true) {
+    /// `afterUpdate` puts off the observable write, for a call that can come
+    /// from inside a SwiftUI update.
+    private func record(byUser: Bool = true, afterUpdate: Bool = false) {
         guard hasLayout else { return }
         isFitted = FileImageZoomMath.isFitted(magnification, fit: fit)
         zoom.move(to: isFitted ? nil : .init(
@@ -239,7 +251,11 @@ final class FileImageScrollView: NSScrollView {
             naturalSize: picture.frame.size
         ), byUser: byUser)
         window?.invalidateCursorRects(for: self)
-        if byUser { publish() }
+        if afterUpdate {
+            DispatchQueue.main.async { [weak self] in self?.publish() }
+        } else {
+            publish()
+        }
     }
 
     private func publish() {
@@ -283,7 +299,7 @@ final class FileImageScrollView: NSScrollView {
         let anchor = CGPoint(
             x: min(max(point.x, 0), picture.frame.width), y: min(max(point.y, 0), picture.frame.height)
         )
-        zoom(to: FileImageZoomMath.toggled(target ?? magnification, fit: fit), keeping: anchor, animated: true)
+        zoom(to: FileImageZoomMath.toggled(target?.magnification ?? magnification, fit: fit), keeping: anchor, animated: true)
     }
 
     override func mouseDown(with event: NSEvent) {
