@@ -274,6 +274,11 @@ enum FileTabActions {
         }
     }
 
+    static func openInDefaultApp(path: String) {
+        let url = URL(fileURLWithPath: path)
+        Task.detached(priority: .userInitiated) { NSWorkspace.shared.open(url) }
+    }
+
     /// Asks for a file with a modal panel starting in `directory`,
     /// and opens it as a tab of `task` in `pane`, or the focused pane when nil.
     static func chooseAndOpen(in task: WorkTask, pane: Int? = nil, directory: String?, context: ModelContext) {

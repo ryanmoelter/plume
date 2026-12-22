@@ -69,7 +69,7 @@ nonisolated struct MarkdownStateResult: Encodable, Equatable {
     let content: String
     /// For markdown, `loading`, `loaded` or `failed`; `error` says why it
     /// failed, or why a reload couldn't read the file. For media, the word
-    /// of its `FileMediaDocument.Phase`.
+    /// of its `FileMediaDocument.Phase`, and `error` its `FileMediaFailure`.
     let loadState: String
     let error: String?
     let isDirty: Bool
@@ -255,6 +255,7 @@ enum ControlMarkdownCommands {
         let size = document?.phase.naturalSize
         let isImage = if case .image = document?.phase { true } else { false }
         let zoom = isImage ? document?.savedZoom.onScreen : nil
+        let failure: FileMediaFailure? = if case .failed(let failure) = document?.phase { failure } else { nil }
         let player: AVPlayer? = if case .video(let player, _) = document?.phase { player } else { nil }
         return MarkdownStateResult(
             tabID: tab.id,
@@ -262,7 +263,7 @@ enum ControlMarkdownCommands {
             path: tab.markdownPath ?? "",
             content: FileTabContent.shown(for: tab.markdownPath).rawValue,
             loadState: document?.phase.word ?? "unopened",
-            error: nil,
+            error: failure?.rawValue,
             isDirty: false,
             diskState: MarkdownDocument.DiskState.inSync.rawValue,
             length: 0,

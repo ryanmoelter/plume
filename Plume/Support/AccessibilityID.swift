@@ -307,6 +307,7 @@ enum AccessibilityID {
     static let fileImageCanvas = "file-image-canvas"
     static let fileImageZoomBadge = "file-image-zoom-badge"
     static let fileMediaRevealButton = "file-media-reveal-button"
+    static let fileMediaOpenButton = "file-media-open-button"
     static let markdownRevealButton = "markdown-reveal-button"
     static let markdownShowHereButton = "markdown-show-here-button"
     static let markdownSaveMenuItem = "markdown-save-menu-item"

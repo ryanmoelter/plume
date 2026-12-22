@@ -74,20 +74,20 @@ private struct FileMediaView: View {
                 InlineVideoPlayer(file: document.url, player: player)
                     .fittedInTab(naturalSize)
                     .transition(.opacity)
-            case .failed:
-                unavailable(
-                    "Can't Open \(document.fileName)",
-                    symbol: "exclamationmark.triangle",
+            case .failed(.tooLarge):
+                failed("\(document.fileName) Is Too Large to Show", message: "Another app may be able to open it.")
+            case .failed(.unreadable):
+                failed(
+                    "Can't Show \(document.fileName)",
                     message: document.content == .video
                         ? "The video may be damaged or incomplete, or in a format Plume can't play."
-                        : "The image may be damaged or incomplete, or too large to show."
+                        : "The image may be damaged or incomplete."
                 )
-                .transition(.opacity)
             case .missing:
-                unavailable(
+                ContentUnavailableView(
                     "\(document.fileName) Is Missing",
-                    symbol: "trash",
-                    message: "The file was deleted or moved. If it comes back, it shows here again."
+                    systemImage: "trash",
+                    description: Text("The file was deleted or moved. If it comes back, it shows here again.")
                 )
                 .transition(.opacity)
             }
@@ -98,15 +98,19 @@ private struct FileMediaView: View {
         .animation(.easeOut(duration: 0.2), value: document.phase.word)
     }
 
-    private func unavailable(_ title: String, symbol: String, message: String) -> some View {
+    private func failed(_ title: String, message: String) -> some View {
+        let open = { FileTabActions.openInDefaultApp(path: document.path) }
         let reveal = { FileTabActions.revealInFinder(path: document.path) }
         return ContentUnavailableView {
-            Label(title, systemImage: symbol)
+            Label(title, systemImage: "exclamationmark.triangle")
         } description: {
             Text(message)
         } actions: {
+            Button("Open in Default App", action: open)
+                .plumeID(AccessibilityID.fileMediaOpenButton, label: document.fileName, invoke: open)
             Button("Reveal in Finder", action: reveal)
                 .plumeID(AccessibilityID.fileMediaRevealButton, label: document.fileName, invoke: reveal)
         }
+        .transition(.opacity)
     }
 }

@@ -68,6 +68,13 @@ final class FileMediaStore {
     }
 }
 
+/// Why a file that is there can't be shown.
+nonisolated enum FileMediaFailure: String, Sendable {
+    /// Past `RemoteMediaLimits`.
+    case tooLarge = "too-large"
+    case unreadable
+}
+
 /// The image or video a file tab shows. It watches its file only while some
 /// view shows it, and checks the file again each time one appears. What is
 /// on screen stays there until a newer version has loaded.
@@ -78,7 +85,7 @@ final class FileMediaDocument {
         case loading
         case image(NSImage, isAnimated: Bool)
         case video(AVPlayer, naturalSize: CGSize)
-        case failed
+        case failed(FileMediaFailure)
         case missing
 
         var word: String {
@@ -234,7 +241,7 @@ final class FileMediaDocument {
             loadCount += 1
         case .failed, .missing:
             if case .video(let player, _) = phase { player.pause() }
-            if case .failed = read { phase = .failed } else { phase = .missing }
+            if case .failed(let failure) = read { phase = .failed(failure) } else { phase = .missing }
             imageBytes = 0
             stamp = nil
         }
@@ -246,7 +253,7 @@ final class FileMediaDocument {
         case unchanged
         case image(NSImage, isAnimated: Bool, bytes: Int, stamp: LocalFileStamp)
         case video(CGSize, stamp: LocalFileStamp)
-        case failed
+        case failed(FileMediaFailure)
         case missing
 
         var keepsMedia: Bool {
@@ -273,20 +280,35 @@ final class FileMediaDocument {
         if stamp == known { return .unchanged }
         guard let type = try? manager.attributesOfItem(atPath: target.path)[.type] as? FileAttributeType,
               type == .typeRegular
-        else { return .failed }
+        else { return .failed(.unreadable) }
         switch content {
         case .image:
             guard let resolved = RemoteMediaStore.decodedImage(url, maxPixelSize: nil, svgScale: svgScale),
                   case .image(let image, _, let isAnimated) = resolved.entry
-            else { return .failed }
+            else { return .failed(isTooLarge(imageAt: url) ? .tooLarge : .unreadable) }
             if let size = naturalSize(ofImageAt: url, decoded: image.size) { image.size = size }
             return .image(image, isAnimated: isAnimated, bytes: resolved.cost, stamp: stamp)
         case .video:
-            guard let size = await RemoteMediaStore.videoSize(url) else { return .failed }
+            guard let size = await RemoteMediaStore.videoSize(url) else { return .failed(.unreadable) }
             return .video(size, stamp: stamp)
         case .markdown:
-            return .failed
+            return .failed(.unreadable)
         }
+    }
+
+    /// Whether an image that didn't decode was refused for its size.
+    private nonisolated static func isTooLarge(imageAt url: URL) -> Bool {
+        if let source = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetType(source) != nil {
+            guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? Int,
+                  let height = properties[kCGImagePropertyPixelHeight] as? Int
+            else { return false }
+            return RemoteMediaLimits.budget(frames: CGImageSourceGetCount(source), width: width, height: height) == .refuse
+        }
+        guard url.pathExtension.lowercased() == "svg", let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return false }
+        if data.count > Int(RemoteMediaLimits.imageBytes) { return true }
+        guard let size = NSImage(data: data)?.size else { return false }
+        return size.width * size.height > CGFloat(RemoteMediaLimits.maxImagePixels)
     }
 
     /// Nil for an SVG, which has a size in points already. `decoded` counts

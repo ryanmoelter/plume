@@ -143,6 +143,28 @@ struct FileMediaDocumentTests {
         }
     }
 
+    @Test func aFailureSaysWhetherTheImageIsTooLarge() async throws {
+        try await Self.withFolder { folder in
+            let files: [(name: String, data: Data, failure: FileMediaFailure)] = [
+                ("huge.png", try MarkdownMediaTests.blankPNG(width: 12_000, height: 10_000), .tooLarge),
+                ("a.svg", Data(#"<svg xmlns="http://www.w3.org/2000/svg" width="20000" height="20000"/>"#.utf8), .tooLarge),
+                ("a.png", Data("not an image".utf8), .unreadable),
+                ("b.svg", Data("not an image".utf8), .unreadable),
+            ]
+            for file in files {
+                let url = folder.appending(path: file.name)
+                try file.data.write(to: url)
+                let document = Self.document(url)
+                await document.checkDisk()
+                guard case .failed(let failure) = document.phase else {
+                    Issue.record("\(file.name) is \(document.phase.word)")
+                    continue
+                }
+                #expect(failure == file.failure, "\(file.name)")
+            }
+        }
+    }
+
     @Test func aFolderNamedLikeAnImageFails() async throws {
         try await Self.withFolder { folder in
             let url = folder.appending(path: "shot.png")
