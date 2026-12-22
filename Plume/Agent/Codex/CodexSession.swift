@@ -1897,7 +1897,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
             runChildTool(.init(declinedText: "") { _ in tools.run(call) }, id: id, approved: false)
         case .ask:
             let request = tools.approval(for: call)
-            childToolApprovals[key] = .init(declinedText: request.declinedText) { _ in tools.run(request.call) }
+            childToolApprovals[key] = .init(declinedText: request.declinedText) { _ in tools.run(request) }
             enqueue(permission: PendingPermission(
                 id: key, toolName: tool.rawValue, displayName: request.title,
                 input: params["arguments"]?.objectValue ?? [:], description: request.description, decisionReason: nil,

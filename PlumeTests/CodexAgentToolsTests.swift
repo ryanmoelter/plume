@@ -242,7 +242,37 @@ struct CodexAgentToolsTests {
         let approval = tools(cody).approval(for: .message(to: "ben", text: "Hi", quiet: true))
         #expect(approval.description == "To “Ben”, in the task “Task of Ben”")
         #expect(approval.call == .message(to: ben.id.uuidString, text: "Hi", quiet: true))
-        #expect(tools(cody).approval(for: .message(to: "Zed", text: "Hi", quiet: false)).description == nil)
+    }
+
+    @Test func aMessageToNoSingleAgentKeepsTheRefusalFromTheCard() throws {
+        let lines = Lines()
+        let cody = try agent("Cody", provider: .codex)
+        let (one, two) = (try agent("Twin", lines: lines), try agent("Twin", lines: lines))
+        let tools = tools(cody)
+        let unknown = tools.approval(for: .message(to: "Zed", text: "Hi", quiet: false))
+        let ambiguous = tools.approval(for: .message(to: "Twin", text: "Hi", quiet: false))
+        for approval in [unknown, ambiguous] {
+            #expect(approval.title == "Message another agent")
+            #expect(approval.description == "No single open agent matches this name or ID, so nothing will be sent.")
+        }
+
+        let zed = try agent("Zed", lines: lines)
+        defer { forget(cody, one, two, zed) }
+        two.title = "Other"
+        #expect(tools.run(unknown) == .failure("no open agent is called \"Zed\"; \(AgentCommandSurface.codexTool.listAgents)"))
+        #expect(tools.run(ambiguous).isError)
+        #expect(tools.run(ambiguous).text.hasPrefix("2 agents are called \"Twin\""))
+        #expect(!lines.all.contains { $0.contains("Hi") })
+        #expect(!tools.run(.message(to: "Zed", text: "Hi", quiet: false)).isError)
+    }
+
+    /// The recipient closed while the card waited, and another agent took its ID as a name.
+    @Test func anIDNeverMatchesAName() throws {
+        let (cody, ben) = (try agent("Cody", provider: .codex), try agent("Ben"))
+        defer { forget(cody, ben) }
+        let id = UUID().uuidString
+        ben.title = id
+        #expect(tools(cody).run(.message(to: id, text: "Hi", quiet: false)).isError)
     }
 
     // MARK: - Through the session

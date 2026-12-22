@@ -10,6 +10,7 @@ struct AgentMessaging {
     var coordinator: ChildSessionCoordinator = .shared
 
     nonisolated enum Refusal: Error, Equatable {
+        case noOpenWindow
         case noCallingAgent
         case unknownAgent(String)
         /// Several agents share the name.
@@ -26,6 +27,8 @@ struct AgentMessaging {
 
         func message(for surface: AgentCommandSurface) -> String {
             switch self {
+            case .noOpenWindow:
+                return "Plume has no open window"
             case .noCallingAgent:
                 return "not called from an open Plume agent tab, so there is no agent to send this from"
             case .unknownAgent(let reference):
@@ -107,8 +110,8 @@ struct AgentMessaging {
         ))
     }
 
-    func recipient(_ reference: String) -> TaskTab? {
-        try? resolve(reference, among: agents().map(\.tab)).get()
+    func recipient(_ reference: String) -> Result<TaskTab, Refusal> {
+        resolve(reference, among: agents().map(\.tab))
     }
 
     static func note(_ text: String, from sender: TaskTab, to recipient: TaskTab) -> ChildSessionWakePolicy.Note {
@@ -144,7 +147,9 @@ struct AgentMessaging {
     /// can't land on an agent whose name only starts the same.
     private func resolve(_ reference: String, among agents: [TaskTab]) -> Result<TaskTab, Refusal> {
         let reference = reference.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let id = UUID(uuidString: reference), let tab = agents.first(where: { $0.id == id }) { return .success(tab) }
+        if let id = UUID(uuidString: reference) {
+            return agents.first { $0.id == id }.map { .success($0) } ?? .failure(.unknownAgent(reference))
+        }
         let named = agents.filter {
             TitleStore.shared.chipTitle(for: $0).trimmingCharacters(in: .whitespacesAndNewlines)
                 .compare(reference, options: .caseInsensitive) == .orderedSame
@@ -180,14 +185,14 @@ private extension AgentDeliveryState {
 
 extension CLICommandHandler {
     func listAgents(_ params: CLIRequest.ListAgents) -> CLIResponse {
-        guard let messaging = agentMessaging else { return .failure("Plume has no open window") }
+        guard let messaging = agentMessaging else { return .failure(AgentMessaging.Refusal.noOpenWindow.message) }
         var response = CLIResponse.success
         response.agents = messaging.list(calledFrom: params.tabID)
         return response
     }
 
     func messageAgent(_ params: CLIRequest.MessageAgent, surface: AgentCommandSurface = .commandLine) -> CLIResponse {
-        guard let messaging = agentMessaging else { return .failure("Plume has no open window") }
+        guard let messaging = agentMessaging else { return .failure(AgentMessaging.Refusal.noOpenWindow.message) }
         switch messaging.send(params) {
         case .success(let receipt):
             var response = CLIResponse.success
@@ -199,8 +204,8 @@ extension CLICommandHandler {
     }
 
     /// The open agent a message to `reference` would reach.
-    func messageRecipient(_ reference: String) -> TaskTab? {
-        agentMessaging?.recipient(reference)
+    func messageRecipient(_ reference: String) -> Result<TaskTab, AgentMessaging.Refusal> {
+        agentMessaging?.recipient(reference) ?? .failure(.noOpenWindow)
     }
 
     private var agentMessaging: AgentMessaging? {

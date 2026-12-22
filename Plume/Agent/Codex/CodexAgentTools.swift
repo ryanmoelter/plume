@@ -28,6 +28,8 @@ struct CodexAgentTools {
     struct Approval {
         /// What runs once the user allows it.
         var call: Call
+        /// What an allowed call answers instead of running.
+        var refusal: String?
         var title: String
         var description: String?
         var declinedText: String
@@ -141,6 +143,10 @@ struct CodexAgentTools {
         return Int(exactly: number)
     }
 
+    func run(_ approval: Approval) -> PlumeMCPServer.ToolResult {
+        approval.refusal.map { .failure($0) } ?? run(approval.call)
+    }
+
     func run(_ call: Call) -> PlumeMCPServer.ToolResult {
         guard tab.isSessionOpen else { return .failure("This session's tab is closed.") }
         let tabID = tab.cliTabID
@@ -186,11 +192,15 @@ struct CodexAgentTools {
             return .init(call: call, title: "List the agents open in Plume", declinedText: "The user declined to list the agents.")
         case .message(let to, let text, let quiet):
             var approval = Approval(call: call, title: "Message another agent", declinedText: "The user declined to send this message.")
-            if let recipient = handler.messageRecipient(to) {
-                // A name could mean another agent by the time the user answers.
+            // Decided now, because a name could mean another agent by the time the user answers.
+            switch handler.messageRecipient(to) {
+            case .success(let recipient):
                 approval.call = .message(to: recipient.id.uuidString, text: text, quiet: quiet)
                 let task = recipient.task.map { ", in the task “\(TitleStore.shared.displayTitle(for: $0))”" } ?? ""
                 approval.description = "To “\(TitleStore.shared.chipTitle(for: recipient))”\(task)"
+            case .failure(let refusal):
+                approval.refusal = refusal.message(for: .codexTool)
+                approval.description = "No single open agent matches this name or ID, so nothing will be sent."
             }
             return approval
         case .watchQuota:
