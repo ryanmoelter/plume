@@ -27,7 +27,9 @@ struct QuotaWatchSources {
     /// Whether use past 100% spends usage credits.
     func creditsAreOn(for provider: AgentProviderKind) -> Bool {
         guard provider.reportsQuotaCredits, let snapshot = claude.snapshot else { return false }
-        return snapshot.credit?.isEnabled == true || snapshot.rateLimit.isUsingOverage
+        if snapshot.rateLimit.isUsingOverage { return true }
+        guard let credit = snapshot.credit, credit.isEnabled == true else { return false }
+        return credit.remainingCents.map { $0 > 0 } ?? true
     }
 
     private func claudeReadings(includesFable: Bool, recordedAt date: Date?) -> [QuotaWatch.Reading] {
