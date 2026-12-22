@@ -270,6 +270,76 @@ struct AgentPeerMessageTests {
         #expect(link?.direction == .from)
     }
 
+    // MARK: - `plume agent message`
+
+    private static let agentNote = ChildSessionFormats.messageFromAgentNote(
+        sender: .init(sessionID: "6F1C", title: "Fix login", name: nil), relation: .unrelated, canReply: true,
+        text: "Ready to merge.\n\n- one"
+    )
+
+    private func expectAgentsMessage(_ messages: [ChatMessage]) {
+        let result = pieces(messages)
+        #expect(kinds(result).first == "row")
+        #expect(recipients(result) == [AgentPeerLink(
+            direction: .from, peer: .unrelatedSession("6F1C"), name: "Fix login", event: "Message"
+        )])
+        #expect(recipients(result).first?.sitsAbove == true)
+        #expect(recipients(result).first?.relation() == "From another session")
+        #expect(result.contains { $0.wash == .agentBubble })
+        #expect(!result.contains { $0.wash == .bubble })
+        #expect(!result.contains { $0.copySource?.contains("system-reminder") == true })
+    }
+
+    @Test func anAgentsMessageReadsBackFromClaudesTranscript() throws {
+        expectAgentsMessage(try parsed(.object([
+            "type": .string("user"), "uuid": .string("u1"), "isSidechain": .bool(false),
+            "message": .object(["role": .string("user"), "content": .string(Self.agentNote)])
+        ])))
+    }
+
+    @Test func anAgentsMessageReadsBackFromCodexsItems() throws {
+        let store = CodexItemStore()
+        let tabID = UUID()
+        store.upsert(tabID: tabID, item: .object([
+            "id": .string("u"), "type": .string("userMessage"),
+            "content": .array([.object(["type": .string("text"), "text": .string(Self.agentNote)])])
+        ]), turnID: "one", lifecycle: .completed)
+        expectAgentsMessage(try #require(store.transcript(forTab: tabID)).messages)
+    }
+
+    /// Antigravity echoes nothing, so its live row is what Plume records and
+    /// its reloaded one is the wire text, in chunks.
+    @Test func anAgentsMessageDrawsTheSameLiveAndReloadedInAntigravity() throws {
+        let store = AntigravityItemStore()
+        let (live, reloaded) = (UUID(), UUID())
+        let turn = OutgoingTurn(parts: [.host(HostMessage(
+            display: [.text("Fix login sent a message")], wire: [.text(Self.agentNote)], origin: .outsideNotes([])
+        ))])
+        store.recordUserMessage(tabID: live, blocks: turn.transcriptBlocks)
+        for chunk in [Self.agentNote.prefix(40), Self.agentNote.dropFirst(40)] {
+            store.applySessionUpdate(tabID: reloaded, update: .object([
+                "sessionUpdate": .string("user_message_chunk"),
+                "content": .object(["type": .string("text"), "text": .string(String(chunk))])
+            ]))
+        }
+        for tabID in [live, reloaded] {
+            expectAgentsMessage(try #require(store.transcript(forTab: tabID)).messages)
+        }
+    }
+
+    @Test func aBriefStillReadsAsItsPromptInAntigravity() {
+        let turn = OutgoingTurn(parts: [.host(HostMessage(display: [.text("Look")], wire: [.text("Task:\nLook")]))])
+        #expect(turn.transcriptBlocks == [.text("Look")])
+    }
+
+    @Test func aFooterWithoutTheUnrelatedMarkIsARelatedSessions() {
+        let old = SideSessionEvent.decoding(body: #"{"event":"message","session_id":"6F1C","text":"Hi","from_parent":false}"#)
+        #expect(!old.fromUnrelated)
+        #expect(!old.footer.contains("from_unrelated"))
+    }
+
+    // MARK: - Notes with no text
+
     @Test func aReceivedNoteWithNoTextIsOnlyItsRow() {
         for fromParent in [true, false] {
             let result = pieces([message("m", .user, [sideNote(fromParent: fromParent, text: "")])])
