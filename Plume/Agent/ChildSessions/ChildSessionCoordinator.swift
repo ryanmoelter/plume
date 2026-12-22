@@ -47,7 +47,7 @@ final class ChildSessionCoordinator {
     /// interrupted turn ended even when a queued message starts the next one.
     private var finishedTurns: [UUID: Int] = [:]
     /// Quota alerts `deliverQuotaAlert` has yet to place, by tab.
-    var quotaAlertsBeingDelivered: [UUID: [ChildSessionWakePolicy.Note]] = [:]
+    var quotaAlertsBeingDelivered: [UUID: [QuotaAlertBeingDelivered]] = [:]
     /// Per parent, what cancels the wake check due when a waking message's
     /// debounce ends or a working child reaches
     /// `ChildSessionWakePolicy.workingLimit`.
@@ -120,6 +120,10 @@ final class ChildSessionCoordinator {
         session.onTurnFinished = { [weak self, weak tab] outcome in
             guard let self, let tab, tab.isSessionOpen else { return }
             self.turnFinished(in: tab, outcome: outcome)
+        }
+        session.onHostMessagesMissedTurn = { [weak self, weak tab] messages in
+            guard let self, let tab, tab.isSessionOpen else { return }
+            self.hostMessagesMissedTurn(messages, in: tab)
         }
         session.onHostMessagesReturned = { [weak self, weak tab] messages in
             guard let self, let tab, tab.isSessionOpen else { return }
@@ -908,6 +912,9 @@ final class ChildSessionCoordinator {
         policies[tab.id] = policy
         settle(tab, due)
         guard let waiting = policies[tab.id] else { return .sent }
+        if waiting.waitsForTurnEnd(note), !HostMessageDelivery.isWorking(tab), Self.awaitsPlanAnswer(tab) {
+            return .heldForUser
+        }
         if waiting.waitsForTurnEnd(note) {
             return HostMessageDelivery.isWorking(tab) ? .queued : .wakingShortly
         }
@@ -918,12 +925,36 @@ final class ChildSessionCoordinator {
     /// `ChildSessionWakePolicy.withdrawQuotaAlerts`.
     func withdrawQuotaAlerts(from tabID: UUID, on windows: Set<String>?) {
         policies[tabID]?.withdrawQuotaAlerts(on: windows)
-        quotaAlertsBeingDelivered[tabID]?.removeAll { $0.isQuotaAlert(on: windows) }
-        let session = AgentSessionManager.shared.existingSession(for: tabID) as? HeadlessSession
-        session?.discardUnreadHostMessages { message in
-            guard case .outsideNotes(let notes, _) = message.origin else { return false }
-            return notes.allSatisfy { $0.isQuotaAlert(on: windows) }
+        quotaAlertsBeingDelivered[tabID]?.removeAll { $0.note.isQuotaAlert(on: windows) }
+        rewriteUnreadHostMessages(for: tabID) { $0.withoutQuotaAlerts(on: windows) }
+    }
+
+    /// Keeps the unread quota alerts on any of `windows` from waking the
+    /// tab, whose provider would refuse the turn.
+    func holdQuotaAlerts(for tabID: UUID, on windows: Set<String>) {
+        policies[tabID]?.holdQuotaAlerts(onAnyOf: windows)
+        for index in quotaAlertsBeingDelivered[tabID]?.indices ?? 0..<0
+        where quotaAlertsBeingDelivered[tabID]?[index].note.isQuotaAlert(onAnyOf: windows) == true {
+            quotaAlertsBeingDelivered[tabID]?[index].isQuiet = true
         }
+        rewriteUnreadHostMessages(for: tabID) { $0.holdingQuotaAlerts(onAnyOf: windows) }
+    }
+
+    private func rewriteUnreadHostMessages(for tabID: UUID, _ rewrite: (HostMessage) -> HostMessage?) {
+        let session = AgentSessionManager.shared.existingSession(for: tabID)
+        if let session = session as? HeadlessSession {
+            session.rewriteUnreadHostMessages(rewrite)
+        } else if let session = session as? CodexSession {
+            session.rewriteUnreadHostMessages(rewrite)
+        } else if let session = session as? AntigravitySession {
+            session.rewriteUnreadHostMessages(rewrite)
+        }
+    }
+
+    /// Codex ends the turn that proposes a plan. The other providers hold
+    /// theirs open until the user answers.
+    private static func awaitsPlanAnswer(_ tab: TaskTab) -> Bool {
+        (AgentSessionManager.shared.existingSession(for: tab.id) as? CodexSession)?.planProposal != nil
     }
 
     private func recheckWake(of parent: TaskTab, excluding childID: UUID? = nil) {
@@ -961,7 +992,10 @@ final class ChildSessionCoordinator {
         let working = workingChildren(of: parent).filter { session in
             session.tabID != childID && ChildSessionWakePolicy.holdsWakes(workingSince: session.workingSince, now: now)
         }
-        return .init(parentIsWorking: HostMessageDelivery.isWorking(parent), childIsWorking: !working.isEmpty, now: now)
+        return .init(
+            parentIsWorking: HostMessageDelivery.isWorking(parent), childIsWorking: !working.isEmpty,
+            parentAwaitsPlanAnswer: Self.awaitsPlanAnswer(parent), now: now
+        )
     }
 
     /// The running sessions of `parent`'s open children that are mid-turn.
@@ -986,19 +1020,9 @@ final class ChildSessionCoordinator {
     /// user's next message to carry.
     private func wake(_ parent: TaskTab, with notes: [ChildSessionWakePolicy.Note], excluding childID: UUID? = nil) {
         guard !notes.isEmpty else { return }
-        let joined = Self.joined(notes)
-        let display = ChildSessionFormats.summary(ofNotes: joined)
-        let origin: HostMessageOrigin
-        let wire: String
-        if notes.allSatisfy({ $0.kind == .fromOutside }) {
-            origin = .outsideNotes(notes)
-            wire = joined
-        } else {
-            let stillWorking = workingChildren(of: parent).contains { $0.tabID != childID }
-            origin = .notes(notes)
-            wire = joined + "\n\n" + ChildSessionFormats.wakeFooter(sessionsStillWorking: stillWorking)
-        }
-        if let task = parent.task, HostMessageDelivery.submit(wire, display: display, origin: origin, to: parent, in: task) {
+        let stillWorking = workingChildren(of: parent).contains { $0.tabID != childID }
+        let message = HostMessage(notes: notes, sessionsStillWorking: stillWorking)
+        if let task = parent.task, HostMessageDelivery.submit([message], to: parent, in: task) {
             return
         }
         Log.agent.error("Could not deliver notes to tab \(parent.id, privacy: .public)")
@@ -1013,12 +1037,9 @@ final class ChildSessionCoordinator {
         let wasInterrupted = policies[child.id]?.isInterrupted == true
         policies[child.id]?.parentPutToWork()
         let waiting = policies[child.id]?.takeHeldFromOutside() ?? []
-        let carried = waiting.isEmpty ? nil : HostMessage(
-            display: [.text(ChildSessionFormats.summary(ofNotes: Self.joined(waiting)))],
-            wire: [.text(Self.joined(waiting))],
-            origin: .outsideNotes(waiting)
-        )
-        if HostMessageDelivery.submit(text, display: display, origin: origin, carrying: carried, to: child, in: task) {
+        let carried = waiting.isEmpty ? nil : HostMessage(notes: waiting)
+        let message = HostMessage(display: [.text(display)], wire: [.text(text)], origin: origin)
+        if HostMessageDelivery.submit([carried, message].compactMap(\.self), to: child, in: task) {
             return true
         }
         if !waiting.isEmpty { hold(waiting, for: child) }
@@ -1079,8 +1100,7 @@ final class ChildSessionCoordinator {
         let taken = policy.userWillSend()
         policies[tabID] = policy
         guard !taken.all.isEmpty else { return nil }
-        let text = Self.joined(taken.all)
-        return HostMessage(display: [.text(text)], wire: [.text(text)], origin: .preamble(taken))
+        return HostMessage(preamble: taken)
     }
 
     /// Tags the replies `messages` quote as sent once they are written to the parent's CLI, and untags them

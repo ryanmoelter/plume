@@ -156,7 +156,7 @@ struct InterruptedHostMessageTests {
     @Test func aDiscardedMessageIsNeverGivenBack() throws {
         let (session, _, recorder) = try makeSession()
         #expect(session.steer(Self.alert))
-        session.discardUnreadHostMessages { _ in true }
+        session.rewriteUnreadHostMessages { _ in nil }
         session.debugExit(status: 1, errorLine: nil)
         #expect(recorder.returned.isEmpty)
         #expect(session.queuedMessages.isEmpty)
@@ -250,6 +250,38 @@ struct InterruptedHostMessageTests {
         #expect(!session.isWorking)
         #expect(recorder.missed == [Self.alert])
         #expect(recorder.outcomes.count == 1)
+    }
+
+    // MARK: - The queue
+
+    /// A relaunch puts what the last process never took in the queue.
+    @Test(arguments: [false, true])
+    func stoppingATurnHoldsWhatNobodyAskedForInTheQueue(exits: Bool) throws {
+        let (session, _, recorder) = try makeSession()
+        let brief = HostMessage(display: [.text("shown")], wire: [.text("BRIEF")], origin: .fromParent(text: "BRIEF"))
+        session.submit(QueuedMessage(parts: [.host(Self.alert)]))
+        session.submit(text: "Then this")
+        session.submit(QueuedMessage(parts: [.host(brief)]))
+
+        session.interrupt()
+        if exits {
+            session.debugExit(status: 1, errorLine: nil)
+        } else {
+            try receive(session, Self.result)
+        }
+
+        #expect(recorder.returned == [Self.alert])
+        #expect(!recorder.lines.contains { $0.contains("ALERT") })
+        #expect(recorder.lines.contains { $0.contains("Then this") } == !exits)
+        #expect(session.queue.last?.parts == [.host(brief)])
+    }
+
+    @Test func aQueuedAlertStillRunsWhenTheTurnFinishes() throws {
+        let (session, _, recorder) = try makeSession()
+        session.submit(QueuedMessage(parts: [.host(Self.alert)]))
+        try receive(session, Self.result)
+        #expect(recorder.returned.isEmpty)
+        #expect(recorder.lines.contains { $0.contains("ALERT") })
     }
 
     // MARK: - A process that ends

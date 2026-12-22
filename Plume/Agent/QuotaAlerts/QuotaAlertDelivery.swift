@@ -1,5 +1,10 @@
 import Foundation
 
+struct QuotaAlertBeingDelivered {
+    let note: ChildSessionWakePolicy.Note
+    var isQuiet: Bool
+}
+
 extension ChildSessionCoordinator {
     /// Reaches a working agent after its current tool call where the provider
     /// allows it, and leaves the user's queue alone. Everything else waits
@@ -8,42 +13,33 @@ extension ChildSessionCoordinator {
     /// `withdrawQuotaAlerts` reaches the alert from the moment this returns.
     func deliverQuotaAlert(_ note: ChildSessionWakePolicy.Note, to tab: TaskTab, isQuiet: Bool) -> Task<Void, Never> {
         let tabID = tab.id
-        quotaAlertsBeingDelivered[tabID, default: []].append(note)
+        quotaAlertsBeingDelivered[tabID, default: []].append(.init(note: note, isQuiet: isQuiet))
         return Task {
-            defer { stopDelivering(note, to: tabID) }
-            await deliverIfStillWanted(note, to: tab, isQuiet: isQuiet)
+            guard let alert = takeAlertBeingDelivered(note, to: tabID), QuotaWatchCoordinator.canWatch(tab) else { return }
+            deliverQuotaAlertNow(note, to: tab, isQuiet: alert.isQuiet)
         }
     }
 
-    private func isStillWanted(_ note: ChildSessionWakePolicy.Note, for tab: TaskTab) -> Bool {
-        tab.isSessionOpen && QuotaWatchCoordinator.canWatch(tab) && quotaAlertsBeingDelivered[tab.id]?.contains(note) == true
+    /// Nil once the watch has ended or a newer alert has replaced it.
+    private func takeAlertBeingDelivered(_ note: ChildSessionWakePolicy.Note, to tabID: UUID) -> QuotaAlertBeingDelivered? {
+        guard var alerts = quotaAlertsBeingDelivered[tabID], let index = alerts.firstIndex(where: { $0.note == note })
+        else { return nil }
+        let alert = alerts.remove(at: index)
+        quotaAlertsBeingDelivered[tabID] = alerts.isEmpty ? nil : alerts
+        return alert
     }
 
-    private func stopDelivering(_ note: ChildSessionWakePolicy.Note, to tabID: UUID) {
-        guard var notes = quotaAlertsBeingDelivered[tabID] else { return }
-        if let index = notes.firstIndex(of: note) { notes.remove(at: index) }
-        quotaAlertsBeingDelivered[tabID] = notes.isEmpty ? nil : notes
-    }
-
-    private func deliverIfStillWanted(_ note: ChildSessionWakePolicy.Note, to tab: TaskTab, isQuiet: Bool) async {
-        guard isStillWanted(note, for: tab) else { return }
+    private func deliverQuotaAlertNow(_ note: ChildSessionWakePolicy.Note, to tab: TaskTab, isQuiet: Bool) {
         if HostMessageDelivery.isWorking(tab) {
-            let message = HostMessage(
-                display: [.text(ChildSessionFormats.summary(ofNotes: note.text))],
-                wire: [.text(note.text)],
-                origin: .outsideNotes([note], wakes: !isQuiet)
-            )
+            let message = HostMessage(notes: [note], wakes: !isQuiet)
             let session = AgentSessionManager.shared.existingSession(for: tab.id)
             // Antigravity takes nothing into a running prompt.
             if let claude = session as? HeadlessSession {
                 if claude.steer(message) { return }
             } else if let codex = session as? CodexSession {
-                if await codex.steer(message) { return }
+                if codex.steerAfterToolCall(message) { return }
             }
         }
-        // The watch may have ended, or a newer alert replaced this one, while
-        // Codex answered.
-        guard isStillWanted(note, for: tab) else { return }
         // The policy forgets an interrupt when Plume quits; the status does not.
         let isInterrupted = StatusEngine.shared.ownStatus(forTab: tab.id) == .interrupted
         deliver(note, to: tab, wakes: !isQuiet && !isInterrupted && HostMessageDelivery.canReach(tab))

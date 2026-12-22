@@ -130,12 +130,24 @@ final class CodexSession: AgentSession, SideQuestionSession {
     private(set) var workingSince: Date?
     @ObservationIgnored var onTurnFinished: ((AgentTurnOutcome) -> Void)?
     @ObservationIgnored var onHostMessagesReturned: (([HostMessage]) -> Void)?
+    /// Handed the messages the turn ended without taking, before it reports.
+    @ObservationIgnored var onHostMessagesMissedTurn: (([HostMessage]) -> Void)?
     /// Told when host messages, preambles included, reach app-server.
     @ObservationIgnored var onHostMessagesWritten: (([HostMessage]) -> Void)?
     @ObservationIgnored var onThreadAdopted: ((String) -> Void)?
     private var activeHosts: [HostMessage] = []
     private var finalReply: String?
     private var finalReplyID: String?
+    /// A note nobody asked for arrived after the turn's work was done, so
+    /// `finalReply` stays the turn's report instead of the answer to the note.
+    private var keepsFinalReply = false
+    private var hasUsedToolSinceFinalReply = false
+    /// The current turn's tool calls whose result the model has yet to read.
+    private var openToolItemIDs: Set<String> = []
+    /// Host messages for the running turn, until Codex takes them.
+    @ObservationIgnored private(set) var hostMessagesAwaitingToolCall: [HostMessage] = []
+    /// The user interrupted the running turn, which has yet to end.
+    private var isStopping = false
 
     let supportsPlanApproval = true
     let supportsSteering = true
@@ -743,7 +755,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         // A normal follow-up is also an answer to a pending proposal. Clear
         // the decision surface immediately; `send` repeats this for a message
         // queued before the proposal arrived.
-        planProposal = nil
+        if message.parts.areAskedFor { planProposal = nil }
         guard isReady, let threadID = sessionID, !isWorking, pendingCompact == nil, pendingTurnStartSequence == nil else {
             queue.append(message)
             if hasPendingParentBrief, workingSince == nil { workingSince = .now }
@@ -780,13 +792,61 @@ final class CodexSession: AgentSession, SideQuestionSession {
     func steer(_ message: HostMessage) async -> Bool {
         let wire = message.wire.normalized
         // A failure here falls back to the queue, so it is no error to show.
-        guard wire.hasContent, canSteer, await steerTurn(with: wire, reportsFailure: false) else { return false }
+        guard wire.hasContent, canSteer,
+              await steerTurn(with: wire, reportsFailure: false, answersPlan: QueuedMessage.Part.host(message).isAskedFor)
+        else { return false }
         activeHosts.append(message)
         onHostMessagesWritten?([message])
         return true
     }
 
-    private func steerTurn(with normalized: [UserContentBlock], reportsFailure: Bool = true) async -> Bool {
+    /// Steers with a message nobody asked for, but only while a tool call is
+    /// open: once the model has written its last reply, Codex would answer the
+    /// message in the same turn, and that answer would be the turn's report.
+    /// Until a call opens the message waits, and it goes back to the host if
+    /// the turn ends first. False when no turn can take it.
+    func steerAfterToolCall(_ message: HostMessage) -> Bool {
+        guard isWorking, currentTurnID != nil, !hasExited, !isStopping, message.wire.hasContent else { return false }
+        hostMessagesAwaitingToolCall.append(message)
+        steerMessagesAwaitingToolCall()
+        return true
+    }
+
+    private func steerMessagesAwaitingToolCall() {
+        guard !hostMessagesAwaitingToolCall.isEmpty else { return }
+        Task {
+            // One Codex refuses stays listed, for the next call or the turn's end.
+            while !isStopping, !openToolItemIDs.isEmpty, let message = hostMessagesAwaitingToolCall.first,
+                  await steer(message) {
+                if let index = hostMessagesAwaitingToolCall.firstIndex(of: message) {
+                    hostMessagesAwaitingToolCall.remove(at: index)
+                }
+            }
+        }
+    }
+
+    private func reportMissedTurn() {
+        let messages = hostMessagesAwaitingToolCall
+        guard !messages.isEmpty else { return }
+        hostMessagesAwaitingToolCall = []
+        onHostMessagesMissedTurn?(messages)
+    }
+
+    /// Changes the host messages Codex hasn't taken, dropping those `rewrite`
+    /// returns nil for. One left unable to start a turn leaves the queue for
+    /// the host.
+    func rewriteUnreadHostMessages(_ rewrite: (HostMessage) -> HostMessage?) {
+        hostMessagesAwaitingToolCall = hostMessagesAwaitingToolCall.compactMap(rewrite)
+        returnToHost(queue.rewriteHostMessages(rewrite))
+    }
+
+    private func returnToHost(_ messages: [HostMessage]) {
+        if !messages.isEmpty { onHostMessagesReturned?(messages) }
+    }
+
+    private func steerTurn(
+        with normalized: [UserContentBlock], reportsFailure: Bool = true, answersPlan: Bool = true
+    ) async -> Bool {
         guard let threadID = sessionID, let turnID = currentTurnID else { return false }
         isSteering = true
         defer { isSteering = false }
@@ -796,7 +856,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
                 "expectedTurnId": .string(turnID),
                 "input": .array(turnInput(normalized))
             ]))
-            planProposal = nil
+            if answersPlan { planProposal = nil }
             return true
         } catch {
             if reportsFailure {
@@ -826,9 +886,8 @@ final class CodexSession: AgentSession, SideQuestionSession {
         let blocks = turn.wire
         activeHosts = turn.hosts
         if turn.userBlocks != nil { hasUserSubmitted = true }
-        finalReply = nil
-        finalReplyID = nil
-        planProposal = nil
+        forgetTurnProgress()
+        if parts.areAskedFor { planProposal = nil }
         lastError = nil
         streamingText = ""
         streamingThinking = ""
@@ -922,6 +981,10 @@ final class CodexSession: AgentSession, SideQuestionSession {
               !isWorking,
               !queue.isEmpty
         else { return }
+        if planProposal != nil, !sendsQueueAsOneTurn {
+            returnToHost(queue.takeUnasked())
+            guard !queue.isEmpty else { return }
+        }
         let next = sendsQueueAsOneTurn ? takeQueueAsOneTurn() : queue.removeFirst().parts
         send(parts: next, threadID: threadID)
     }
@@ -993,6 +1056,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
     /// of ending it.
     func interrupt() {
         guard isWorking, sessionID != nil else { return }
+        isStopping = true
         interruptRequested = true
         deliverPendingInterruptIfPossible()
     }
@@ -1037,6 +1101,9 @@ final class CodexSession: AgentSession, SideQuestionSession {
         for permission in pendingPermissions where permission.codexElicitation != nil {
             answerElicitation(permission, action: .cancel)
         }
+        let unsent = hostMessagesAwaitingToolCall
+        hostMessagesAwaitingToolCall = []
+        returnToHost(unsent)
         workingSince = nil
         pendingTurnStartSequence = nil
         pendingPermissions.removeAll()
@@ -1482,6 +1549,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
             // the user has to act on.
             if params["willRetry"] != .bool(true) {
                 pendingCompact = nil
+                reportMissedTurn()
                 isWorking = false
                 workingSince = nil
                 currentTurnID = nil
@@ -1509,12 +1577,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
                 if lifecycle == .completed, item["type"]?.stringValue == "plan" {
                     planProposal = itemStore.latestPendingPlan(forTab: tabID)
                 }
-                if lifecycle == .completed, item["type"]?.stringValue == "agentMessage",
-                   item["phase"]?.stringValue != "commentary",
-                   params["turnId"]?.stringValue == currentTurnID {
-                    finalReply = item["text"]?.stringValue
-                    finalReplyID = item["id"]?.stringValue.map { CodexItemStore.messageID(itemID: $0, turnID: params["turnId"]?.stringValue) }
-                }
+                if params["turnId"]?.stringValue == currentTurnID { followTurn(item, lifecycle) }
             }
         case "item/commandExecution/outputDelta":
             if let itemID = params["itemId"]?.stringValue {
@@ -1541,6 +1604,35 @@ final class CodexSession: AgentSession, SideQuestionSession {
         }
     }
 
+    private func followTurn(_ item: JSONValue, _ lifecycle: CodexItemStore.ItemLifecycle) {
+        let type = item["type"]?.stringValue
+        if type == "userMessage" {
+            let isAskedFor = CodexItemStore.isAskedFor(userMessage: item)
+            keepsFinalReply = !isAskedFor && (keepsFinalReply || (finalReply != nil && !hasUsedToolSinceFinalReply))
+        } else if type == "agentMessage", lifecycle == .completed, item["phase"]?.stringValue != "commentary", !keepsFinalReply {
+            finalReply = item["text"]?.stringValue
+            finalReplyID = item["id"]?.stringValue.map { CodexItemStore.messageID(itemID: $0, turnID: currentTurnID) }
+            hasUsedToolSinceFinalReply = false
+        } else if let type, let id = item["id"]?.stringValue, CodexItemStore.isLocalToolCall(type) {
+            hasUsedToolSinceFinalReply = true
+            if lifecycle == .started {
+                openToolItemIDs.insert(id)
+                steerMessagesAwaitingToolCall()
+            } else {
+                openToolItemIDs.remove(id)
+            }
+        }
+    }
+
+    private func forgetTurnProgress() {
+        finalReply = nil
+        finalReplyID = nil
+        keepsFinalReply = false
+        hasUsedToolSinceFinalReply = false
+        openToolItemIDs = []
+        isStopping = false
+    }
+
     private func endTurn(_ turn: JSONValue, threadID: String?) {
         let completedID = turn["id"]?.stringValue
         cancelTurnElicitations(threadID: threadID, turnID: completedID)
@@ -1551,6 +1643,8 @@ final class CodexSession: AgentSession, SideQuestionSession {
             )
         }
         if let currentTurnID, let completedID, currentTurnID != completedID { return }
+        // Before the queue moves on, so they can ride its next message.
+        reportMissedTurn()
         pendingCompact = nil
         isWorking = false
         workingSince = nil
@@ -1580,6 +1674,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         case "interrupted":
             StatusEngine.shared.setStatus(.interrupted, taskID: taskID, tabID: tabID)
             queuePaused = !sendsQueueAsOneTurn
+            if queuePaused { returnToHost(queue.takeUnasked()) }
             if pendingTurnStartSequence == nil { flushQueue() }
         default:
             StatusEngine.shared.setStatus(.awaitingReply, taskID: taskID, tabID: tabID)
@@ -1609,8 +1704,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
             replyID: (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : replyID
         )
         activeHosts = []
-        finalReply = nil
-        finalReplyID = nil
+        forgetTurnProgress()
         return outcome
     }
 
@@ -2070,6 +2164,8 @@ final class CodexSession: AgentSession, SideQuestionSession {
         backgroundTasks.stop()
         detachedProcesses?.stop()
         CodexSubagentStore.shared.connectionClosed(tabID: tabID)
+        reportMissedTurn()
+        if isStopping { returnToHost(queue.takeUnasked()) }
         hasExited = true
         exitStatus = status
         isWorking = false

@@ -8,14 +8,10 @@ import Foundation
 /// interrupted tab goes through `ChildSessionCoordinator.deliver`.
 @MainActor
 enum HostMessageDelivery {
-    /// Submits to the tab's running session, or resumes its conversation
-    /// first. `carried` goes in front, in the same turn. False when nothing
-    /// could take it.
+    /// Submits `messages` as one turn to the tab's running session, or
+    /// resumes its conversation first. False when nothing could take them.
     @discardableResult
-    static func submit(
-        _ text: String, display: String, origin: HostMessageOrigin? = nil, carrying carried: HostMessage? = nil,
-        to tab: TaskTab, in task: WorkTask
-    ) -> Bool {
+    static func submit(_ messages: [HostMessage], to tab: TaskTab, in task: WorkTask) -> Bool {
         guard canReach(tab) else { return false }
         let session: any AgentSession
         if let running = runningSession(of: tab) {
@@ -25,8 +21,7 @@ enum HostMessageDelivery {
             else { return false }
             session = resumed
         }
-        let message = HostMessage(display: [.text(display)], wire: [.text(text)], origin: origin)
-        submit([carried, message].compactMap(\.self), to: session)
+        submit(messages, to: session)
         return true
     }
 

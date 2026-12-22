@@ -937,18 +937,30 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         reportMissedTurn(messages.filter { !steer($0) })
     }
 
-    /// Drops the matching host messages the model hasn't read, without giving
-    /// them back to the host. One the CLI has already taken in stays read.
-    func discardUnreadHostMessages(where shouldDiscard: (HostMessage) -> Bool) {
-        hostMessagesAwaitingToolCall.removeAll(where: shouldDiscard)
-        queue.removeAll { message in
-            message.parts.userBlocks == nil && message.parts.hosts.allSatisfy(shouldDiscard)
+    /// Changes the host messages the model hasn't read. One that `rewrite`
+    /// returns nil for is dropped without going back to the host, and one it
+    /// leaves unable to start a turn leaves the queue for the host. One the
+    /// CLI has already taken in stays read.
+    func rewriteUnreadHostMessages(_ rewrite: (HostMessage) -> HostMessage?) {
+        let awaiting = hostMessagesAwaitingToolCall.compactMap(rewrite)
+        if awaiting != hostMessagesAwaitingToolCall { hostMessagesAwaitingToolCall = awaiting }
+        let preamble = unsentPreamble.compactMap(rewrite)
+        if preamble != unsentPreamble { unsentPreamble = preamble }
+        let held = queue.rewriteHostMessages(rewrite)
+        for message in deliveringMessages where message.state != .absorbed && message.isHostOnly {
+            let hosts = message.turn.hosts.map(rewrite)
+            if hosts.allSatisfy({ $0 == nil }) {
+                discardedMessageIDs.insert(message.id)
+                withdrawDeliveringMessage(id: message.id)
+            } else if hosts.contains(where: { $0?.mayStartTurn == false }),
+                      let index = deliveringMessages.firstIndex(where: { $0.id == message.id }) {
+                // The CLI has the text, so only what may follow from it changes.
+                let parts = zip(message.turn.hosts, hosts).map { QueuedMessage.Part.host($1 ?? $0) }
+                guard parts != message.turn.parts else { continue }
+                deliveringMessages[index].turn = OutgoingTurn(parts: parts, preamble: message.turn.preamble)
+            }
         }
-        for message in deliveringMessages
-        where message.state != .absorbed && message.isHostOnly && message.turn.hosts.allSatisfy(shouldDiscard) {
-            discardedMessageIDs.insert(message.id)
-            withdrawDeliveringMessage(id: message.id)
-        }
+        returnToHost(held)
     }
 
     private func takeMessagesAwaitingToolCall() -> [HostMessage] {
@@ -1027,6 +1039,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         queue.insert(contentsOf: startingATurn.map { QueuedMessage(parts: [.host($0)]) }, at: 0)
         requeue(delivering: messages)
         returnToHost(waiting.filter { !startingATurn.contains($0) })
+        if wasInterrupted { returnToHost(queue.takeUnasked()) }
     }
 
     private func requeue(delivering messages: [DeliveringMessage]) {
@@ -2226,6 +2239,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         retireSentMessagesAfterGrace()
         // Before the queue moves on, so they can ride its next message.
         reportMissedTurn(takeMessagesAwaitingToolCall())
+        if wasInterrupted { returnToHost(queue.takeUnasked()) }
         var outcome = outcome(of: result)
         let endedHostMessages = turnHostMessages
         turnHostMessages = HostMessageTally()
@@ -2451,7 +2465,7 @@ struct DeliveringMessage: Identifiable, Equatable {
     }
 
     let id: String
-    let turn: OutgoingTurn
+    var turn: OutgoingTurn
     var state = State.delivering
     /// The user interrupted before the CLI took it in.
     var isStopped = false
@@ -2554,6 +2568,13 @@ struct QueuedMessage: Identifiable, Equatable {
             case .host(let message): message.wire
             }
         }
+
+        var isAskedFor: Bool {
+            switch self {
+            case .user: true
+            case .host(let message): message.isFromParent
+            }
+        }
     }
 
     let id: UUID
@@ -2583,7 +2604,7 @@ extension [QueuedMessage.Part] {
 
     /// Whether the user or the parent session sent any of them, rather than
     /// only another agent or Plume.
-    var areAskedFor: Bool { userBlocks != nil || hosts.contains(where: \.isFromParent) }
+    var areAskedFor: Bool { contains(where: \.isAskedFor) }
 }
 
 /// One user turn as the queue shows it and as the CLI gets it.

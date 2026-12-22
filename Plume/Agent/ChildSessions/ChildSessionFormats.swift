@@ -204,8 +204,16 @@ nonisolated enum ChildSessionFormats {
         return wrap(reminder, event)
     }
 
+    private static let messageFromParentOpening = "The session that started this one, "
+
+    /// Whether `text` holds a `messageFromParentNote`. The footer alone can't
+    /// say: a parent's `plume agent message` carries the same one.
+    static func holdsMessageFromParent(_ text: String) -> Bool {
+        text.contains("<system-reminder>\n\(messageFromParentOpening)")
+    }
+
     static func messageFromParentNote(parent: Participant, text: String) -> String {
-        let reminder = "The session that started this one, \"\(neutralized(parent.title))\" (\(parent.sessionID)), sent you a message: \"\(neutralized(text))\" Your reply at the end of this turn reaches it on its own."
+        let reminder = "\(messageFromParentOpening)\"\(neutralized(parent.title))\" (\(parent.sessionID)), sent you a message: \"\(neutralized(text))\" Your reply at the end of this turn reaches it on its own."
         let event = SideSessionEvent(
             kind: .message, sessionID: parent.sessionID, name: parent.name, title: parent.title, text: text, fromParent: true
         )

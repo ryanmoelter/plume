@@ -260,6 +260,99 @@ struct QuotaWatchCoordinatorTests {
         }
     }
 
+    /// The alert waits for the turn's end, and the group fills up meanwhile.
+    @Test(arguments: [false, true])
+    func aWaitingAlertStopsWakingOnceItsWindowIsUsedUp(credits: Bool) async throws {
+        let agent = try agent()
+        defer { forget(agent) }
+        await use(0.5)
+        watches.watch(agent.tab)
+        agent.session.submit(text: "busy")
+        await use(0.96)
+        await use(1, overage: credits)
+
+        try finishTurn(agent.session)
+        #expect(agent.session.isWorking == credits)
+        #expect(agent.lines.alerts.count == (credits ? 1 : 0))
+        if !credits {
+            agent.session.submit(text: "Go on")
+            #expect(agent.lines.alerts.first?.contains("5h quota at 96%") == true)
+        }
+    }
+
+    @Test func aUsedUpWindowTakesItsAlertOffTheQueue() async throws {
+        let agent = try agent()
+        defer { forget(agent) }
+        await use(0.96)
+        watches.watch(agent.tab)
+        agent.session.submit(text: "busy")
+        agent.session.submit(QueuedMessage(parts: [.host(HostMessage(notes: [note("alert", on: ["5h"])]))]))
+
+        await use(1)
+        #expect(agent.session.queue.isEmpty)
+        try finishTurn(agent.session)
+        #expect(!agent.session.isWorking)
+        #expect(agent.session.userMessagePreamble?()?.wire.plainText.contains("alert") == true)
+    }
+
+    @Test func spentCreditsCountAsOff() {
+        func creditsAreOn(_ credit: UsageCredit, overage: Bool = false) -> Bool {
+            let store = QuotaStore()
+            store.record(rateLimit(1, 0.1, resetsIn: 7200, overage: overage), at: clock.now)
+            store.record(ClaudeUsageReading(credit: credit), at: clock.now)
+            return QuotaWatchSources(claude: store).creditsAreOn(for: .claudeCode)
+        }
+        #expect(creditsAreOn(.init(isEnabled: true)))
+        #expect(creditsAreOn(.init(usedCents: 100, limitCents: 500, isEnabled: true)))
+        #expect(creditsAreOn(.init(balanceCents: 1, isEnabled: true)))
+        #expect(!creditsAreOn(.init(usedCents: 500, limitCents: 500, isEnabled: true)))
+        #expect(!creditsAreOn(.init(balanceCents: 0, isEnabled: true)))
+        #expect(!creditsAreOn(.init(balanceCents: -5, isEnabled: true)))
+        #expect(creditsAreOn(.init(balanceCents: 0, isEnabled: true), overage: true))
+    }
+
+    private func note(_ text: String, on windows: Set<String> = []) -> ChildSessionWakePolicy.Note {
+        .init(childID: nil, text: text, kind: .fromOutside, quotaWindows: windows)
+    }
+
+    /// A session that isn't ready yet queues what wakes it.
+    @Test(arguments: AgentProviderKind.allCases)
+    func withdrawingReachesEveryProvidersQueue(provider: AgentProviderKind) throws {
+        let tab = try tab(provider)
+        let taskID = try #require(tab.task).id
+        let queue: () -> [QueuedMessage]
+        let submit: (QueuedMessage) -> Void
+        switch provider {
+        case .claudeCode:
+            let session = HeadlessSession(tabID: tab.id, taskID: taskID)
+            session.debugLineSink = { _ in }
+            session.submit(text: "busy")
+            AgentSessionManager.shared.debugHold(session)
+            (queue, submit) = ({ session.queue }, { session.submit($0) })
+        case .codex:
+            let session = CodexSession(tabID: tab.id, taskID: taskID)
+            AgentSessionManager.shared.debugHold(session)
+            (queue, submit) = ({ session.queue }, { session.submit($0) })
+        case .antigravity:
+            let session = AntigravitySession(tabID: tab.id, taskID: taskID)
+            AgentSessionManager.shared.debugHold(session)
+            (queue, submit) = ({ session.queue }, { session.submit($0) })
+        }
+        defer { _ = AgentSessionManager.shared.detachSession(for: tab.id) }
+        let user = QueuedMessage.Part.user([.text("Go on")])
+        submit(.init(parts: [.host(HostMessage(notes: [note("alert", on: ["5h"])]))]))
+        submit(.init(parts: [.host(HostMessage(notes: [note("alert", on: ["5h"]), note("peer")]))]))
+        submit(.init(parts: [.host(HostMessage(notes: [note("alert", on: ["5h"])])), user]))
+        submit(.init(parts: [.host(HostMessage(notes: [note("weekly", on: ["7d"])]))]))
+
+        delivery.withdrawQuotaAlerts(from: tab.id, on: ["5h"])
+        #expect(queue().map(\.parts) == [
+            [.host(HostMessage(notes: [note("peer")]))], [user], [.host(HostMessage(notes: [note("weekly", on: ["7d"])]))]
+        ])
+        delivery.withdrawQuotaAlerts(from: tab.id, on: nil)
+        #expect(queue().map(\.parts) == [[.host(HostMessage(notes: [note("peer")]))], [user]])
+    }
+
     // MARK: - An alert the CLI holds unread
 
     /// A working agent whose alert at 71% is written and not yet read.

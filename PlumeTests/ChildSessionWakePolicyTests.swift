@@ -30,6 +30,14 @@ struct ChildSessionWakePolicyTests {
         #expect(policy.isEmpty)
     }
 
+    @Test func nothingWakesAParentWhosePlanWaitsForAnAnswer() {
+        var policy = ChildSessionWakePolicy()
+        let planWaits = ChildSessionWakePolicy.Activity(parentAwaitsPlanAnswer: true)
+        #expect(policy.noteArrived(note(childA, "a"), wakes: true, planWaits) == nil)
+        #expect(policy.parentTurnFinished(interrupted: false, planWaits) == nil)
+        #expect(policy.userWillSend().all == [note(childA, "a")])
+    }
+
     @Test func notesAFailedWakeCouldNotDeliverWaitForTheUser() {
         var policy = ChildSessionWakePolicy()
         let due = policy.noteArrived(note(childA, "a"), wakes: true, idle) ?? []

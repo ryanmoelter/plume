@@ -142,6 +142,8 @@ final class QuotaWatchCoordinator {
     }
 
     private func record(on tab: TaskTab, watch: QuotaWatch, at date: Date) {
+        let usedUp = usedUpWindows(for: tab)
+        if !usedUp.isEmpty { delivery.holdQuotaAlerts(for: tab.id, on: usedUp) }
         let readings = sources.readings(for: tab, recordedAt: date)
         guard !readings.isEmpty else { return }
         var next = watch
@@ -154,20 +156,20 @@ final class QuotaWatchCoordinator {
             // Saved first, so a crash can't repeat an alert.
             if next != watch { store(next, on: tab) }
             if !endedWindows.isEmpty { delivery.withdrawQuotaAlerts(from: tab.id, on: endedWindows) }
-            if !alerts.isEmpty { send(alerts, to: tab, isQuiet: next.isQuiet || isUsedUp(alerts, for: tab)) }
+            if !alerts.isEmpty {
+                let isUsedUp = !usedUp.isDisjoint(with: alerts.map(\.windowID))
+                send(alerts, to: tab, isQuiet: next.isQuiet || isUsedUp)
+            }
         }
     }
 
-    /// Whether the provider would refuse a turn that one of `alerts` starts.
-    private func isUsedUp(_ alerts: [QuotaWatch.Alert], for tab: TaskTab) -> Bool {
-        guard !sources.creditsAreOn(for: tab.provider) else { return false }
+    /// The windows of each group the provider would refuse a turn in.
+    private func usedUpWindows(for tab: TaskTab) -> Set<String> {
+        guard !sources.creditsAreOn(for: tab.provider) else { return [] }
         let readings = sources.readings(for: tab)
-        let alerting = Set(alerts.map(\.windowID))
-        let groups = Set(readings.filter { alerting.contains($0.id) }.map(\.group))
         let date = now()
-        return readings.contains { reading in
-            groups.contains(reading.group) && reading.percent >= 100 && (reading.resetsAt.map { $0 > date } ?? true)
-        }
+        let groups = Set(readings.filter { $0.percent >= 100 && ($0.resetsAt.map { $0 > date } ?? true) }.map(\.group))
+        return Set(readings.filter { groups.contains($0.group) }.map(\.id))
     }
 
     /// The faked readings say nothing about what the real ones have passed.

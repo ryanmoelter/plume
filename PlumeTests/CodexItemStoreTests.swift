@@ -128,6 +128,38 @@ struct CodexItemStoreTests {
         #expect(store.latestPendingPlan(forTab: tabID) == nil)
     }
 
+    @Test(arguments: ["alert", "peer", "parent's peer message", "parent", "note before the user's text"])
+    func onlyTheUserOrTheParentSettlesAPlan(sender: String) {
+        let lead = ChildSessionFormats.Participant(sessionID: "lead", title: "Lead", name: nil)
+        func peerNote(_ relation: ChildSessionFormats.SenderRelation) -> String {
+            ChildSessionFormats.messageFromAgentNote(sender: lead, relation: relation, canReply: true, text: "Schema is final")
+        }
+        let text = switch sender {
+        case "alert":
+            ChildSessionFormats.quotaAlertNote(
+                [.init(windowID: "5h", label: "5h", percent: 71, resetsAt: nil, threshold: 70)], provider: "Codex", now: .now
+            )
+        case "peer": peerNote(.unrelated)
+        case "parent's peer message": peerNote(.parent)
+        case "parent": ChildSessionFormats.messageFromParentNote(parent: lead, text: "Go ahead")
+        default: peerNote(.unrelated) + "\n\nImplement"
+        }
+        let store = CodexItemStore()
+        let tabID = UUID()
+        for entry in [
+            item(["id": .string("proposal"), "type": .string("plan"), "text": .string("Do it")]),
+            item(["id": .string("later"), "type": .string("userMessage"), "content": .array([
+                .object(["type": .string("text"), "text": .string(text)])
+            ])]),
+            item(["id": .string("reply"), "type": .string("agentMessage"), "text": .string("Noted")])
+        ] {
+            store.upsert(tabID: tabID, item: entry, turnID: "turn", lifecycle: .completed)
+        }
+
+        let staysPending = ["alert", "peer", "parent's peer message"].contains(sender)
+        #expect((store.latestPendingPlan(forTab: tabID) != nil) == staysPending)
+    }
+
     @Test func historyKeepsServerOrderAndReplacesItemsByID() throws {
         let store = CodexItemStore()
         let tabID = UUID()

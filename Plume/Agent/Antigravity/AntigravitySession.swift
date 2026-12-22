@@ -532,6 +532,19 @@ final class AntigravitySession: AgentSession {
         return removed.parts.userBlocks
     }
 
+    /// Changes the queued host messages, dropping those `rewrite` returns nil
+    /// for. One left unable to start a turn goes back to the host.
+    func rewriteUnreadHostMessages(_ rewrite: (HostMessage) -> HostMessage?) {
+        let held = queue.rewriteHostMessages(rewrite)
+        if !held.isEmpty { onHostMessagesReturned?(held) }
+    }
+
+    /// The user stopped the agent, so nothing they didn't ask for may run next.
+    private func returnUnaskedMessages() {
+        let unasked = queue.takeUnasked()
+        if !unasked.isEmpty { onHostMessagesReturned?(unasked) }
+    }
+
     func canEditQueuedMessage(at index: Int) -> Bool {
         queue.indices.contains(index) && queue[index].parts.userBlocks != nil
     }
@@ -665,6 +678,7 @@ final class AntigravitySession: AgentSession {
                 flushQueue()
             } else {
                 queuePaused = true
+                returnUnaskedMessages()
             }
         case "error":
             let errorText = response.errorMessage ?? "Antigravity stopped with an error."
@@ -709,6 +723,7 @@ final class AntigravitySession: AgentSession {
         if isCancellation {
             text = reply.text
             StatusEngine.shared.setStatus(.interrupted, taskID: taskID, tabID: tabID)
+            returnUnaskedMessages()
         } else {
             let message = errorMessage(error)
             lastError = message

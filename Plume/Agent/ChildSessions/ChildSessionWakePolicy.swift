@@ -14,6 +14,7 @@ import Foundation
 ///   message is never dropped or replaced.
 /// - After the user interrupts the parent, nothing wakes it: every note waits
 ///   for the user's next message, or for one from the session that started it.
+///   Nothing wakes it while a plan of its waits for the user's answer either.
 nonisolated struct ChildSessionWakePolicy: Equatable {
     struct Note: Equatable {
         enum Kind: Equatable {
@@ -38,12 +39,17 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
         func isQuotaAlert(on windows: Set<String>?) -> Bool {
             !quotaWindows.isEmpty && windows.map(quotaWindows.isSubset(of:)) ?? true
         }
+
+        func isQuotaAlert(onAnyOf windows: Set<String>) -> Bool { !quotaWindows.isDisjoint(with: windows) }
     }
 
     /// What decides whether a batch may wake the parent now.
     struct Activity: Equatable {
         var parentIsWorking = false
         var childIsWorking = false
+        /// A finished plan waits for the user's answer, which a turn no one
+        /// asked for would get ahead of.
+        var parentAwaitsPlanAnswer = false
         var now = Date()
     }
 
@@ -98,6 +104,16 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
     mutating func withdrawQuotaAlerts(on windows: Set<String>?) {
         held.removeAll { $0.isQuotaAlert(on: windows) }
         waking.removeAll { $0.isQuotaAlert(on: windows) }
+        if !waking.contains(where: { $0.kind != .turnReport }) { messageWaitingSince = nil }
+    }
+
+    /// Keeps the waiting quota alerts on any of `windows` from waking the
+    /// parent, which could not run the turn.
+    mutating func holdQuotaAlerts(onAnyOf windows: Set<String>) {
+        let alerts = waking.filter { $0.isQuotaAlert(onAnyOf: windows) }
+        guard !alerts.isEmpty else { return }
+        held += alerts
+        waking.removeAll { $0.isQuotaAlert(onAnyOf: windows) }
         if !waking.contains(where: { $0.kind != .turnReport }) { messageWaitingSince = nil }
     }
 
@@ -177,7 +193,8 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
     }
 
     private mutating func dueWake(_ activity: Activity) -> [Note]? {
-        guard !isInterrupted, !activity.parentIsWorking, !waking.isEmpty else { return nil }
+        guard !isInterrupted, !activity.parentIsWorking, !activity.parentAwaitsPlanAnswer, !waking.isEmpty
+        else { return nil }
         if activity.childIsWorking {
             guard let messageWakeDeadline, activity.now >= messageWakeDeadline else { return nil }
         }

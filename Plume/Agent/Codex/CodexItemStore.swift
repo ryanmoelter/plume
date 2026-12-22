@@ -479,6 +479,27 @@ final class CodexItemStore {
         }
     }
 
+    /// Whether the user or the parent session wrote any of the item, rather
+    /// than only another agent or Plume.
+    static func isAskedFor(userMessage item: JSONValue) -> Bool {
+        let content = item["content"]?.arrayValue ?? []
+        if content.contains(where: { ["image", "localImage"].contains($0["type"]?.stringValue) }) { return true }
+        let text = content.compactMap { $0["text"]?.stringValue }.joined(separator: "\n\n")
+        guard !ChildSessionFormats.holdsMessageFromParent(text),
+              let runs = InjectedContent.splittingSessionNotes(text)
+        else { return true }
+        return runs.contains { if case .text = $0 { true } else { false } }
+    }
+
+    /// Whether Codex runs the call itself, so the model reads its result in a
+    /// further request. The server runs a web search inside one reply.
+    static func isLocalToolCall(_ type: String) -> Bool {
+        switch type {
+        case "commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "collabAgentToolCall", "imageView", "sleep": true
+        default: false
+        }
+    }
+
     func latestPendingPlan(forTab tabID: UUID) -> PlanProposal? {
         // A saved suffix may contain a later reply that settled a live plan.
         // Wait for authoritative history before offering any proposal action.
@@ -487,8 +508,11 @@ final class CodexItemStore {
         for id in items.order.indices.reversed() {
             let key = items.order[id]
             guard let item = items.values[key], !items.cached.contains(key) else { continue }
-            // A later user turn means the proposal was already acted on.
-            if item["type"]?.stringValue == "userMessage" { return nil }
+            // A later message from the user or the parent already acted on it.
+            if item["type"]?.stringValue == "userMessage" {
+                if Self.isAskedFor(userMessage: item) { return nil }
+                continue
+            }
             // History snapshots are settled by definition, even though the
             // plan item schema has no status field. Live proposals still wait
             // for `item/completed` before becoming actionable.

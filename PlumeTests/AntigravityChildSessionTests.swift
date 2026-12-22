@@ -35,6 +35,29 @@ struct AntigravityChildSessionTests {
         var values: [AgentTurnOutcome] = []
     }
 
+    // MARK: - Stopping a turn
+
+    @Test func stoppingATurnHoldsWhatNobodyAskedForInTheQueue() async throws {
+        let (session, _) = makeSession(knobs: FakeACPKnobs(scenario: .permissions))
+        defer { cleanup(session) }
+        let alert = HostMessage(display: [.text("shown")], wire: [.text("ALERT")], origin: .outsideNotes([]))
+        let brief = HostMessage(display: [.text("shown")], wire: [.text("BRIEF")], origin: .fromParent(text: "BRIEF"))
+        var returned: [HostMessage] = []
+        session.onHostMessagesReturned = { returned += $0 }
+        session.start(workingDirectory: "/tmp/stop-queue")
+        await waitForObservedCondition { session.isReady }
+        session.submit(text: "Run tests")
+        await waitForObservedCondition { !session.pendingPermissions.isEmpty }
+        session.submit(QueuedMessage(parts: [.host(alert)]))
+        session.submit(QueuedMessage(parts: [.host(brief)]))
+
+        session.interrupt()
+        await waitForObservedCondition { !session.isWorking }
+
+        #expect(returned == [alert])
+        #expect(session.queue.map(\.parts) == [[.host(brief)]])
+    }
+
     // MARK: - Provider Capabilities & Request Validation
 
     @Test func providerSupportsChildSessionsButNotFork() {

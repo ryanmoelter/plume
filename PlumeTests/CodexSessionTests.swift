@@ -756,7 +756,7 @@ struct CodexSessionTests {
 
     /// Starts a thread and a turn, `turn-1`, for "start".
     private func startedTurn(
-        _ session: CodexSession, client: CodexAppServerClient, sent: @escaping () -> [String]
+        _ session: CodexSession, client: CodexAppServerClient, sent: @escaping () -> [String], history: [JSONValue] = []
     ) async throws -> Int {
         session.start(
             workingDirectory: "/tmp/project",
@@ -774,8 +774,9 @@ struct CodexSessionTests {
             "thread": .object(["id": .string("thread-1")])
         ]), client: client, sent: sent, cursor: &cursor)
         try await answer("thread/items/list", result: .object([
-            "data": .array([]), "nextCursor": .null
+            "data": .array(history), "nextCursor": .null
         ]), client: client, sent: sent, cursor: &cursor)
+        if !history.isEmpty { try await waitUntil { session.planProposal != nil } }
         session.submit(text: "start")
         try await answer("turn/start", result: .object([
             "turn": .object(["id": .string("turn-1")])
@@ -921,50 +922,256 @@ struct CodexSessionTests {
         #expect(session.sentMessages.map(\.text) == ["start"])
     }
 
-    /// The watch ends while Codex decides whether to take the alert.
-    @Test(arguments: [false, true])
-    func anAlertCodexRefusesIsDroppedOnceItsWatchEnds(ended: Bool) async throws {
-        let context = ModelContext(try ModelContainer(
-            for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),
-            configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
-        ))
-        let task = TaskStore.createTask(in: context, title: "Task", siblings: [])
-        let tab = try #require(task.tabs.first)
-        tab.providerID = AgentProviderKind.codex.rawValue
-        tab.transport = .headless
-        let sentLines = Box()
-        let client = CodexAppServerClient { line in
-            sentLines.lines.append(line)
-            return true
-        }
-        let session = CodexSession(tabID: tab.id, taskID: task.id, client: client)
-        let sent = { sentLines.lines }
-        AgentSessionManager.shared.debugHold(session)
+    // MARK: - Notes nobody asked for
+
+    @MainActor private final class NotedAgent {
+        let tab: TaskTab
+        let session: CodexSession
+        let client: CodexAppServerClient
         let coordinator = ChildSessionCoordinator(scheduleCheck: { _, _ in {} })
-        coordinator.attach(to: session, tab: tab)
-        defer {
+        let sent: () -> [String]
+        private let context: ModelContext
+        private(set) var outcomes: [AgentTurnOutcome] = []
+
+        init() throws {
+            context = ModelContext(try ModelContainer(
+                for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),
+                configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
+            ))
+            let task = TaskStore.createTask(in: context, title: "Task", siblings: [])
+            tab = try #require(task.tabs.first)
+            tab.providerID = AgentProviderKind.codex.rawValue
+            tab.transport = .headless
+            let sentLines = Box()
+            client = CodexAppServerClient { line in
+                sentLines.lines.append(line)
+                return true
+            }
+            sent = { sentLines.lines }
+            session = CodexSession(tabID: tab.id, taskID: task.id, client: client)
+            AgentSessionManager.shared.debugHold(session)
+            coordinator.attach(to: session, tab: tab)
+            let report = session.onTurnFinished
+            session.onTurnFinished = { [weak self] in
+                self?.outcomes.append($0)
+                report?($0)
+            }
+        }
+
+        func forget() {
             _ = AgentSessionManager.shared.detachSession(for: tab.id)
             coordinator.tabForgotten(tab.id)
             session.stop()
             session.itemStore.forget(tabID: session.tabID)
         }
-        _ = try await startedTurn(session, client: client, sent: sent)
 
-        let note = ChildSessionWakePolicy.Note(childID: nil, text: "alert", kind: .fromOutside, quotaWindows: ["5h"])
-        let delivery = coordinator.deliverQuotaAlert(note, to: tab, isQuiet: false)
-        try await waitUntil { sent().contains { requestMethod(in: $0) == "turn/steer" } }
-        if ended { coordinator.withdrawQuotaAlerts(from: tab.id, on: nil) }
-        let request = try #require(sent().last { requestMethod(in: $0) == "turn/steer" })
-        let error = try JSONEncoder().encode(JSONValue.object([
-            "id": try #require(decodedObject(request)?["id"]),
-            "error": .object(["code": .number(-32000), "message": .string("turn cannot be steered")])
-        ]))
-        client.receive(String(decoding: error, as: UTF8.self))
-        await delivery.value
+        func receive(_ method: String, _ item: [String: JSONValue]) throws {
+            let line = try JSONEncoder().encode(JSONValue.object([
+                "method": .string(method),
+                "params": .object(["threadId": .string("thread-1"), "turnId": .string("turn-1"), "item": .object(item)])
+            ]))
+            client.receive(String(decoding: line, as: UTF8.self))
+        }
 
-        client.receive(#"{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}}"#)
-        try await waitUntil { ended ? !session.isWorking : sent().filter { requestMethod(in: $0) == "turn/start" }.count == 2 }
-        #expect(sent().filter { requestMethod(in: $0) == "turn/start" && $0.contains("alert") }.count == (ended ? 0 : 1))
+        func command(_ method: String, id: String = "c1") throws {
+            try receive(method, ["id": .string(id), "type": .string("commandExecution"), "command": .string("sleep 5")])
+        }
+
+        func reply(_ text: String) throws {
+            try receive("item/completed", ["id": .string(text), "type": .string("agentMessage"), "text": .string(text)])
+        }
+
+        func finishTurn(_ status: String = "completed") {
+            client.receive(#"{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"\#(status)"}}}"#)
+        }
+    }
+
+    private static let alertNote = ChildSessionWakePolicy.Note(
+        childID: nil,
+        text: ChildSessionFormats.quotaAlertNote(
+            [.init(windowID: "5h", label: "5h", percent: 71, resetsAt: nil, threshold: 70)], provider: "Codex", now: .now
+        ),
+        kind: .fromOutside, quotaWindows: ["5h"]
+    )
+
+    private func requests(_ method: String, _ agent: NotedAgent) -> [String] {
+        agent.sent().filter { requestMethod(in: $0) == method }
+    }
+
+    private func answerSteer(_ agent: NotedAgent, refused: Bool = false) throws {
+        let steer = try #require(requests("turn/steer", agent).last)
+        let id = try #require(decodedObject(steer)?["id"])
+        let answer: JSONValue = refused
+            ? .object(["id": id, "error": .object(["code": .number(-32000), "message": .string("turn cannot be steered")])])
+            : .object(["id": id, "result": .object([:])])
+        agent.client.receive(String(decoding: try JSONEncoder().encode(answer), as: UTF8.self))
+    }
+
+    /// The watch ends while Codex decides whether to take the alert.
+    @Test(arguments: [false, true])
+    func anAlertCodexRefusesIsDroppedOnceItsWatchEnds(ended: Bool) async throws {
+        let agent = try NotedAgent()
+        defer { agent.forget() }
+        _ = try await startedTurn(agent.session, client: agent.client, sent: agent.sent)
+        try agent.command("item/started")
+
+        await agent.coordinator.deliverQuotaAlert(Self.alertNote, to: agent.tab, isQuiet: false).value
+        try await waitUntil { !requests("turn/steer", agent).isEmpty }
+        if ended { agent.coordinator.withdrawQuotaAlerts(from: agent.tab.id, on: nil) }
+        try answerSteer(agent, refused: true)
+        try await waitUntil { !agent.session.isSteering }
+
+        agent.finishTurn()
+        #expect(agent.session.isWorking == !ended)
+        #expect(agent.session.userMessagePreamble?() == nil)
+    }
+
+    @Test func anAlertIsSteeredOnlyWhileAToolCallIsOpen() async throws {
+        let agent = try NotedAgent()
+        defer { agent.forget() }
+        _ = try await startedTurn(agent.session, client: agent.client, sent: agent.sent)
+        try agent.command("item/started")
+        try agent.command("item/completed")
+
+        await agent.coordinator.deliverQuotaAlert(Self.alertNote, to: agent.tab, isQuiet: false).value
+        #expect(agent.session.hostMessagesAwaitingToolCall.count == 1)
+        #expect(!agent.session.isSteering)
+
+        try agent.command("item/started", id: "c2")
+        try await waitUntil { requests("turn/steer", agent).count == 1 }
+        try answerSteer(agent)
+        try await waitUntil { agent.session.hostMessagesAwaitingToolCall.isEmpty }
+    }
+
+    @Test(arguments: [false, true])
+    func theTurnReportsBeforeAnAlertThatFoundNoToolCall(quiet: Bool) async throws {
+        let agent = try NotedAgent()
+        defer { agent.forget() }
+        _ = try await startedTurn(agent.session, client: agent.client, sent: agent.sent)
+        await agent.coordinator.deliverQuotaAlert(Self.alertNote, to: agent.tab, isQuiet: quiet).value
+        try agent.reply("DONE")
+        agent.finishTurn()
+
+        #expect(agent.outcomes.map(\.text) == ["DONE"])
+        #expect(requests("turn/steer", agent).isEmpty)
+        #expect(agent.session.isWorking == !quiet)
+        #expect(agent.session.userMessagePreamble?()?.wire.plainText.contains("quota_alert") == (quiet ? true : nil))
+    }
+
+    /// Codex reads a steered message in its next request, which may come only
+    /// after the reply that finished the work.
+    @Test(arguments: [false, true])
+    func theAnswerToALateAlertIsNotTheReport(isLate: Bool) async throws {
+        let agent = try NotedAgent()
+        defer { agent.forget() }
+        _ = try await startedTurn(agent.session, client: agent.client, sent: agent.sent)
+        try agent.command("item/started")
+        await agent.coordinator.deliverQuotaAlert(Self.alertNote, to: agent.tab, isQuiet: false).value
+        try await waitUntil { !requests("turn/steer", agent).isEmpty }
+        try agent.command("item/completed")
+        try answerSteer(agent)
+        try await waitUntil { agent.session.hostMessagesAwaitingToolCall.isEmpty }
+
+        try agent.reply("First")
+        if !isLate {
+            try agent.command("item/started", id: "c2")
+            try agent.command("item/completed", id: "c2")
+        }
+        let alert: [String: JSONValue] = ["id": .string("alert"), "type": .string("userMessage"), "content": .array([
+            .object(["type": .string("text"), "text": .string(Self.alertNote.text)])
+        ])]
+        try agent.receive("item/started", alert)
+        try agent.receive("item/completed", alert)
+        try agent.reply("Second")
+        agent.finishTurn()
+
+        let outcome = try #require(agent.outcomes.first)
+        #expect(outcome.text == (isLate ? "First" : "Second"))
+        #expect(outcome.replyID?.hasSuffix(isLate ? "First" : "Second") == true)
+    }
+
+    @Test func stoppingATurnHoldsWhatNobodyAskedForInTheQueue() async throws {
+        let agent = try NotedAgent()
+        defer { agent.forget() }
+        _ = try await startedTurn(agent.session, client: agent.client, sent: agent.sent)
+        agent.session.submit(QueuedMessage(parts: [.host(HostMessage(notes: [Self.alertNote]))]))
+        agent.session.submit(text: "Then this")
+
+        agent.session.interrupt()
+        agent.finishTurn("interrupted")
+
+        #expect(agent.session.queuedMessages.map(\.plainText) == ["Then this"])
+        #expect(!agent.session.isWorking)
+        #expect(agent.session.userMessagePreamble?()?.wire.plainText.contains("quota_alert") == true)
+    }
+
+    @Test func aStoppedTurnTakesNoAlert() async throws {
+        let agent = try NotedAgent()
+        defer { agent.forget() }
+        _ = try await startedTurn(agent.session, client: agent.client, sent: agent.sent)
+        try agent.command("item/started")
+        agent.session.interrupt()
+        await agent.coordinator.deliverQuotaAlert(Self.alertNote, to: agent.tab, isQuiet: false).value
+        agent.finishTurn("interrupted")
+
+        #expect(requests("turn/steer", agent).isEmpty)
+        #expect(!agent.session.isWorking)
+    }
+
+    private static let plan: [String: JSONValue] = [
+        "id": .string("proposal"), "type": .string("plan"), "text": .string("Build it")
+    ]
+
+    @Test func aSteeredAlertLeavesThePlanUp() async throws {
+        let agent = try NotedAgent()
+        defer { agent.forget() }
+        _ = try await startedTurn(agent.session, client: agent.client, sent: agent.sent)
+        try agent.receive("item/completed", Self.plan)
+        try agent.command("item/started")
+        await agent.coordinator.deliverQuotaAlert(Self.alertNote, to: agent.tab, isQuiet: false).value
+        try await waitUntil { !requests("turn/steer", agent).isEmpty }
+        try answerSteer(agent)
+        try await waitUntil { agent.session.hostMessagesAwaitingToolCall.isEmpty }
+
+        #expect(agent.session.planProposal?.markdown == "Build it")
+    }
+
+    @Test(arguments: [false, true])
+    func nothingWakesAnAgentWhosePlanWaits(arrivesFirst: Bool) async throws {
+        let agent = try NotedAgent()
+        defer { agent.forget() }
+        _ = try await startedTurn(agent.session, client: agent.client, sent: agent.sent)
+        if arrivesFirst {
+            #expect(agent.coordinator.deliver(Self.alertNote, to: agent.tab, wakes: true) == .queued)
+        }
+        try agent.receive("item/completed", Self.plan)
+        agent.finishTurn()
+        if !arrivesFirst {
+            #expect(agent.coordinator.deliver(Self.alertNote, to: agent.tab, wakes: true) == .heldForUser)
+        }
+        #expect(!agent.session.isWorking)
+        #expect(agent.session.planProposal != nil)
+
+        try await waitUntil { agent.session.implementPlan() }
+        try await waitUntil { requests("turn/start", agent).count == 2 }
+        let answer = try #require(requests("turn/start", agent).last)
+        #expect(answer.contains("quota_alert") && answer.contains("Implement the proposed plan."))
+        #expect(agent.session.planProposal == nil)
+    }
+
+    /// The relaunch learns of the plan only once it has read the history.
+    @Test func aResumedPlanHoldsTheAlertThatResumedIt() async throws {
+        let agent = try NotedAgent()
+        defer { agent.forget() }
+        agent.session.submit(QueuedMessage(parts: [.host(HostMessage(notes: [Self.alertNote]))]))
+        _ = try await startedTurn(agent.session, client: agent.client, sent: agent.sent, history: [
+            .object(["turnId": .string("planning"), "item": .object(Self.plan)])
+        ])
+
+        let starts = requests("turn/start", agent)
+        #expect(starts.count == 1)
+        #expect(starts.first?.contains("quota_alert") == true && starts.first?.contains("start") == true)
+        #expect(agent.session.queuedMessages.isEmpty)
     }
 
     @Test func aSteerWithoutAnAddressableTurnIsRetainedByTheCaller() async {
