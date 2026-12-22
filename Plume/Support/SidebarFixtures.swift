@@ -55,7 +55,9 @@ enum SidebarFixtures {
         group: TaskGroup,
         siblings: [WorkTask]
     ) -> WorkTask {
-        let task = TaskStore.createTask(in: context, title: fixture.name, group: group, siblings: siblings)
+        let task = TaskStore.createTask(
+            in: context, title: fixture.name, group: group, siblings: siblings, placement: .bottom
+        )
         let directory = "/tmp/plume-fixtures/\(fixture.directory)"
         task.tabs.first?.workspace = .directory(directory, branchName: fixture.branch)
         task.lastStatus = fixture.status
@@ -100,7 +102,7 @@ enum SidebarFixtures {
         group: TaskGroup,
         siblings: [WorkTask]
     ) -> WorkTask {
-        let task = TaskStore.createTask(in: context, title: "multi-directory", group: group, siblings: siblings)
+        let task = TaskStore.createTask(in: context, title: "multi-directory", group: group, siblings: siblings, placement: .bottom)
 
         let directories = [
             "fixture-multi-dir-alpha",
@@ -207,7 +209,7 @@ enum SidebarFixtures {
         group: TaskGroup,
         siblings: [WorkTask]
     ) -> WorkTask {
-        let task = TaskStore.createTask(in: context, title: title, group: group, siblings: siblings)
+        let task = TaskStore.createTask(in: context, title: title, group: group, siblings: siblings, placement: .bottom)
         if let first = agents.first {
             task.tabs.first?.workspace = .directory(first.directory, branchName: folders[first.directory]?.branch)
         }
@@ -269,8 +271,12 @@ enum SidebarFixtures {
         issue("PLUME-104", "Fixture done", "Done", .completed, "#5e6ad2")
         LinearStore.shared.seedFixture(identifier: "PLUME-105", state: .failed("Fixture: offline"))
 
+        var section = siblings
         func seed(_ name: String, branch: String) -> WorkTask {
-            let task = TaskStore.createTask(in: context, title: name, group: group, siblings: siblings)
+            let task = TaskStore.createTask(
+                in: context, title: name, group: group, siblings: section, placement: .bottom
+            )
+            section.append(task)
             let directory = "/tmp/plume-fixtures/fixture-\(name)"
             task.tabs.first?.workspace = .directory(directory, branchName: branch)
             GitStateStore.shared.seedFixture(

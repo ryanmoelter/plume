@@ -269,7 +269,8 @@ struct HomeTaskStarterTests {
             for: plan, directory: "/repos/plume", in: context, recentFolders: defaults
         )
         #expect(task.group?.id == group.id)
-        #expect(task.orderIndex == sibling.orderIndex + 1)
+        #expect(task.orderIndex == 0)
+        #expect(sibling.orderIndex == 1)
         #expect(task.orderedTabs[0].workingDirectoryPath == "/repos/plume")
         #expect(task.orderedTabs[0].repoPath == "/repos/plume")
         #expect(task.orderedTabs[0].workspaceKind == .directory)
@@ -278,7 +279,7 @@ struct HomeTaskStarterTests {
         #expect(RecentFolders.load(from: defaults) == ["/repos/plume"])
     }
 
-    @Test func placementCountsOnlyLiveTasksInTheChosenGroup() {
+    @Test func theTaskTakesTheTopOfTheChosenGroup() {
         let group = TaskStore.createGroup(in: context, name: "Work", existing: [])
         let first = TaskStore.createTask(in: context, group: group, siblings: [])
         let second = TaskStore.createTask(in: context, group: group, siblings: [first])
@@ -288,7 +289,7 @@ struct HomeTaskStarterTests {
             groupID: group.id, workspace: .directory(path: "/repos/plume", repoPath: nil), message: "Hi"
         )
         let task = HomeTaskStarter.createTask(for: plan, directory: "/repos/plume", in: context, recentFolders: defaults)
-        #expect(task.orderIndex == second.orderIndex + 1)
+        #expect([task, archived, second, first].map(\.orderIndex) == [0, 1, 2, 3])
     }
 
     @Test func aGroupThatNoLongerExistsPlacesTheTaskUngrouped() {
@@ -298,7 +299,8 @@ struct HomeTaskStarterTests {
         )
         let task = HomeTaskStarter.createTask(for: plan, directory: "/repos/plume", in: context, recentFolders: defaults)
         #expect(task.group == nil)
-        #expect(task.orderIndex == ungrouped.orderIndex + 1)
+        #expect(task.orderIndex == 0)
+        #expect(ungrouped.orderIndex == 1)
     }
 
     @Test func aWorktreePlanRecordsTheBranchAndRepository() {
