@@ -3,13 +3,13 @@
   <channel>
     <title>Plume</title>
     <item>
-      <title>Plume 0.22.0-beta.4</title>
-      <pubDate>Sat, 19 Dec 2026 08:44:08 +0000</pubDate>
+      <title>Plume 0.22.0-beta.5</title>
+      <pubDate>Tue, 22 Dec 2026 06:50:18 +0000</pubDate>
       <sparkle:channel>beta</sparkle:channel>
-      <sparkle:version>52</sparkle:version>
-      <sparkle:shortVersionString>0.22.0-beta.4</sparkle:shortVersionString>
+      <sparkle:version>53</sparkle:version>
+      <sparkle:shortVersionString>0.22.0-beta.5</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.2</sparkle:minimumSystemVersion>
-      <sparkle:fullReleaseNotesLink>https://github.com/ryanmoelter/plume/releases/tag/v0.22.0-beta.4</sparkle:fullReleaseNotesLink>
+      <sparkle:fullReleaseNotesLink>https://github.com/ryanmoelter/plume/releases/tag/v0.22.0-beta.5</sparkle:fullReleaseNotesLink>
       <description><![CDATA[
 <meta charset="utf-8">
 <style>
@@ -19,6 +19,50 @@ code, pre { font: 12px ui-monospace, Menlo, monospace; }
 a { color: #2a7de1; }
 .sparkle-installed-version, .sparkle-installed-version ~ div { display: none; }
 </style>
+<div data-sparkle-version="53" class="beta">
+<h2>0.22.0-beta.5</h2>
+<ul>
+<li>Tweak turn folding to show more info while an agent works<ul>
+<li>Show the agent's messages, with tool calls grouped into rows between them</li>
+</ul>
+</li>
+<li>Offer to continue automatically<ul>
+<li>When a Claude usage limit resets</li>
+<li>When a reply gets stopped early</li>
+</ul>
+</li>
+<li>Antigravity support (Beta)<ul>
+<li>Chat with Antigravity in Plume, with its quota in the sidebar and statusline</li>
+<li>Show a dash you can click for details when Antigravity only reports credits</li>
+</ul>
+</li>
+<li>Better Codex support<ul>
+<li>Bring Codex chats up to par with Claude chats</li>
+<li>Start subagents in either provider from either provider, and nest child sessions under their parent</li>
+</ul>
+</li>
+<li>Labs: Open Claude artifacts and other web pages in a tab beside the chat<ul>
+<li>Turn on in Settings &gt; Labs</li>
+<li>Import your Claude sign-in from Firefox, since Google sign-in doesn't work in Plume</li>
+<li>Let agents open a page with <code>plume open &lt;url&gt;</code></li>
+</ul>
+</li>
+<li>Show when auto mode blocked an action, and offer Manual mode when it blocks too many</li>
+<li>Misc fixes<ul>
+<li>Reset Home's model, effort and permission mode to the provider's defaults after starting a chat</li>
+<li>Open the model menu more quickly</li>
+<li>Keep quota bars untinted when usage is behind pace</li>
+<li>Show background work in blue, and roll a child session's status up to its parent</li>
+<li>Keep the plan panel open when switching tabs</li>
+<li>Stay pinned to the bottom when expanding a running turn</li>
+<li>Keep a child session's draft off its task's row</li>
+<li>Fix ⌥⇥ and ⌥⇧⇥ model and provider cycling</li>
+<li>Format currency in <code>plume quota</code> for your locale</li>
+<li>Drop stale credit and Fable readings</li>
+</ul>
+</li>
+</ul>
+</div>
 <div data-sparkle-version="52" class="beta">
 <h2>0.22.0-beta.4</h2>
 <ul>
@@ -352,82 +396,9 @@ a { color: #2a7de1; }
 </li>
 </ul>
 </div>
-<div data-sparkle-version="43">
-<h2>0.20.0</h2>
-<ul>
-<li>Let agents start child sessions in new tabs<ul>
-<li>Accept or dismiss sessions an agent proposes, from a card in the chat</li>
-<li>Group a parent tab with its child sessions in the tab bar, and show them in the info pane</li>
-</ul>
-</li>
-<li>Show each agent in a task in the sidebar<ul>
-<li>Jump directly to a tab from the sidebar</li>
-</ul>
-</li>
-<li>Show Fable quota and usage credits</li>
-<li>Clean up the info pane<ul>
-<li>Show sections more clearly</li>
-<li>Make it less overwhelming</li>
-<li>Sort pull requests and Linear issues by status</li>
-<li>Open a check's page when clicking it</li>
-</ul>
-</li>
-<li>Revamp the conversation minimap<ul>
-<li>Move to the left side, to avoid conflicting with the info pane</li>
-<li>More focus on prompts</li>
-<li>Cleaner presentation</li>
-<li>Differentiate prompts from questions/plans</li>
-<li>Improve scrolling behavior on large conversations</li>
-</ul>
-</li>
-<li>Show a merge conflict indicator on PRs</li>
-<li>Improve performance<ul>
-<li>Improve scrolling performance in long chats</li>
-<li>Improve typing performance in the composer</li>
-<li>Switch to a task with a long conversation much faster</li>
-<li>Show a sent message much faster</li>
-<li>Use much less CPU when an agent runs many subagents</li>
-</ul>
-</li>
-<li>Show link chips for more links<ul>
-<li>Bare GitHub PR and Linear links</li>
-<li>Linear Diffs PR links</li>
-<li>claude.ai artifact links</li>
-</ul>
-</li>
-<li>Let agents link a Linear issue to their task with <code>plume issue link</code></li>
-<li>Show images an agent sends</li>
-<li>Compact a conversation from the context meter's popover</li>
-<li>Choose to open PR links in GitHub or Linear Diffs, in Settings &gt; Projects</li>
-<li>Refresh a conversation's Claude process from its tab to update MCP/skills</li>
-<li>Rebind the composer's formatting shortcuts (Bold, Italic, Code, Link) in Settings &gt; Shortcuts</li>
-<li>Page the transcript with Page Up and Page Down while typing</li>
-<li>Misc fixes<ul>
-<li>Animate text changes in the sidebar</li>
-<li>Place a device tab's toolbar on the side that leaves the device the most room</li>
-<li>Track folder, branch, and worktree at the tab level instead of task level</li>
-<li>Order Home's Idle section by most recently opened</li>
-<li>Link to the running version's release notes from Settings &gt; About</li>
-<li>Fix starting a worktree session in a Git LFS repository failing with "git-lfs: command not found"</li>
-<li>A worktree that fails to create no longer leaves its new branch behind</li>
-<li>A child's finished turn reports to its parent only when the parent started that turn</li>
-<li>Show when plan mode runs a different model in the model chip, like when Haiku plans with Sonnet</li>
-<li>Double-click the sidebar's edge to restore its default width, and cap how wide it gets</li>
-<li>Group mentioned PRs in the info pane</li>
-<li>Show Manual in the permission picker when Claude Code reports its "default" mode (which is manual)</li>
-<li>Clear out stale window-size settings that piled up with each update</li>
-<li>Use more clear icons for Linear's in-progress states</li>
-<li>Click a subagent row in the chat to open its transcript</li>
-<li>Offer "Always allow" choices on permission requests</li>
-<li>Keep a task's branch row when another task in the same folder is deleted</li>
-<li>Stop child processes from outliving Plume through inherited pipes</li>
-</ul>
-</li>
-</ul>
-</div>
 
 ]]></description>
-      <enclosure url="https://github.com/ryanmoelter/plume/releases/download/v0.22.0-beta.4/Plume-0.22.0-beta.4.dmg" sparkle:edSignature="qeOcBFomfmktYvpST0hDdmVf3qQSwuaqeN9ZLDO06Wt0kVqwMZDK03SKv1XIC8SgmEHQt5wCqb5dc8lRGieaCQ==" length="45109859" type="application/octet-stream" />
+      <enclosure url="https://github.com/ryanmoelter/plume/releases/download/v0.22.0-beta.5/Plume-0.22.0-beta.5.dmg" sparkle:edSignature="bKZKYUAndCx+NVvR5v7YSaPcK5hGABQRvAr2t69sk/N4/0at5HsdgWQr0mXbHHKPqFaIpWJwDvWh4eo22G9lDw==" length="47148300" type="application/octet-stream" />
     </item>
     <item>
       <title>Plume 0.21.0</title>
