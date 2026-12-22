@@ -52,6 +52,12 @@ struct MarkdownOpenPaletteTests {
         #expect(rows == [.cannotCreate(.leavesProject)])
     }
 
+    @Test(arguments: ["shot.png", "shots/Demo.MOV", "../icon.svg", "/tmp/a.gif"])
+    func anImageOrVideoNameOffersNoCreateRow(query: String) {
+        #expect(MarkdownOpenSearch.rows(results: [], query: query, existing: []).isEmpty)
+        #expect(MarkdownOpenSearch.rows(results: ["shot.png.md"], query: query, existing: []) == [.file("shot.png.md")])
+    }
+
     // MARK: Listing and ranking
 
     @Test func onlyFilesATabOpensAreListed() {

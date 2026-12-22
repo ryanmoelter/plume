@@ -314,7 +314,7 @@ struct MarkdownOpenPalette: View {
     }
 
     private var showsList: Bool {
-        !model.rows.isEmpty || model.isSearching || (model.hasLoaded && (model.scope?.text ?? model.query).isEmpty)
+        !model.rows.isEmpty || model.isSearching || model.hasLoaded
     }
 
     private var scopeLine: String? {
@@ -396,6 +396,8 @@ struct MarkdownOpenPalette: View {
 
     private var emptyMessage: String {
         guard let scope = model.scope else { return "This tab has no folder. Choose a file in Finder." }
+        // Any other name offers to create it.
+        if !scope.text.trimmingCharacters(in: .whitespaces).isEmpty { return "No image or video matches." }
         if FileMentionIndex.standardizedPath(scope.root) == FileMentionIndex.standardizedPath(NSHomeDirectory()) {
             return "The home folder itself isn't searched. Type a name to create a file here."
         }

@@ -83,11 +83,13 @@ nonisolated enum MarkdownOpenSearch {
     }
 
     /// Results first, then the row that creates the query's file, unless
-    /// that file already exists. `scopePrefix` leads the create row's path.
+    /// that file already exists or the query names an image or a video, which
+    /// can't be created. `scopePrefix` leads the create row's path.
     static func rows(results: [String], query: String, existing: Set<String>, scopePrefix: String = "") -> [MarkdownOpenRow] {
         var rows = results.map(MarkdownOpenRow.file)
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return rows }
+        if let content = FileTabContent(path: trimmed), content != .markdown { return rows }
         switch MarkdownNewFilePath.resolve(trimmed) {
         case .success(let path):
             let lowered = Set(existing.map { $0.lowercased() })
