@@ -54,6 +54,30 @@ struct TerminalHistoryDiskTests {
         #expect(contents(file) == "\u{1B}[0mb\u{1B}[0m\n")
     }
 
+    @Test func whatAnInterruptedWriteLeftIsDeleted() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let disk = disk()
+        let other = UUID()
+        func leaveTemporary(_ id: UUID) throws -> URL {
+            let url = directory.appending(path: "\(id.uuidString).txt.sb-1a2b3c4d-AbCdEf")
+            try Data("partial".utf8).write(to: url)
+            return url
+        }
+        disk.write(screen: "a", tabID: tab)
+        disk.write(screen: "b", tabID: other)
+        disk.waitForWrites(timeout: 5)
+
+        let mine = try leaveTemporary(tab), others = try leaveTemporary(other)
+        disk.delete(tabID: tab)
+        disk.waitForWrites(timeout: 5)
+        #expect(!FileManager.default.fileExists(atPath: mine.path))
+        #expect(FileManager.default.fileExists(atPath: others.path))
+
+        disk.sweep(keeping: nil)
+        disk.waitForWrites(timeout: 5)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["\(other.uuidString).txt"])
+    }
+
     @Test func theSameTextIsWrittenAgainWhenTheFileIsGone() throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let disk = disk()
@@ -322,55 +346,79 @@ struct TerminalReplayTests {
     }
 }
 
-/// The read covers the newest lines whatever the row count it is given.
+/// The read covers the newest lines and little else, with no row count to go by.
 struct TerminalScreenTailTests {
-    /// Ghostty clamps a row past the end to the last one.
-    private func reader(_ rows: [String], starts: @escaping (Int) -> Void = { _ in }) -> (Int) -> String? {
-        { start in
-            starts(start)
-            return rows[min(start, rows.count - 1)...].joined(separator: "\n")
+    private final class Screen {
+        let rows: [String]
+        private(set) var rowsRead = 0
+        private(set) var longestRead = 0
+
+        init(_ rows: [String]) { self.rows = rows }
+
+        /// Reads as Ghostty does: rows past the end clamp to the last one, and
+        /// blank rows at the end of the range are left out.
+        func read(_ range: ClosedRange<Int>) -> String {
+            let last = rows.count - 1
+            var part = rows[min(range.lowerBound, last)...min(range.upperBound, last)]
+            rowsRead += part.count
+            longestRead = max(longestRead, part.count)
+            while let row = part.last, row.isEmpty { part.removeLast() }
+            return part.joined(separator: "\n")
+        }
+
+        func tail(lines: Int = 2000, maxBytes: Int = .max) -> TerminalScreenTail? {
+            TerminalScreenTail.read(lines: lines, maxBytes: maxBytes, gridRows: 50, columns: 80, readRows: read)
         }
     }
 
-    private let rows = (0..<10_000).map { "line \($0)" }
-
-    @Test func aLongScrollbackIsReadOnceNearItsEnd() throws {
-        var starts: [Int] = []
-        let tail = try #require(TerminalScreenTail.read(
-            lines: 2000, maxBytes: .max, totalRows: 10_000, gridRows: 50, readFrom: reader(rows) { starts.append($0) }
-        ))
-        #expect(starts == [7900])
+    @Test(arguments: [2_200, 10_000, 65_536, 300_000]) func aLongScrollbackIsReadOnlyNearItsEnd(count: Int) throws {
+        let screen = Screen((0..<count).map { "line \($0)" })
+        let tail = try #require(screen.tail())
         #expect(!tail.isWholeScreen)
-        #expect(tail.text.hasSuffix("line 9999"))
+        #expect(tail.text.hasSuffix("line \(count - 1)"))
+        #expect((2000...2200).contains(tail.lineCount))
+        #expect(screen.rowsRead < 2500)
     }
 
-    @Test func aRowCountFromBeforeAClearStillReadsEverything() throws {
-        let tail = try #require(TerminalScreenTail.read(
-            lines: 2000, maxBytes: .max, totalRows: 50_000, gridRows: 50, readFrom: reader(Array(rows.prefix(100)))
-        ))
+    @Test(arguments: [1, 2, 60, 1000]) func aShortScreenIsReadWhole(count: Int) throws {
+        let tail = try #require(Screen((0..<count).map { "line \($0)" }).tail())
         #expect(tail.isWholeScreen)
-        #expect(tail.lineCount == 100)
+        #expect(tail.lineCount == count)
     }
 
-    @Test func aRowCountThatTrailsKeepsTheNewestLines() throws {
-        let tail = try #require(TerminalScreenTail.read(
-            lines: 2000, maxBytes: .max, totalRows: 0, gridRows: 50, readFrom: reader(rows)
-        ))
-        #expect(tail.text.hasSuffix("line 9999"))
+    /// The rows a probe lands on may all be blank, or all belong to one line.
+    @Test func blankRowsLoseNoOutput() throws {
+        let rows = (0..<20_000).map { "line \($0)" } + Array(repeating: "", count: 30_000) + ["last"]
+        let tail = try #require(Screen(rows).tail())
+        #expect(tail.text.hasSuffix("\nlast"))
+        #expect(tail.lineCount >= 2000)
     }
 
-    @Test func enoughBytesEndTheSearchForMoreLines() throws {
-        var reads = 0
-        let wide = Array(repeating: String(repeating: "x", count: 400), count: 10_000)
-        _ = TerminalScreenTail.read(lines: 2000, maxBytes: 1000, totalRows: 10_000, gridRows: 50) { start in
-            reads += 1
-            return wide[start...].joined()
-        }
-        #expect(reads == 1)
+    @Test func aLineWrappedOverManyRowsStillFindsTheEnd() throws {
+        let row = String(repeating: "x", count: 80)
+        var longest = 0
+        let tail = try #require(TerminalScreenTail.read(lines: 2000, maxBytes: 100_000, gridRows: 50, columns: 80) { range in
+            let count = min(range.upperBound, 99_999) - min(range.lowerBound, 99_999) + 1
+            longest = max(longest, count)
+            return String(repeating: row, count: count)
+        })
+        #expect(!tail.isWholeScreen)
+        #expect(longest < 2200)
     }
 
     @Test func noSurfaceReadsNothing() {
-        #expect(TerminalScreenTail.read(lines: 1, maxBytes: 1, totalRows: 1, gridRows: 1) { _ in nil } == nil)
+        #expect(TerminalScreenTail.read(lines: 1, maxBytes: 1, gridRows: 1, columns: 1) { _ in nil } == nil)
+    }
+}
+
+/// A command boundary soon after a capture waits its turn instead of being lost.
+@MainActor
+struct CommandCaptureDelayTests {
+    @Test func waitsOutTheRestOfTheInterval() {
+        let now = ContinuousClock.now
+        #expect(TerminalHistoryStore.commandCaptureDelay(lastTried: nil, now: now) == .zero)
+        #expect(TerminalHistoryStore.commandCaptureDelay(lastTried: now - .milliseconds(300), now: now) == .milliseconds(700))
+        #expect(TerminalHistoryStore.commandCaptureDelay(lastTried: now - .seconds(5), now: now) == .zero)
     }
 }
 

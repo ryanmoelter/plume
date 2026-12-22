@@ -172,7 +172,7 @@ final class TerminalSession {
     /// surface has a size.
     func screenText() -> String? {
         guard let grid else { return nil }
-        return screenText(fromRow: 0, columns: grid.columns)
+        return text(inRows: 0...TerminalScreenTail.rowLimit, columns: grid.columns)
     }
 
     /// The end of the normal screen, holding at least `lines` lines or
@@ -183,9 +183,9 @@ final class TerminalSession {
         let tail = TerminalScreenTail.read(
             lines: lines,
             maxBytes: maxBytes,
-            totalRows: Int(state.scrollbar?.total ?? 0),
-            gridRows: grid.rows
-        ) { screenText(fromRow: $0, columns: grid.columns) }
+            gridRows: grid.rows,
+            columns: grid.columns
+        ) { text(inRows: $0, columns: grid.columns) }
         guard let tail else { return nil }
         // The alternate screen has no scrollback, so more than a screenful
         // is the normal one.
@@ -208,11 +208,8 @@ final class TerminalSession {
         return (Int(size.columns), Int(size.rows))
     }
 
-    /// The published scrollbar trails new output, and Ghostty clamps a row
-    /// past the end to the last one, so this reads far past the known end.
-    private func screenText(fromRow row: Int, columns: Int) -> String? {
-        let end = row + Int(state.scrollbar?.total ?? 0) + 1_000_000
-        return state.surface?.readCells(row * columns ... end * columns - 1, columns: columns)?.text
+    private func text(inRows rows: ClosedRange<Int>, columns: Int) -> String? {
+        state.surface?.readCells(rows.lowerBound * columns ... (rows.upperBound + 1) * columns - 1, columns: columns)?.text
     }
 
     /// Sends text and then presses Enter, for a composer outside the

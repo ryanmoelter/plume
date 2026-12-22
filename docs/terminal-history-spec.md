@@ -16,11 +16,11 @@ Where the design below differs from the code, these rules hold:
 
 - **A blank screen never replaces or deletes a checkpoint.** A shell that has not printed yet looks the same as one with nothing to save.
 - **A restored tab keeps its checkpoint until its replay is on screen.** `TerminalReplay.isPrinted` looks for the marker. After 10 seconds a deleted replay copy also counts, because the user can clear the marker away.
-- **Command boundaries capture too.** Ghostty's shell integration sets the title when a command starts and ends, and those reports capture the tab, at most once a second. A program that keeps changing the title gets one capture, on its first report (`CommandBoundaries`), because each capture reads the screen on the main actor. This is what saves the output from just before `vim` opens. It can miss output that prints less than a second before, or on the same command line as `vim` (`make; vim`), because the capture can run first. A shell without the integration relies on the 60 second pass.
+- **Command boundaries capture too.** Ghostty's shell integration sets the title when a command starts and ends, and those reports capture the tab, at most once a second. A report that comes sooner captures when the second is up. A slow read never holds these captures back; only the 60 second pass backs off. A program that keeps changing the title gets one capture, on its first report (`CommandBoundaries`), because each capture reads the screen on the main actor. This is what saves the output from just before `vim` opens. It can miss output that prints less than a second before, or on the same command line as `vim` (`make; vim`), because the capture can run first. A shell without the integration relies on the 60 second pass.
 - **The tab's own shell is judged by its place under `login` and by its name** (`TerminalForeground.isTabShell`). `exec vim` takes the shell's place in the process tree, so the place alone would let vim's screen replace the saved output.
 - **`login`'s "Last login" lines at the top are dropped from a capture**, because the new shell prints its own. A line that only resembles one stays.
 - **The launch sweep keeps every tab's file for 30 days after a store was moved aside.** The user can still put that store back. The time comes from the name of the `Plume.store.<timestamp>.bak` copy, so deleting the copy resumes the sweep. The age limit applies throughout.
-- **A capture reads only the end of the scrollback** (`TerminalScreenTail`), enough for the line and byte limits. The read runs on the main actor, because the surface lives there.
+- **A capture reads only the end of the scrollback** (`TerminalScreenTail`), enough for the line and byte limits. The read runs on the main actor, because the surface lives there. Ghostty publishes its row count only when it draws, so in a hidden tab or window the count is old or missing. The read therefore finds the end itself, by probing for the last row that has another below it.
 - **A capture of unchanged text still moves the file's date**, which the marker shows and the launch sweep reads.
 - **The replay copy is sanitized again**, so a checkpoint changed on disk can't make the terminal answer a query into the shell.
 - **A tab closed, deleted or archived while its replay copy is being made starts no shell.** `SurfaceManager.closeCount(for:)` and `TerminalHistoryStore.canStartShell(in:)` check this after the wait.
@@ -167,7 +167,7 @@ The source is `TerminalSurface.readScreenText()` (wrapper change 1), which gives
    - Capture every eligible session at the top of `forgetTab`, whatever the reason.
    - Delete history files only after a delete commits, from the delete path itself: tab close, task delete, or the `finish` of a delete. A history file therefore survives archive, failed worktree removal and unarchive.
    - Deletion goes through the same serial queue as writes, so an earlier queued write can't recreate a deleted file.
-3. **Periodically,** for crash resilience. A main-actor timer runs every 60 s. Each pass takes at most three eligible sessions, oldest capture first, and stops after about 50 ms of main-actor time. A file is rewritten only when the hash of the trimmed text changed. The wrapper gives the host no "output arrived" signal for an exec surface, so the hash is the change detector. **[likely]** A session whose single read exceeds the budget is skipped for 10 minutes.
+3. **Periodically,** for crash resilience. A main-actor timer runs every 60 s. Each pass takes at most three eligible sessions, oldest capture first, and stops after about 50 ms of main-actor time. A file is rewritten only when the hash of the trimmed text changed. The wrapper gives the host no "output arrived" signal for an exec surface, so the hash is the change detector. **[likely]** This pass skips a session whose single read exceeds the budget for 10 minutes.
 
 #### Full-screen programs
 
@@ -217,6 +217,7 @@ Dropping palette and default-color sequences means restored text follows the cur
 - **History files are not SwiftData.** Only the terminal unread flag below goes into SwiftData. It is a persisted skeleton field with a default value, like `unreadMessageID`.
 - **Launch sweep:**
   - Empty `replay/`.
+  - Delete anything not named `<tab ID>.txt`, such as the temporary file a crash during an atomic write leaves.
   - Delete a checkpoint whose tab ID no `TaskTab` has. Count archived tasks' tabs, because archive keeps history.
   - Delete checkpoints older than 30 days.
 - Debug and worktree builds already get their own `applicationSupport` (`Plume.debug…/`), so builds never share history.

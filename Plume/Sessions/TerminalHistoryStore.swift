@@ -92,10 +92,13 @@ nonisolated final class TerminalHistoryDisk: @unchecked Sendable {
     /// with a dim line dated by the checkpoint's capture.
     ///
     /// Runs on the queue, after every capture, delete and sweep queued before
-    /// it, so a tab never replays a checkpoint that is about to change.
+    /// it, so a tab never replays a checkpoint that is about to change. The
+    /// user is waiting for the shell, so the queue's work speeds up.
     func makeReplay(tabID: UUID) async -> TerminalReplay? {
         await withCheckedContinuation { continuation in
-            queue.async { [self] in continuation.resume(returning: copyForReplay(tabID: tabID)) }
+            queue.async(qos: .userInitiated, flags: .enforceQoS) { [self] in
+                continuation.resume(returning: copyForReplay(tabID: tabID))
+            }
         }
     }
 
@@ -135,8 +138,9 @@ nonisolated final class TerminalHistoryDisk: @unchecked Sendable {
             + "\u{1B}[2m\(marker)\(TerminalHistorySanitizer.reset)\n"
     }
 
-    /// Empties `replay/`, then deletes checkpoints older than `maxAge` and,
-    /// when `keeping` is known, those of tabs no longer in it.
+    /// Empties `replay/`, then deletes what an interrupted write left behind,
+    /// checkpoints older than `maxAge` and, when `keeping` is known, those of
+    /// tabs no longer in it.
     func sweep(keeping tabIDs: Set<UUID>?) {
         queue.async { [self] in
             try? FileManager.default.removeItem(at: replayDirectory)
@@ -145,13 +149,14 @@ nonisolated final class TerminalHistoryDisk: @unchecked Sendable {
                 includingPropertiesForKeys: [.contentModificationDateKey]
             )) ?? []
             let cutoff = now().addingTimeInterval(-Self.maxAge)
-            for url in files where url.pathExtension == "txt" {
+            for url in files {
                 let tabID = UUID(uuidString: url.deletingPathExtension().lastPathComponent)
                 let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-                let isOrphan = tabIDs.map { ids in tabID.map { !ids.contains($0) } ?? true } ?? false
-                if isOrphan || (modified ?? .distantPast) < cutoff {
-                    try? FileManager.default.removeItem(at: url)
+                if let tabID, url.lastPathComponent == file(for: tabID).lastPathComponent,
+                   tabIDs?.contains(tabID) ?? true, (modified ?? .distantPast) >= cutoff {
+                    continue
                 }
+                try? FileManager.default.removeItem(at: url)
             }
         }
     }
@@ -166,14 +171,15 @@ nonisolated final class TerminalHistoryDisk: @unchecked Sendable {
         return done.wait(timeout: .now() + timeout) == .success
     }
 
-    /// Takes the tab's replay copies too, which a shell that never started
-    /// leaves behind.
+    /// Takes everything named for the tab: replay copies a shell that never
+    /// started leaves behind, and what an interrupted write did.
     private func removeCheckpoint(_ tabID: UUID) {
         writtenHashes.removeValue(forKey: tabID)
-        try? FileManager.default.removeItem(at: file(for: tabID))
-        let copies = (try? FileManager.default.contentsOfDirectory(at: replayDirectory, includingPropertiesForKeys: nil)) ?? []
-        for copy in copies where copy.lastPathComponent.hasPrefix(tabID.uuidString) {
-            try? FileManager.default.removeItem(at: copy)
+        for folder in [directory, replayDirectory] {
+            let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+            for file in files where file.lastPathComponent.hasPrefix(tabID.uuidString) {
+                try? FileManager.default.removeItem(at: file)
+            }
         }
     }
 
@@ -213,6 +219,7 @@ final class TerminalHistoryStore {
     private var lastTried: [UUID: ContinuousClock.Instant] = [:]
     private var skippedUntil: [UUID: ContinuousClock.Instant] = [:]
     private var periodicCapture: Task<Void, Never>?
+    private var trailingCaptures: [UUID: Task<Void, Never>] = [:]
 
     init(disk: TerminalHistoryDisk?) {
         self.disk = disk
@@ -263,6 +270,7 @@ final class TerminalHistoryStore {
         session.replay?.discard()
         lastTried.removeValue(forKey: session.id)
         skippedUntil.removeValue(forKey: session.id)
+        trailingCaptures.removeValue(forKey: session.id)?.cancel()
     }
 
     func deleteHistory(tabID: UUID) {
@@ -298,12 +306,23 @@ final class TerminalHistoryStore {
     }
 
     /// Saves what a command is about to cover, since a full-screen program
-    /// hides it from every later capture until it exits.
+    /// hides it from every later capture until it exits. That is worth a slow
+    /// read, so `slowReadBackoff` doesn't apply.
     func commandBoundaryReached(in session: TerminalSession) {
-        guard session.recordsHistory, !isBackingOff(session) else { return }
-        if let last = lastTried[session.id], clock.now - last < Self.commandCaptureInterval { return }
-        guard session.isAtCommandBoundary() else { return }
-        captureTimed(session)
+        guard session.recordsHistory, session.isAtCommandBoundary(), trailingCaptures[session.id] == nil else { return }
+        let wait = Self.commandCaptureDelay(lastTried: lastTried[session.id], now: clock.now)
+        guard wait > .zero else { return captureTimed(session) }
+        trailingCaptures[session.id] = Task { [weak self, weak session] in
+            try? await Task.sleep(for: wait)
+            guard !Task.isCancelled, let self, let session else { return }
+            trailingCaptures[session.id] = nil
+            captureTimed(session)
+        }
+    }
+
+    static func commandCaptureDelay(lastTried: ContinuousClock.Instant?, now: ContinuousClock.Instant) -> Duration {
+        guard let lastTried else { return .zero }
+        return max(.zero, commandCaptureInterval - (now - lastTried))
     }
 
     private func isBackingOff(_ session: TerminalSession) -> Bool {

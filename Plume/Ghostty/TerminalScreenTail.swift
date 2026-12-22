@@ -2,33 +2,56 @@ import Foundation
 
 /// The newest lines of a terminal's screen.
 ///
-/// The row count a caller has can be stale in either direction, and a soft
-/// wrap spreads one line over several rows, so the read widens until it holds
-/// enough lines or starts at the top.
+/// Ghostty publishes its row count only when it draws, so a terminal that has
+/// not drawn lately has an old one or none. The read finds the end itself: a
+/// row past it reads as the last row. That end is approximate, and a soft wrap
+/// spreads one line over several rows, so the read runs past the end and
+/// widens upward until it holds enough lines or starts at the top.
 nonisolated struct TerminalScreenTail: Equatable {
+    /// Past the end of any scrollback.
+    static let rowLimit = 1 << 24
+    private static let probeRows = 8
+
     let text: String
     /// Whether the read started at the top of the scrollback.
     let isWholeScreen: Bool
 
     var lineCount: Int { Self.newlines(in: text) + 1 }
 
-    /// `readFrom` returns the text from a row to the end of the screen.
     static func read(
         lines: Int,
         maxBytes: Int,
-        totalRows: Int,
         gridRows: Int,
-        readFrom: (Int) -> String?
+        columns: Int,
+        readRows: (ClosedRange<Int>) -> String?
     ) -> TerminalScreenTail? {
+        let end = lastProbedRow(columns: columns, readRows: readRows)
         var span = max(1, lines + 2 * gridRows)
         while true {
-            let start = max(0, totalRows - span)
-            guard let text = readFrom(start) else { return nil }
+            let start = max(0, end - span)
+            guard let text = readRows(start...rowLimit) else { return nil }
             if start == 0 || newlines(in: text) >= lines || text.utf8.count >= maxBytes {
                 return TerminalScreenTail(text: text, isWholeScreen: start == 0)
             }
             span *= 2
         }
+    }
+
+    /// The last row found to have another below it. A probe that lands on
+    /// blank rows can make this too low, which only makes the read longer.
+    private static func lastProbedRow(columns: Int, readRows: (ClosedRange<Int>) -> String?) -> Int {
+        func hasRowBelow(_ row: Int) -> Bool {
+            guard let text = readRows(row...(row + probeRows - 1)) else { return false }
+            return newlines(in: text) > 0 || text.count > columns
+        }
+        var low = rowLimit / 2
+        while low > 0, !hasRowBelow(low) { low /= 2 }
+        var high = max(1, low * 2)
+        while high - low > 1 {
+            let middle = (low + high) / 2
+            if hasRowBelow(middle) { low = middle } else { high = middle }
+        }
+        return low
     }
 
     private static func newlines(in text: String) -> Int {
