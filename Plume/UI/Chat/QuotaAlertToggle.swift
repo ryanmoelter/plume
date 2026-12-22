@@ -8,6 +8,8 @@ struct QuotaAlertToggle: View, ThemedView {
     let tab: TaskTab
     var coordinator: QuotaWatchCoordinator = .shared
 
+    static let captionWidth: CGFloat = 220
+
     private var isOn: Bool { coordinator.isWatching(tab) }
 
     var body: some View {
@@ -26,7 +28,7 @@ struct QuotaAlertToggle: View, ThemedView {
                 .foregroundStyle(colors.foreground.opacity(colors.emphasis[.secondary]))
                 .contentTransition(.opacity)
                 .animation(QuotaTransition.animation, value: caption)
-                .frame(maxWidth: 220, alignment: .leading)
+                .frame(maxWidth: Self.captionWidth, alignment: .leading)
                 .plumeID(AccessibilityID.quotaAlertCaption, value: caption)
         }
         .font(typography.caption.font)
@@ -39,39 +41,38 @@ struct QuotaAlertToggle: View, ThemedView {
         )
     }
 
+    /// What fits two lines at `captionWidth`.
+    private static let maxCaptionLength = 66
+
+    /// Names the level each window reaches next, by window only when they
+    /// differ.
     static func caption(watch: QuotaWatch?, creditsAreOn: Bool) -> String {
         guard let watch else {
-            return "Sends it a message at \(list(levels(QuotaWatch.defaultThresholds, creditsAreOn: creditsAreOn)))% used."
+            let levels = levels(QuotaWatch.defaultThresholds, creditsAreOn: creditsAreOn).map { "\($0)%" }
+            return "Alerts at \(levels.formatted(.list(type: .and))) used."
         }
-        let end = watch.endWindow.map { "the \($0.window.label) window" } ?? "the shortest window"
+        let end = "Ends when \(watch.endWindow?.window.label ?? "the shortest window") resets."
         // Without credits, a watch at 100% alone has nothing else to name.
         let creditsCount = creditsAreOn || !watch.thresholds.contains { $0 < 100 }
-        let ahead = watch.windows
+        let windows = watch.windows
             .sorted { ($0.value.length ?? .infinity, $0.key) < ($1.value.length ?? .infinity, $1.key) }
-            .map { (label: $0.value.label, levels: levels(watch.ahead(in: $0.key), creditsAreOn: creditsCount)) }
-        let quietly = watch.isQuiet ? ", without waking it" : ""
-        guard let first = ahead.first else {
-            return "At \(list(levels(watch.thresholds, creditsAreOn: creditsCount)))% used\(quietly), until \(end) resets."
-        }
-        if first.levels.isEmpty, ahead.allSatisfy(\.levels.isEmpty) { return "No levels left before \(end) resets." }
-        if ahead.allSatisfy({ $0.levels == first.levels }) {
-            return "At \(list(first.levels))% used\(quietly), until \(end) resets."
-        }
-        var windowsByLevels: [(levels: [Int], labels: [String])] = []
-        for window in ahead where !window.levels.isEmpty {
-            if let index = windowsByLevels.firstIndex(where: { $0.levels == window.levels }) {
-                windowsByLevels[index].labels.append(window.label)
-            } else {
-                windowsByLevels.append((window.levels, [window.label]))
-            }
-        }
-        let named = windowsByLevels.map { "\(list($0.levels))% of \($0.labels.formatted(.list(type: .and)))" }
-        return "At \(named.formatted(.list(type: .or)))\(quietly), until \(end) resets."
+            .map { (label: $0.value.label, next: levels(watch.ahead(in: $0.key), creditsAreOn: creditsCount).first) }
+        let ahead = windows.compactMap { window in window.next.map { (label: window.label, level: $0) } }
+        let levelsAhead = windows.isEmpty
+            ? levels(watch.thresholds, creditsAreOn: creditsCount).prefix(1).map { $0 }
+            : Set(ahead.map(\.level)).sorted()
+        guard let lowest = levelsAhead.first, let highest = levelsAhead.last else { return "No alerts left. \(end)" }
+        let next = watch.isQuiet ? "Next, quietly:" : "Next:"
+        guard lowest != highest || ahead.count < windows.count else { return "\(next) \(lowest)% used. \(end)" }
+        let named = levelsAhead.reversed().map { level in
+            "\(level)% of \(ahead.filter { $0.level == level }.map(\.label).formatted(.list(type: .and)))"
+        }.joined(separator: ", ")
+        let caption = "\(next) \(named). \(end)"
+        if caption.count <= maxCaptionLength { return caption }
+        return "\(next) \(lowest == highest ? "\(lowest)%" : "\(lowest) to \(highest)%") used. \(end)"
     }
 
     private static func levels(_ thresholds: [Int], creditsAreOn: Bool) -> [Int] {
         thresholds.filter { $0 < 100 || creditsAreOn }
     }
-
-    private static func list(_ levels: [Int]) -> String { levels.map(String.init).formatted(.list(type: .and)) }
 }

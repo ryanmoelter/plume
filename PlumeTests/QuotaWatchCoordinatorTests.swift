@@ -1,5 +1,6 @@
 import Foundation
 import SwiftData
+import SwiftUI
 import Testing
 @testable import Plume
 
@@ -488,33 +489,75 @@ struct QuotaWatchCoordinatorTests {
     }
 
     @Test func theCaptionNamesTheLevelsAndTheEnd() async throws {
-        #expect(QuotaAlertToggle.caption(watch: nil, creditsAreOn: false) == "Sends it a message at 70, 90, and 95% used.")
+        #expect(QuotaAlertToggle.caption(watch: nil, creditsAreOn: false) == "Alerts at 70%, 90%, and 95% used.")
         #expect(QuotaAlertToggle.caption(watch: nil, creditsAreOn: true).contains("100%"))
         let tab = try tab()
+        let unheard = watches.watch(tab)
+        #expect(
+            QuotaAlertToggle.caption(watch: unheard, creditsAreOn: false)
+                == "Next: 70% used. Ends when the shortest window resets."
+        )
+        watches.unwatch(tab)
         await use(0.5)
         let watch = watches.watch(tab, thresholds: [80], isQuiet: true)
         #expect(
             QuotaAlertToggle.caption(watch: watch, creditsAreOn: false)
-                == "At 80% used, without waking it, until the 5h window resets."
+                == "Next, quietly: 80% used. Ends when 5h resets."
         )
         watches.unwatch(tab)
     }
 
-    @Test func theCaptionNamesOnlyTheLevelsAhead() async throws {
+    @Test func theCaptionNamesWindowsOnlyWhereTheyDiffer() async throws {
         let tab = try tab()
         await use(0.5)
         watches.watch(tab)
         func caption(credits: Bool = false) -> String {
             QuotaAlertToggle.caption(watch: watches.watches[tab.id], creditsAreOn: credits)
         }
-        await use(0.75, sevenDay: 0.75)
-        #expect(caption() == "At 90 and 95% used, until the 5h window resets.")
+        #expect(caption() == "Next: 70% used. Ends when 5h resets.")
+        await use(0.91)
+        #expect(caption() == "Next: 95% of 5h, 70% of 7d. Ends when 5h resets.")
         await use(0.96, sevenDay: 0.75)
-        #expect(caption() == "At 90 and 95% of 7d, until the 5h window resets.")
-        #expect(caption(credits: true) == "At 100% of 5h or 90, 95, and 100% of 7d, until the 5h window resets.")
+        #expect(caption() == "Next: 90% of 7d. Ends when 5h resets.")
+        #expect(caption(credits: true) == "Next: 100% of 5h, 90% of 7d. Ends when 5h resets.")
         await use(0.96, sevenDay: 0.96)
-        #expect(caption(credits: true) == "At 100% used, until the 5h window resets.")
-        #expect(caption() == "No levels left before the 5h window resets.")
+        #expect(caption(credits: true) == "Next: 100% used. Ends when 5h resets.")
+        #expect(caption() == "No alerts left. Ends when 5h resets.")
+    }
+
+    @Test(arguments: [false, true])
+    func theCaptionFitsTwoLines(quiet: Bool) {
+        func watch(_ percents: KeyValuePairs<String, Int>, groupsOfTwo: Bool = false) -> QuotaWatch {
+            QuotaWatch(
+                providerID: "", isQuiet: quiet,
+                readings: percents.enumerated().map { index, window in
+                    .init(
+                        id: window.key, label: window.key, percent: window.value, resetsAt: clock.now + 7200,
+                        length: window.key.hasSuffix("5h") ? 5 * 3600 : 168 * 3600, group: groupsOfTwo ? "\(index / 2)" : ""
+                    )
+                },
+                now: clock.now
+            )
+        }
+        let captions = [
+            QuotaAlertToggle.caption(watch: nil, creditsAreOn: true),
+            QuotaAlertToggle.caption(watch: watch([:]), creditsAreOn: true),
+            QuotaAlertToggle.caption(watch: watch(["5h": 92, "7d": 10]), creditsAreOn: true),
+            QuotaAlertToggle.caption(watch: watch(["5h": 96, "7d": 10, "Fable 7d": 75]), creditsAreOn: true),
+            QuotaAlertToggle.caption(
+                watch: watch(["Gemini 5h": 92, "Gemini 7d": 75, "Claude 5h": 10, "Claude 7d": 96], groupsOfTwo: true), creditsAreOn: true
+            )
+        ]
+        let font = Typography(bodySize: CGFloat(AppSettings.defaultChatFontSize)).caption.font
+        func height(_ text: String) -> CGFloat {
+            NSHostingController(
+                rootView: Text(text).font(font).frame(width: QuotaAlertToggle.captionWidth, alignment: .leading)
+            ).sizeThatFits(in: CGSize(width: QuotaAlertToggle.captionWidth, height: 1000)).height
+        }
+        #expect(height("One\nTwo\nThree") > height("One\nTwo"))
+        for caption in captions {
+            #expect(height(caption) <= height("One\nTwo"), "\(caption)")
+        }
     }
 
     // MARK: - Injected readings
