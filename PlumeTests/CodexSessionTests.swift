@@ -784,6 +784,71 @@ struct CodexSessionTests {
         return cursor
     }
 
+    /// Codex takes one alert into the turn the user then interrupts, and the
+    /// other rides in front of the next prompt.
+    @Test func quotaAlertsAroundAnInterruptShowInTheirTurns() async throws {
+        let (session, client, sent) = makeSession()
+        defer {
+            session.stop()
+            session.itemStore.forget(tabID: session.tabID)
+        }
+        func note(_ percent: Int) -> String {
+            ChildSessionFormats.quotaAlertNote(
+                [.init(windowID: "5h", label: "5h", percent: percent, resetsAt: Date(timeIntervalSinceNow: 4200), threshold: percent)],
+                provider: "Codex", now: .now
+            )
+        }
+        func receive(_ item: [String: JSONValue], turnID: String) throws {
+            let line = try JSONEncoder().encode(JSONValue.object([
+                "method": .string("item/completed"),
+                "params": .object(["threadId": .string("thread-1"), "turnId": .string(turnID), "item": .object(item)])
+            ]))
+            client.receive(String(decoding: line, as: UTF8.self))
+        }
+        func user(_ id: String, _ content: JSONValue) -> [String: JSONValue] {
+            ["id": .string(id), "type": .string("userMessage"), "content": content]
+        }
+        func text(_ text: String) -> JSONValue { .array([.object(["type": .string("text"), "text": .string(text)])]) }
+        func alerts(expanded: Bool) -> [String] {
+            let messages = session.itemStore.transcript(forTab: session.tabID)?.messages ?? []
+            let turns = ChatTurnCollapse.plan(
+                for: messages, status: .awaitingReply, policy: .init(overrides: ["turn-1#u1": expanded])
+            )
+            return ChatPieceSplitter.pieces(
+                for: messages, status: .awaitingReply, hiddenToolUseIDs: [], turns: turns, dimensions: Dimensions(bodySize: 13)
+            ).compactMap { piece in
+                guard case .injected(.sideSessionEvent, _) = piece.content else { return nil }
+                return piece.messageID
+            }
+        }
+
+        var cursor = try await startedTurn(session, client: client, sent: sent)
+        try receive(user("u1", text("start")), turnID: "turn-1")
+        let command: [String: JSONValue] = ["type": .string("commandExecution"), "command": .string("sleep 30"), "exitCode": .number(0)]
+        try receive(command.merging(["id": .string("c1")]) { $1 }, turnID: "turn-1")
+        try receive(user("steered", text(note(70))), turnID: "turn-1")
+        try receive(command.merging(["id": .string("c2")]) { $1 }, turnID: "turn-1")
+        session.interrupt()
+        try await answer("turn/interrupt", result: .object([:]), client: client, sent: sent, cursor: &cursor)
+        client.receive(#"{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"interrupted"}}}"#)
+        try await waitUntil { !session.isWorking }
+
+        var held: HostMessage? = HostMessage(display: [], wire: [.text(note(90))], origin: .preamble(.init(held: [], waking: [])))
+        session.userMessagePreamble = {
+            defer { held = nil }
+            return held
+        }
+        session.submit(text: "Go on")
+        try await waitUntil { sent().filter { requestMethod(in: $0) == "turn/start" }.count == 2 }
+        let request = try #require(sent().last { requestMethod(in: $0) == "turn/start" })
+        let input = try #require(decodedObject(request)?["params"]?["input"])
+        try await answer("turn/start", result: .object(["turn": .object(["id": .string("turn-2")])]), client: client, sent: sent, cursor: &cursor)
+        try receive(user("prompt", input), turnID: "turn-2")
+
+        #expect(alerts(expanded: true) == ["turn-1#steered", "turn-2#prompt"])
+        #expect(alerts(expanded: false) == ["turn-2#prompt"])
+    }
+
     /// No item settled the message, and once the turn has completed none
     /// ever will.
     @Test func aSentMessageTheTurnNeverSettledRetiresWithTheTurn() async throws {
