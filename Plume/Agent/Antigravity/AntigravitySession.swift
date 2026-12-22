@@ -565,8 +565,9 @@ final class AntigravitySession: AgentSession {
         if turn.userBlocks != nil, let preamble = userMessagePreamble?() {
             turn.preamble = [preamble]
         }
-        if turn.display.hasContent {
-            itemStore.recordUserMessage(tabID: tabID, blocks: turn.display)
+        let shown = turn.transcriptBlocks
+        if shown.hasContent {
+            itemStore.recordUserMessage(tabID: tabID, blocks: shown)
         }
         if turn.userBlocks != nil {
             recordFallbackTitleIfNeeded(from: turn.display.plainText)

@@ -821,12 +821,8 @@ final class CodexItemStore {
     }
 
     private nonisolated static func userTextBlocks(_ text: String) -> [ChatBlock] {
-        let split = InjectedContent.splittingLeadingSystemReminders(text)
-        guard split.reminders.contains(where: { $0.hasPrefix("<\(SideSessionEvent.tag)") }) else {
-            return [userTextBlock(text)]
-        }
-        let events = InjectedContent.classifyingLeading(split.reminders).map { ChatBlock.injected($0.kind, text: $0.text) }
-        return split.rest.isEmpty ? events : events + [userTextBlock(split.rest)]
+        guard let split = InjectedContent.splittingLeadingSessionNotes(text) else { return [userTextBlock(text)] }
+        return split.rest.isEmpty ? split.notes : split.notes + [userTextBlock(split.rest)]
     }
 
     private nonisolated static func plumeToolCall(_ item: JSONValue, id: String) -> ToolCall? {

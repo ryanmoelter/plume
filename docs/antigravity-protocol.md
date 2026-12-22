@@ -41,7 +41,7 @@ A user turn is a `session/prompt` request carrying `{sessionId, prompt: [...]}` 
 |---|---|
 | `agent_message_chunk` | Appended to the active live assistant markdown/image item in `AntigravityItemStore` |
 | `agent_thought_chunk` | Appended to the active live thinking item in `AntigravityItemStore` |
-| `user_message_chunk` | Appended as a user message during `session/load` replay |
+| `user_message_chunk` | Appended as a user message during `session/load` replay. A live turn gets no echo, so `AntigravitySession.sendTurn` records the message itself (`OutgoingTurn.transcriptBlocks`). Plume's session notes are recorded as their wire text, so both draw the same |
 | `tool_call`, `tool_call_update` | Created/merged by `toolCallId` (status, title, name, kind, `diff` -> `FileDiff`, command input, `args` fallback for `rawInput`, text/image output). `invoke_subagent` maps to `ToolCall.name == "Agent"`, `run_workflow` maps to `ToolCall.name == "Workflow"` with `workflowLaunch`, `ExitPlanMode` / `exit_plan_mode` maps to `ToolCall.name == "ExitPlanMode"` (preserving `plan` / `planFilePath` and recording `Transcript.planFilePath`), and `ask_question` / `AskUserQuestion` maps to `ToolCall.name == "AskUserQuestion"`. Subagents and workflows are forwarded to `AntigravitySubagentStore.receiveToolCall(tabID:update:)`. |
 | `plan` | Rendered as an in-place `## Plan` checklist |
 | `available_commands_update` | Replaces `AntigravitySession.slashCommands` |

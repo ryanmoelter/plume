@@ -2305,6 +2305,10 @@ struct HostMessage: Equatable {
     let wire: [UserContentBlock]
     var origin: HostMessageOrigin?
 
+    var isSessionNote: Bool {
+        InjectedContent.splittingLeadingSessionNotes(wire.plainText) != nil
+    }
+
     var isFromParent: Bool {
         if case .fromParent = origin { true } else { false }
     }
@@ -2408,6 +2412,18 @@ struct OutgoingTurn: Equatable {
     var body: [UserContentBlock] { parts.map(\.wire).mergedIntoOneTurn }
     var hosts: [HostMessage] { parts.hosts }
     var userBlocks: [UserContentBlock]? { parts.userBlocks }
+
+    /// The turn as a provider that echoes no user message records it. A note
+    /// from another session keeps its wire form, whose footer the chat draws
+    /// the sender from.
+    var transcriptBlocks: [UserContentBlock] {
+        let notes = preamble.filter(\.isSessionNote).map(\.wire)
+        let written = parts.map { part in
+            if case .host(let message) = part, message.isSessionNote { return message.wire }
+            return part.display
+        }
+        return (notes + written).mergedIntoOneTurn
+    }
 
     var wire: [UserContentBlock] {
         guard !preamble.isEmpty else { return body }

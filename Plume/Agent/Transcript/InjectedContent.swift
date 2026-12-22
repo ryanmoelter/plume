@@ -378,6 +378,14 @@ nonisolated enum InjectedContent: Equatable {
         }
     }
 
+    /// The notes from other sessions in front of `text`, and the text after
+    /// them. Nil when it starts with none.
+    static func splittingLeadingSessionNotes(_ text: String) -> (notes: [ChatBlock], rest: String)? {
+        let split = splittingLeadingSystemReminders(text)
+        guard split.reminders.contains(where: { $0.hasPrefix("<\(SideSessionEvent.tag)") }) else { return nil }
+        return (classifyingLeading(split.reminders).map { .injected($0.kind, text: $0.text) }, split.rest)
+    }
+
     var isSideSessionEvent: Bool {
         if case .sideSessionEvent = self { return true }
         return false
