@@ -588,15 +588,19 @@ enum QuotaFreshness {
     /// never reaches a week out, so the day name is unambiguous and reads
     /// faster than a date. Either form carries its own "at", so it follows
     /// "Resets " directly.
-    static func absoluteResetLabel(resetsAt: Date, now: Date) -> String {
+    nonisolated static func absoluteResetLabel(resetsAt: Date, now: Date, timeZone: TimeZone = .current) -> String {
+        var calendar = Calendar.current
+        calendar.timeZone = timeZone
         let formatter = DateFormatter()
         formatter.locale = .current
+        formatter.timeZone = timeZone
         formatter.timeStyle = .short
-        guard !Calendar.current.isDate(resetsAt, inSameDayAs: now) else {
+        guard !calendar.isDate(resetsAt, inSameDayAs: now) else {
             return "at \(formatter.string(from: resetsAt))"
         }
         let weekday = DateFormatter()
         weekday.locale = .current
+        weekday.timeZone = timeZone
         weekday.setLocalizedDateFormatFromTemplate("EEEE")
         return "\(weekday.string(from: resetsAt)) at \(formatter.string(from: resetsAt))"
     }

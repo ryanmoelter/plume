@@ -331,11 +331,11 @@ struct AgentPeerMessageTests {
 
     private static let quotaNote = ChildSessionFormats.quotaAlertNote(
         [.init(windowID: "5h", label: "5h", percent: 90, resetsAt: Date(timeIntervalSince1970: 4200), threshold: 90)],
-        provider: "Claude", now: Date(timeIntervalSince1970: 0)
+        provider: "Claude", now: Date(timeIntervalSince1970: 0), timeZone: .gmt
     )
 
     /// One quiet line with no sender's row.
-    private func expectQuotaLine(_ messages: [ChatMessage]) {
+    private func expectQuotaLine(_ messages: [ChatMessage], reading sentence: String? = nil) {
         let result = pieces(messages)
         #expect(result.count == 1)
         #expect(recipients(result).isEmpty)
@@ -344,7 +344,10 @@ struct AgentPeerMessageTests {
             Issue.record("expected an injected line")
             return
         }
-        #expect(content.markerLabel == "5h quota at 90%, resets in 1h 10m")
+        let reset = QuotaFreshness.absoluteResetLabel(
+            resetsAt: Date(timeIntervalSince1970: 4200), now: Date(timeIntervalSince1970: 0), timeZone: .gmt
+        )
+        #expect(content.markerLabel == sentence ?? "5h quota at 90%, resets \(reset)")
     }
 
     @Test func aQuotaAlertIsOneLineInClaudesTranscript() throws {
@@ -352,6 +355,31 @@ struct AgentPeerMessageTests {
             "type": .string("user"), "uuid": .string("u1"), "isSidechain": .bool(false),
             "message": .object(["role": .string("user"), "content": .string(Self.quotaNote)])
         ])))
+    }
+
+    @Test func anAlertNamesTheDayOfALaterReset() {
+        func sentence(resetsIn seconds: TimeInterval) -> String {
+            ChildSessionFormats.summary(ofNotes: ChildSessionFormats.quotaAlertNote(
+                [.init(windowID: "7d", label: "7d", percent: 71, resetsAt: Date(timeIntervalSince1970: seconds), threshold: 70)],
+                provider: "Claude", now: Date(timeIntervalSince1970: 0), timeZone: .gmt
+            ))
+        }
+        let day = DateFormatter()
+        day.timeZone = .gmt
+        day.setLocalizedDateFormatFromTemplate("EEEE")
+        #expect(sentence(resetsIn: 3600).contains("7d quota at 71%, resets at "))
+        #expect(sentence(resetsIn: 86_400).contains(", resets \(day.string(from: Date(timeIntervalSince1970: 86_400))) at "))
+        #expect(!sentence(resetsIn: 86_400).contains("resets in"))
+    }
+
+    /// A transcript keeps the lines an earlier Plume wrote.
+    @Test func anAlertWithACountdownStillReadsAsAnAlert() throws {
+        let sentence = "5h quota at 90%, resets in 1h 10m"
+        let note = "<system-reminder>\nUsage now.\n</system-reminder>\n\(SideSessionEvent(kind: .quotaAlert, text: sentence).footer)"
+        expectQuotaLine(try parsed(.object([
+            "type": .string("user"), "uuid": .string("u1"), "isSidechain": .bool(false),
+            "message": .object(["role": .string("user"), "content": .string(note)])
+        ])), reading: sentence)
     }
 
     @Test func aQuotaAlertIsOneLineInCodex() throws {

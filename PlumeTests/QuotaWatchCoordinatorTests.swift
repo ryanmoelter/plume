@@ -118,7 +118,8 @@ struct QuotaWatchCoordinatorTests {
         #expect(agent.lines.alerts.isEmpty)
         await use(0.71)
         #expect(agent.lines.alerts.count == 1)
-        #expect(agent.lines.alerts.first?.contains("5h quota at 71%, resets in 1h 59m") == true)
+        let reset = QuotaFreshness.absoluteResetLabel(resetsAt: Date(timeIntervalSince1970: 1_800_007_200), now: clock.now)
+        #expect(agent.lines.alerts.first?.contains("5h quota at 71%, resets \(reset)") == true)
         #expect(agent.session.isWorking)
         try finishTurn(agent.session)
 

@@ -266,8 +266,11 @@ nonisolated enum ChildSessionFormats {
             ? "The included quota is used up, so work from here on spends the user's usage credits. If they have not accepted that, consider pausing cleanly and leaving a handoff: what is done, what is left and how to resume."
             : "Judge whether the work you have left fits before the reset. If it fits, carry on. If it may not, consider finishing or pausing cleanly and leaving a handoff: what is done, what is left and how to resume."
         let reminder = "Plume sent you this quota alert because this tab watches its \(provider) quota; the user did not write it. Usage now: \(readings). \(advice) If you have no work in progress, there is nothing to do."
+        // A clock time, because the transcript keeps the line.
         let sentence = alerts.map { alert in
-            let reset = alert.resetsAt.map { ", resets in \(QuotaReport.duration($0.timeIntervalSince(now)))" } ?? ""
+            let reset = alert.resetsAt.map {
+                ", resets \(QuotaFreshness.absoluteResetLabel(resetsAt: $0, now: now, timeZone: timeZone))"
+            } ?? ""
             return "\(alert.label) quota at \(alert.percent)%\(reset)"
         }.joined(separator: "; ")
         return wrap(reminder, SideSessionEvent(kind: .quotaAlert, text: sentence))
