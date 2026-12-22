@@ -447,7 +447,8 @@ struct ChatTabView: View, ThemedView {
             ? InfoPaneFacts.pullRequest(
                 state: PullRequestStore.shared.state(for: gitDirectory),
                 forge: PullRequestStore.shared.forge(for: gitDirectory),
-                ignoredChecks: PullRequestStore.shared.ignoredPendingChecks(for: gitDirectory)
+                ignoredChecks: PullRequestStore.shared.ignoredPendingChecks(for: gitDirectory),
+                headBranch: PullRequestStore.shared.pullRequestSource(for: gitDirectory)?.branch
             ) {
                 PullRequestStore.shared.checkRollup(for: gitDirectory, of: $0)
             }

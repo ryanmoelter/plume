@@ -42,6 +42,9 @@ struct InfoPaneFacts: Equatable {
         /// The repository's checks ignored while pending, which the check
         /// list marks.
         var ignoredChecks: Set<String> = []
+        /// The branch the pull request was looked up for, which lags the
+        /// checked-out one after a switch.
+        var headBranch: String?
 
         var summary: PullRequestSummary? {
             guard case .pullRequest(let pullRequest) = state else { return nil }
@@ -358,6 +361,7 @@ extension InfoPaneFacts {
         state: PullRequestFetchState?,
         forge: ForgeKind? = nil,
         ignoredChecks: Set<String> = [],
+        headBranch: String? = nil,
         checkRollup: (PullRequest) -> CheckRollup
     ) -> PullRequestFacts? {
         guard let state else { return nil }
@@ -369,7 +373,8 @@ extension InfoPaneFacts {
                 state: state,
                 checkRollup: checkRollup(pullRequest),
                 forge: forge,
-                ignoredChecks: ignoredChecks
+                ignoredChecks: ignoredChecks,
+                headBranch: headBranch
             )
         default:
             return PullRequestFacts(state: state, checkRollup: nil, forge: forge)

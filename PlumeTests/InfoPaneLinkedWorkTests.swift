@@ -111,9 +111,31 @@ struct InfoPaneLinkedWorkTests {
     @Test func theCapKeepsTheBranchsPullRequestInView() {
         let issues = (1...9).map { issue("P-\($0)") }
         let work = work(issues, [item(10, .branch, branch: "p-8")])
-        #expect(outline(work) == ["P-1", "P-2", "P-3", "P-4", "P-5", "P-6", "P-8", "#10>", "Show 2 more"])
+        #expect(outline(work) == ["P-1", "P-2", "P-3", "P-4", "P-5", "P-8", "#10>", "Show 3 more"])
         #expect(outline(work, showsAll: true).suffix(3) == ["#10>", "P-9", "Show fewer"])
         #expect(!outline(self.work(Array(issues.prefix(6)))).contains { $0.hasPrefix("Show") })
+    }
+
+    @Test func theCapNeverHidesAPinnedPullRequest() {
+        let issues = (1...9).map { issue("P-\($0)") }
+        let rows = outline(work(issues, [item(10, branch: "p-7"), item(11, branch: "p-9"), item(12, .mentioned, branch: "p-8")]))
+        #expect(rows == ["P-1", "P-2", "P-3", "P-4", "P-7", "#10>", "P-9", "#11>", "Show 3 more"])
+    }
+
+    @Test func theCapFoldsTheUsersIssuesLast() {
+        var issues = (1...9).map { issue("P-\($0)") }
+        issues[6].sources = [.manual]
+        issues[8].sources = [.branch]
+        #expect(outline(work(issues)) == ["P-1", "P-2", "P-3", "P-4", "P-7", "P-9", "Show 3 more"])
+        for index in issues.indices { issues[index].sources = [.manual] }
+        #expect(outline(work(issues)).last == "Show 3 more")
+    }
+
+    @Test func aStalePullRequestKeepsItsOwnBranchsIssue() {
+        let pullRequest = PullRequest(number: 10, state: .open, isDraft: false, url: "https://github.com/a/b/pull/10", title: "T")
+        let branch = InfoPaneFacts.PullRequestFacts(state: .pullRequest(pullRequest), checkRollup: nil, forge: .github, headBranch: "p-1-x")
+        let items = InfoPanePullRequestItem.items(branch: branch, linked: [])
+        #expect(outline(work([issue("P-2"), issue("P-1")], items)) == ["P-2", "P-1", "#10>"])
     }
 
     @Test func aStackStaysWholeAndItsIssueNamesThePullRequest() throws {

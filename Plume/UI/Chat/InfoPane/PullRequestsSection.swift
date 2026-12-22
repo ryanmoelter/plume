@@ -40,7 +40,6 @@ struct InfoPanePullRequestItem: Equatable, Identifiable {
     /// The branch's own first, then pinned, then mentioned.
     static func items(
         branch: InfoPaneFacts.PullRequestFacts?,
-        branchName: String? = nil,
         linked: [InfoPaneFacts.LinkedPullRequestFacts]
     ) -> [InfoPanePullRequestItem] {
         var items: [InfoPanePullRequestItem] = []
@@ -54,7 +53,7 @@ struct InfoPanePullRequestItem: Equatable, Identifiable {
                 reference: nil,
                 forge: branch.forge,
                 placeholderTitle: (branch.forge ?? summary.forge).requestNumberLabel(summary.number),
-                headBranch: branchName
+                headBranch: branch.headBranch
             ))
         }
         for role in [Role.pinned, .mentioned] {

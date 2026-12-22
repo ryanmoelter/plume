@@ -293,7 +293,9 @@ struct IssueRow: View, ThemedView {
             LinearIssueGlyph(stateType: type, progress: issue.startedProgress, colorHex: issue.stateColor, changeKey: issue.id)
                 .modifier(ForgeMarkBehind(forge: requestForge))
         } else {
-            Image(systemName: "circle.dotted").emphasis(.subtle)
+            Image(systemName: "circle.dotted")
+                .emphasis(.subtle)
+                .modifier(ForgeMarkBehind(forge: requestForge))
         }
     }
 

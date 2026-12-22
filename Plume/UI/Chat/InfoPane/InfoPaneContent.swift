@@ -132,7 +132,6 @@ struct InfoPaneContent: View, ThemedView {
                         linear: linear,
                         items: InfoPanePullRequestItem.items(
                             branch: facts.pullRequest,
-                            branchName: facts.branch?.name,
                             linked: facts.linkedPullRequests
                         ),
                         stack: facts.stack

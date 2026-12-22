@@ -18,7 +18,15 @@ struct InfoPaneLinkedWork: Equatable {
         var forge: ForgeKind?
 
         var id: String { issue.id }
-        fileprivate var hasBranchPullRequest: Bool { pullRequests.contains { $0.role == .branch } }
+
+        /// Which issues keep their place when the cap folds the rest: lowest
+        /// first, and `alwaysShown` whatever the limit.
+        fileprivate var capRank: Int {
+            if issue.sources.contains(.branch) || pullRequests.contains(where: { $0.role != .mentioned }) { return Self.alwaysShown }
+            return issue.sources.isDisjoint(with: [.manual, .promoted]) ? 2 : 1
+        }
+
+        fileprivate static let alwaysShown = 0
     }
 
     enum Row: Equatable, Identifiable {
@@ -85,11 +93,11 @@ struct InfoPaneLinkedWork: Equatable {
 
     var mentionedCount: Int { mentionedIssues.count + mentionedPullRequests.count }
 
-    /// Everything above the stack. The cap never hides the issue holding the
-    /// branch's own pull request.
+    /// Everything above the stack. The cap never hides the branch's own issue
+    /// or a pull request the user pinned, and folds issues the user pinned last.
     func rows(showsAll: Bool) -> [Row] {
-        let limit = LinearIssueCap.limit
-        let hidden = Set(working.dropFirst(limit).filter { !$0.hasBranchPullRequest }.map(\.id))
+        let ranked = working.enumerated().sorted { ($0.element.capRank, $0.offset) < ($1.element.capRank, $1.offset) }
+        let hidden = Set(ranked.dropFirst(LinearIssueCap.limit).map(\.element).filter { $0.capRank != Issue.alwaysShown }.map(\.id))
         let shown = showsAll ? working : working.filter { !hidden.contains($0.id) }
         var rows = shown.flatMap { Self.rows(for: $0) }
         if !hidden.isEmpty { rows.append(.capToggle(LinearIssueCap.toggle(hiddenCount: hidden.count, visibleCount: shown.count, isExpanded: showsAll))) }

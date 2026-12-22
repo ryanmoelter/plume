@@ -118,7 +118,7 @@ enum ChildSessionFixtures {
                 let repro = child("Reproduce the crash", of: login, in: task, folder: loginFolder)
                 _ = child("Collect merged PRs", of: notes, in: task, folder: siteFolder)
                 set(.questionAsked, on: repro, in: task)
-                pin(1388, "Bump Sparkle to 2.7", to: login, in: task)
+                pin(1388, "Bump Sparkle to 2.7", to: login)
                 _ = TaskStore.linkLinearIssue("PLUME-141", to: login)
             case "cap":
                 let folder = worktree("plume-150-docs-audit", branch: "ryanm/plume-150-docs-audit", pullRequest: .localOnly)
@@ -155,7 +155,7 @@ enum ChildSessionFixtures {
                 let docs = child("Document the sync", of: parent, in: parentTask, folder: parentFolder)
                 for tab in [parent, mirror] {
                     _ = TaskStore.linkLinearIssue("PLUME-190", to: tab)
-                    pin(1902, "Drop the old sync queue", to: tab, in: parentTask)
+                    pin(1902, "Drop the old sync queue", to: tab)
                 }
                 _ = TaskStore.linkLinearIssue("PLUME-190", to: docs)
                 _ = TaskStore.linkLinearIssue("PLUME-191", to: docs)
@@ -172,16 +172,16 @@ enum ChildSessionFixtures {
             case "linked-work":
                 let offlineFolder = worktree("plume-210-offline", branch: "ryanm/plume-210-offline",
                                              pullRequest: pullRequest(2101, "Queue edits while offline"))
-                let (offlineTask, offline) = newTask("Queue edits offline", in: offlineFolder)
+                let (_, offline) = newTask("Queue edits offline", in: offlineFolder)
                 for identifier in ["PLUME-211", "PLUME-212"] { _ = TaskStore.linkLinearIssue(identifier, to: offline) }
-                pin(2102, "PLUME-210: Show what is still unsynced", isDraft: true, to: offline, in: offlineTask)
+                pin(2102, "PLUME-210: Show what is still unsynced", isDraft: true, to: offline)
                 pin(2103, "Keep both sides of a conflict", state: .merged, headBranch: "ryanm/plume-212-conflicts",
-                    to: offline, in: offlineTask)
-                pin(2104, "Compact the edit log", headBranch: "ryanm/plume-214-compaction", to: offline, in: offlineTask)
+                    to: offline)
+                pin(2104, "Merge old edits once they sync", headBranch: "ryanm/plume-214-compaction", to: offline)
                 let mentions = [
                     seedPullRequest(2105, "Batch the sync requests", state: .merged,
-                                    headBranch: "ryanm/plume-213-batching", owner: offlineTask),
-                    seedPullRequest(2106, "Bump SQLite to 3.52", owner: offlineTask),
+                                    headBranch: "ryanm/plume-213-batching"),
+                    seedPullRequest(2106, "Bump SQLite to 3.52"),
                 ]
                 seedTranscript(for: offline, reply: "This builds on PLUME-213. See \(mentions.map(\.url).joined(separator: " and ")).")
 
@@ -267,7 +267,7 @@ enum ChildSessionFixtures {
             directory: folder.path,
             facts: CheckoutFacts(projectRoot: folder.projectRoot, checkoutRoot: folder.path)
         )
-        PullRequestStore.shared.seedFixture(directory: folder.path, state: folder.pullRequest)
+        PullRequestStore.shared.seedFixture(directory: folder.path, state: folder.pullRequest, branch: folder.branch)
         return folder
     }
 
@@ -296,21 +296,21 @@ enum ChildSessionFixtures {
         state: PullRequestState = .open,
         isDraft: Bool = false,
         headBranch: String? = nil,
-        to tab: TaskTab,
-        in task: WorkTask
+        to tab: TaskTab
     ) {
-        let reference = seedPullRequest(number, title, state: state, isDraft: isDraft, headBranch: headBranch, owner: task)
+        let reference = seedPullRequest(number, title, state: state, isDraft: isDraft, headBranch: headBranch)
         TaskStore.pinPullRequest(reference, to: tab)
     }
 
+    /// Retained under an owner of its own, because a sidebar row replaces
+    /// everything its task retains.
     @discardableResult
     private static func seedPullRequest(
         _ number: Int,
         _ title: String,
         state: PullRequestState = .open,
         isDraft: Bool = false,
-        headBranch: String? = nil,
-        owner task: WorkTask
+        headBranch: String? = nil
     ) -> PullRequestReference {
         let reference = PullRequestReference(owner: "ryanmoelter", repo: "plume", number: number)
         var entry = MentionCandidate.PullRequestEntry(
@@ -318,7 +318,7 @@ enum ChildSessionFixtures {
         )
         entry.checkContexts = [CheckContext(name: "build", conclusion: "SUCCESS")]
         entry.headBranch = headBranch
-        LinkedPullRequestStore.shared.seedFixture(reference, detail: .pullRequest(entry), owner: task.id)
+        LinkedPullRequestStore.shared.seedFixture(reference, detail: .pullRequest(entry), owner: UUID())
         return reference
     }
 

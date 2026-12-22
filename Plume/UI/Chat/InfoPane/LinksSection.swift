@@ -186,6 +186,7 @@ struct ForgeMarkBehind: ViewModifier {
                         .overlay { ForgeMarkCell(forge: forge).offset(Self.offset) }
                         .overlay {
                             Circle()
+                                .fill(.black)
                                 .padding(-Self.gap)
                                 .blendMode(.destinationOut)
                         }
@@ -194,6 +195,7 @@ struct ForgeMarkBehind: ViewModifier {
                         .transition(.opacity)
                 }
             }
+            .animation(InfoPaneLayout.sectionAnimation, value: forge)
         }
     }
 }
