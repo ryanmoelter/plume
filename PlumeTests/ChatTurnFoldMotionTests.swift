@@ -1203,19 +1203,23 @@ struct ChatTurnFoldMotionTests {
             controller.tearDown()
             window.close()
         }
+        let tabID = UUID()
+        defer { ChatTurnExpansion.forget(tabID: tabID) }
+        let commands = ChatListCommands()
+        commands.controller = controller
 
         let earlier = said("e", 10)
         let work = said("a", 60, topInset: 8)
         let reply = piece("r/0", content: .markdown(.paragraph("The reply."), index: 0), topInset: 40)
         let after = said("b", 40)
-        controller.update(ChatListInputs(pieces: earlier + work + [group, reply] + after))
+        controller.update(ChatListInputs(pieces: earlier + work + [group, reply] + after, tabID: tabID))
         layOut(controller)
         layOut(controller)
         controller.scroll(to: .itemOffset("a50/0", distance: -100), animated: false)
         layOut(controller)
         layOut(controller)
         let toggle = turnRow(isExpanded: false)
-        controller.update(ChatListInputs(pieces: earlier + [toggle, reply] + after, handoffs: [toggle.id: group.id]))
+        controller.update(ChatListInputs(pieces: earlier + [toggle, reply] + after, tabID: tabID, handoffs: [toggle.id: group.id]))
         layOut(controller)
         let ease = try #require(controller.heightEase(of: "a50/0"))
         controller.runAnimationFrame(at: ease.start + ease.duration * 0.6)
@@ -1223,13 +1227,13 @@ struct ChatTurnFoldMotionTests {
         let drawn = work.map(\.id).filter(controller.realizedIDs.contains)
         let target = try #require(drawn.last)
 
-        controller.jumpIntoNextBuild()
         if find {
-            controller.revealText(0..<4, in: target, obstructedTop: 0)
+            commands.revealMatch(ChatFindMatch(pieceID: target, range: 0..<4), turnKey: "u1", obstructedTop: 0)
         } else {
-            controller.scrollWhenPresent(to: target)
+            commands.reveal(pieceID: target, turnKey: "u1")
         }
-        controller.update(ChatListInputs(pieces: earlier + [turnRow(isExpanded: true)] + work + [reply] + after))
+        #expect(ChatTurnExpansion.forTab(tabID).overrides["u1"] == true)
+        controller.update(ChatListInputs(pieces: earlier + [turnRow(isExpanded: true)] + work + [reply] + after, tabID: tabID))
         layOut(controller)
         #expect(drawn.filter(controller.isWithheld).isEmpty, "of \(drawn.count)")
         #expect(controller.displayHeight(of: target) > 1)

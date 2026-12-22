@@ -172,13 +172,13 @@ final class ChatListCommands {
     /// Returns whether it changed an override.
     private func expandIfCollapsed(_ turnKey: String?, group: String?) -> Bool {
         guard let turnKey, let controller, let tabID = controller.inputs.tabID else { return false }
+        let expansion = ChatTurnExpansion.forTab(tabID)
         if controller.isCollapsed(turn: turnKey) {
-            ChatTurnExpansion.forTab(tabID).setExpanded(true, turn: turnKey)
-            if let group { ChatTurnExpansion.forTab(tabID).setExpanded(true, group: group, turn: turnKey) }
-            return true
+            let openedTurn = expansion.setExpanded(true, turn: turnKey)
+            let openedGroup = group.map { expansion.setExpanded(true, group: $0, turn: turnKey) } ?? false
+            return openedTurn || openedGroup
         } else if let group, controller.isCollapsed(group: group) {
-            ChatTurnExpansion.forTab(tabID).setExpanded(true, group: group, turn: turnKey)
-            return true
+            return expansion.setExpanded(true, group: group, turn: turnKey)
         }
         return false
     }

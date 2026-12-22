@@ -30,16 +30,22 @@ final class ChatTurnExpansion {
         var value: Bool?
     }
 
-    func setExpanded(_ isExpanded: Bool, turn key: String) {
+    /// Returns whether the override changed.
+    @discardableResult
+    func setExpanded(_ isExpanded: Bool, turn key: String) -> Bool {
         openedByFind[key] = nil
-        guard overrides[key] != isExpanded else { return }
+        guard overrides[key] != isExpanded else { return false }
         overrides[key] = isExpanded
+        return true
     }
 
-    func setExpanded(_ isExpanded: Bool, group id: String, turn key: String) {
+    /// Returns whether the override changed.
+    @discardableResult
+    func setExpanded(_ isExpanded: Bool, group id: String, turn key: String) -> Bool {
         groupsOpenedByFind[key]?[id] = nil
-        guard groupOverrides[key]?[id] != isExpanded else { return }
+        guard groupOverrides[key]?[id] != isExpanded else { return false }
         groupOverrides[key, default: [:]][id] = isExpanded
+        return true
     }
 
     /// Moves the turn an optimistic row opened to the key of the transcript
