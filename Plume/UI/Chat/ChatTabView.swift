@@ -928,16 +928,15 @@ struct ChatTabView: View, ThemedView {
                 )
                 .listItemPadding(vertical: false)
             }
-            if let claudeSession, !claudeSession.deliveringMessages.isEmpty {
-                deliveringMessagesView(claudeSession)
+            VStack(spacing: 0) {
+                QueuedMessageStack(
+                    items: queuedMessageItems,
+                    maxHeight: QueuedMessageStack.maxHeight(inChatOfHeight: chatHeight),
+                    bottomSpacing: dimensions.panelContentInset
+                )
+                .listItemPadding(vertical: false)
+                composerPanel(transcript: transcript)
             }
-            if let headlessSession, !queuedProse(headlessSession).isEmpty {
-                queuedMessagesView(headlessSession)
-            }
-            if let waiting = ChildSessionCoordinator.shared.waitingMessages.byTab[tab.id] {
-                waitingAgentMessagesView(waiting)
-            }
-            composerPanel(transcript: transcript)
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: claudeSession?.turnRecovery.reason)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: claudeSession?.turnRecovery.autoContinueAt)
@@ -954,79 +953,78 @@ struct ChatTabView: View, ThemedView {
         }
     }
 
-    /// Each queued message is a message the user already wrote, waiting its
-    /// turn — floated at the same content column as the composer panel below
-    /// it, rather than the transcript's wider bleed column a sent bubble
-    /// sits in. Sharing the panel's edge instead of a sent message's is part
-    /// of what says "not sent yet".
-    private func queuedMessagesView(_ session: any AgentSession) -> some View {
-        VStack(spacing: 6) {
-            ForEach(queuedProse(session), id: \.offset) { index, message in
-                QueuedMessageChip(
-                    text: message.plainText,
-                    imageCount: message.count { if case .image = $0 { true } else { false } },
-                    onSendNow: { sendNowRequested = true },
-                    onEdit: session.canEditQueuedMessage(at: index) ? { editQueuedMessageIndex = index } : nil,
-                    onRemove: {
-                        ChildSessionCoordinator.shared.removeQueuedMessage(at: index, from: session, tabID: tab.id)
-                    }
-                )
-            }
+    /// Each queued message is a message already written, waiting its turn —
+    /// floated at the same content column as the composer panel below it,
+    /// rather than the transcript's wider bleed column a sent bubble sits in.
+    /// Sharing the panel's edge instead of a sent message's is part of what
+    /// says "not sent yet".
+    private var queuedMessageItems: [QueuedMessageItem] {
+        (claudeSession.map(deliveringItems) ?? []) + (headlessSession.map(queuedItems) ?? []) + waitingItems
+    }
+
+    private func queuedItems(_ session: any AgentSession) -> [QueuedMessageItem] {
+        let ids = session.queuedMessageIDs
+        return queuedProse(session).map { index, message in
+            let id = ids[index]
+            let text = message.plainText
+            // Looked up on each click, since the queue moves on under a chip.
+            @MainActor func currentIndex() -> Int? { session.queuedMessageIDs.firstIndex(of: id) }
+            return QueuedMessageItem(
+                id: id.uuidString,
+                text: text,
+                imageCount: message.count { if case .image = $0 { true } else { false } },
+                state: .queued,
+                control: .init(id: AccessibilityID.queuedMessage, label: text, value: "queued"),
+                onSendNow: { sendNowRequested = true },
+                onEdit: session.canEditQueuedMessage(at: index) ? { editQueuedMessageIndex = currentIndex() } : nil,
+                onRemove: {
+                    guard let index = currentIndex() else { return }
+                    ChildSessionCoordinator.shared.removeQueuedMessage(at: index, from: session, tabID: tab.id)
+                }
+            )
         }
-        .listItemPadding(vertical: false)
     }
 
     /// What other agents sent, which Plume keeps until this agent can read it.
-    private func waitingAgentMessagesView(_ messages: [WaitingAgentMessage]) -> some View {
+    private var waitingItems: [QueuedMessageItem] {
+        let messages = ChildSessionCoordinator.shared.waitingMessages.byTab[tab.id] ?? []
+        guard !messages.isEmpty else { return [] }
         let awaitsPlanAnswer = (headlessSession as? CodexSession).map { $0.planProposal != nil && !$0.isWorking } ?? false
-        return VStack(spacing: 6) {
-            ForEach(messages) { message in
-                let state: QueuedMessageChip.State = if message.isHeld {
-                    .held
-                } else {
-                    awaitsPlanAnswer ? .heldForPlan : .waiting
-                }
-                QueuedMessageChip(
-                    text: message.text,
-                    state: state,
-                    onRemove: { ChildSessionCoordinator.shared.removeWaitingMessages([message.id], from: tab.id) }
-                )
-                .plumeID(AccessibilityID.waitingAgentMessage, label: message.text, value: state.controlValue)
+        return messages.map { message in
+            QueuedMessageItem(message, awaitingPlanAnswer: awaitsPlanAnswer) {
+                ChildSessionCoordinator.shared.removeWaitingMessages([message.id], from: tab.id)
             }
         }
-        .listItemPadding(vertical: false)
     }
 
     /// Sent into the running turn, but not yet in the transcript: the CLI
     /// shows the model a mid-turn message only at its next request.
-    private func chipState(_ state: DeliveringMessage.State) -> QueuedMessageChip.State {
-        switch state {
-        case .delivering: .delivering
-        case .withdrawing: .withdrawing
-        case .absorbed: .absorbed
-        }
-    }
-
-    private func deliveringMessagesView(_ session: HeadlessSession) -> some View {
-        VStack(spacing: 6) {
-            ForEach(Array(session.deliveringMessages.enumerated()), id: \.element.id) { index, message in
-                QueuedMessageChip(
-                    text: message.blocks.plainText,
-                    imageCount: message.blocks.count { if case .image = $0 { true } else { false } },
-                    state: chipState(message.state),
-                    onEdit: message.isEditable ? {
-                        session.withdrawDeliveringMessage(id: message.id) { blocks in
-                            if let blocks { withdrawnMessageToEdit = blocks }
-                        }
-                    } : nil,
-                    onRemove: {
-                        ChildSessionCoordinator.shared.removeDeliveringMessage(message, from: session, tabID: tab.id)
-                    }
-                )
-                .plumeID(AccessibilityID.deliveringMessage, label: "\(index)", value: message.blocks.plainText)
+    private func deliveringItems(_ session: HeadlessSession) -> [QueuedMessageItem] {
+        session.deliveringMessages.enumerated().map { index, message in
+            let state: QueuedMessageItem.State = switch message.state {
+            case .delivering: .delivering
+            case .withdrawing: .withdrawing
+            case .absorbed: .absorbed
             }
+            return QueuedMessageItem(
+                id: message.id,
+                text: message.blocks.plainText,
+                imageCount: message.blocks.count { if case .image = $0 { true } else { false } },
+                state: state,
+                control: .init(
+                    id: AccessibilityID.deliveringMessage, label: "\(index)", value: message.blocks.plainText
+                ),
+                removeHelp: "Withdraw",
+                onEdit: message.isEditable ? {
+                    session.withdrawDeliveringMessage(id: message.id) { blocks in
+                        if let blocks { withdrawnMessageToEdit = blocks }
+                    }
+                } : nil,
+                onRemove: {
+                    ChildSessionCoordinator.shared.removeDeliveringMessage(message, from: session, tabID: tab.id)
+                }
+            )
         }
-        .listItemPadding(vertical: false)
     }
 
     /// The queued messages the user actually wrote. A `!` command's output
@@ -2084,169 +2082,6 @@ struct ChatTabView: View, ThemedView {
         AgentLauncher.recordSessionID(sessionID, on: tab)
     }
 
-}
-
-/// One queued message, styled like the user bubble it's about to become.
-/// Its buttons are always visible rather than hover-revealed: reserving
-/// their width while they're invisible most of the time reads as a layout
-/// bug, and always showing them costs nothing here since a chip only ever
-/// holds three small icon buttons.
-private struct QueuedMessageChip: View, ThemedView {
-    @Environment(\.theme) var theme
-
-    enum State {
-        case queued
-        /// Another agent's, which goes out when the turn ends.
-        case waiting
-        /// Another agent's, which only the user's next message sends.
-        case held
-        case heldForPlan
-        /// Sent into the running turn. Edit and remove withdraw it, which
-        /// only works until the model reads it.
-        case delivering
-        case withdrawing
-        /// The model read it before a withdrawal landed.
-        case absorbed
-
-        var symbol: String {
-            switch self {
-            case .queued, .waiting: "clock"
-            case .held, .heldForPlan: "envelope"
-            case .delivering, .withdrawing, .absorbed: "arrow.up.circle"
-            }
-        }
-
-        /// Shown under the text.
-        var note: String? {
-            switch self {
-            case .held: "Sent with your next message"
-            case .heldForPlan: "Sent with your answer to the plan"
-            case .queued, .waiting, .delivering, .withdrawing, .absorbed: nil
-            }
-        }
-
-        var controlValue: String {
-            switch self {
-            case .held: "held"
-            case .heldForPlan: "held for plan"
-            case .queued, .waiting: "queued"
-            case .delivering, .withdrawing, .absorbed: "sent"
-            }
-        }
-    }
-
-    let text: String
-    var imageCount = 0
-    var state = State.queued
-    var onSendNow: () -> Void = {}
-    /// Nil for a message Plume wrote, which only the user's own text can replace.
-    var onEdit: (() -> Void)?
-    var onRemove: () -> Void = {}
-
-    var body: some View {
-        // `.firstTextBaseline` rather than `.top`: the clock glyph and the
-        // edit/remove icons are a different font size than the message text,
-        // so top-aligning their frames left the clock sitting visibly above
-        // the text's first line. Baseline alignment tracks that first line
-        // instead, which also reads right once the text wraps to several.
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: state.symbol)
-                .font(typography.caption.font)
-                .emphasis(.secondary)
-                .help(statusHelp)
-            if !text.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(text)
-                        .font(typography.body.font)
-                        .lineSpacing(typography.body.lineSpacing)
-                        .lineLimit(1 ... 4)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let note = state.note {
-                        Text(note)
-                            .font(typography.caption.font)
-                            .emphasis(.secondary)
-                    }
-                }
-            }
-            if imageCount > 0 {
-                Label(
-                    imageCount == 1 ? "1 image" : "\(imageCount) images",
-                    systemImage: "photo"
-                )
-                .font(typography.caption.font)
-                .emphasis(.secondary)
-            }
-            switch state {
-            case .queued: controls
-            case .waiting, .held, .heldForPlan: editAndRemove(removeHelp: "Remove from queue")
-            case .delivering: editAndRemove(removeHelp: "Withdraw")
-            case .withdrawing: ProgressView().controlSize(.mini)
-            case .absorbed: EmptyView()
-            }
-        }
-        .padding(10)
-        .glassEffect(Glass.regular.tint(washColor), in: .rect(cornerRadius: 10))
-        .frame(maxWidth: dimensions.contentWidth, alignment: .trailing)
-        .frame(maxWidth: .infinity, alignment: .trailing)
-    }
-
-    private var statusHelp: String {
-        switch state {
-        case .queued: "Queued — not sent yet"
-        case .waiting: "Queued — sent when the agent is free"
-        case .held, .heldForPlan: "Waiting for you — it doesn't start a turn"
-        case .delivering: "Sent — Claude reads it after its current step"
-        case .withdrawing: "Withdrawing…"
-        case .absorbed: "Too late to withdraw — Claude already has it"
-        }
-    }
-
-    private var sendNowHelp: String {
-        guard let chord = AppSettings.shared.shortcutBindings[.sendNow] else { return "Send now" }
-        return "Send now (\(chord.displayName))"
-    }
-
-    private var controls: some View {
-        HStack(spacing: 4) {
-            Button(action: onSendNow) {
-                Image(systemName: "arrow.up.circle.fill")
-                    .emphasis(.secondary)
-            }
-            .buttonStyle(.plain)
-            .help(sendNowHelp)
-            .accessibilityLabel("Send now")
-            .plumeID(AccessibilityID.queuedMessageSendNowButton, invoke: onSendNow)
-            editAndRemove(removeHelp: "Remove from queue")
-        }
-    }
-
-    private func editAndRemove(removeHelp: String) -> some View {
-        HStack(spacing: 4) {
-            if let onEdit {
-                Button(action: onEdit) {
-                    Image(systemName: "pencil.circle.fill")
-                        .emphasis(.secondary)
-                }
-                .buttonStyle(.plain)
-                .help("Edit")
-                .plumeID(AccessibilityID.queuedMessageEditButton, label: text, invoke: onEdit)
-            }
-            Button(action: onRemove) {
-                Image(systemName: "xmark.circle.fill")
-                    .emphasis(.secondary)
-            }
-            .buttonStyle(.plain)
-            .help(removeHelp)
-            .plumeID(AccessibilityID.queuedMessageRemoveButton, label: text, invoke: onRemove)
-        }
-    }
-
-    /// `surfaceTint` is foreground at 10-15% opacity already (`EmphasisScale`),
-    /// so it tints the glass without a further cut the way `planTint` needs
-    /// on its near-opaque source.
-    private var washColor: Color {
-        colors.surfaceTint
-    }
 }
 
 /// A command-mode command still running, sitting where a queued message

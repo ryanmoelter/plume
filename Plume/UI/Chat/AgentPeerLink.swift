@@ -55,14 +55,17 @@ nonisolated struct AgentPeerLink: Equatable {
     /// "To subagent", "From parent". A session that is neither this one's
     /// parent nor its child reads as another session.
     func relation(isParent: Bool? = nil, isRelated: Bool = true) -> String {
-        let noun: String = switch peer {
+        (direction == .to ? "To " : "From ") + relationNoun(isParent: isParent, isRelated: isRelated)
+    }
+
+    func relationNoun(isParent: Bool? = nil, isRelated: Bool = true) -> String {
+        switch peer {
         case .subagent: "subagent"
         case .session(let id, let known):
             !isRelated ? "another session"
                 : (isParent ?? known ?? (id == Self.parentAlias)) ? "parent" : "child session"
         case .unrelatedSession, .unknown: "another session"
         }
-        return (direction == .to ? "To " : "From ") + noun
     }
 
     static let parentAlias = "parent"

@@ -841,6 +841,8 @@ enum AccessibilityID {
 
     // MARK: Queued messages
 
+    /// The user's own message waiting its turn, labelled with its text.
+    static let queuedMessage = "queued-message"
     static let queuedMessageSendNowButton = "queued-message-send-now-button"
     static let queuedMessageEditButton = "queued-message-edit-button"
     static let queuedMessageRemoveButton = "queued-message-remove-button"

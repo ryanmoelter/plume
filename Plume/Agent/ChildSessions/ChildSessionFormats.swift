@@ -174,11 +174,15 @@ nonisolated enum ChildSessionFormats {
 
     /// What a queued note shows: each footer's one-line summary.
     static func summary(ofNotes text: String) -> String {
-        let events = InjectedContent.splittingLeadingSystemReminders(text).reminders.compactMap { block -> String? in
+        let events = events(inNotes: text)
+        return events.isEmpty ? text : events.map(\.summary).joined(separator: "\n")
+    }
+
+    static func events(inNotes text: String) -> [SideSessionEvent] {
+        InjectedContent.splittingLeadingSystemReminders(text).reminders.compactMap { block in
             guard case .sideSessionEvent(let event) = InjectedContent.classify(text: block, isMeta: false) else { return nil }
-            return event.summary
+            return event
         }
-        return events.isEmpty ? text : events.joined(separator: "\n")
     }
 
     struct Participant: Equatable {

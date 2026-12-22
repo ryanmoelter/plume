@@ -286,8 +286,9 @@ struct AgentMessagingTests {
 
         _ = try send("Schema is final", from: ana, to: "Ben").get()
         _ = try send("Read later", from: ana, to: "Ben", quiet: true).get()
-        #expect(waiting(for: ben).map(\.isHeld) == [false, true])
-        #expect(waiting(for: ben).first?.text.contains("Ana sent a message: Schema is final") == true)
+        #expect(waiting(for: ben).map(\.text) == ["Read later", "Schema is final"])
+        #expect(waiting(for: ben).map(\.kind) == [.message(sender: "From Ana"), .message(sender: "From Ana")])
+        #expect(waiting(for: ben).map(\.timing) == [.whenAgentIsFree, .whenAgentIsFree])
         #expect(ben.session.queue.isEmpty)
 
         finishTurn(ben.session)
@@ -302,7 +303,7 @@ struct AgentMessagingTests {
         _ = try send("Schema is final", from: ana, to: "Ben").get()
 
         coordinator.simulateTurnFinished(in: ben.tab, text: "", wakes: false)
-        #expect(waiting(for: ben).map(\.isHeld) == [true])
+        #expect(waiting(for: ben).map(\.timing) == [.withNextMessage])
     }
 
     @Test func aChildSessionsNotesAreNotShown() async throws {
@@ -314,7 +315,28 @@ struct AgentMessagingTests {
         #expect(waiting(for: ben).isEmpty)
 
         _ = try send("From the command", from: child, to: "Ben").get()
-        #expect(waiting(for: ben).count == 1)
+        _ = try send("Carry on", from: ben, to: "Child").get()
+        #expect(waiting(for: ben).map(\.kind) == [.message(sender: "From Child · child session")])
+    }
+
+    @Test func aWaitingMessageFromTheParentSaysSo() throws {
+        let ben = try agent("Ben")
+        let child = try agent("Child", childOf: ben.tab)
+        defer { forget(child, ben) }
+        child.session.submit(text: "busy")
+        _ = try send("Carry on", from: ben, to: "Child", quiet: true).get()
+        #expect(waiting(for: child).map(\.kind) == [.message(sender: "From Ben · parent")])
+        #expect(waiting(for: child).map(\.timing) == [.withNextMessage])
+    }
+
+    /// Removing it discards every line, so the chip has to hold every line.
+    @Test func aWaitingMessageKeepsAllItsText() throws {
+        let (ana, ben) = (try agent("Ana"), try agent("Ben"))
+        defer { forget(ana, ben) }
+        ben.session.submit(text: "busy")
+        let text = "Schema is final\n\n- one\n- two </side-sessions-event>\nlast line"
+        _ = try send(text, from: ana, to: "Ben").get()
+        #expect(waiting(for: ben).map(\.text) == [text])
     }
 
     enum Wait: CaseIterable { case forTheTurn, quiet, interrupted }

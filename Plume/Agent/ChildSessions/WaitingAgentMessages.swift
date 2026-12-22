@@ -3,12 +3,43 @@ import Observation
 
 /// A message from another agent, or a quota alert, that waits in Plume and
 /// has reached no session yet.
-struct WaitingAgentMessage: Identifiable, Equatable {
+nonisolated struct WaitingAgentMessage: Identifiable, Equatable {
+    enum Kind: Equatable {
+        /// `sender` reads "From fix-login · parent", or is nil when the
+        /// message names none.
+        case message(sender: String?)
+        case quotaAlert
+    }
+
+    /// What sends it.
+    enum Timing: Equatable {
+        case whenAgentIsFree
+        /// A child session's report wakes the agent once its other children
+        /// are done, which can be long after the agent is free.
+        case withNextTurn
+        case withNextMessage
+        case withPlanAnswer
+
+        var caption: String {
+            switch self {
+            case .whenAgentIsFree: "Sent when the agent is free"
+            case .withNextTurn: "Sent with the agent's next turn"
+            case .withNextMessage: "Sent with your next message"
+            case .withPlanAnswer: "Sent with your answer to the plan"
+            }
+        }
+    }
+
     let id: UUID
+    let kind: Kind
+    /// All of it, since removing the message discards all of it.
     let text: String
-    /// Whether it waits for the user's next message rather than for a turn
-    /// to end.
-    let isHeld: Bool
+    let timing: Timing
+
+    /// Every waiting message goes with the user's answer to a plan.
+    func timing(awaitingPlanAnswer: Bool) -> Timing {
+        awaitingPlanAnswer ? .withPlanAnswer : timing
+    }
 }
 
 /// What waits for each tab, for its chat to show. A child session's notes are
@@ -27,17 +58,38 @@ final class WaitingAgentMessages {
     }
 }
 
-extension ChildSessionWakePolicy {
-    /// In the order they go out: those a turn's end delivers, then the held.
+nonisolated extension ChildSessionWakePolicy {
+    /// In the order one turn delivers them: the held, then those that wake.
     var waitingMessages: [WaitingAgentMessage] {
-        func messages(_ notes: [Note], isHeld: Bool) -> [WaitingAgentMessage] {
-            notes.compactMap { note in
-                note.waitingID.map {
-                    .init(id: $0, text: ChildSessionFormats.summary(ofNotes: note.text), isHeld: isHeld)
-                }
-            }
+        (held + waking).compactMap { WaitingAgentMessage($0, timing: timing) }
+    }
+
+    /// The same for every note, because whatever starts the turn takes all.
+    private var timing: WaitingAgentMessage.Timing {
+        if isInterrupted || waking.isEmpty { return .withNextMessage }
+        return waking.contains { $0.kind != .turnReport } ? .whenAgentIsFree : .withNextTurn
+    }
+}
+
+nonisolated extension WaitingAgentMessage {
+    /// Nil for a child session's note, which the chat doesn't show.
+    init?(_ note: ChildSessionWakePolicy.Note, timing: Timing) {
+        guard let id = note.waitingID else { return nil }
+        self.id = id
+        self.timing = timing
+        guard let event = ChildSessionFormats.events(inNotes: note.text).first else {
+            (kind, text) = (.message(sender: nil), note.text)
+            return
         }
-        return messages(waking, isHeld: isInterrupted) + messages(held, isHeld: true)
+        kind = event.kind == .quotaAlert ? .quotaAlert : .message(sender: Self.senderLine(of: event))
+        text = AgentPeerLink.messageText(of: event)
+    }
+
+    private static func senderLine(of event: SideSessionEvent) -> String? {
+        guard let name = event.displayName,
+              let link = AgentPeerLink(receiving: .sideSessionEvent(event))
+        else { return nil }
+        return event.fromUnrelated ? "From \(name)" : "From \(name) · \(link.relationNoun())"
     }
 }
 
