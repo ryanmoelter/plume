@@ -88,7 +88,7 @@ nonisolated struct AgentPeerLink: Equatable {
         case .subagent: peer = .subagent(send.to)
         case .session: peer = .session(send.to, isParent: send.to == Self.parentAlias ? true : nil)
         }
-        name = send.channel == .subagent ? send.to.trimmedNonEmpty : nil
+        name = send.channel == .subagent ? send.to.trimmedNonEmpty : send.recipientName?.trimmedNonEmpty
     }
 
     /// A message another agent sent, from the block that carries it. Nil for

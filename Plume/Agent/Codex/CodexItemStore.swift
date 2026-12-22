@@ -820,6 +820,7 @@ final class CodexItemStore {
             return blocks.isEmpty ? nil : ChatMessage(id: id, role: .user, blocks: blocks, timestamp: nil)
         case "dynamicToolCall":
             guard let call = plumeToolCall(item, id: id) else { return nil }
+            if CodexAgentTool(rawValue: call.name) != nil, call.agentMessageSend == nil { return nil }
             return ChatMessage(id: id, role: .assistant, blocks: [.toolCall(call)], timestamp: nil)
         default:
             return replyMessage(item, id: id, type: type, isLive: false)
@@ -850,16 +851,26 @@ final class CodexItemStore {
 
     private nonisolated static func plumeToolCall(_ item: JSONValue, id: String) -> ToolCall? {
         guard item["namespace"]?.stringValue == nil, let tool = item["tool"]?.stringValue,
-              PlumeMCPTool.allCases.contains(where: { $0.codexName == tool }) else { return nil }
+              PlumeMCPTool.allCases.contains(where: { $0.codexName == tool }) || CodexAgentTool(rawValue: tool) != nil
+        else { return nil }
+        let arguments = item["arguments"]?.objectValue ?? [:]
         let text = item["contentItems"]?.arrayValue?.compactMap { $0["text"]?.stringValue }.joined(separator: "\n")
         var childCall = call(
-            id, tool, summary: tool, input: .json(pretty(item["arguments"])),
+            id, tool, summary: tool, lines: ToolCallDescriber.lines(name: tool, input: arguments),
+            input: plumeToolInput(tool, arguments: arguments),
             // A send draws as a bubble only once it has a result.
             result: text?.nonEmpty ?? (item["success"] == .bool(true) || item["status"]?.stringValue == "completed" ? "" : nil)
         )
         childCall.didFail = item["success"] == .bool(false)
-        childCall.agentMessageSend = AgentMessageSend(name: tool, input: item["arguments"]?.objectValue ?? [:])
+        childCall.agentMessageSend = AgentMessageSend(name: tool, input: arguments, result: text)
         return childCall
+    }
+
+    /// The row's lines say all that an agent tool's arguments do, but for a message's text.
+    private nonisolated static func plumeToolInput(_ tool: String, arguments: [String: JSONValue]) -> ToolCallInput {
+        guard let tool = CodexAgentTool(rawValue: tool) else { return .json(pretty(.object(arguments))) }
+        guard tool == .messageAgent, let text = arguments["text"]?.stringValue?.nonEmpty else { return .json("{}") }
+        return .code(language: "markdown", text: text)
     }
 
     private nonisolated static func textMessage(id: String, role: ChatMessage.Role, block: ChatBlock, isLive: Bool = false) -> ChatMessage? {
