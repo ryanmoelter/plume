@@ -303,6 +303,9 @@ enum AccessibilityID {
     static let markdownKeepMineButton = "markdown-keep-mine-button"
     /// An image or video tab's content, labelled with the file name; `value` is its `FileMediaDocument.Phase` word.
     static let fileMedia = "file-media"
+    /// Its image, and the badge shown while zoomed. `value` is the zoom, such as `43% fitted` or `150%`.
+    static let fileImageCanvas = "file-image-canvas"
+    static let fileImageZoomBadge = "file-image-zoom-badge"
     static let fileMediaRevealButton = "file-media-reveal-button"
     static let markdownRevealButton = "markdown-reveal-button"
     static let markdownShowHereButton = "markdown-show-here-button"

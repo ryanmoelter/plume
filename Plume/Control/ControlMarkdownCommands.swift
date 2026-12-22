@@ -20,6 +20,15 @@ nonisolated struct MarkdownTabParams: Decodable, Equatable {
     var maxLength: Int?
 }
 
+/// Zooms an image tab, named as in `MarkdownTabParams`, to `percent` of its
+/// natural size, or to fit without one. `animated` is false unless given.
+nonisolated struct FileZoomParams: Decodable, Equatable {
+    var tabID: UUID?
+    var label: String?
+    var percent: Double?
+    var animated: Bool?
+}
+
 /// `press` names a button of the shown unsaved-changes alert by its title.
 nonisolated struct MarkdownAlertParams: Decodable, Equatable {
     var press: String?
@@ -86,6 +95,9 @@ nonisolated struct MarkdownStateResult: Encodable, Equatable {
         /// Seconds into a video, and whether it is playing.
         let position: Double?
         let isPlaying: Bool?
+        /// An image's zoom, 100 being its natural size.
+        let zoomPercent: Int?
+        let isFitted: Bool?
     }
 }
 
@@ -199,6 +211,23 @@ enum ControlMarkdownCommands {
         return result
     }
 
+    /// A pinch can't be synthesized, so a driver zooms here. The result reads
+    /// the zoom before an animated change has run.
+    static func zoom(_ params: FileZoomParams) throws -> MarkdownStateResult {
+        let tab = try fileTab(MarkdownTabParams(tabID: params.tabID, label: params.label))
+        guard let view = FileMediaStore.shared.existingDocument(for: tab.id)?.zoom.scrollView, view.window != nil else {
+            throw ControlError.notFound("an image on screen in tab \(tab.id)")
+        }
+        let animated = params.animated ?? false
+        if let percent = params.percent {
+            guard percent > 0 else { throw ControlError.badParams("percent must be above 0") }
+            view.zoom(to: percent / 100, animated: animated)
+        } else {
+            view.zoomToFit(animated: animated)
+        }
+        return mediaState(of: tab)
+    }
+
     private static func markdownTab(_ params: MarkdownTabParams) throws -> TaskTab {
         let tab = try fileTab(params)
         guard tab.fileContent == .markdown else { throw ControlError.badParams("tab \(tab.id) isn't a markdown tab") }
@@ -224,6 +253,7 @@ enum ControlMarkdownCommands {
     private static func mediaState(of tab: TaskTab) -> MarkdownStateResult {
         let document = FileMediaStore.shared.existingDocument(for: tab.id)
         let size = document?.phase.naturalSize
+        let isImage = if case .image = document?.phase { true } else { false }
         let player: AVPlayer? = if case .video(let player, _) = document?.phase { player } else { nil }
         return MarkdownStateResult(
             tabID: tab.id,
@@ -242,7 +272,9 @@ enum ControlMarkdownCommands {
                     height: size.map { Double($0.height) },
                     loadCount: $0.loadCount,
                     position: player?.currentTime().seconds,
-                    isPlaying: player.map { $0.timeControlStatus != .paused }
+                    isPlaying: player.map { $0.timeControlStatus != .paused },
+                    zoomPercent: isImage ? $0.zoom.percent : nil,
+                    isFitted: isImage ? $0.zoom.isFitted : nil
                 )
             }
         )

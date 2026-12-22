@@ -1,0 +1,149 @@
+import AppKit
+import Testing
+
+@testable import Plume
+
+/// Zooming an image tab: where each command goes, and what a resize, a
+/// remount and a reload keep.
+@MainActor
+struct FileImageZoomTests {
+    private typealias Math = FileImageZoomMath
+
+    @Test func fitScalesDownAndNeverUp() {
+        #expect(Math.fit(CGSize(width: 1000, height: 200), in: CGSize(width: 548, height: 900)) == 0.5)
+        #expect(Math.fit(CGSize(width: 200, height: 1000), in: CGSize(width: 900, height: 548)) == 0.5)
+        #expect(Math.fit(CGSize(width: 100, height: 100), in: CGSize(width: 900, height: 900)) == 1)
+    }
+
+    @Test func stepsStopAtFullSizeAndStayInRange() {
+        #expect(Math.stepped(0.9, zoomingIn: true, fit: 0.5) == 1)
+        #expect(Math.stepped(1.2, zoomingIn: false, fit: 0.5) == 1)
+        #expect(Math.stepped(1, zoomingIn: true, fit: 0.5) == Math.step)
+        #expect(Math.stepped(0.55, zoomingIn: false, fit: 0.5) == 0.5)
+        #expect(Math.stepped(7, zoomingIn: true, fit: 0.5) == 8)
+    }
+
+    @Test func aToggleGoesToFullSizeAndBack() {
+        #expect(Math.toggled(0.5, fit: 0.5) == 1)
+        #expect(Math.toggled(1, fit: 1) == 2)
+        #expect(Math.toggled(3, fit: 0.5) == 0.5)
+    }
+
+    @Test func theAnchorKeepsItsPlaceOnScreen() {
+        let visible = CGRect(x: 100, y: 50, width: 400, height: 200)
+        let anchor = CGPoint(x: 200, y: 100)
+        let center = Math.center(keeping: anchor, visible: visible, from: 1, to: 2)
+        let after = CGRect(x: center.x - 100, y: center.y - 50, width: 200, height: 100)
+        #expect((anchor.x - after.minX) / after.width == (anchor.x - visible.minX) / visible.width)
+        #expect((anchor.y - after.minY) / after.height == (anchor.y - visible.minY) / visible.height)
+    }
+
+    // MARK: The scroll view
+
+    private func image(_ pixels: CGSize, size: CGSize? = nil) throws -> NSImage {
+        let context = try #require(CGContext(
+            data: nil, width: Int(pixels.width), height: Int(pixels.height), bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let image = NSImage(cgImage: try #require(context.makeImage()), size: pixels)
+        if let size { image.size = size }
+        return image
+    }
+
+    /// Fits a 1000 × 500 image at 50%.
+    private func scrollView(_ zoom: FileImageZoom = FileImageZoom()) throws -> FileImageScrollView {
+        let view = FileImageScrollView(zoom: zoom)
+        view.show(try image(CGSize(width: 1000, height: 500)), isAnimated: false)
+        view.setFrameSize(CGSize(width: 548, height: 448))
+        return view
+    }
+
+    private func isClose(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) < 0.01 }
+
+    @Test func anImageOpensFittedAndCentered() throws {
+        let view = try scrollView()
+        #expect(view.isFitted)
+        #expect(isClose(view.magnification, 0.5))
+        #expect(isClose(view.contentView.bounds.midX, 500))
+        #expect(isClose(view.contentView.bounds.midY, 250))
+    }
+
+    @Test(arguments: [CGSize(width: 348, height: 448), CGSize(width: 848, height: 648)])
+    func aFittedImageStaysFittedWhenItsTabResizes(size: CGSize) throws {
+        let view = try scrollView()
+        view.setFrameSize(size)
+        #expect(view.isFitted)
+        #expect(isClose(view.magnification, (size.width - 48) / 1000))
+        #expect(view.zoom.position == nil)
+    }
+
+    @Test func aZoomIsClampedAndReported() throws {
+        let view = try scrollView()
+        view.zoom(to: 2, animated: false)
+        #expect(view.zoom.percent == 200)
+        #expect(!view.zoom.isFitted)
+        view.zoom(to: 100, animated: false)
+        #expect(view.zoom.percent == 800)
+        view.zoomToFit(animated: false)
+        #expect(view.zoom.percent == 50)
+        #expect(view.zoom.isFitted)
+    }
+
+    @Test func aZoomSurvivesARemountAndAReloadOfTheSameSize() throws {
+        let zoom = FileImageZoom()
+        let first = try scrollView(zoom)
+        first.zoom(to: 2, keeping: CGPoint(x: 800, y: 300), animated: false)
+        let center = try #require(zoom.position?.center)
+        #expect(isClose(center.x, 725))
+
+        let second = try scrollView(zoom)
+        #expect(isClose(second.magnification, 2))
+        #expect(isClose(second.contentView.bounds.midX, center.x))
+        #expect(isClose(second.contentView.bounds.midY, center.y))
+
+        second.show(try image(CGSize(width: 1000, height: 500)), isAnimated: false)
+        #expect(isClose(second.magnification, 2))
+        #expect(isClose(second.contentView.bounds.midX, center.x))
+
+        second.show(try image(CGSize(width: 500, height: 500)), isAnimated: false)
+        #expect(second.isFitted)
+        #expect(isClose(second.contentView.bounds.midX, 250))
+    }
+
+    /// A Retina image's layer keeps every pixel though it draws at half size.
+    @Test func theLayerHoldsEveryPixel() throws {
+        let view = FileImageScrollView(zoom: FileImageZoom())
+        view.show(try image(CGSize(width: 400, height: 200), size: CGSize(width: 200, height: 100)), isAnimated: false)
+        let contents = try #require(view.documentView?.layer?.contents)
+        #expect(CFGetTypeID(contents as CFTypeRef) == CGImage.typeID)
+        #expect((contents as! CGImage).width == 400)
+        #expect(view.documentView?.frame.size == CGSize(width: 200, height: 100))
+    }
+
+    private func key(_ characters: String, _ modifiers: NSEvent.ModifierFlags = .command) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
+            characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: 0
+        ))
+    }
+
+    @Test func theZoomKeysWorkOnlyWhileTheImageHasTheKeyboard() throws {
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 548, height: 448), styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let view = try scrollView()
+        window.contentView?.addSubview(view)
+
+        let field = NSTextView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
+        window.contentView?.addSubview(field)
+        #expect(window.makeFirstResponder(field))
+        #expect(!view.performKeyEquivalent(with: try key("=")))
+        view.takeKeyboard()
+        #expect(window.firstResponder === view.documentView)
+        #expect(view.performKeyEquivalent(with: try key("=")))
+        #expect(view.performKeyEquivalent(with: try key("+", [.command, .shift])))
+        #expect(view.performKeyEquivalent(with: try key("-")))
+        #expect(view.performKeyEquivalent(with: try key("0")))
+        #expect(!view.performKeyEquivalent(with: try key("0", [.command, .option])))
+        #expect(!view.performKeyEquivalent(with: try key("s")))
+    }
+}

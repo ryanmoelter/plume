@@ -1,33 +1,389 @@
 import AppKit
 import SwiftUI
 
-/// Draws a file tab's image in the space the tab gives it. How the image is
-/// scaled and placed is decided here and nowhere else.
-struct FileImageCanvas: View {
+/// Draws a file tab's image in the space the tab gives it, fitted until the
+/// user zooms.
+struct FileImageCanvas: View, ThemedView {
+    @Environment(\.theme) var theme
+
     let image: NSImage
     let isAnimated: Bool
+    let zoom: FileImageZoom
+    let fileName: String
+    let isFocused: Bool
 
     var body: some View {
-        Group {
-            if isAnimated {
-                AnimatedImageView(image: image)
-            } else {
-                Image(nsImage: image)
-                    .resizable()
-                    .interpolation(.high)
+        FileImageScroller(image: image, isAnimated: isAnimated, zoom: zoom, isFocused: isFocused)
+            .accessibilityLabel(fileName)
+            .plumeID(AccessibilityID.fileImageCanvas, label: fileName, value: zoom.isFitted ? "\(zoom.percent)% fitted" : "\(zoom.percent)%")
+            .overlay(alignment: .bottomTrailing) {
+                ZStack {
+                    if !zoom.isFitted {
+                        badge.transition(.opacity.combined(with: .scale(scale: 0.9)))
+                    }
+                }
+                .padding(16)
+                .animation(.easeOut(duration: 0.2), value: zoom.isFitted)
+            }
+    }
+
+    private var badge: some View {
+        let reset: () -> Void = { zoom.scrollView?.zoomToFit(animated: true) }
+        return Button(action: reset) {
+            Text("\(zoom.percent)%")
+                .font(typography.caption.font)
+                .monospacedDigit()
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(Glass.regular.tint(colors.surfaceTint).interactive(), in: .capsule)
+        .help("Zoom to fit (⌘0)")
+        .accessibilityLabel("Zoom to fit, now \(zoom.percent)%")
+        .plumeID(AccessibilityID.fileImageZoomBadge, label: fileName, value: "\(zoom.percent)%", invoke: reset)
+    }
+}
+
+private struct FileImageScroller: NSViewRepresentable {
+    let image: NSImage
+    let isAnimated: Bool
+    let zoom: FileImageZoom
+    let isFocused: Bool
+
+    func makeNSView(context: Context) -> FileImageScrollView {
+        let view = FileImageScrollView(zoom: zoom)
+        view.claimsFocusOnArrival = isFocused
+        view.show(image, isAnimated: isAnimated)
+        return view
+    }
+
+    func updateNSView(_ view: FileImageScrollView, context: Context) {
+        view.show(image, isAnimated: isAnimated)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: FileImageScrollView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: image.size)
+    }
+}
+
+/// The image as the document of a magnifying scroll view, whose points are
+/// the image's own.
+final class FileImageScrollView: NSScrollView {
+    let zoom: FileImageZoom
+    /// Takes the keyboard on arrival when nothing else has it: an image that
+    /// loads after its tab was shown missed the tab's own claim.
+    var claimsFocusOnArrival = false
+
+    private let picture = FileImageDocumentView()
+    private(set) var isFitted = true
+    /// Where an animated zoom is heading, which `magnification` lags.
+    private var target: CGFloat?
+    private var animation: Timer?
+    /// While the view's own size or image changes, its bounds say nothing
+    /// about what the user chose.
+    private var isAdjusting = false
+    private var dragStart: (mouse: CGPoint, origin: CGPoint)?
+
+    init(zoom: FileImageZoom) {
+        self.zoom = zoom
+        super.init(frame: .zero)
+        contentView = CenteringClipView()
+        documentView = picture
+        drawsBackground = false
+        contentView.drawsBackground = false
+        automaticallyAdjustsContentInsets = false
+        hasVerticalScroller = true
+        hasHorizontalScroller = true
+        autohidesScrollers = true
+        scrollerStyle = .overlay
+        focusRingType = .none
+        allowsMagnification = true
+        maxMagnification = FileImageZoomMath.maximum
+        contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(boundsChanged), name: NSView.boundsDidChangeNotification, object: contentView
+        )
+        zoom.scrollView = self
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    var fit: CGFloat { FileImageZoomMath.fit(picture.frame.size, in: contentView.frame.size) }
+
+    private var hasLayout: Bool { contentView.frame.width > 0 && contentView.frame.height > 0 && picture.frame.width > 0 }
+
+    /// Keeps the zoom when `image` has the size of the one it replaces.
+    func show(_ image: NSImage, isAnimated: Bool) {
+        guard picture.image !== image else { return }
+        adjust {
+            picture.show(image, isAnimated: isAnimated)
+            if picture.frame.size != image.size { picture.setFrameSize(image.size) }
+        }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        adjust { super.setFrameSize(newSize) }
+    }
+
+    private func adjust(_ change: () -> Void) {
+        isAdjusting = true
+        change()
+        restore()
+        isAdjusting = false
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil else { return cancelAnimation() }
+        zoom.scrollView = self
+        guard claimsFocusOnArrival else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let window, window.firstResponder === window else { return }
+            takeKeyboard()
+        }
+    }
+
+    /// Puts back the zoom the tab had, or fits.
+    private func restore() {
+        guard hasLayout else { return }
+        cancelAnimation()
+        let fit = fit
+        if minMagnification != fit { minMagnification = fit }
+        if let position = zoom.position, position.pixelSize == picture.pixelSize, position.naturalSize == picture.frame.size,
+           !FileImageZoomMath.isFitted(position.magnification, fit: fit) {
+            place(position.magnification, center: position.center)
+        } else {
+            place(fit, center: CGPoint(x: picture.frame.midX, y: picture.frame.midY))
+        }
+        // Layout can run inside a SwiftUI update, which must not write
+        // observable state.
+        record(publishing: false)
+        DispatchQueue.main.async { [weak self] in self?.publish() }
+    }
+
+    // MARK: Zooming
+
+    func zoomToFit(animated: Bool) {
+        zoom(to: fit, animated: animated)
+    }
+
+    func step(zoomingIn: Bool) {
+        zoom(to: FileImageZoomMath.stepped(target ?? magnification, zoomingIn: zoomingIn, fit: fit), animated: true)
+    }
+
+    /// `anchor`, in the image's points, stays where it is on screen. Without
+    /// one, the middle does.
+    func zoom(to value: CGFloat, keeping anchor: CGPoint? = nil, animated: Bool) {
+        guard hasLayout else { return }
+        let value = FileImageZoomMath.clamped(value, fit: fit)
+        let visible = contentView.bounds
+        let start = magnification
+        let anchor = anchor ?? CGPoint(x: visible.midX, y: visible.midY)
+        let center = { @Sendable (zoom: CGFloat) -> CGPoint in
+            FileImageZoomMath.center(keeping: anchor, visible: visible, from: start, to: zoom)
+        }
+        cancelAnimation()
+        guard animated, window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            place(value, center: center(value))
+            return
+        }
+        target = value
+        let began = CACurrentMediaTime()
+        let timer = Timer(timeInterval: 1 / 120, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let progress = min((CACurrentMediaTime() - began) / 0.2, 1)
+                let now = progress == 1 ? value : start * pow(value / start, 1 - pow(1 - progress, 3))
+                if progress == 1 { self.cancelAnimation() }
+                self.place(now, center: center(now))
             }
         }
-        .fittedInTab(image.size)
+        RunLoop.main.add(timer, forMode: .common)
+        animation = timer
+    }
+
+    private func cancelAnimation() {
+        animation?.invalidate()
+        animation = nil
+        target = nil
+    }
+
+    /// `setMagnification(_:centeredAt:)` misses its point when the clip view
+    /// constrains the bounds, so this scrolls there itself.
+    private func place(_ value: CGFloat, center: CGPoint) {
+        let wasAdjusting = isAdjusting
+        isAdjusting = true
+        magnification = value
+        var bounds = contentView.bounds
+        bounds.origin = CGPoint(x: center.x - bounds.width / 2, y: center.y - bounds.height / 2)
+        contentView.scroll(to: contentView.constrainBoundsRect(bounds).origin)
+        reflectScrolledClipView(contentView)
+        isAdjusting = wasAdjusting
+        if !isAdjusting { record() }
+    }
+
+    @objc private func boundsChanged() {
+        if !isAdjusting { record() }
+    }
+
+    /// Notes where the image is now, so a remount or a reload can go back.
+    private func record(publishing: Bool = true) {
+        guard hasLayout else { return }
+        isFitted = FileImageZoomMath.isFitted(magnification, fit: fit)
+        zoom.position = isFitted ? nil : .init(
+            magnification: magnification,
+            center: CGPoint(x: contentView.bounds.midX, y: contentView.bounds.midY),
+            pixelSize: picture.pixelSize,
+            naturalSize: picture.frame.size
+        )
+        window?.invalidateCursorRects(for: self)
+        if publishing { publish() }
+    }
+
+    private func publish() {
+        guard zoom.scrollView === self else { return }
+        zoom.update(magnification: magnification, isFitted: isFitted)
+    }
+
+    // MARK: Keyboard
+
+    /// The image itself is first responder, since a scroll view passes that
+    /// on to its document view.
+    func takeKeyboard() {
+        window?.makeFirstResponder(picture)
+    }
+
+    /// Only while the image has the keyboard, so another pane's terminal or
+    /// chat keeps these chords. Never `super`, which zooms on them itself
+    /// wherever the keyboard is.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        guard window?.firstResponder === picture, modifiers == .command || modifiers == [.command, .shift] else {
+            return false
+        }
+        switch event.charactersIgnoringModifiers {
+        case "+", "=": step(zoomingIn: true)
+        case "-" where modifiers == .command: step(zoomingIn: false)
+        case "0" where modifiers == .command: zoomToFit(animated: true)
+        default: return false
+        }
+        return true
+    }
+
+    // MARK: Pointer
+
+    override func smartMagnify(with event: NSEvent) {
+        toggleZoom(at: event)
+    }
+
+    private func toggleZoom(at event: NSEvent) {
+        let point = picture.convert(event.locationInWindow, from: nil)
+        let anchor = CGPoint(
+            x: min(max(point.x, 0), picture.frame.width), y: min(max(point.y, 0), picture.frame.height)
+        )
+        zoom(to: FileImageZoomMath.toggled(target ?? magnification, fit: fit), keeping: anchor, animated: true)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        takeKeyboard()
+        if event.clickCount == 2 {
+            dragStart = nil
+            toggleZoom(at: event)
+        } else if !isFitted {
+            dragStart = (event.locationInWindow, contentView.bounds.origin)
+            NSCursor.closedHand.set()
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let dragStart, target == nil else { return }
+        var bounds = contentView.bounds
+        bounds.origin = CGPoint(
+            x: dragStart.origin.x - (event.locationInWindow.x - dragStart.mouse.x) / magnification,
+            // The image counts down from its top, and the window up.
+            y: dragStart.origin.y + (event.locationInWindow.y - dragStart.mouse.y) / magnification
+        )
+        contentView.scroll(to: contentView.constrainBoundsRect(bounds).origin)
+        reflectScrolledClipView(contentView)
+        NSCursor.closedHand.set()
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        dragStart = nil
+        window?.invalidateCursorRects(for: self)
+    }
+
+    override func resetCursorRects() {
+        if !isFitted { addCursorRect(bounds, cursor: .openHand) }
+    }
+}
+
+/// Keeps an image smaller than the tab in its middle.
+private final class CenteringClipView: NSClipView {
+    override func constrainBoundsRect(_ proposed: NSRect) -> NSRect {
+        var rect = super.constrainBoundsRect(proposed)
+        guard let frame = documentView?.frame else { return rect }
+        if rect.width > frame.width { rect.origin.x = frame.midX - rect.width / 2 }
+        if rect.height > frame.height { rect.origin.y = frame.midY - rect.height / 2 }
+        return rect
+    }
+}
+
+/// A still image is a layer's contents, so zooming scales a texture instead
+/// of drawing again.
+private final class FileImageDocumentView: NSView {
+    private(set) var image: NSImage?
+    private(set) var pixelSize = CGSize.zero
+    private var animation: PausingImageView?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .never
+        layer?.contentsGravity = .resize
+        layer?.minificationFilter = .trilinear
+        focusRingType = .none
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+
+    /// Leaves clicks to the scroll view.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func show(_ image: NSImage, isAnimated: Bool) {
+        self.image = image
+        pixelSize = image.representations.first.map { CGSize(width: $0.pixelsWide, height: $0.pixelsHigh) } ?? image.size
+        if isAnimated {
+            layer?.contents = nil
+            let view = animation ?? PausingImageView(frame: bounds)
+            if animation == nil {
+                view.imageScaling = .scaleAxesIndependently
+                view.autoresizingMask = [.width, .height]
+                addSubview(view)
+                animation = view
+            }
+            view.image = image
+        } else {
+            animation?.removeFromSuperview()
+            animation = nil
+            layer?.contents = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        }
     }
 }
 
 extension View {
-    /// Centers media in its tab, scaled down to fit and never above
+    /// Centers a video in its tab, scaled down to fit and never above
     /// `naturalSize`.
     func fittedInTab(_ naturalSize: CGSize) -> some View {
         aspectRatio(naturalSize, contentMode: .fit)
             .frame(maxWidth: naturalSize.width, maxHeight: naturalSize.height)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(24)
+            .padding(FileImageZoomMath.padding)
     }
 }

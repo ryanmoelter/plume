@@ -110,6 +110,7 @@ final class FileMediaDocument {
 
     let path: String
     let content: FileTabContent
+    let zoom = FileImageZoom()
     private(set) var phase: Phase = .loading
     /// How many versions of the file have been shown, so a driver can tell a
     /// reload from the version before it.
@@ -252,6 +253,10 @@ final class FileMediaDocument {
         }
     }
 
+    /// Pixels to the point an SVG is rasterized at: enough to stay sharp at
+    /// the largest zoom on a 2x display, until `maxSVGPixels` caps it.
+    nonisolated static let svgScale = FileImageZoomMath.maximum * 2
+
     /// The stamp is read before decoding, so a write during the decode leaves
     /// it stale and the next check reads the file again. It is the target's
     /// when `url` is a symlink.
@@ -267,7 +272,7 @@ final class FileMediaDocument {
         else { return .failed }
         switch content {
         case .image:
-            guard let resolved = RemoteMediaStore.decodedImage(url, maxPixelSize: nil),
+            guard let resolved = RemoteMediaStore.decodedImage(url, maxPixelSize: nil, svgScale: svgScale),
                   case .image(let image, _, let isAnimated) = resolved.entry
             else { return .failed }
             if let size = pointSize(ofImageAt: url, decoded: image.size) { image.size = size }

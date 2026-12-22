@@ -120,6 +120,14 @@ struct ControlProtocolTests {
         else { Issue.record("not markdown.redo"); return }
     }
 
+    @Test func fileZoomDecodesAPercentAndAFit() throws {
+        guard case .zoomFile(let zoomed) = try decode(#"{"id":"1","command":"file.zoom","label":"a.png","percent":150}"#).command,
+              case .zoomFile(let fitted) = try decode(#"{"id":"2","command":"file.zoom","animated":true}"#).command
+        else { Issue.record("not file.zoom"); return }
+        #expect(zoomed == FileZoomParams(label: "a.png", percent: 150))
+        #expect(fitted == FileZoomParams(animated: true))
+    }
+
     @Test func markdownAlertDecodesAReadAndAPress() throws {
         guard case .markdownAlert(let read) = try decode(#"{"id":"1","command":"markdown.alert"}"#).command
         else { Issue.record("not markdown.alert"); return }

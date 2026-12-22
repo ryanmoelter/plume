@@ -84,6 +84,7 @@ nonisolated struct ControlServerRequest: Decodable {
         case "markdown.alert": command = .markdownAlert(try MarkdownAlertParams(from: decoder))
         case "markdown.undo": command = .undoMarkdown(try MarkdownTabParams(from: decoder))
         case "markdown.redo": command = .redoMarkdown(try MarkdownTabParams(from: decoder))
+        case "file.zoom": command = .zoomFile(try FileZoomParams(from: decoder))
         case "web.open": command = .openWeb(try WebOpenParams(from: decoder))
         case "web.state": command = .webState(try WebTabParams(from: decoder))
         default:
@@ -158,6 +159,7 @@ nonisolated enum ControlCommand {
     case markdownAlert(MarkdownAlertParams)
     case undoMarkdown(MarkdownTabParams)
     case redoMarkdown(MarkdownTabParams)
+    case zoomFile(FileZoomParams)
     case openWeb(WebOpenParams)
     case webState(WebTabParams)
 }

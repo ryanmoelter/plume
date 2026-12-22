@@ -2,6 +2,8 @@
 
 Plume binds two kinds of chord. The fixed ones (⌘W, ⌘S, ⌘O, ⌘1…⌘9, `⌘\` to split or close the split, `⌥⌘\` to focus the other pane) live as `static let`s on `PlumeShortcuts`. The rest are rebindable, stored per action in `ShortcutBindings` and persisted to `UserDefaults` as one JSON blob: the four new-item commands, the four cycling commands (next/previous tab, next/previous task), Send Now, Home, the web tab's five commands and the composer's four formatting keys.
 
+An image tab also answers ⌘+, ⌘=, ⌘− and ⌘0, only while the image is first responder. They are not in `PlumeShortcuts` and have no menu item; `docs/markdown-editor.md` covers them.
+
 The new-item commands pair agent with terminal by modifier. ⌘N (New Agent Task) selects Home and focuses its composer, filling the destination from the selected task. ⌥⌘N (New Terminal Task) creates a task at once with a terminal as its first tab. ⌘T (New Chat Tab) and ⌥⌘T (New Terminal Tab) add a tab to the selected task. ⇧⌘N stays unbound. A stored blob from before an action existed has no entry for it, so the action decodes onto its default.
 
 ## Home

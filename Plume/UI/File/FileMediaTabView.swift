@@ -23,13 +23,19 @@ struct FileMediaTabView: View {
     var body: some View {
         ZStack {
             if let document {
-                FileMediaView(document: document)
+                FileMediaView(document: document, isFocused: isVisible && isFocused)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // Nothing here takes typing, so it only has to leave the tab before it.
+        // An image takes the zoom keys. Otherwise nothing here takes typing,
+        // so it only has to leave the tab before it.
         .claimsPaneFocus(isVisible: isVisible, isFocused: isFocused) {
-            paneAnchor?.window?.makeFirstResponder(nil)
+            guard let window = paneAnchor?.window else { return }
+            if let image = document?.zoom.scrollView, image.window === window {
+                image.takeKeyboard()
+            } else {
+                window.makeFirstResponder(nil)
+            }
         }
         .onAppear {
             guard document == nil, let path = tab.markdownPath else { return }
@@ -45,6 +51,7 @@ struct FileMediaTabView: View {
 
 private struct FileMediaView: View {
     let document: FileMediaDocument
+    let isFocused: Bool
 
     var body: some View {
         ZStack {
@@ -54,8 +61,9 @@ private struct FileMediaView: View {
                     .controlSize(.small)
                     .transition(.opacity)
             case .image(let image, let isAnimated):
-                FileImageCanvas(image: image, isAnimated: isAnimated)
-                    .accessibilityLabel(document.fileName)
+                FileImageCanvas(
+                    image: image, isAnimated: isAnimated, zoom: document.zoom, fileName: document.fileName, isFocused: isFocused
+                )
                     .transition(.opacity)
             case .video(let player, let naturalSize):
                 InlineVideoPlayer(file: document.url, player: player)
