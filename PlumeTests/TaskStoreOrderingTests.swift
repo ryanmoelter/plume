@@ -25,13 +25,14 @@ struct TaskStoreOrderingTests {
         return (task, task.orderedTabs)
     }
 
-    @Test func aTerminalTaskIsUngroupedAfterItsSiblingsWithOneSelectedTerminalTab() throws {
+    @Test func aTerminalTaskIsUngroupedAboveItsSiblingsWithOneSelectedTerminalTab() throws {
         let context = ModelContext(try container())
         let earlier = TaskStore.createTask(in: context, siblings: [])
 
         let (task, tab) = TaskStore.createTerminalTask(in: context, title: "Sign in", directory: "/tmp", siblings: [earlier])
 
-        #expect(task.orderIndex == earlier.orderIndex + 1)
+        #expect(task.orderIndex == 0)
+        #expect(earlier.orderIndex == 1)
         #expect(task.group == nil)
         #expect(task.orderedTabs[0].workingDirectoryPath == "/tmp")
         #expect(task.orderedTabs[0].workspaceKind == .directory)

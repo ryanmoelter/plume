@@ -19,8 +19,9 @@ enum CodexRemoteThreadAdopter {
             return existing
         }
         let tasks = try context.fetch(FetchDescriptor<WorkTask>())
-        let task = WorkTask(title: "", orderIndex: (tasks.filter { $0.group == nil && !$0.isArchived }.map(\.orderIndex).max() ?? -1) + 1)
+        let task = WorkTask(title: "", orderIndex: 0)
         context.insert(task)
+        TaskStore.place(task, among: tasks.filter { !$0.isArchived }, in: context)
         let tab = TaskStore.addTab(to: task, kind: .agent, provider: .codex, in: context)
         if let cwd = thread["cwd"]?.stringValue, !cwd.isEmpty {
             tab.workspace = .directory(cwd)
