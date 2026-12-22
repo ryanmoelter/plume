@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.22.0-beta.5 (53)
+
+- Tweak turn folding to show more info while an agent works
+  - Show the agent's messages, with tool calls grouped into rows between them
+- Offer to continue automatically
+  - When a Claude usage limit resets
+  - When a reply gets stopped early
+- Antigravity support (Beta)
+  - Chat with Antigravity in Plume, with its quota in the sidebar and statusline
+  - Show a dash you can click for details when Antigravity only reports credits
+- Better Codex support
+  - Bring Codex chats up to par with Claude chats
+  - Start subagents in either provider from either provider, and nest child sessions under their parent
+- Labs: Open Claude artifacts and other web pages in a tab beside the chat
+  - Turn on in Settings > Labs
+  - Import your Claude sign-in from Firefox, since Google sign-in doesn't work in Plume
+  - Let agents open a page with `plume open <url>`
+- Show when auto mode blocked an action, and offer Manual mode when it blocks too many
+- Misc fixes
+  - Reset Home's model, effort and permission mode to the provider's defaults after starting a chat
+  - Open the model menu more quickly
+  - Keep quota bars untinted when usage is behind pace
+  - Show background work in blue, and roll a child session's status up to its parent
+  - Keep the plan panel open when switching tabs
+  - Stay pinned to the bottom when expanding a running turn
+  - Keep a child session's draft off its task's row
+  - Fix ⌥⇥ and ⌥⇧⇥ model and provider cycling
+  - Format currency in `plume quota` for your locale
+  - Drop stale credit and Fable readings
+
 ## 0.22.0-beta.4 (52)
 
 - Search all your conversations from the sidebar
