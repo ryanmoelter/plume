@@ -8,7 +8,7 @@ nonisolated struct QuotaWatchReport: Codable, Equatable, Sendable {
         /// 0–100.
         var percentUsed: Int
         var resetsAt: Date?
-        /// The thresholds still to fire before this window resets.
+        /// The thresholds that can still fire before this window resets.
         var ahead: [Int]
     }
 

@@ -610,36 +610,95 @@ struct QuotaWatchCoordinatorTests {
         }
         #expect(caption() == "Next: 70% used. Ends when 5h resets.")
         await use(0.91)
-        #expect(caption() == "Next: 95% of 5h, 70% of 7d. Ends when 5h resets.")
+        #expect(caption() == "Next: 5h at 95%, 7d at 70%. Ends when 5h resets.")
         await use(0.96, sevenDay: 0.75)
-        #expect(caption() == "Next: 90% of 7d. Ends when 5h resets.")
-        #expect(caption(credits: true) == "Next: 100% of 5h, 90% of 7d. Ends when 5h resets.")
+        #expect(caption() == "Next: 7d at 90%. Ends when 5h resets.")
+        #expect(caption(credits: true) == "Next: 5h at 100%, 7d at 90%. Ends when 5h resets.")
         await use(0.96, sevenDay: 0.96)
         #expect(caption(credits: true) == "Next: 100% used. Ends when 5h resets.")
         #expect(caption() == "No alerts left. Ends when 5h resets.")
     }
 
+    /// A label of two words is a group's window.
+    private func window(_ label: String) -> QuotaWatch.Window {
+        let words = label.split(separator: " ")
+        return .init(
+            label: label, length: label.hasSuffix("5h") ? 5 * 3600 : 168 * 3600,
+            group: words.count > 1 && words[0] != "Fable" ? String(words[0]) : ""
+        )
+    }
+
+    private func watch(_ percents: KeyValuePairs<String, Int>, quiet: Bool = false) -> QuotaWatch {
+        QuotaWatch(
+            providerID: "", isQuiet: quiet,
+            readings: percents.map { label, percent in
+                let window = window(label)
+                return .init(
+                    id: label, label: label, percent: percent, resetsAt: clock.now + 7200,
+                    length: window.length, group: window.group
+                )
+            },
+            now: clock.now
+        )
+    }
+
+    @Test func theOffCaptionNamesTheWindowsItCovers() {
+        func caption(_ labels: String..., credits: Bool = false) -> String {
+            QuotaAlertToggle.caption(watch: nil, windows: labels.map(window), creditsAreOn: credits)
+        }
+        #expect(caption("7d", "5h") == "Alerts for 5h and 7d at 70%, 90%, and 95% used.")
+        #expect(caption("Gemini 5h", "Gemini 7d") == "Alerts for 5h and 7d at 70%, 90%, and 95% used.")
+        #expect(
+            caption("5h", "7d", "Fable 7d", credits: true)
+                == "Alerts for 5h, 7d, and Fable 7d at 70%, 90%, 95%, and 100% used."
+        )
+        #expect(
+            caption("Gemini 5h", "Gemini 7d", "Claude 5h", "Claude 7d")
+                == "Alerts for every window at 70%, 90%, and 95% used."
+        )
+    }
+
+    @Test func theCaptionNamesAGroupOnlyWhenThereAreSeveral() {
+        func caption(_ percents: KeyValuePairs<String, Int>, quiet: Bool = false) -> String {
+            QuotaAlertToggle.caption(watch: watch(percents, quiet: quiet), creditsAreOn: false)
+        }
+        #expect(caption(["Gemini 5h": 92, "Gemini 7d": 40]) == "Next: 5h at 95%, 7d at 70%. Ends when 5h resets.")
+        let several: KeyValuePairs = ["Gemini 5h": 92, "Gemini 7d": 75, "Claude 5h": 10, "Claude 7d": 96]
+        #expect(caption(several).hasPrefix("Next level varies by window, from 70%. Ends when "))
+        #expect(caption(several, quiet: true).hasPrefix("Quiet alerts vary by window, from 70%. Ends when "))
+    }
+
+    @Test(arguments: [AgentProviderKind.claudeCode, .codex])
+    func theReportListsOnlyTheLevelsThatCanFire(provider: AgentProviderKind) throws {
+        let tab = try tab(provider)
+        if provider == .codex {
+            sources.codex.record(.object(["rateLimits": .object([
+                "limitId": .string("codex"),
+                "primary": .object(["usedPercent": .number(72), "windowDurationMins": .number(300)])
+            ])]), at: clock.now)
+        } else {
+            sources.claude.record(rateLimit(0.72, 0.72, resetsIn: 7200, overage: false), at: clock.now)
+        }
+        let report = watches.report(on: watches.watch(tab), for: tab)
+        #expect(report.windows.first?.ahead == (provider == .codex ? [90, 95] : [90, 95, 100]))
+        #expect(report.fullUsage == (provider == .codex ? .never : .onlyWithCredits))
+    }
+
     @Test(arguments: [false, true])
     func theCaptionFitsTwoLines(quiet: Bool) {
-        func watch(_ percents: KeyValuePairs<String, Int>, groupsOfTwo: Bool = false) -> QuotaWatch {
-            QuotaWatch(
-                providerID: "", isQuiet: quiet,
-                readings: percents.enumerated().map { index, window in
-                    .init(
-                        id: window.key, label: window.key, percent: window.value, resetsAt: clock.now + 7200,
-                        length: window.key.hasSuffix("5h") ? 5 * 3600 : 168 * 3600, group: groupsOfTwo ? "\(index / 2)" : ""
-                    )
-                },
-                now: clock.now
-            )
-        }
+        func watch(_ percents: KeyValuePairs<String, Int>) -> QuotaWatch { self.watch(percents, quiet: quiet) }
         let captions = [
             QuotaAlertToggle.caption(watch: nil, creditsAreOn: true),
+            QuotaAlertToggle.caption(watch: nil, windows: ["5h", "7d", "Fable 7d"].map(window), creditsAreOn: true),
+            QuotaAlertToggle.caption(
+                watch: nil, windows: ["Gemini 5h", "Gemini 7d", "Claude 5h", "Claude 7d"].map(window), creditsAreOn: true
+            ),
+            QuotaAlertToggle.caption(watch: watch(["Gemini 5h": 92, "Gemini 7d": 75]), creditsAreOn: true),
             QuotaAlertToggle.caption(watch: watch([:]), creditsAreOn: true),
             QuotaAlertToggle.caption(watch: watch(["5h": 92, "7d": 10]), creditsAreOn: true),
             QuotaAlertToggle.caption(watch: watch(["5h": 96, "7d": 10, "Fable 7d": 75]), creditsAreOn: true),
             QuotaAlertToggle.caption(
-                watch: watch(["Gemini 5h": 92, "Gemini 7d": 75, "Claude 5h": 10, "Claude 7d": 96], groupsOfTwo: true), creditsAreOn: true
+                watch: watch(["Gemini 5h": 92, "Gemini 7d": 75, "Claude 5h": 10, "Claude 7d": 96]), creditsAreOn: true
             )
         ]
         let font = Typography(bodySize: CGFloat(AppSettings.defaultChatFontSize)).caption.font

@@ -101,8 +101,14 @@ final class QuotaWatchCoordinator {
 
     func creditsAreOn(for tab: TaskTab) -> Bool { sources.creditsAreOn(for: tab.provider) }
 
+    /// The windows a watch started now would cover.
+    func windows(for tab: TaskTab) -> [QuotaWatch.Window] {
+        sources.readings(for: tab).map { .init(label: $0.label, length: $0.length, group: $0.group) }
+    }
+
     func report(on watch: QuotaWatch, for tab: TaskTab) -> QuotaWatchReport {
         let date = now()
+        let reportsCredits = tab.provider.reportsQuotaCredits
         return QuotaWatchReport(
             provider: tab.provider.quotaName,
             windows: sources.readings(for: tab).map { reading in
@@ -111,14 +117,14 @@ final class QuotaWatchCoordinator {
                     label: reading.label,
                     percentUsed: hasReset ? 0 : reading.percent,
                     resetsAt: hasReset ? nil : reading.resetsAt,
-                    ahead: watch.ahead(in: reading.id)
+                    ahead: watch.ahead(in: reading.id).filter { $0 < 100 || reportsCredits }
                 )
             },
             endWindow: watch.endWindow?.window.label,
             endsAt: watch.endsAt,
             groupsEndApart: watch.groups.count > 1,
             isQuiet: watch.isQuiet,
-            fullUsage: watch.thresholds.contains(100) ? (tab.provider.reportsQuotaCredits ? .onlyWithCredits : .never) : nil
+            fullUsage: watch.thresholds.contains(100) ? (reportsCredits ? .onlyWithCredits : .never) : nil
         )
     }
 
