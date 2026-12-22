@@ -74,39 +74,54 @@ The default is a separate value again: a *fresh* run with no `--model` reported 
 
 ## Model aliases
 
-**The current Opus and Sonnet models are 1M at their bare ID, with no 200K form. Fable has no `[1m]` form at all. Haiku 4.5 is 200K bare, and this subscription can't use its `[1m]` form.** Measured against 2.1.280 by running `claude -p --output-format stream-json --verbose --model <id> 'hi'` and reading the `init` event's `model` and the `result` event's `modelUsage.<id>.contextWindow`:
+**Every current model is 1M at its bare ID. Only older models have a 200K form.** Measured against 2.1.355 from the `init` event's `model`, the `result` event's `modelUsage.<id>.contextWindow`, and `get_context_usage`:
 
-| `--model` | `init` reports | `contextWindow` |
+| `--model` | `init` reports | Context window |
 | --- | --- | --- |
-| `opus` | `claude-opus-5-5` | 1,000,000 |
-| `opus[1m]` | `claude-opus-5-5[1m]` | 1,000,000 |
-| `claude-opus-5-5` | `claude-opus-5-5` | 1,000,000 |
-| `claude-opus-5` | `claude-opus-5` | 1,000,000 |
-| `sonnet` | `claude-sonnet-5` | 1,000,000 |
-| `sonnet[1m]` | `claude-sonnet-5[1m]` | 1,000,000 |
-| `fable` | `claude-fable-5-1` | 1,000,000 |
-| `haiku` | `claude-haiku-5-5` (2.1.325; `claude-haiku-4-5-20251001` at 2.1.280) | 1,000,000 (200,000 at 2.1.280) |
+| `opus`, `opus[1m]` | `claude-opus-5-6` | 1,000,000 |
+| `sonnet`, `sonnet[1m]` | `claude-sonnet-5-6` | 1,000,000 |
+| `fable` | `claude-fable-5-2` | 1,000,000 |
+| `haiku`, `haiku[1m]` | `claude-haiku-5-5` | 1,000,000 |
+| `opusplan` | `claude-sonnet-5-6` | 1,000,000 |
+| `claude-opus-4-6` | `claude-opus-4-6` | 200,000, or 1,000,000 as `claude-opus-4-6[1m]` |
 | `claude-haiku-4-5-20251001` | `claude-haiku-4-5-20251001` | 200,000 |
-| `haiku[1m]` | `claude-haiku-4-5-20251001[1m]` | 400 "long context beta is not yet available for this subscription" |
-| `not-a-real-model` | `not-a-real-model` | |
 
-Three things follow.
+Full IDs of Opus 4.7 and later, Sonnet 5 and later, and Fable 5 and later are 1M without a suffix. `get_context_usage` caps a window at the user's `autoCompactWindow`, so unset that before measuring one.
 
-- **The `[1m]` suffix is redundant for Opus and Sonnet, and unusable for Haiku on this subscription.** `init` echoes the ID it was handed, suffix included, but for Opus/Sonnet the window is the same either way, and for Haiku the `[1m]` form 400s outright. So "More" offers every preset bare — `claude-opus-5-5`, `claude-opus-5`, `claude-sonnet-5` and `claude-haiku-4-5-20251001` — with no `[1m]` sibling, and `recognizing(_:)` strips a `[1m]` suffix before matching so a suffixed ID from an older release, or a stored `haiku[1m]` from before this subscription's beta status was known, lands on the same bare entry. `nominalContextWindow` reads 200K for Haiku and 1M for every other preset.
+**What an alias means can change without a CLI update.** The server supplies the catalog. During one afternoon 2.1.355 first resolved `opus` to `claude-opus-5-5`, with 5.6 not yet the default, and minutes later to `claude-opus-5-6`. Plume's static aliases are only a fallback for a missing catalog.
+
+- **`set_model` is stricter than `--model`.** `set_model` with `haiku[1m]` fails with `alias_1m_unsupported`, though `--model haiku[1m]` runs Haiku 5.5.
+- **The presets in More carry no `[1m]`.** `recognizing(_:)` strips the suffix before matching, so a stored `claude-opus-5[1m]` lands on the bare entry. `nominalContextWindow` holds the windows above.
 - **The fallback picker sends `alias[1m]` for Opus and Sonnet** and plain `fable`/`haiku`. Its rows show the bare family name until a session reports the resolved model. The live catalog supplies both the selection token and the resolved version.
-- **`system/init` reports the current model.** The reply to the `initialize` control request carries the model catalog under `models`. Claude Code 2.1.325 also returned the same catalog from `list_models`. Each entry carries a `value` to send as the selection, a `displayName`, and an optional `resolvedModel` that names the version behind an alias. For example, `claude-fable-5-2[1m]` resolves to `claude-fable-5-2`. The picker loads the catalog in the tab's trusted working directory before the first turn, without session persistence, hooks, or configured MCP servers. A running session uses its own initialize reply. Keep the static presets for missing catalogs.
-- **The catalog's `default` entry names the CLI default.** When Plume follows Claude Code, the picker shows that entry's resolved model. Choosing Default in a running chat sends `set_model` with `model: "default"`. A successful reply carries the actual model ID in `model`.
+- **The reply to `initialize` carries the model catalog under `models`.** `list_models` returned the same catalog on 2.1.325. Each entry carries a `value` to send as the selection, a `displayName`, and an optional `resolvedModel` that names the version behind an alias. The picker loads the catalog in the tab's trusted working directory before the first turn, without session persistence, hooks, or configured MCP servers. A running session uses its own initialize reply.
+- **The model menu shows the first catalog entry of each family, in the CLI's order.** Every other version goes in More. The CLI marks most older versions `overflow: true`, but it has also listed 5.5 inline beside 5.6, so Plume goes by family (`ClaudeModelCatalog.currentModels`).
+
+### What a new chat starts on
+
+**The catalog's `default` entry is the account's recommended model, not the user's configured one.** `set_model` with `model: "default"` switches to that recommended model too, whatever the settings say.
+
+`get_settings` answers what a launch without `--model` runs. Its reply carries `effective.model`, the configured value, and `applied.model`, the ID that runs. On 2.1.355 `applied.model` matched `init` in every case below, highest precedence first:
+
+1. `ANTHROPIC_MODEL`, from the shell or from a settings file's `env`.
+2. `model` in the project's `.claude/settings.local.json`.
+3. `model` in the project's `.claude/settings.json`. A subfolder doesn't inherit its parent's.
+4. `model` in `~/.claude/settings.json`.
+5. The recommended model.
+
+`ANTHROPIC_DEFAULT_OPUS_MODEL` changes what `opus` and `default` resolve to. The CLI doesn't read `~/.claude/settings.local.json`. A configured `"model": "default"` comes back as the literal `default` in both `applied.model` and `init`.
+
+**What Plume does with this.** Catalog discovery sends `get_settings` beside `initialize`, and `ClaudeStartingModel` resolves the Default row from the two. Choosing Default in a running chat sends that model's token through `set_model`, never `default`, and the tab keeps following the default. Settings ▸ Agents has no project, so it reads a catalog discovered in Plume's own folder.
 
 ### Plan mode swaps some aliases
 
-**In plan mode the CLI runs `haiku` on Sonnet and `opusplan` on Opus, but `init` still reports the alias's normal model.** The CLI bundle (2.1.325) holds the rule: `F$` matches exactly `opusplan` or `haiku`, `H_e` maps them to `opus` and `sonnet`, and `gat` swaps that model in only while `permissionMode` is `plan`. Measured by reading `init`'s `model` and each `assistant` row's `message.model`:
+**In plan mode the CLI runs `haiku` on Sonnet and `opusplan` on Opus, but `init` still reports the alias's normal model.** The CLI bundle holds the rule (names from 2.1.325): `F$` matches exactly `opusplan` or `haiku`, `H_e` maps them to `opus` and `sonnet`, and `gat` swaps that model in only while `permissionMode` is `plan`. Measured by reading `init`'s `model` and each `assistant` row's `message.model`. The `haiku` and `opusplan` rows in `plan` are from 2.1.355, the others from 2.1.325, before the aliases moved to 5.6:
 
 | `--model` | `--permission-mode` | `init` reports | replies come from |
 | --- | --- | --- | --- |
-| `haiku` | `plan` | `claude-haiku-5-5` | `claude-sonnet-5-5` |
+| `haiku` | `plan` | `claude-haiku-5-5` | `claude-sonnet-5-6` |
 | `haiku` | `default` | `claude-haiku-5-5` | `claude-haiku-5-5` |
 | `claude-haiku-5-5` | `plan` | `claude-haiku-5-5` | `claude-haiku-5-5` |
-| `opusplan` | `plan` | `claude-sonnet-5-5` | `claude-opus-5-5` |
+| `opusplan` | `plan` | `claude-sonnet-5-6` | `claude-opus-5-6` |
 | `opusplan` | `default` | `claude-sonnet-5-5` | `claude-sonnet-5-5` |
 
 Only the bare alias swaps; a full ID plans on itself. `result.modelUsage` names the plan model too, but it also counts subagents, so it can't say which model the main thread used.
@@ -386,7 +401,7 @@ Read from the CLI's own dispatcher; `interrupt`, `set_permission_mode` and `set_
 | `remote_control` | `enabled`, `name` | Publishes the conversation to claude.ai/code — see below |
 | `set_max_thinking_tokens` | | Thinking budget |
 | `set_cwd` | `path`, `trust_accepted`, `trusted_directory` | Moves the working directory — see below |
-| `get_settings` / `update_settings` | | Read and write session settings |
+| `get_settings` / `update_settings` | | Read and write session settings. `get_settings` also names the model a launch runs — see "What a new chat starts on" |
 | `rewind_files` | `dry_run` | Undo file changes |
 | `generate_session_title` | `description` | Ask the CLI to title the session — see below |
 | `get_context_usage` | `detail` | What fills the context window, by category — see below |

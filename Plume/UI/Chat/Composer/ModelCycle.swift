@@ -32,7 +32,9 @@ nonisolated enum ModelCycle {
     private static func index(of current: AgentModel, in models: [AgentModel], resolvedIDs: [String: String]) -> Int? {
         if let exact = models.firstIndex(where: { $0.id == current.id }) { return exact }
         let running = ClaudeModelCatalog.withoutContextSuffix(current.id)
-        return models.firstIndex { resolvedIDs[$0.id].map(ClaudeModelCatalog.withoutContextSuffix) == running }
+        return models.firstIndex { model in
+            [model.id, resolvedIDs[model.id]].contains { $0.map(ClaudeModelCatalog.withoutContextSuffix) == running }
+        }
     }
 
     /// The provider after `current` in `providers`. Nil when no other provider

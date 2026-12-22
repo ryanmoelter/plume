@@ -29,6 +29,8 @@ struct ComposerSettings {
         @MainActor
         static func resolved(task: WorkTask?) -> Defaults {
             let settings = AppSettings.shared
+            let pinned = settings.defaultClaudeModel.pinnedModel
+            let configuredID = pinned == nil ? ClaudeCodeSettingsResolver.configuredModelID() : nil
             return Defaults(
                 permissionMode: AgentLauncher.resolvedPermissionMode(
                     tab: nil,
@@ -36,9 +38,9 @@ struct ComposerSettings {
                     appDefault: settings.resolvedDefaultPermissionMode
                 ),
                 effort: settings.defaultEffort,
-                model: settings.resolvedDefaultModel,
-                followsClaudeCode: settings.defaultClaudeModel == .followClaudeCode,
-                claudeConfiguredModelID: ClaudeCodeSettingsResolver.configuredModelID()
+                model: pinned ?? configuredID.flatMap(AgentModel.recognizing),
+                followsClaudeCode: pinned == nil,
+                claudeConfiguredModelID: configuredID
             )
         }
     }

@@ -139,6 +139,8 @@ struct ClaudeModelCatalogTests {
         let starting = try starting(.init(configuredID: "sonnet", modelID: "claude-fable-5-1"))
         #expect(starting?.model == .fable5dot1)
         #expect(starting?.token == "claude-fable-5-1")
+        let bare = try self.starting(.init(configuredID: "claude-opus-4-6[1m]", modelID: "claude-opus-4-6"))
+        #expect(bare?.token == "claude-opus-4-6")
     }
 
     @Test func aPlanModeAliasIsSentAsWritten() throws {

@@ -175,11 +175,13 @@ nonisolated struct ClaudeStartingModel: Equatable, Sendable {
         catalog?.defaultModel.map { ClaudeStartingModel(model: $0, token: defaultToken) }
     }
 
-    /// An environment variable can override the configured model, so the
-    /// configured ID serves only when it names what runs.
+    /// An environment variable can override the configured model, so a
+    /// configured alias serves only when it names what runs. A full ID never
+    /// does, because its `[1m]` can differ from that of the ID that runs.
     private static func token(for settings: ClaudeModelCatalog.LaunchSettings, in catalog: ClaudeModelCatalog?) -> String {
         let running = ClaudeModelCatalog.withoutContextSuffix(settings.modelID)
         guard let configured = settings.configuredID,
+              ClaudeModelCatalog.withoutContextSuffix(configured) != running,
               let resolved = catalog?.resolvedID(for: configured),
               ClaudeModelCatalog.withoutContextSuffix(resolved) == running
         else { return settings.modelID }

@@ -25,6 +25,9 @@ struct ModelMenuButton: NSViewRepresentable {
         button.setAccessibilityValue(label)
         button.setAccessibilityIdentifier(AccessibilityID.composerModelControl)
         button.prepareMenu = { installed in await state.refreshModels(installed: installed) }
+        #if DEBUG
+        button.tabID = state.tabID
+        #endif
         button.preload(tabID: state.tabID)
         button.makeMenu = { installed in ModelMenu.make(state: state, installed: installed, onOpenSettings: { openSettings() }, onCustomModel: onCustomModel) }
     }
@@ -41,24 +44,30 @@ final class ModelPopupButton: NSButton {
     override func draw(_ dirtyRect: NSRect) {}
 
     #if DEBUG
-    nonisolated static let probeNotification = Notification.Name("PlumeModelMenuProbe")
-    private var probe: NSObjectProtocol?
+    /// Its object is the ID of the tab whose menu opens.
+    nonisolated static let openNotification = Notification.Name("PlumeModelMenuOpen")
+    var tabID: UUID?
+    private var openObserver: NSObjectProtocol?
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        probe = window == nil ? nil : NotificationCenter.default.addObserver(forName: Self.probeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.showModels(popUp: false) }
+        openObserver = window == nil ? nil : NotificationCenter.default.addObserver(forName: Self.openNotification, object: nil, queue: .main) { [weak self] note in
+            let target = note.object as? UUID
+            MainActor.assumeIsolated {
+                guard let self, self.tabID == target else { return }
+                self.showModels()
+            }
         }
     }
     #endif
 
-    @objc func clicked() { showModels(popUp: true) }
+    @objc func clicked() { showModels() }
 
     /// Opens from the cached catalogs and refreshes behind the menu; only the
     /// first ever open waits, for the CLI lookup.
-    func showModels(popUp: Bool) {
+    private func showModels() {
         let start = ContinuousClock.now
         if let installed = AgentCLIAvailability.shared.providers {
-            finish(installed: installed, popUp: popUp, since: start)
+            finish(installed: installed, since: start)
             refreshInBackground(installed)
             return
         }
@@ -68,7 +77,7 @@ final class ModelPopupButton: NSButton {
             let installed = await AgentCLIAvailability.shared.load()
             await self?.prepareMenu?(installed)
             self?.checking = false
-            self?.finish(installed: installed, popUp: popUp, since: start)
+            self?.finish(installed: installed, since: start)
         }
     }
 
@@ -94,9 +103,13 @@ final class ModelPopupButton: NSButton {
         }
     }
 
-    private func finish(installed: Set<AgentProviderKind>, popUp: Bool, since start: ContinuousClock.Instant) {
+    private func finish(installed: Set<AgentProviderKind>, since start: ContinuousClock.Instant) {
         Log.app.info("model menu: click to popup \(start.duration(to: .now), privacy: .public)")
-        if popUp { showMenu(installed: installed) }
+        // A run loop block, because a menu opened from inside a `Task` holds
+        // every other main-actor job until it closes.
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated { self?.showMenu(installed: installed) }
+        }
     }
 
     private func showMenu(installed: Set<AgentProviderKind>) {

@@ -274,10 +274,9 @@ private struct ModelControl: View, ThemedView {
         .help(state.modeAndModelHelp(ComposerControlLabels.modelHelp(state)))
         .accessibilityLabel("Model")
         .accessibilityValue(label)
-        // `invoke` runs the click's data path without popping the menu, which a driver can't dismiss; a driver picks a model by name.
         .plumeID(AccessibilityID.composerModelControl, value: label, invoke: {
             #if DEBUG
-            NotificationCenter.default.post(name: ModelPopupButton.probeNotification, object: nil)
+            NotificationCenter.default.post(name: ModelPopupButton.openNotification, object: state.tabID)
             #endif
         }, setValue: { name in
             if let option = state.models.first(where: { $0.id == name || $0.label == name }) {
@@ -287,6 +286,9 @@ private struct ModelControl: View, ThemedView {
             guard let model = AgentModel.recognizing(name, provider: state.provider) else { return }
             _ = state.setModel(model, provider: state.provider)
         })
+        .plumeMenuItem("composer.model.default", value: state.defaultModel(for: state.provider)?.label) {
+            state.clearModel(for: state.provider)
+        }
         .plumeMenuItem("composer.model.refresh") {
             Task {
                 let installed = await AgentCLIAvailability.shared.load()
