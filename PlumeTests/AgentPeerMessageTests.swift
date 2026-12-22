@@ -327,6 +327,65 @@ struct AgentPeerMessageTests {
         }
     }
 
+    // MARK: - Quota alerts
+
+    private static let quotaNote = ChildSessionFormats.quotaAlertNote(
+        [.init(windowID: "5h", label: "5h", percent: 90, resetsAt: Date(timeIntervalSince1970: 4200), threshold: 90)],
+        provider: "Claude", now: Date(timeIntervalSince1970: 0)
+    )
+
+    /// One quiet line with no sender's row.
+    private func expectQuotaLine(_ messages: [ChatMessage]) {
+        let result = pieces(messages)
+        #expect(result.count == 1)
+        #expect(recipients(result).isEmpty)
+        #expect(result.allSatisfy { $0.wash == ChatPiece.Wash.none })
+        guard case .injected(let content, _)? = messages.first?.blocks.first else {
+            Issue.record("expected an injected line")
+            return
+        }
+        #expect(content.markerLabel == "5h quota at 90%, resets in 1h 10m")
+    }
+
+    @Test func aQuotaAlertIsOneLineInClaudesTranscript() throws {
+        expectQuotaLine(try parsed(.object([
+            "type": .string("user"), "uuid": .string("u1"), "isSidechain": .bool(false),
+            "message": .object(["role": .string("user"), "content": .string(Self.quotaNote)])
+        ])))
+    }
+
+    @Test func aQuotaAlertIsOneLineInCodex() throws {
+        let store = CodexItemStore()
+        let tabID = UUID()
+        store.upsert(tabID: tabID, item: .object([
+            "id": .string("u"), "type": .string("userMessage"),
+            "content": .array([.object(["type": .string("text"), "text": .string(Self.quotaNote)])])
+        ]), turnID: "one", lifecycle: .completed)
+        expectQuotaLine(try #require(store.transcript(forTab: tabID)).messages)
+    }
+
+    @Test func aQuotaAlertIsOneLineLiveAndReloadedInAntigravity() throws {
+        let store = AntigravityItemStore()
+        let (live, reloaded) = (UUID(), UUID())
+        let turn = OutgoingTurn(parts: [.host(HostMessage(
+            display: [.text("5h quota at 90%")], wire: [.text(Self.quotaNote)], origin: .outsideNotes([])
+        ))])
+        store.recordUserMessage(tabID: live, blocks: turn.transcriptBlocks)
+        store.applySessionUpdate(tabID: reloaded, update: .object([
+            "sessionUpdate": .string("user_message_chunk"),
+            "content": .object(["type": .string("text"), "text": .string(Self.quotaNote)])
+        ]))
+        for tabID in [live, reloaded] {
+            expectQuotaLine(try #require(store.transcript(forTab: tabID)).messages)
+        }
+    }
+
+    @Test func theQuotaNoteSpeaksForPlumeAndOnlySuggests() {
+        #expect(Self.quotaNote.contains("Plume sent you this quota alert because this tab watches its Claude quota"))
+        #expect(Self.quotaNote.contains("the user did not write it"))
+        #expect(Self.quotaNote.contains("consider finishing or pausing cleanly and leaving a handoff"))
+    }
+
     @Test func aBriefStillReadsAsItsPromptInAntigravity() {
         let turn = OutgoingTurn(parts: [.host(HostMessage(display: [.text("Look")], wire: [.text("Task:\nLook")]))])
         #expect(turn.transcriptBlocks == [.text("Look")])

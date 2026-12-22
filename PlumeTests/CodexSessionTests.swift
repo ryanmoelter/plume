@@ -597,10 +597,12 @@ struct CodexSessionTests {
         ]), client: client, sent: sent, cursor: &cursor)
         client.receive(#"{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1"}}}"#)
 
+        session.submit(text: "queued by the user")
         let note = HostMessage(display: [.text("shown")], wire: [.text("wire")], origin: .fromParent(text: "shown"))
         let steered = Task { await session.steer(note) }
         try await answer("turn/steer", result: .object([:]), client: client, sent: sent, cursor: &cursor)
         #expect(await steered.value)
+        #expect(session.queuedMessages.count == 1)
         client.receive(#"{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}}"#)
 
         #expect(outcomes.map(\.isParentDriven) == [true])
