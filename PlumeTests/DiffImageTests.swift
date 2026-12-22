@@ -329,8 +329,7 @@ struct ReviewImageDocumentTests {
         ReviewDocumentControllerTests.settle(window, controller)
 
         func expectRowToMatchItsLayout() throws {
-            let width = controller.scrollView.contentView.bounds.width
-            let layout = ReviewImageLayout(pair, width: width, captionHeight: controller.metrics.lineHeight)
+            let layout = ReviewImageLayout(pair, width: controller.imageWidth, captionHeight: controller.metrics.lineHeight)
             #expect(controller.tableView.rect(ofRow: 1).height == layout.height)
             let cell = try #require(controller.tableView.view(atColumn: 0, row: 1, makeIfNecessary: true) as? ReviewImageCell)
             cell.layoutSubtreeIfNeeded()
@@ -345,6 +344,125 @@ struct ReviewImageDocumentTests {
         ReviewDocumentControllerTests.settle(window, controller)
         try expectRowToMatchItsLayout()
         #expect(controller.tableView.rect(ofRow: 1).height != wide)
+    }
+
+    private func side(_ width: Int, _ height: Int) -> DiffImageSide {
+        DiffImageSide(content: .image(width: width, height: height, pixels: nil))
+    }
+
+    private func imageSegment(_ path: String, _ pair: DiffImagePair, version: Int = 1) -> ReviewDocumentSegment {
+        ReviewDocument.segment(
+            file: DiffFileSummary(path: path, kind: .modified, isBinary: true),
+            state: .loaded(.images(pair), version: version), collapsed: false, comments: []
+        )
+    }
+
+    private func scroll(_ controller: ReviewDocumentController, to fraction: CGFloat, ofRow row: Int) {
+        let rect = controller.tableView.rect(ofRow: row)
+        let clip = controller.scrollView.contentView
+        clip.scroll(to: NSPoint(x: 0, y: rect.minY + rect.height * fraction))
+        controller.scrollView.reflectScrolledClipView(clip)
+    }
+
+    private func fraction(_ controller: ReviewDocumentController, ofRow row: Int) -> CGFloat {
+        let rect = controller.tableView.rect(ofRow: row)
+        return (controller.scrollView.contentView.bounds.minY - rect.minY) / rect.height
+    }
+
+    @Test func resizingPastTheStackingWidthKeepsThePlaceInTheImage() {
+        let controller = ReviewDocumentController(appearance: ReviewDocumentControllerTests.appearance)
+        let window = ReviewDocumentControllerTests.makeWindow(controller)
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+        window.setContentSize(NSSize(width: 480, height: 300))
+        let tall = DiffImagePair(before: side(400, 400), after: side(400, 400))
+        controller.setSegments([imageSegment("a.png", tall), imageSegment("b.png", tall), imageSegment("c.png", tall)])
+        ReviewDocumentControllerTests.settle(window, controller)
+        let stacked = controller.tableView.rect(ofRow: 1).height
+        scroll(controller, to: 0.9, ofRow: 1)
+
+        window.setContentSize(NSSize(width: 600, height: 300))
+        ReviewDocumentControllerTests.settle(window, controller)
+
+        #expect(controller.tableView.rect(ofRow: 1).height < stacked / 2)
+        #expect(abs(fraction(controller, ofRow: 1) - 0.9) < 0.01)
+
+        window.setContentSize(NSSize(width: 480, height: 300))
+        ReviewDocumentControllerTests.settle(window, controller)
+        #expect(abs(fraction(controller, ofRow: 1) - 0.9) < 0.01)
+    }
+
+    @Test func aShorterImageKeepsThePlaceInItsRow() {
+        let controller = ReviewDocumentController(appearance: ReviewDocumentControllerTests.appearance)
+        let window = ReviewDocumentControllerTests.makeWindow(controller)
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+        let below = imageSegment("b.png", DiffImagePair(after: side(400, 480))), last = imageSegment("c.png", DiffImagePair(after: side(400, 480)))
+        controller.setSegments([imageSegment("a.png", DiffImagePair(after: side(400, 480))), below, last])
+        ReviewDocumentControllerTests.settle(window, controller)
+        scroll(controller, to: 0.5, ofRow: 1)
+        controller.setSegments([imageSegment("a.png", DiffImagePair(after: side(400, 40)), version: 2), below, last])
+        #expect(abs(fraction(controller, ofRow: 1) - 0.5) < 0.01)
+    }
+
+    /// The estimate for an image that has not loaded can be taller than it.
+    @Test func anImageShorterThanItsPlaceholderKeepsThePlace() {
+        let controller = ReviewDocumentController(appearance: ReviewDocumentControllerTests.appearance)
+        let window = ReviewDocumentControllerTests.makeWindow(controller)
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+        let pending = ReviewDocument.segment(
+            file: DiffFileSummary(path: "a.png", kind: .modified, isBinary: true), state: nil, collapsed: false, comments: []
+        )
+        let below = imageSegment("b.png", DiffImagePair(after: side(400, 480))), last = imageSegment("c.png", DiffImagePair(after: side(400, 480)))
+        controller.setSegments([pending, below, last])
+        ReviewDocumentControllerTests.settle(window, controller)
+        scroll(controller, to: 0.9, ofRow: 1)
+        controller.setSegments([imageSegment("a.png", DiffImagePair(after: side(400, 10))), below, last])
+        #expect(abs(fraction(controller, ofRow: 1) - 0.9) < 0.02)
+    }
+
+    /// Drawn beside the scroller the image is short enough to need none, and
+    /// at the full width it is too tall.
+    @Test func anImageKeepsItsHeightWhetherOrNotTheScrollerShows() {
+        let controller = ReviewDocumentController(appearance: ReviewDocumentControllerTests.appearance)
+        controller.scrollView.scrollerStyle = .legacy
+        let window = ReviewDocumentControllerTests.makeWindow(controller)
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+        let pair = DiffImagePair(after: side(1000, 500))
+        func height(_ width: CGFloat) -> CGFloat {
+            ReviewDocumentMetrics.headerHeight
+                + ReviewImageLayout(pair, width: width, captionHeight: controller.metrics.lineHeight).height
+        }
+        let scroller = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
+        let short = height(800 - scroller), tall = height(800)
+        #expect(tall - short >= 2)
+        controller.setSegments([imageSegment("a.png", pair)])
+        let clip = controller.scrollView.contentView
+        for (viewport, needsScroller) in [(short - 1, true), (short, false), (tall - 1, false), (tall, false), (short - 1, true)] {
+            window.setContentSize(NSSize(width: 800, height: viewport))
+            ReviewDocumentControllerTests.settle(window, controller)
+            #expect(controller.tableView.rect(ofRow: 1).maxY == short)
+            #expect(controller.scrollView.verticalScroller?.isHidden == !needsScroller)
+            #expect(clip.bounds.width == (needsScroller ? 800 - scroller : 800))
+        }
+        #expect(controller.scrollView.scrollerStyle == .legacy)
+
+        // The scroller hides as the view narrows by its width, so the clip
+        // stays as wide.
+        window.setContentSize(NSSize(width: 800 - scroller, height: tall))
+        ReviewDocumentControllerTests.settle(window, controller)
+        #expect(clip.bounds.width == 800 - scroller)
+        #expect(controller.tableView.rect(ofRow: 1).maxY == height(800 - 2 * scroller))
     }
 
     private func pair(_ model: ReviewModel, _ path: String) -> DiffImagePair? {

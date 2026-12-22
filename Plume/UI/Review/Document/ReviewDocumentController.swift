@@ -82,6 +82,7 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
     private var lastWanted: [String] = []
     private var lastTop: String?
     private var lastClip: CGRect = .zero
+    private var lastImageWidth: CGFloat = 0
     private var isViewportReportScheduled = false
 
     init(appearance: ReviewDocumentAppearance) {
@@ -112,6 +113,9 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         clip.postsFrameChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(clipChanged), name: NSView.boundsDidChangeNotification, object: clip)
         NotificationCenter.default.addObserver(self, selector: #selector(clipChanged), name: NSView.frameDidChangeNotification, object: clip)
+        // A scroller appearing as the view widens can leave the clip as wide
+        // as it was.
+        NotificationCenter.default.addObserver(self, selector: #selector(resizeImages), name: NSView.frameDidChangeNotification, object: scrollView)
     }
 
     // MARK: Content
@@ -434,6 +438,9 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         let path: String
         let identity: ReviewDocumentRow.Identity
         let offset: CGFloat
+        /// `offset` over the row's height. An image row keeps this instead,
+        /// since a change of width or version can leave it far shorter.
+        let fraction: CGFloat
         let headerOffset: CGFloat
     }
 
@@ -448,7 +455,7 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         if let pin = pinnedThread {
             if pin.until > Date(), index(of: .thread(pin.id), in: pin.path) != nil, let header = segmentStarts[pin.path] {
                 return Anchor(
-                    path: pin.path, identity: .thread(pin.id), offset: pin.offset,
+                    path: pin.path, identity: .thread(pin.id), offset: pin.offset, fraction: 0,
                     headerOffset: clip.minY - tableView.rect(ofRow: header).minY
                 )
             }
@@ -457,17 +464,27 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         guard clip.minY > 0 else { return nil }
         let row = tableView.row(at: NSPoint(x: clip.minX, y: clip.minY))
         guard rows.indices.contains(row), let header = segmentStarts[rows[row].path] else { return nil }
+        let rect = tableView.rect(ofRow: row)
         return Anchor(
             path: rows[row].path,
             identity: rows[row].identity,
-            offset: clip.minY - tableView.rect(ofRow: row).minY,
+            offset: clip.minY - rect.minY,
+            fraction: min(max((clip.minY - rect.minY) / max(rect.height, 1), 0), 1),
             headerOffset: clip.minY - tableView.rect(ofRow: header).minY
         )
     }
 
     private func restore(_ anchor: Anchor) {
         let y: CGFloat
-        if let row = index(of: anchor.identity, in: anchor.path) {
+        // An image takes over the place in the placeholder it replaces.
+        let image = switch anchor.identity {
+        case .images, .placeholder: index(of: .images(anchor.path), in: anchor.path)
+        default: Int?.none
+        }
+        if let image {
+            let rect = tableView.rect(ofRow: image)
+            y = rect.minY + rect.height * anchor.fraction
+        } else if let row = index(of: anchor.identity, in: anchor.path) {
             y = tableView.rect(ofRow: row).minY + anchor.offset
         } else if let header = segmentStarts[anchor.path] {
             y = tableView.rect(ofRow: header).minY + anchor.headerOffset
@@ -550,11 +567,25 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         scheduleViewportReport()
     }
 
-    private func resizeImages() {
+    /// The width an image row lays out in. It always leaves room for a
+    /// scroller that takes space: were a row to shrink when one appears, the
+    /// document could then fit without it, and the scroller would hide again.
+    var imageWidth: CGFloat {
+        max(scrollView.frame.width - NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy), 1)
+    }
+
+    @objc private func resizeImages() {
+        guard imageWidth != lastImageWidth else { return }
+        lastImageWidth = imageWidth
         guard !imageRows.isEmpty else { return }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0
             preservingAnchor { tableView.noteHeightOfRows(withIndexesChanged: imageRows) }
+        }
+        tableView.enumerateAvailableRowViews { rowView, _ in
+            guard let cell = rowView.view(atColumn: 0) as? ReviewImageCell else { return }
+            cell.needsLayout = true
+            cell.redraw()
         }
     }
 
@@ -743,7 +774,7 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         case .placeholder(.tooLarge): ReviewPlaceholderCell.tooLargeHeight
         case .placeholder: ReviewDocumentMetrics.messageHeight
         case .images(let pair):
-            ReviewImageLayout(pair, width: scrollView.contentView.bounds.width, captionHeight: metrics.lineHeight).height
+            ReviewImageLayout(pair, width: imageWidth, captionHeight: metrics.lineHeight).height
         case .comment(let id): commentHeights[id] ?? ReviewDocumentMetrics.defaultCommentHeight
         case .thread(let id): threadHeights[id] ?? ReviewDocumentMetrics.defaultCommentHeight
         case .leading: leadingHeight ?? ReviewDocumentMetrics.defaultCommentHeight

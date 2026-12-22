@@ -860,7 +860,7 @@ final class ReviewImageCell: ReviewDocumentCell {
     }
 
     private var imageLayout: ReviewImageLayout? {
-        metrics.map { ReviewImageLayout(pair, width: pinWidth, captionHeight: $0.lineHeight) }
+        controller.map { ReviewImageLayout(pair, width: $0.imageWidth, captionHeight: $0.metrics.lineHeight) }
     }
 
     override func layout() {
