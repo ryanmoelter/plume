@@ -18,7 +18,10 @@ import Observation
 @MainActor
 @Observable
 final class QuotaStore {
-    static let shared = QuotaStore(defaults: QuotaPersistence.sharedDefaults())
+    static let shared = QuotaStore(
+        defaults: QuotaPersistence.sharedDefaults(),
+        acceptsUsageReadings: AppSettings.shared.readsClaudeUsage
+    )
 
     private(set) var snapshot: QuotaSnapshot?
 
@@ -33,22 +36,62 @@ final class QuotaStore {
     @ObservationIgnored private let defaults: UserDefaults?
     static let defaultsKey = "claudeQuotaSnapshot"
 
-    init(defaults: UserDefaults? = nil, now: Date = Date()) {
+    /// False while checking usage is off: what `get_usage` reports, credit and
+    /// its Fable window, is then neither kept nor recorded. The stream's Fable
+    /// window is unaffected.
+    @ObservationIgnored private(set) var acceptsUsageReadings: Bool
+
+    init(defaults: UserDefaults? = nil, now: Date = Date(), acceptsUsageReadings: Bool = true) {
         self.defaults = defaults
         self.now = now
+        self.acceptsUsageReadings = acceptsUsageReadings
         snapshot = defaults?.data(forKey: Self.defaultsKey)
             .flatMap { try? JSONDecoder().decode(QuotaSnapshot.self, from: $0) }?
             .restored(now: now)
+        if !acceptsUsageReadings, let loaded = snapshot, loaded.hasEndpointReadings {
+            persist(loaded.withoutEndpointReadings())
+        }
+    }
+
+    /// Follows the Settings toggle. Turning it off deletes the credit and
+    /// `get_usage` Fable readings, in memory and on disk.
+    func setAcceptsUsageReadings(_ accepts: Bool) {
+        acceptsUsageReadings = accepts
+        if !accepts { forgetEndpointReadings() }
+    }
+
+    /// The latest `rejected` limit the stream reported, kept in memory only.
+    /// Read it through `rejectedLimit`, which drops one whose reset has passed.
+    private var latestRejection: RejectedLimit? = nil
+
+    /// The usage limit the account is held at, or nil once the stream says
+    /// `allowed`, overage takes over, or the limit's reset time passes.
+    var rejectedLimit: RejectedLimit? { rejectedLimit(at: now) }
+
+    /// `now` advances only once a minute, so a countdown that has to land on
+    /// the reset asks with its own clock.
+    func rejectedLimit(at date: Date) -> RejectedLimit? {
+        guard let latestRejection else { return nil }
+        if let resetsAt = latestRejection.resetsAt, resetsAt <= date { return nil }
+        return latestRejection
     }
 
     func record(_ rateLimit: RateLimitInfo, at date: Date = Date()) {
+        recordLimit(rateLimit)
         let hasWindows = rateLimit.fiveHour != nil || rateLimit.sevenDay != nil
         // The windows go missing from a payload that reports neither, which is
         // not the same as the account having no quota — keep the last reading.
         guard hasWindows || rateLimit.fable != nil else { return }
         let previous = snapshot
         var next = hasWindows
-            ? QuotaSnapshot(rateLimit: rateLimit, receivedAt: date)
+            ? QuotaSnapshot(
+                rateLimit: RateLimitInfo(
+                    fiveHour: rateLimit.fiveHour,
+                    sevenDay: rateLimit.sevenDay,
+                    isUsingOverage: rateLimit.isUsingOverage
+                ),
+                receivedAt: date
+            )
             : previous ?? .empty(at: date)
         next.credit = previous?.credit
         next.creditReceivedAt = previous?.creditReceivedAt
@@ -61,13 +104,30 @@ final class QuotaStore {
             next.fableSource = previous.fableSource
         }
 #if DEBUG
-        if hasWindows {
-            injection?.overridesOverage = false
-            injection?.clearsWindows = false
+        if hasWindows, let injection {
+            self.injection?.overridesOverage = false
+            self.injection?.replacesWindows = false
+            self.injection?.baseline = (injection.baseline ?? .empty(at: date)).withWindows(of: next)
         }
 #endif
         persist(next)
         now = date
+    }
+
+    private func recordLimit(_ rateLimit: RateLimitInfo) {
+        guard let status = rateLimit.status else { return }
+        // A server throttle reports a bare `rejected`, which says nothing about the account.
+        if status == .rejected, rateLimit.rateLimitType == nil, rateLimit.resetsAt == nil { return }
+        let limit = rateLimit.isBlocked ? RejectedLimit(rateLimit) : nil
+#if DEBUG
+        injection?.realRejection = limit
+#endif
+        setRejection(limit)
+    }
+
+    private func setRejection(_ limit: RejectedLimit?) {
+        guard latestRejection != limit else { return }
+        latestRejection = limit
     }
 
     /// A `get_usage` reading: the credit spend and the Fable window the
@@ -80,6 +140,7 @@ final class QuotaStore {
     /// reading: `get_usage` answers for the whole account, so absence is an
     /// answer.
     func record(_ usage: ClaudeUsageReading, at date: Date = Date()) {
+        guard acceptsUsageReadings else { return }
         let credit = usage.credit?.isEnabled == false ? nil : usage.credit
         let hasWindows = usage.fiveHour != nil || usage.sevenDay != nil
         guard snapshot != nil || hasWindows || usage.fable != nil || credit != nil else { return }
@@ -124,54 +185,80 @@ final class QuotaStore {
     /// stay the real ones.
     private struct Injection {
         var baseline: QuotaSnapshot?
-        var overridesOverage: Bool
-        var clearsWindows = false
+        var overridesOverage = false
+        var replacesWindows = false
+        var realRejection: RejectedLimit?
     }
 
     @ObservationIgnored private var injection: Injection?
 
+    enum InjectedLimit: Equatable {
+        case unchanged
+        case allowed
+        /// A nil `resetsAt` falls back to the named window's reset.
+        case rejected(rateLimitType: String, resetsAt: Date?)
+    }
+
     /// Seeds the Fable window and credit for a driver; nil clears either.
     /// `clearsWindows` drops the 5h and 7d windows, for a row that has only
-    /// heard from `get_usage`.
+    /// heard from `get_usage`. A nil `fiveHour` or `sevenDay` keeps the
+    /// window shown.
     func inject(
         fable: RateLimitInfo.Window?,
         credit: UsageCredit?,
         isUsingOverage: Bool?,
         clearsWindows: Bool = false,
+        fiveHour: RateLimitInfo.Window? = nil,
+        sevenDay: RateLimitInfo.Window? = nil,
+        limit: InjectedLimit = .unchanged,
         at date: Date = Date()
     ) {
         if injection == nil {
-            injection = Injection(baseline: snapshot, overridesOverage: false)
+            injection = Injection(baseline: snapshot, realRejection: latestRejection)
         }
         if isUsingOverage != nil { injection?.overridesOverage = true }
-        if clearsWindows { injection?.clearsWindows = true }
+        let setsWindows = fiveHour != nil || sevenDay != nil
+        if clearsWindows || setsWindows { injection?.replacesWindows = true }
         let base = snapshot ?? .empty(at: date)
-        var next = QuotaSnapshot(
-            rateLimit: RateLimitInfo(
-                fiveHour: clearsWindows ? nil : base.rateLimit.fiveHour,
-                sevenDay: clearsWindows ? nil : base.rateLimit.sevenDay,
-                isUsingOverage: isUsingOverage ?? base.rateLimit.isUsingOverage
-            ),
-            receivedAt: base.receivedAt
-        ).with(fable: fable, receivedAt: date)
+        let windows = RateLimitInfo(
+            fiveHour: clearsWindows ? nil : fiveHour ?? base.rateLimit.fiveHour,
+            sevenDay: clearsWindows ? nil : sevenDay ?? base.rateLimit.sevenDay,
+            isUsingOverage: isUsingOverage ?? base.rateLimit.isUsingOverage
+        )
+        // An old receipt time would dim injected windows as stale.
+        var next = QuotaSnapshot(rateLimit: windows, receivedAt: setsWindows ? date : base.receivedAt)
+            .with(fable: fable, receivedAt: date)
         next.credit = credit
         next.creditReceivedAt = credit == nil ? nil : date
         snapshot = next
+        switch limit {
+        case .unchanged:
+            break
+        case .allowed:
+            setRejection(nil)
+        case .rejected(let rateLimitType, let resetsAt):
+            var rejected = windows
+            rejected.rateLimitType = rateLimitType
+            rejected.resetsAt = resetsAt
+            setRejection(RejectedLimit(rejected))
+        }
         now = date
     }
 
     /// Puts back the real readings an injection covered.
     func endInjection() {
-        guard injection != nil, let snapshot else { return }
-        let real = withoutInjection(snapshot)
-        injection = nil
-        self.snapshot = real
+        guard let injection else { return }
+        setRejection(injection.realRejection)
+        if let snapshot {
+            self.snapshot = withoutInjection(snapshot)
+        }
+        self.injection = nil
     }
 
     private func withoutInjection(_ snapshot: QuotaSnapshot) -> QuotaSnapshot {
         guard let injection else { return snapshot }
         let baseline = injection.baseline
-        let windows = injection.clearsWindows ? baseline : snapshot
+        let windows = injection.replacesWindows ? baseline : snapshot
         var real = QuotaSnapshot(
             rateLimit: RateLimitInfo(
                 fiveHour: windows?.rateLimit.fiveHour,
@@ -267,6 +354,30 @@ enum QuotaPersistence {
     }
 }
 
+/// A usage limit the account has hit, from a `rate_limit_event` whose
+/// `status` is `rejected` while overage can't take over, or from an injected
+/// `limitHit`, which always holds the account.
+struct RejectedLimit: Equatable {
+    /// The wire's `rateLimitType`: `five_hour` or `seven_day`, among others.
+    let rateLimitType: String?
+    let resetsAt: Date?
+
+    init(rateLimitType: String?, resetsAt: Date?) {
+        self.rateLimitType = rateLimitType
+        self.resetsAt = resetsAt
+    }
+
+    /// An event without a top-level `resetsAt` takes the named window's.
+    init(_ rateLimit: RateLimitInfo) {
+        let window: RateLimitInfo.Window? = switch rateLimit.rateLimitType {
+        case "five_hour": rateLimit.fiveHour
+        case "seven_day": rateLimit.sevenDay
+        default: nil
+        }
+        self.init(rateLimitType: rateLimit.rateLimitType, resetsAt: rateLimit.resetsAt ?? window?.resetsAt)
+    }
+}
+
 /// Where the Fable window came from. Only `get_usage`'s goes when checking
 /// usage is turned off.
 enum FableSource: String, Codable {
@@ -308,6 +419,8 @@ struct QuotaSnapshot: Equatable, Codable {
         return newest == .distantPast ? receivedAt : newest
     }
 
+    var hasEndpointReadings: Bool { credit != nil || (rateLimit.fable != nil && fableSource == .endpoint) }
+
     func withoutEndpointReadings() -> QuotaSnapshot {
         var next = self
         next.credit = nil
@@ -329,6 +442,24 @@ struct QuotaSnapshot: Equatable, Codable {
             receivedAt: receivedAt,
             fableReceivedAt: fable == nil ? nil : fableDate,
             fableSource: fable == nil ? nil : fableSource,
+            credit: credit,
+            creditReceivedAt: creditReceivedAt
+        )
+    }
+
+    /// This snapshot with `other`'s 5h and 7d windows, overage and receipt
+    /// time.
+    func withWindows(of other: QuotaSnapshot) -> QuotaSnapshot {
+        QuotaSnapshot(
+            rateLimit: RateLimitInfo(
+                fiveHour: other.rateLimit.fiveHour,
+                sevenDay: other.rateLimit.sevenDay,
+                isUsingOverage: other.rateLimit.isUsingOverage,
+                fable: rateLimit.fable
+            ),
+            receivedAt: other.receivedAt,
+            fableReceivedAt: fableReceivedAt,
+            fableSource: fableSource,
             credit: credit,
             creditReceivedAt: creditReceivedAt
         )

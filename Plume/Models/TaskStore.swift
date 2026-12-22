@@ -150,6 +150,7 @@ enum TaskStore {
         )
         tab.transport = .headless
         tab.parentTabID = parent.id
+        tab.childSessionDepth = parent.effectiveChildSessionDepth + 1
         if !parent.hasHadChildSession {
             if !hadExistingChildren {
                 parent.childrenCollapsed = true
@@ -500,21 +501,71 @@ enum TaskStore {
         in context: ModelContext
     ) -> TaskTab {
         let previous = focusedTab(of: task)
+        let tab = addTabInOtherPane(to: task, kind: kind, besideTab: launchingTabID, in: context)
+        if let previous { selectTab(previous, in: task) }
+        return tab
+    }
+
+    /// A new tab in the pane `deviceTabPlacement` picks, selected.
+    private static func addTabInOtherPane(
+        to task: WorkTask, kind: TabKind, besideTab launchingTabID: UUID?, in context: ModelContext
+    ) -> TaskTab {
         let placement = deviceTabPlacement(
-            launchingPane: task.tabs.first { $0.id == launchingTabID }?.paneIndex,
+            launchingPane: launchingTabID.flatMap { id in task.tabs.first { $0.id == id }?.paneIndex },
             focusedPane: task.focusedPane,
             paneCount: task.paneCount
         )
-        let tab: TaskTab
         switch placement {
         case .newPane:
-            tab = addTab(to: task, kind: kind, in: context)
+            // Selecting it first would make the pane it leaves forget its tab.
+            let tab = addTab(to: task, kind: kind, selecting: false, in: context)
             openInSplit(tab, side: .right, in: task)
+            return tab
         case .pane(let pane):
-            tab = addTab(to: task, kind: kind, pane: pane, in: context)
+            return addTab(to: task, kind: kind, pane: pane, in: context)
         }
-        if let previous { selectTab(previous, in: task) }
+    }
+
+    /// The task's web tab already showing `url`, loading it again if the tab
+    /// has since followed a link away, or a new one in the pane beside
+    /// `besideTab` (the focused pane when nil), splitting the task when it
+    /// has one pane. `focusing` selects the tab and focuses its pane; a
+    /// user's click focuses, while an agent's request leaves focus where it was.
+    @discardableResult
+    static func openWebTab(
+        url: URL, besideTab: UUID? = nil, focusing: Bool = true, in task: WorkTask, context: ModelContext
+    ) -> TaskTab {
+        if let existing = webTab(showing: url, in: task) {
+            if let page = WebTabStore.shared.existingPage(for: existing.id),
+               page.needsReload || WebAddress.reopens(url, showing: page.url) {
+                page.load(url)
+            }
+            if focusing { selectTab(existing, in: task) }
+            return existing
+        }
+        let previous = focusedTab(of: task)
+        let tab = addTabInOtherPane(to: task, kind: .web, besideTab: besideTab, in: context)
+        WebTabStore.shared.request(url, for: tab)
+        if !focusing, let previous { selectTab(previous, in: task) }
         return tab
+    }
+
+    /// Matches the URL a web tab was opened with as well as the one it saved,
+    /// since the page may have moved on from it, after signing in, say.
+    static func webTab(showing url: URL, in task: WorkTask) -> TaskTab? {
+        let tabs = task.orderedLiveTabs.filter { $0.kind == .web }
+        // A tab still on the page wins over one that has moved on from it.
+        let onPage = tabs.first { tab in
+            WebTabStore.shared.existingPage(for: tab.id)?.displayedURL.map { WebAddress.showsSamePage($0, url) } ?? false
+        }
+        return onPage ?? tabs.first { tab in
+            let page = WebTabStore.shared.existingPage(for: tab.id)
+            let requested = WebTabStore.shared.requestedURL(for: tab.id)
+            // The saved URL may lack its query, so it counts only alone.
+            var known = [requested, page?.openedURL].compactMap { $0 }
+            if known.isEmpty, page?.displayedURL == nil { known = [tab.webURL.flatMap(URL.init(string:))].compactMap { $0 } }
+            return known.contains { WebAddress.showsSamePage($0, url) }
+        }
     }
 
     /// Selects the task's review tab for `target`, or adds one right after
@@ -811,6 +862,9 @@ enum TaskStore {
         tab.sessionJSONLPath = nil
         AgentTitleMonitor.shared.stopWatching(tabID: tab.id)
         TranscriptStore.shared.stopWatching(tabID: tab.id)
+        AntigravityItemStore.shared.forget(tabID: tab.id)
+        AntigravitySubagentStore.shared.forget(tabID: tab.id)
+        AntigravityCatalogStore.shared.forget(tabID: tab.id)
         TitleStore.shared.beginNewConversation(forTab: tab.id)
     }
 
@@ -915,7 +969,7 @@ enum TaskStore {
     /// less than the others.
     static func forgetTab(_ tab: TaskTab) {
         let tabID = tab.id
-        if let taskID = tab.task?.id {
+        if let taskID = tab.task?.id ?? StatusEngine.shared.taskID(forTab: tabID) {
             StatusEngine.shared.forget(tabID: tabID, taskID: taskID)
         }
         AgentEventMonitor.shared.stopWatching(tabID: tabID)
@@ -930,6 +984,7 @@ enum TaskStore {
         TabDirectoryStore.shared.forget(tabID: tabID)
         FolderRowsCache.shared.forget(tabID: tabID)
         DraftStore.shared.forget(tabID: tabID)
+        PlanPresentationStore.shared.forget(tabID: tabID)
         CommandModeRuns.shared.forget(tabID: tabID)
         BellStore.shared.forget(tabID: tabID)
         UnreadStore.shared.forget(tabID: tabID)
@@ -952,11 +1007,15 @@ enum TaskStore {
         CodexSubagentStore.shared.forget(tabID: tabID)
         CodexItemStore.shared.forget(tabID: tabID)
         CodexCatalogStore.shared.forget(tabID: tabID)
+        AntigravityItemStore.shared.forget(tabID: tabID)
+        AntigravitySubagentStore.shared.forget(tabID: tabID)
+        AntigravityCatalogStore.shared.forget(tabID: tabID)
         UntrustedDirectoryStore.shared.clear(tabID: tabID)
         LinearMentionTracker.shared.forget(tabID: tabID)
         LinkedPullRequestStore.shared.release(owner: tabID)
         LinearStore.shared.forgetLinks(ownerID: tabID)
         MarkdownDocumentStore.shared.forget(tabID: tabID)
+        WebTabStore.shared.forget(tabID: tabID)
     }
 
     /// Deleting a group would cascade to its tasks, so move them to Ungrouped first.
@@ -1224,6 +1283,10 @@ enum TaskStore {
             CommandModeRuns.shared.reparent(tabID: moved.id, taskID: destination.id)
             AgentSessionManager.shared.reparent(tabID: moved.id, taskID: destination.id)
             StatusEngine.shared.reparent(tabID: moved.id, taskID: destination.id)
+            for child in PlumeSubagentStore.shared.children(of: moved.id) {
+                AgentSessionManager.shared.reparent(tabID: child.id, taskID: destination.id)
+                StatusEngine.shared.reparent(tabID: child.id, taskID: destination.id)
+            }
             moved.paneIndex = paneIndex
         }
         var ordered = target

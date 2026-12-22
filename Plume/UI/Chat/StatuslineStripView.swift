@@ -51,6 +51,11 @@ struct StatuslineStripView: View, ThemedView {
     /// control; the wide layout leaves Codex quota to `CodexQuotaStrip`.
     let codexWindows: [CodexQuotaWindow]
 
+    /// Drawn only by the stacked layout; the wide layout leaves Antigravity
+    /// quota to `AntigravityQuotaStrip`.
+    let antigravityWindows: [AntigravityQuotaWindow]
+    let antigravityCredits: AntigravityCredits?
+
     /// Supplies the context breakdown in the context popovers. Nil
     /// on every tab but a headless Claude one.
     let headlessSession: HeadlessSession?
@@ -74,6 +79,8 @@ struct StatuslineStripView: View, ThemedView {
         contextMaxTokens: Int? = nil,
         sessionCostUSD: Double? = nil,
         codexWindows: [CodexQuotaWindow] = [],
+        antigravityWindows: [AntigravityQuotaWindow] = [],
+        antigravityCredits: AntigravityCredits? = nil,
         headlessSession: HeadlessSession? = nil,
         compact: CompactAction? = nil,
         quota: QuotaStore = .shared,
@@ -90,6 +97,8 @@ struct StatuslineStripView: View, ThemedView {
         self.contextMaxTokens = contextMaxTokens
         self.sessionCostUSD = sessionCostUSD
         self.codexWindows = codexWindows
+        self.antigravityWindows = antigravityWindows
+        self.antigravityCredits = antigravityCredits
         self.headlessSession = headlessSession
         self.compact = compact
     }
@@ -123,7 +132,10 @@ struct StatuslineStripView: View, ThemedView {
 
     private var extras: SidebarQuotaExtras? {
         guard provider == .claudeCode else { return nil }
-        return SidebarQuotaExtras(snapshot: quota.snapshot, alwaysShows: settings.alwaysShowsCreditAndFableQuota, now: quota.now)
+        return SidebarQuotaExtras(
+            snapshot: quota.snapshot, alwaysShows: settings.alwaysShowsCreditAndFableQuota,
+            readsUsage: settings.readsClaudeUsage, now: quota.now
+        )
     }
 
     private var extrasPresence: [Bool] { [extras?.showsFable ?? false, extras?.showsCredit ?? false] }
@@ -250,6 +262,16 @@ struct StatuslineStripView: View, ThemedView {
                     CodexQuotaStrip(windows: codexWindows, layout: .stacked, isInteractive: false)
                         .transition(.opacity)
                 }
+                if !visibleAntigravityWindows.isEmpty {
+                    AntigravityQuotaStrip(
+                        windows: antigravityWindows,
+                        credits: antigravityCredits,
+                        receivedAt: AntigravityQuotaStore.shared.receivedAt,
+                        layout: .stacked,
+                        isInteractive: false
+                    )
+                    .transition(.opacity)
+                }
             }
             .contentShape(Rectangle())
         }
@@ -261,8 +283,9 @@ struct StatuslineStripView: View, ThemedView {
                 contextUsedTokens: contextUsedTokens,
                 contextMaxTokens: contextMaxTokens,
                 sections: usagePopoverSections,
-                credit: quota.snapshot?.credit,
+                credit: settings.readsClaudeUsage ? quota.snapshot?.credit : nil,
                 isCreditStale: QuotaFreshness.isCreditStale(quota.snapshot, now: quota.now),
+                antigravityCredits: antigravityCredits,
                 headlessSession: headlessSession,
                 compact: compact
             )
@@ -270,9 +293,11 @@ struct StatuslineStripView: View, ThemedView {
         }
         .animation(QuotaTransition.animation, value: quotaPresence)
         .animation(QuotaTransition.animation, value: visibleCodexWindows.map(\.id))
+        .animation(QuotaTransition.animation, value: visibleAntigravityWindows.map(\.id))
     }
 
     private var visibleCodexWindows: [CodexQuotaWindow] { codexWindows.filter { $0.usedPercent > 0 } }
+    private var visibleAntigravityWindows: [AntigravityQuotaWindow] { antigravityWindows.filter { $0.usedPercent > 0 } }
 
     private var usagePopoverSections: [UsagePopoverSection] {
         let claude: [(String, RateLimitInfo.Window?, TimeInterval)] = [
@@ -295,11 +320,15 @@ struct StatuslineStripView: View, ThemedView {
         let codexSummaries = visibleCodexWindows.map {
             CodexQuotaStrip.summary($0, store: .shared, now: quota.now)
         }
+        let antigravitySummaries = visibleAntigravityWindows.map {
+            AntigravityQuotaStrip.summary($0, receivedAt: AntigravityQuotaStore.shared.receivedAt, now: quota.now)
+        }
         return UsagePopoverSection.ordered(
             claude: claudeSummaries,
             fable: fableSummaryWithoutGlyph,
             showsCredit: Self.showsCreditInPopover(showsQuotaGlyphs: showsQuotaGlyphs, extras: extras),
-            codex: codexSummaries
+            codex: codexSummaries,
+            antigravity: antigravitySummaries
         )
     }
 
@@ -574,15 +603,16 @@ struct StatuslineMeterSegment: View, ThemedView {
 
     private var meter: some View {
         let percent = utilization * 100
+        let pacing = windowLength.flatMap {
+            QuotaFreshness.pacing(resetsAt: resetsAt, now: now, window: $0)
+        }
         return StackedMeter(
             reading: "\(resetLabel) \(Int(percent.rounded()))%",
             fraction: StatuslineMeterMath.fraction(percent: percent),
             barWidth: barWidth,
-            attention: StatuslineAttention.attention(percent: percent),
+            attention: StatuslineAttention.quotaAttention(percent: percent, pacing: pacing),
             showsReading: showsReading,
-            pacing: windowLength.flatMap {
-                QuotaFreshness.pacing(resetsAt: resetsAt, now: now, window: $0)
-            },
+            pacing: pacing,
             readingAlignment: readingAlignment,
             isStale: isStale
         )
@@ -651,12 +681,13 @@ struct QuotaSummarySection: View, ThemedView {
     /// finer than a pixel matters.
     private func bar(for summary: QuotaWindowSummary) -> some View {
         let percent = Double(summary.usagePercent)
-        let attention = StatuslineAttention.attention(percent: percent)
+        let pacing = summary.elapsedPercent.map { Double($0) / 100 }
+        let attention = StatuslineAttention.quotaAttention(percent: percent, pacing: pacing)
         return MeterView(
             fraction: StatuslineMeterMath.fraction(percent: percent),
             color: StatuslineColors.meter(for: attention, colors: colors),
             attention: attention,
-            pacing: summary.elapsedPercent.map { Double($0) / 100 },
+            pacing: pacing,
             isStale: summary.lastHeard != nil,
             height: PacingMark.barHeight * 2
         )

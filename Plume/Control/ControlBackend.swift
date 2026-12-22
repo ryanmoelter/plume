@@ -108,6 +108,10 @@ enum ControlDispatcher {
                 result = .title(try ControlTitleCommands.setTabTitle(params, in: try ControlTabCommands.frontmostContext()))
             case .renameTask(let params):
                 result = .title(try ControlTitleCommands.renameTask(params, in: try ControlTabCommands.frontmostContext()))
+            case .listChildSessions(let params):
+                result = .childSessionList(
+                    try ControlChildSessionCommands.list(params, in: try ControlTabCommands.frontmostContext())
+                )
             case .startChildSession(let params):
                 result = .childSession(
                     try await ControlChildSessionCommands.start(params, in: try ControlTabCommands.frontmostContext())
@@ -156,6 +160,14 @@ enum ControlDispatcher {
                 )
             case .injectUsage(let params):
                 result = .injectUsage(try await backend.injectUsage(params))
+            case .injectTurnEnd(let params):
+                result = .turnEnd(
+                    try await ControlTurnRecoveryCommands.injectTurnEnd(params, in: try ControlTabCommands.frontmostContext())
+                )
+            case .markTurnCutOff(let params):
+                result = .turnCutOff(
+                    try await ControlTurnRecoveryCommands.markTurnCutOff(params, in: try ControlTabCommands.frontmostContext())
+                )
             case .scrollTo(let params): result = .scrollTo(try backend.scrollTo(params))
             case .sidebarWidth(let params): result = .sidebarWidth(try backend.sidebarWidth(params))
             case .appearance(let params): result = .appearance(try ControlAppCommands.appearance(params))
@@ -173,6 +185,8 @@ enum ControlDispatcher {
             case .markdownAlert(let params): result = .markdownAlert(try await ControlMarkdownCommands.alert(params))
             case .undoMarkdown(let params): result = .markdown(try ControlMarkdownCommands.undo(params, redo: false))
             case .redoMarkdown(let params): result = .markdown(try ControlMarkdownCommands.undo(params, redo: true))
+            case .openWeb(let params): result = .web(try ControlWebCommands.open(params))
+            case .webState(let params): result = .web(try ControlWebCommands.state(params))
             }
             return .success(id: request.id, result)
         } catch {

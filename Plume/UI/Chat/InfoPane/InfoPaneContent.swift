@@ -10,6 +10,8 @@ import UniformTypeIdentifiers
 /// left (`InfoPaneBracketedSection`).
 struct InfoPaneContent: View, ThemedView {
     @Environment(\.theme) var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.chatLinkTabID) private var linkTabID
 
     let facts: InfoPaneFacts
     let headerButton: InfoPaneHeaderButton?
@@ -57,6 +59,7 @@ struct InfoPaneContent: View, ThemedView {
         // A subagent that stops working drops its activity line, so the rows
         // below move with that row as it closes up.
         .animation(InfoPaneLayout.sectionAnimation, value: facts.workingSubagentIDs)
+        .animation(reduceMotion ? nil : InfoPaneLayout.sectionAnimation, value: facts.turnProgress)
         .font(typography.caption.font)
         .environment(\.infoPaneRowWash, .paneWidth)
         .overlay {
@@ -84,6 +87,8 @@ struct InfoPaneContent: View, ThemedView {
         case .subagents: subagents
         case .workflows: workflows
         case .backgroundTasks: backgroundTasks
+        case .progress:
+            if let progress = facts.turnProgress { CodexProgressSection(progress: progress) }
         case .plan: plan
         case .artifacts: artifacts
         case .sideChat: sideChat
@@ -428,7 +433,7 @@ struct InfoPaneContent: View, ThemedView {
     private func artifactRow(_ artifact: ConversationArtifact, showsIcon: Bool) -> some View {
         let title = artifact.title ?? "Untitled artifact"
         return Button {
-            ChatLinkOpener.open(.web(artifact.url))
+            ChatLinkOpener.open(.web(artifact.url), besideTab: linkTabID)
         } label: {
             HStack(spacing: InfoPaneLayout.columnSpacing) {
                 InfoPaneIcon { Image(systemName: ArtifactSymbol.outline) }
@@ -437,13 +442,13 @@ struct InfoPaneContent: View, ThemedView {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 4)
-                LinkOpenIcon()
+                LinkOpenIcon(opensInPlume: ChatLinkOpener.opensInWebTab(artifact.url))
             }
         }
         .buttonStyle(InfoPaneRowButtonStyle())
         .help(artifact.url.absoluteString)
         .plumeID(AccessibilityID.infoPaneArtifactRow, label: title, value: artifact.url.absoluteString) {
-            ChatLinkOpener.open(.web(artifact.url))
+            ChatLinkOpener.open(.web(artifact.url), besideTab: linkTabID)
         }
     }
 
@@ -584,6 +589,8 @@ struct InfoPaneCollapsedIcons: View, ThemedView {
             BackgroundWorkCountGlyphs(count: count)
                 .emphasis(.secondary)
                 .plumeID(AccessibilityID.infoPaneCollapsedBackgroundTaskCounts, value: count.text)
+        case .progress:
+            Image(systemName: "checklist").emphasis(.secondary).help("Progress")
         case .plan:
             Image(systemName: StatusSymbol.plan.name)
                 .emphasis(.secondary)

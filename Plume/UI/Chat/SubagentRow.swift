@@ -41,6 +41,8 @@ struct SubagentRow: View, ThemedView {
                 TranscriptStore.shared.setOverride(override, tabID: tabID, subagentID: subagent.id)
             case .codex:
                 CodexSubagentStore.shared.setOverride(override, tabID: tabID, subagentID: subagent.id)
+            case .antigravity:
+                AntigravitySubagentStore.shared.setOverride(tabID: tabID, subagentID: subagent.id, status: override?.status)
             }
         }
         self.currentOverride = SubagentStatusOverrides.shared.override(tabID: tabID, subagentID: subagent.id)
@@ -107,7 +109,8 @@ struct SubagentRow: View, ThemedView {
         if currentOverride != nil {
             Button("Clear Status Override") { onOverride(nil) }
                 .plumeID(AccessibilityID.subagentClearOverride)
-        } else if subagent.status == .working {
+        } else if subagent.status == .working,
+                  UUID(uuidString: subagent.id).flatMap({ PlumeSubagentStore.shared.child(id: $0) }) == nil {
             Button("Mark as Done") { onOverride(.done) }
                 .plumeID(AccessibilityID.subagentMarkDone)
             Button("Mark as Interrupted") { onOverride(.interrupted) }

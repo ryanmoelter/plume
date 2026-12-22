@@ -158,6 +158,25 @@ struct CodexSubagentOfflineHistoryTests {
         await store.flush(tabID: tabID)
     }
 
+    @Test(arguments: [1, 2])
+    func cacheKeepsRecentActivityAndRestoresDiscoveryOrder(limit: Int) async throws {
+        let directory = try directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var limits = CodexHistoryCache.Limits()
+        limits.maximumEntries = limit
+        let cache = CodexSubagentHistoryCache(directory: directory, limits: limits)
+        let tab = UUID()
+        let first = CodexSubagentHistoryCache.Child(threadID: "z", status: "done", modifiedAt: .now)
+        let second = CodexSubagentHistoryCache.Child(threadID: "a", status: "done", modifiedAt: .distantPast)
+        await cache.schedule(tabID: tab, parentThreadID: "parent", children: [first, second])
+        await cache.flush(tabID: tab)
+        let store = CodexSubagentStore(cache: cache)
+        await store.restore(tabID: tab, taskID: UUID(), parentThreadID: "parent")
+        #expect(store.subagents(forTab: tab).map(\.id) == (limit == 1 ? ["z"] : ["z", "a"]))
+        await store.flush(tabID: tab)
+        store.forget(tabID: tab)
+    }
+
     @Test func cacheBudgetKeepsIdentityWithNewestRetainedChildItems() async throws {
         let directory = try directory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -172,5 +191,21 @@ struct CodexSubagentOfflineHistoryTests {
         #expect(children.first?.entries.map(\.stableID) == ["turn#two"])
         await cache.remove(tabID: tabID)
         #expect(await cache.load(tabID: tabID, parentThreadID: "parent") == nil)
+    }
+
+    @Test func flushReadsOnlyTheLatestPendingChildren() async throws {
+        let directory = try directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = CodexSubagentHistoryCache(directory: directory, debounce: .seconds(60))
+        let tab = UUID()
+        await cache.schedule(tabID: tab, parentThreadID: "parent") {
+            Issue.record("Read superseded child history")
+            return []
+        }
+        let child = savedChild()
+        await cache.schedule(tabID: tab, parentThreadID: "parent") { [child] }
+        await cache.flush(tabID: tab)
+        let saved = await cache.load(tabID: tab, parentThreadID: "parent")
+        #expect(saved?.first?.entries == child.entries)
     }
 }

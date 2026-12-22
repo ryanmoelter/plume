@@ -94,6 +94,7 @@ nonisolated enum ConversationSearchIndexer {
         _ tabs: [ConversationSearchTab],
         in index: ConversationSearchIndex,
         now: Date = .now,
+        codexHistory: @Sendable (UUID, String) async -> CodexHistoryCache.Snapshot? = CodexRootHistory.read,
         progress: @Sendable (Int) async -> Void = { _ in }
     ) async -> Stats {
         var stats = Stats()
@@ -102,6 +103,33 @@ nonisolated enum ConversationSearchIndexer {
             guard !Task.isCancelled else { break }
             let record = records[tab.tabID]
             stats.checked += 1
+            if tab.isHeadlessCodex, let threadID = tab.sessionID {
+                if let snapshot = await codexHistory(tab.tabID, threadID) {
+                    let messages = snapshot.entries.compactMap(CodexItemStore.proseMessage)
+                    let entries = ConversationSearchText.entries(of: messages)
+                    // A new process rebuilds once. Within a launch, equal prose skips the SQLite rewrite.
+                    var hash = Hasher()
+                    for entry in entries {
+                        hash.combine(entry.messageID)
+                        hash.combine(entry.role.rawValue)
+                        hash.combine(entry.text)
+                    }
+                    let fingerprint = ConversationSearchFileRecord(
+                        path: "codex/" + threadID, size: UInt64(entries.count), modifiedAt: 0,
+                        fileNumber: UInt64(bitPattern: Int64(hash.finalize()))
+                    )
+                    if fingerprint != record {
+                        await index.store(tabID: tab.tabID, file: fingerprint, entries: entries)
+                        stats.indexed += 1
+                        stats.messages += entries.count
+                    }
+                } else if record?.isMissing != true {
+                    await index.store(tabID: tab.tabID, file: .missing(lookedAt: now), entries: [])
+                    if record != nil { stats.removed += 1 }
+                }
+                await progress(stats.checked)
+                continue
+            }
             switch plan(for: tab, indexed: record, now: now) {
             case .unchanged:
                 break

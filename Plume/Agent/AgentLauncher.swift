@@ -58,6 +58,8 @@ enum AgentLauncher {
             launchCodexHeadless(blocks: normalized, task: task, tab: tab, resumeSessionID: resumeSessionID)
         case (.codex, .terminal):
             launchCodexTerminal(message: text.isEmpty ? nil : text, task: task, tab: tab, resumeSessionID: resumeSessionID)
+        case (.antigravity, .headless), (.antigravity, .terminal):
+            launchAntigravityHeadless(blocks: normalized, task: task, tab: tab, resumeSessionID: resumeSessionID)
         }
     }
 
@@ -96,7 +98,7 @@ enum AgentLauncher {
         switch (tab.provider, tab.transport) {
         case (.claudeCode, .headless):
             if !restartHeadless(task: task, tab: tab) { relaunchHeadless(task: task, tab: tab) }
-        case (.codex, .headless):
+        case (.codex, .headless), (.antigravity, .headless):
             relaunchHeadless(task: task, tab: tab)
         case (_, .terminal):
             SurfaceManager.shared.closeSession(for: tab.id)
@@ -117,12 +119,28 @@ enum AgentLauncher {
     static func relaunchHeadless(
         task: WorkTask,
         tab: TaskTab,
-        opening: [UserContentBlock] = []
+        opening: [UserContentBlock] = [],
+        requiresEmptyQueue: Bool = false
     ) -> (any AgentSession)? {
         let previous = AgentSessionManager.shared.existingSession(for: tab.id)
+        if previous?.startFailure?.remedy == .installCLI {
+            ClaudeCLILocator.invalidate()
+        }
         let queued = queue(of: previous)
-        if let previous = previous as? HeadlessSession { persistLiveSettings(of: previous, to: tab) }
-        if previous != nil { AgentSessionManager.shared.closeSession(for: tab.id) }
+        guard !requiresEmptyQueue || queued.isEmpty else { return nil }
+        if let previous = previous as? HeadlessSession {
+            persistLiveSettings(of: previous, to: tab)
+            previous.carryTurnRecoveryToRelaunch()
+        }
+        if let previous = previous as? AntigravitySession { persistLiveSettings(of: previous, to: tab) }
+        if let antigravity = previous as? AntigravitySession {
+            let savedReturned = antigravity.onHostMessagesReturned
+            antigravity.onHostMessagesReturned = nil
+            AgentSessionManager.shared.closeSession(for: tab.id)
+            antigravity.onHostMessagesReturned = savedReturned
+        } else if previous != nil {
+            AgentSessionManager.shared.closeSession(for: tab.id)
+        }
         let launching: (() -> Void)? = opening.hasContent
             ? { launch(blocks: opening, task: task, tab: tab, resumeSessionID: tab.agentSessionID) }
             : nil
@@ -148,6 +166,7 @@ enum AgentLauncher {
     ) -> (any AgentSession)? {
         let previous = AgentSessionManager.shared.existingSession(for: tab.id)
         let queued = resending + carriedQueue(queue(of: previous), resending: resending)
+        (previous as? HeadlessSession)?.carryTurnRecoveryToRelaunch()
         if previous != nil { AgentSessionManager.shared.closeSession(for: tab.id) }
         return resume(task: task, tab: tab, inheriting: previous, queued: queued) {
             launch(
@@ -204,6 +223,7 @@ enum AgentLauncher {
     private static func queue(of session: (any AgentSession)?) -> [QueuedMessage] {
         if let headless = session as? HeadlessSession { return headless.queue }
         if let codex = session as? CodexSession { return codex.queue }
+        if let antigravity = session as? AntigravitySession { return antigravity.queue }
         return (session?.queuedMessages ?? []).map { QueuedMessage(parts: [.user($0)]) }
     }
 
@@ -234,6 +254,12 @@ enum AgentLauncher {
             }
         } else if let resumed = resumed as? CodexSession {
             for message in queued { resumed.submit(message) }
+        } else if let resumed = resumed as? AntigravitySession {
+            if resumed.hasExited {
+                resumed.requeue(queued)
+            } else {
+                for message in queued { resumed.submit(message) }
+            }
         } else if let resumed {
             for message in queued { resumed.submit(blocks: message.display) }
         } else if !queued.isEmpty {
@@ -244,6 +270,7 @@ enum AgentLauncher {
             }
             (previous as? HeadlessSession)?.onHostMessagesReturned?(parts.hosts)
             (previous as? CodexSession)?.onHostMessagesReturned?(parts.hosts)
+            (previous as? AntigravitySession)?.onHostMessagesReturned?(parts.hosts)
         }
         return resumed
     }
@@ -272,6 +299,21 @@ enum AgentLauncher {
         if tab.remoteControlIntent == nil, session.remoteControl.isOnOrConnecting {
             tab.remoteControlIntent = .on
             tab.remoteControlName = session.remoteControlName
+        }
+    }
+
+    private static func persistLiveSettings(of session: AntigravitySession, to tab: TaskTab) {
+        if let sessionID = session.sessionID, !sessionID.isEmpty, tab.agentSessionID == nil {
+            recordSessionID(sessionID, on: tab)
+        }
+        if let preset = session.currentModePreset, tab.permissionModeRaw != preset.id {
+            tab.permissionModeRaw = preset.id
+        }
+        if let model = session.model, tab.model != model {
+            tab.model = model
+        }
+        if let effort = session.effort, tab.effort != effort {
+            tab.effort = effort
         }
     }
 
@@ -381,7 +423,7 @@ enum AgentLauncher {
             isModelExplicitlyChosen: tab.isModelUserChosen,
             effort: effort,
             environment: HeadlessCommand.environment
-                .merging(LoginShellCommand.plumeEnvironment(taskID: task.id, tabID: tab.id)) { current, _ in current },
+                .merging(LoginShellCommand.plumeEnvironment(taskID: task.id, tabID: tab.cliTabID)) { current, _ in current },
             fork: fork,
             sessionID: sessionID,
             addDirectories: AdditionalDirectories.list(
@@ -401,7 +443,10 @@ enum AgentLauncher {
         session.onRemoteControlIntentChanged = { [weak tab] intent, name in
             tab?.recordRemoteControlIntent(intent, name: name)
         }
-        if started {
+        if started, tab.isPlumeSubagent, let path = tab.sessionJSONLPath {
+            TranscriptStore.shared.watch(tabID: tab.id, transcriptPath: path)
+        }
+        if started, !tab.isPlumeSubagent {
             switch remoteControlAtLaunch(
                 intent: tab.remoteControlIntent,
                 isNewSession: resumeSessionID == nil || fork != nil,
@@ -415,6 +460,11 @@ enum AgentLauncher {
             case .leaveOff:
                 break
             }
+        }
+        if tab.isPlumeSubagent {
+            session.turnRecovery.isEnabled = false
+        } else {
+            TurnCutOff.attach(to: session, tab: tab, isResuming: resumeSessionID != nil && fork == nil && !blocks.hasContent)
         }
         if blocks.hasContent {
             session.submit(blocks: blocks)
@@ -524,11 +574,12 @@ enum AgentLauncher {
             return
         }
         let workingDirectory = TabDirectoryStore.shared.directory(for: tab)
-        let notesDirectory = AppPaths.sideSessionNotesDirectory(parentTabID: tab.parentTabID ?? tab.id).path
-        if tab.isChildSession {
-            let directories = tab.additionalDirectories.filter { $0 != notesDirectory }
-            if directories != tab.additionalDirectories { tab.additionalDirectories = directories }
+        var notesDirectories = tab.parentTabID.map { [AppPaths.sideSessionNotesDirectory(parentTabID: $0).path] } ?? []
+        if !tab.isPlumeSubagent {
+            notesDirectories.append(AppPaths.sideSessionNotesDirectory(parentTabID: tab.id).path)
         }
+        let directories = tab.additionalDirectories.filter { !notesDirectories.contains($0) }
+        if directories != tab.additionalDirectories { tab.additionalDirectories = directories }
         session.onAdoptDirectories = { [weak tab] paths in
             guard let tab else { return }
             AdditionalDirectoryStore.adopt(paths, into: tab)
@@ -537,7 +588,7 @@ enum AgentLauncher {
         ChildSessionCoordinator.shared.attach(to: session, tab: tab)
         if tab.isChildSession {
             session.onThreadAdopted = { [weak tab] id in
-                guard let tab, tab.isLive else { return }
+                guard let tab, tab.isSessionOpen else { return }
                 recordSessionID(id, on: tab)
             }
         }
@@ -550,17 +601,65 @@ enum AgentLauncher {
             defaultPermissionProfile: tab.isChildSession
                 ? AgentPermissionPreset.codexWorkspace.id : AppSettings.shared.defaultCodexPermissionProfile.id,
             isChildSession: tab.isChildSession,
-            childNotesDirectory: notesDirectory,
+            childNotesDirectories: notesDirectories,
             // One app-server runs every headless Codex tab, so the tab's own
             // IDs ride on its thread rather than on the process.
             environment: LoginShellCommand.sharedPlumeEnvironment(),
-            threadEnvironment: LoginShellCommand.plumeEnvironment(taskID: task.id, tabID: tab.id),
+            threadEnvironment: LoginShellCommand.plumeEnvironment(taskID: task.id, tabID: tab.cliTabID),
             additionalDirectories: tab.additionalDirectories,
             replaceAdditionalDirectories: !tab.removedAdditionalDirectories.isEmpty
         )
         if blocks.hasContent {
             session.submit(blocks: blocks)
         }
+    }
+
+    private static func launchAntigravityHeadless(
+        blocks: [UserContentBlock],
+        task: WorkTask,
+        tab: TaskTab,
+        resumeSessionID: String?
+    ) {
+        let resolvedEffort: AgentEffort? = if tab.isEffortUserChosen {
+            tab.effort
+        } else if resumeSessionID == nil {
+            AppSettings.shared.resolvedDefaultEffort(for: .antigravity)
+        } else {
+            nil
+        }
+
+        let workingDirectory = TabDirectoryStore.shared.directory(for: tab)
+            ?? TabDirectoryStore.shared.startingDirectory(for: tab, in: task)
+            ?? FileManager.default.homeDirectoryForCurrentUser.path
+
+        StatusEngine.shared.register(tabID: tab.id, taskID: task.id, status: .working)
+
+        let existing = AgentSessionManager.shared.session(
+            for: tab.id,
+            taskID: task.id,
+            provider: .antigravity,
+            initialEffort: resolvedEffort
+        )
+        guard let session = existing as? AntigravitySession else {
+            Log.agent.error("Tab \(tab.id, privacy: .public) already holds another CLI's session")
+            return
+        }
+
+        ChildSessionCoordinator.shared.attach(to: session, tab: tab)
+
+        session.start(
+            workingDirectory: workingDirectory,
+            resumeSessionID: resumeSessionID,
+            initialBlocks: blocks,
+            model: resumeSessionID == nil || tab.isModelUserChosen ? tab.model : nil,
+            modeID: tab.permissionModeRaw,
+            effort: resolvedEffort,
+            cliTabID: tab.cliTabID,
+            onSessionID: { [weak tab] id in
+                guard let tab, tab.isSessionOpen else { return }
+                recordSessionID(id, on: tab)
+            }
+        )
     }
 
     private static func launchClaudeTerminal(

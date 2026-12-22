@@ -26,9 +26,15 @@ struct ChatPieceView: View, ThemedView {
     /// Collapses or expands the agent message keyed by the argument. Nil
     /// leaves every agent message as the splitter laid it out.
     var onToggleAgentMessage: ((String) -> Void)? = nil
-    /// Folds or unfolds the turn keyed by the argument. Nil leaves every
-    /// turn as the splitter laid it out.
+    /// Folds or unfolds the turn keyed by the argument, or the group whose
+    /// piece id it is. Nil leaves every turn as the splitter laid it out.
     var onToggleTurn: ((String) -> Void)? = nil
+    /// Set on a piece folding away, which draws all of its text: the fold
+    /// moves its message's reveal back to what still shows.
+    var showsWhole = false
+    /// What the row this piece took over from read, for a turn's row to
+    /// wipe from.
+    var wipesFrom: String? = nil
 
     @State private var isHovered = false
     @Environment(\.chatRevealModel) private var revealModel
@@ -162,6 +168,8 @@ struct ChatPieceView: View, ThemedView {
                 ShellCommandRow(shell: shell)
             } else if case let .sideSessionEvent(event) = kind {
                 SideSessionEventRow(event: event)
+            } else if kind == .limitContinue {
+                LimitContinueRow(text: text, key: piece.id)
             } else {
                 InjectedContentRow(kind: kind, text: text)
             }
@@ -172,7 +180,22 @@ struct ChatPieceView: View, ThemedView {
         case let .agentMessageToggle(isExpanded):
             AgentMessageToggleRow(isExpanded: isExpanded, key: piece.agentMessageKey ?? piece.id, toggle: agentMessageToggle)
         case let .turnToggle(toggle):
-            ChatTurnToggleRow(toggle: toggle, key: piece.turnKey ?? piece.id, onToggle: turnToggle)
+            ChatTurnRow(
+                label: toggle,
+                key: piece.turnKey ?? piece.id,
+                controlID: AccessibilityID.chatTurnToggle,
+                help: ("Show this turn's work", "Hide this turn's work"),
+                onToggle: turnToggle,
+                wipesFrom: wipesFrom
+            )
+        case let .turnGroup(group):
+            ChatTurnRow(
+                label: group,
+                key: group.id,
+                controlID: AccessibilityID.chatTurnGroup,
+                help: ("Show these steps", "Hide these steps"),
+                onToggle: onToggleTurn.map { toggle in { toggle(group.id) } }
+            )
         case let .turnSummary(bullets):
             ChatTurnSummaryRow(bullets: bullets, key: piece.turnKey ?? piece.id)
         case let .notice(notice):
@@ -201,7 +224,7 @@ struct ChatPieceView: View, ThemedView {
     /// Where this piece sits along its message's reveal. Nil for the
     /// working indicator, which is not part of the message.
     private var reveal: ChatRevealContext? {
-        guard piece.role == .assistant, !piece.content.isActivityIndicator,
+        guard !showsWhole, piece.role == .assistant, !piece.content.isActivityIndicator,
               let messageReveal = revealModel?.reveal(for: piece.messageID) else { return nil }
         return ChatRevealContext(reveal: messageReveal, offset: piece.revealOffset)
     }

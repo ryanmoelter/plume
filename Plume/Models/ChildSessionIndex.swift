@@ -16,6 +16,7 @@ final class ChildSessionIndex {
 
     func record(child: TaskTab, parent: TaskTab) {
         parentsByID[parent.id] = parent
+        StatusEngine.shared.setParent(parent.id, ofChild: child.id)
         if childrenByParent[parent.id]?.contains(where: { $0 === child }) != true {
             childrenByParent[parent.id, default: []].append(child)
         }
@@ -33,6 +34,7 @@ final class ChildSessionIndex {
     func forget(_ tab: TaskTab) {
         parentsByID[tab.id] = nil
         childrenByParent[tab.id] = nil
+        StatusEngine.shared.clearParent(ofChild: tab.id)
         if let parentID = tab.parentTabID {
             childrenByParent[parentID]?.removeAll { $0 === tab }
         }

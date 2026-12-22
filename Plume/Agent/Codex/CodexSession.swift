@@ -43,7 +43,22 @@ final class CodexSession: AgentSession, SideQuestionSession {
     private var titleRevision = 0
 
     private(set) var sessionID: String?
-    private(set) var isWorking = false
+    private(set) var turnProgress: CodexTurnProgress?
+    #if DEBUG
+    func seedTurnProgress(completed: Bool) {
+        contextWindow = 200_000
+        contextUsedTokens = 42_000
+        turnProgress = CodexTurnProgress(plan: [
+            .object(["step": .string("Read the requirements"), "status": .string("completed")]),
+            .object(["step": .string("Implement the change"), "status": .string(completed ? "completed" : "inProgress")]),
+            .object(["step": .string("Verify the result"), "status": .string(completed ? "completed" : "pending")])
+        ])
+    }
+    #endif
+
+    private(set) var isWorking = false {
+        didSet { if !isWorking { turnProgress = nil } }
+    }
     private(set) var hasExited = false
     private(set) var exitStatus: Int32?
     private(set) var pendingPermissions: [PendingPermission] = []
@@ -62,7 +77,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
     private(set) var launchDirectory: String?
     private(set) var appliedAdditionalDirectories: [String] = []
     private var additionalDirectories: [String] = []
-    private var childNotesDirectory: String?
+    private var childNotesDirectories: [String] = []
     private var replacesWorkspaceRoots = false
     private var supportsWorkspaceRoots = false
     var hasPendingAdditionalDirectories: Bool {
@@ -71,12 +86,12 @@ final class CodexSession: AgentSession, SideQuestionSession {
 
     func setAdditionalDirectories(_ paths: [String]) {
         additionalDirectories = AdditionalDirectories.list(paths, excluding: launchDirectory)
-            .filter { $0 != childNotesDirectory }
+            .filter { !childNotesDirectories.contains($0) }
         replacesWorkspaceRoots = true
     }
 
     private func workspaceRoots(_ paths: [String]) -> JSONValue {
-        let required = [launchDirectory, childNotesDirectory].compactMap { $0 }
+        let required = [launchDirectory].compactMap { $0 } + childNotesDirectories
         return .array(AdditionalDirectories.list(required + paths, excluding: nil).map(JSONValue.string))
     }
     /// Codex reports tokens, never dollars.
@@ -143,20 +158,49 @@ final class CodexSession: AgentSession, SideQuestionSession {
         dismissedSideQuestionID = sideQuestions.last?.id
     }
 
-    func askSideQuestion(_ question: String) {
+    private var pendingCompact: UUID?
+    @ObservationIgnored private var handshakeTask: Task<Void, Never>?
+
+    var compactAvailability: CompactAction.Availability {
+        guard isReady, !hasExited, sessionID != nil else {
+            return .unavailable(reason: "Connect this chat before compacting.")
+        }
+        guard !isWorking, currentTurnID == nil, pendingTurnStartSequence == nil, pendingCompact == nil,
+              queue.isEmpty else { return .unavailable(reason: "Wait for the current turn and queue to finish.") }
+        return .available
+    }
+
+    func compact() async -> String? {
+        if case .unavailable(let reason) = compactAvailability { return reason }
+        guard let sessionID else { return "Connect this chat before compacting." }
+        let request = UUID()
+        pendingCompact = request
+        lastError = nil
+        do {
+            _ = try await client.send("thread/compact/start", .object(["threadId": .string(sessionID)]))
+            return nil
+        } catch {
+            let message = "Couldn’t compact this chat: \(error.localizedDescription)"
+            if pendingCompact == request {
+                pendingCompact = nil
+                lastError = message
+                flushQueue()
+            }
+            return message
+        }
+    }
+
+    func askSideQuestion(_ question: String, threadID: String) async -> String? {
+        if !isReady { await handshakeTask?.value }
+        guard isReady, !hasExited, sessionID == threadID else {
+            return "Couldn’t reconnect to this conversation."
+        }
+        guard sideQuestionTasks.count < 3 else { return "Three side questions are already running." }
         let id = UUID().uuidString
         sideQuestions.append(SideQuestion(id: id, question: question, askedAt: .now, state: .running,
                                           contextLabel: "Completed turns"))
-        guard !hasExited, let threadID = sessionID else {
-            finishSideQuestion(id, state: .failed("Complete a turn in this chat before asking a side question."))
-            return
-        }
-        guard sideQuestionTasks.count < 3 else {
-            finishSideQuestion(id, state: .failed("Three side questions are already running."))
-            return
-        }
         let liveTurnID = currentTurnID
-        sideQuestionTasks[id] = Task { [weak self, client] in
+        let read = Task { [weak self, client] in
             do {
                 let result = try await client.readSideQuestionTurns(threadID: threadID)
                 guard !Task.isCancelled else { return }
@@ -168,10 +212,12 @@ final class CodexSession: AgentSession, SideQuestionSession {
                     self?.finishSideQuestion(id, state: .failed("No completed turns with text are available yet."))
                     return
                 }
-                let answer = await CodexEphemeralInference.generate(.sideQuestion(prompt))
-                guard !Task.isCancelled else { return }
-                self?.finishSideQuestion(id, state: answer.map(SideQuestion.State.answered)
-                    ?? .failed("Codex couldn’t answer the side question. Try again."))
+                self?.sideQuestionTasks[id] = Task { [weak self] in
+                    let answer = await CodexEphemeralInference.generate(.sideQuestion(prompt))
+                    guard !Task.isCancelled else { return }
+                    self?.finishSideQuestion(id, state: answer.map(SideQuestion.State.answered)
+                        ?? .failed("Codex couldn’t answer the side question. Try again."))
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 let message = error is CodexAppServerClient.SideQuestionHistoryTimeout
@@ -179,6 +225,11 @@ final class CodexSession: AgentSession, SideQuestionSession {
                 self?.finishSideQuestion(id, state: .failed(message))
             }
         }
+        sideQuestionTasks[id] = read
+        await read.value
+        if hasExited { return "Codex disconnected." }
+        if case .failed(let reason)? = sideQuestions.first(where: { $0.id == id })?.state { return reason }
+        return nil
     }
 
     func cancelSideQuestion(_ id: String) {
@@ -229,7 +280,9 @@ final class CodexSession: AgentSession, SideQuestionSession {
     private var pendingTurnStartSequence: Int?
     /// `turn/interrupt` is addressed to a specific turn, so the id from
     /// `turn/started` has to be kept.
-    private var currentTurnID: String?
+    private var currentTurnID: String? {
+        didSet { if oldValue != currentTurnID { turnProgress = nil } }
+    }
     /// The composer reports work as soon as `turn/start` is written, before
     /// either source of the turn id may have arrived. Remember an interrupt
     /// requested in that window and deliver it once the id is known.
@@ -299,7 +352,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         permissionProfile: String? = nil,
         defaultPermissionProfile: String = AgentPermissionPreset.codexWorkspace.id,
         isChildSession: Bool = false,
-        childNotesDirectory: String? = nil,
+        childNotesDirectories: [String] = [],
         preserveRemoteConfiguration: Bool = false,
         environment: [String: String],
         threadEnvironment: [String: String] = [:],
@@ -309,9 +362,9 @@ final class CodexSession: AgentSession, SideQuestionSession {
         guard !hasStartedHandshake else { return }
         requestedResumeThreadID = resumeThreadID
         launchDirectory = workingDirectory
-        self.childNotesDirectory = childNotesDirectory
+        self.childNotesDirectories = childNotesDirectories
         self.additionalDirectories = AdditionalDirectories.list(additionalDirectories, excluding: workingDirectory)
-            .filter { $0 != childNotesDirectory }
+            .filter { !childNotesDirectories.contains($0) }
         replacesWorkspaceRoots = !preserveRemoteConfiguration && (replaceAdditionalDirectories || !self.additionalDirectories.isEmpty)
         if preserveRemoteConfiguration { effort = nil }
         if let model, !preserveRemoteConfiguration { self.model = model }
@@ -330,7 +383,8 @@ final class CodexSession: AgentSession, SideQuestionSession {
             StatusEngine.shared.setStatus(.error, taskID: taskID, tabID: tabID, notifiable: hasUserSubmitted)
             return
         }
-        Task {
+        handshakeTask = Task {
+            defer { handshakeTask = nil }
             await handshake(
                 workingDirectory: workingDirectory,
                 resumeThreadID: resumeThreadID,
@@ -406,7 +460,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
             guard !hasExited else { return }
             if !threadConfiguration.isEmpty { params["config"] = .object(threadConfiguration) }
             let requestedDirectories = additionalDirectories
-            let requestedRoots = !preserveRemoteConfiguration && (replacesWorkspaceRoots || childNotesDirectory != nil)
+            let requestedRoots = !preserveRemoteConfiguration && (replacesWorkspaceRoots || !childNotesDirectories.isEmpty)
             if requestedRoots {
                 params["runtimeWorkspaceRoots"] = workspaceRoots(requestedDirectories)
             }
@@ -435,7 +489,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
             launchDirectory = result["cwd"]?.stringValue ?? result["thread"]?["cwd"]?.stringValue ?? workingDirectory
             if let roots = result["runtimeWorkspaceRoots"]?.arrayValue?.compactMap(\.stringValue) {
                 appliedAdditionalDirectories = AdditionalDirectories.list(roots, excluding: launchDirectory)
-                    .filter { $0 != childNotesDirectory }
+                    .filter { !childNotesDirectories.contains($0) }
                 if !replacesWorkspaceRoots {
                     let declined = Set(declinedDirectories?() ?? [])
                     additionalDirectories = appliedAdditionalDirectories.filter { !declined.contains($0) }
@@ -444,7 +498,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
                 }
             }
             drainDeferredInbound()
-            await hydrateHistory(threadID: threadID)
+            await hydrateHistory(threadID: threadID, turns: result["thread"]?["turns"]?.arrayValue ?? [])
             planProposal = itemStore.latestPendingPlan(forTab: tabID)
             guard !hasExited else { return }
             isReady = true
@@ -555,7 +609,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         StatusEngine.shared.setStatus(taskStatus, taskID: taskID, tabID: tabID)
     }
 
-    private func hydrateHistory(threadID: String) async {
+    private func hydrateHistory(threadID: String, turns: [JSONValue]) async {
         let revision = itemStore.revision(forTab: tabID)
         var cursor: String?
         var items: [JSONValue] = []
@@ -576,7 +630,13 @@ final class CodexSession: AgentSession, SideQuestionSession {
                 return
             }
         } while cursor != nil
-        itemStore.mergeHistory(tabID: tabID, entries: items, since: revision)
+        let completedTurns = Set(turns.compactMap { turn -> String? in
+            switch turn["status"]?.stringValue {
+            case "completed", "failed", "interrupted": return turn["id"]?.stringValue
+            default: return nil
+            }
+        })
+        itemStore.mergeHistory(tabID: tabID, entries: items, since: revision, completedTurns: completedTurns)
         itemStore.historyHydrated(tabID: tabID)
         for entry in items { discoverSubagents(in: entry["item"] ?? entry, historical: true) }
         CodexSubagentStore.shared.parentHistoryHydrated(tabID: tabID)
@@ -684,7 +744,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         // the decision surface immediately; `send` repeats this for a message
         // queued before the proposal arrived.
         planProposal = nil
-        guard isReady, let threadID = sessionID, !isWorking, pendingTurnStartSequence == nil else {
+        guard isReady, let threadID = sessionID, !isWorking, pendingCompact == nil, pendingTurnStartSequence == nil else {
             queue.append(message)
             if hasPendingParentBrief, workingSince == nil { workingSince = .now }
             return .queued
@@ -856,7 +916,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
     }
 
     private func flushQueue() {
-        guard isReady, !queuePaused, !hasExited,
+        guard isReady, !queuePaused, !hasExited, pendingCompact == nil,
               pendingTurnStartSequence == nil,
               let threadID = sessionID,
               !isWorking,
@@ -959,6 +1019,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
     }
 
     func stop() {
+        pendingCompact = nil
         cancelSideQuestions()
         cancelChildSessionTools()
         titleTask?.cancel()
@@ -1181,6 +1242,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
                 return
             }
             if incomingThreadID != sessionID {
+                if method == "turn/plan/updated" { return }
                 guard knownChildThreadIDs.contains(incomingThreadID) else {
                     validateForeign(.notification(method, params), threadID: incomingThreadID,
                                     metadata: method == "thread/started" ? params["thread"] : nil)
@@ -1355,6 +1417,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         case "thread/started":
             break
         case "turn/started":
+            pendingCompact = nil
             currentTurnID = params["turn"]?["id"]?.stringValue
             if pendingTurnStartSequence != nil { assignStartedTurn(currentTurnID) }
             isWorking = true
@@ -1400,6 +1463,12 @@ final class CodexSession: AgentSession, SideQuestionSession {
                     delta: params["delta"]?.stringValue ?? ""
                 )
             }
+        case "turn/plan/updated":
+            guard isWorking, let sessionID, params["threadId"]?.stringValue == sessionID,
+                  let currentTurnID, params["turnId"]?.stringValue == currentTurnID,
+                  let plan = params["plan"]?.arrayValue else { return }
+            let progress = CodexTurnProgress(plan: plan)
+            turnProgress = progress.steps.isEmpty ? nil : progress
         case "thread/tokenUsage/updated":
             let usage = params["tokenUsage"]
             contextWindow = usage?["modelContextWindow"]?.intValue
@@ -1412,6 +1481,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
             // A retry is still the same turn in flight, so it is not a failure
             // the user has to act on.
             if params["willRetry"] != .bool(true) {
+                pendingCompact = nil
                 isWorking = false
                 workingSince = nil
                 currentTurnID = nil
@@ -1474,7 +1544,14 @@ final class CodexSession: AgentSession, SideQuestionSession {
     private func endTurn(_ turn: JSONValue, threadID: String?) {
         let completedID = turn["id"]?.stringValue
         cancelTurnElicitations(threadID: threadID, turnID: completedID)
+        if let id = completedID ?? currentTurnID {
+            itemStore.completeTurn(
+                tabID: tabID, turnID: id, items: turn["items"]?.arrayValue ?? [],
+                onlyIfKnown: currentTurnID != nil && currentTurnID != id
+            )
+        }
         if let currentTurnID, let completedID, currentTurnID != completedID { return }
+        pendingCompact = nil
         isWorking = false
         workingSince = nil
         currentTurnID = nil
@@ -1982,6 +2059,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
     }
 
     private func handleExit(status: Int32, message: String?) {
+        pendingCompact = nil
         cancelSideQuestions()
         cancelChildSessionTools()
         captureUnsentParentBrief()

@@ -85,7 +85,7 @@ enum PlumeSlashCommand {
 
     /// A path pasted from Terminal often arrives quoted, or with its spaces
     /// backslash-escaped.
-    private static func unquoted(_ path: String) -> String {
+    static func unquoted(_ path: String) -> String {
         for quote in ["\"", "'"] where path.count >= 2 && path.hasPrefix(quote) && path.hasSuffix(quote) {
             return String(path.dropFirst().dropLast())
         }

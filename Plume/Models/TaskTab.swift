@@ -112,6 +112,9 @@ final class TaskTab {
     /// The file a `.markdown` tab edits.
     var markdownPath: String? = nil
 
+    /// The page a `.web` tab last committed, so a relaunch reopens it.
+    var webURL: String? = nil
+
     /// A chat tab's unread mark: the ID of the conversation's latest message
     /// when the mark was set. Nil reads as read. `UnreadPersistence` owns it.
     var unreadMessageID: String? = nil
@@ -134,6 +137,7 @@ final class TaskTab {
     /// The tab whose agent started this one as a child session, or empty.
     /// `docs/child-sessions.md` is the reference.
     var parentTabIDRaw: String = ""
+    var childSessionDepth: Int = 0
     /// Hides the chips of the child sessions grouped after this tab in its
     /// strip. Their tabs stay open; see `TabStripGrouping`.
     var childrenCollapsed: Bool = false
@@ -245,7 +249,10 @@ final class TaskTab {
     /// `AppSettings.defaultAgentTransport` onto every agent tab it creates,
     /// right after this initializer runs.
     var transport: AgentTransport {
-        get { transportRaw.flatMap(AgentTransport.init(rawValue:)) ?? .headless }
+        get {
+            let preferred = transportRaw.flatMap(AgentTransport.init(rawValue:)) ?? .headless
+            return provider.resolvedTransport(preferring: preferred)
+        }
         set { transportRaw = newValue.rawValue }
     }
 
@@ -270,7 +277,7 @@ final class TaskTab {
     var effort: AgentEffort? {
         get {
             guard let raw = effortRaw, let effort = AgentEffort.recognizing(raw) else { return nil }
-            return provider == .codex || provider.efforts.contains(effort) ? effort : nil
+            return provider.supportsDynamicEfforts || provider.efforts.contains(effort) ? effort : nil
         }
         set { effortRaw = newValue?.rawValue }
     }
@@ -296,9 +303,12 @@ final class TaskTab {
         set { parentTabIDRaw = newValue?.uuidString ?? "" }
     }
 
-    /// True for any tab a session started, even after that session's tab
-    /// closes, so it never gains the tools only a parent has.
     var isChildSession: Bool { !parentTabIDRaw.isEmpty }
+
+    static let maximumChildSessionDepth = 3
+
+    /// Before depth was stored, only a root could open child tabs.
+    var effectiveChildSessionDepth: Int { isChildSession ? max(1, childSessionDepth) : 0 }
 
     var additionalDirectories: [String] {
         get {
@@ -346,6 +356,8 @@ final class TaskTab {
         case .reviewQueue: return "Reviews"
         case .markdown:
             return markdownPath.map { ($0 as NSString).lastPathComponent } ?? "Markdown"
+        case .web:
+            return webURL.flatMap { URL(string: $0)?.host() } ?? "Web"
         }
     }
 }

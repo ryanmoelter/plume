@@ -21,6 +21,42 @@ struct ControlChildSessionCommandsTests {
         try JSONDecoder().decode(ControlServerRequest.self, from: Data(json.utf8)).command
     }
 
+    @Test func listsOnlyImmediateChildrenAndPreservesSubagentPresentation() throws {
+        let task = TaskStore.createTask(in: context, title: "Task", siblings: [])
+        let parent = try #require(task.tabs.first)
+        parent.title = "Lead"
+        let child = TaskStore.addChildTab(to: task, parent: parent, provider: .codex, in: context)
+        _ = TaskStore.addChildTab(to: task, parent: child, in: context)
+        try context.save()
+        guard case .listChildSessions(let params) = try decode(
+            #"{"id":"1","command":"child-session.list","parent":"Lead"}"#
+        ), case .proposeChildSession(let proposal) = try decode(
+            #"{"id":"2","command":"child-session.propose","parent":"Lead","title":"Check","prompt":"Review","presentation":"subagent"}"#
+        ), case .startChildSession(let start) = try decode(
+            #"{"id":"3","command":"child-session.start","parent":"Lead","presentation":"subagent"}"#
+        ) else {
+            Issue.record("Expected child-session commands")
+            return
+        }
+        #expect(start.presentation == "subagent")
+        _ = try ControlChildSessionCommands.propose(proposal, in: context)
+        let proposals = try ControlChildSessionCommands.proposals(params, in: context)
+        #expect(proposals.proposals.map(\.presentation) == ["subagent"])
+        let list = try ControlChildSessionCommands.list(params, in: context)
+        #expect(list.children.map(\.sessionID) == [child.id])
+        #expect(list.children.first?.provider == "codex")
+        #expect(list.children.first?.presentation == "tab")
+
+        let agent = PlumeSubagentStore.shared.add(to: parent, provider: .claudeCode)
+        defer { PlumeSubagentStore.shared.forget(agent) }
+        #expect(agent.cliTabID == parent.id)
+        #expect(child.cliTabID == child.id)
+        let updated = try ControlChildSessionCommands.list(params, in: context)
+        #expect(updated.children.map(\.sessionID) == [child.id, agent.id])
+        #expect(updated.children.last?.presentation == "subagent")
+        #expect(!task.tabs.contains { $0.id == agent.id })
+    }
+
     @Test func theWireNamesBothCommands() throws {
         guard case .startChildSession(let start) = try decode(
             #"{"id":"1","command":"child-session.start","parent":"Lead","title":"Fix","prompt":"Go","use_worktree":false,"context":"fork"}"#

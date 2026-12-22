@@ -8,6 +8,7 @@ enum AccessibilityID {
 
     static let taskRow = "task-row"
     static let taskStatusBadge = "task-status-badge"
+    static let taskSubagentBadge = "task-subagent-badge"
     static let sidebarHomeRow = "sidebar-home-row"
     static let sidebarReviewsRow = "sidebar-reviews-row"
     static let groupHeader = "group-header"
@@ -54,6 +55,7 @@ enum AccessibilityID {
     static let keepAwakeLidNote = "keep-awake-lid-note"
     static let keepAwakeLidToggle = "keep-awake-lid-toggle"
     static let devicesKeepShortcutsToggle = "devices-keep-shortcuts-toggle"
+    static let taskProgress = "task-progress"
     static let taskProjectLine = "task-project-line"
     static let taskBranchLine = "task-branch-line"
     static let taskPRLine = "task-pr-line"
@@ -121,6 +123,7 @@ enum AccessibilityID {
     static let linearStateColorsPreviewButton = "linear-state-colors-preview-button"
 
     static let settingsPane = "settings-pane"
+    static let settingsDefaultProviderPicker = "settings-default-provider-picker"
     static let settingsThemeReloadButton = "settings-theme-reload-button"
     static let settingsAccentSwatch = "settings-accent-swatch"
     static let settingsExtendedPaletteToggle = "settings-extended-palette-toggle"
@@ -132,7 +135,9 @@ enum AccessibilityID {
     static let settingsSidebarBoldAgentAttentionToggle = "settings-sidebar-bold-agent-attention-toggle"
     static let settingsAlwaysShowsCreditAndFableQuotaToggle = "settings-always-shows-credit-and-fable-quota-toggle"
     static let settingsReadsClaudeUsageToggle = "settings-reads-claude-usage-toggle"
+    static let settingsAntigravityAutoCompactField = "settings-antigravity-auto-compact-field"
     static let settingsRemoteControlForNewSessionsPicker = "settings-remote-control-for-new-sessions-picker"
+    static let settingsAutoContinuesStoppedRepliesToggle = "settings-auto-continues-stopped-replies-toggle"
     static let settingsSidebarColorsTaskIconsToggle = "settings-sidebar-colors-task-icons-toggle"
     static let settingsSidebarTwoToneIconsToggle = "settings-sidebar-two-tone-icons-toggle"
     static let settingsSidebarPreview = "settings-sidebar-preview"
@@ -177,6 +182,7 @@ enum AccessibilityID {
     static let importSelectNoneButton = "import-select-none-button"
     static let importCancelButton = "import-cancel-button"
     static let importConfirmButton = "import-confirm-button"
+    static let settingsCodexProgressInInfoPaneToggle = "settings-codex-progress-in-info-pane-toggle"
     static let settingsSeedFixturesButton = "settings-seed-fixtures-button"
     static let settingsRemoveFixturesButton = "settings-remove-fixtures-button"
     static let settingsAboutNotabilityLink = "settings-about-notability-link"
@@ -198,6 +204,8 @@ enum AccessibilityID {
     static let debugUpdatesCheckBackgroundButton = "debug-updates-check-background-button"
     static let debugUpdatesResetStateButton = "debug-updates-reset-state-button"
     static let debugSwitchSlowMotionPicker = "debug-switch-slow-motion-picker"
+    static let debugFoldSpeedPicker = "debug-fold-speed-picker"
+    static let debugFoldReplayButton = "debug-fold-replay-button"
     static let debugThemeOverridePicker = "debug-theme-override-picker"
     static let debugGreetingOverridePicker = "debug-greeting-override-picker"
 
@@ -300,6 +308,63 @@ enum AccessibilityID {
     /// A review queue tab's content; `value` counts the rows per group.
     static let reviewQueueTab = "review-queue-tab"
     static let newAndroidDeviceTabCommand = "new-android-device-tab-command"
+
+    // MARK: Web tab
+
+    static let newWebTabMenuItem = "new-web-tab-menu-item"
+    static let newWebTabCommand = "new-web-tab-command"
+    static let webBackButton = "web-back-button"
+    static let webForwardButton = "web-forward-button"
+    /// `value` is `reload`, or `stop` while the page loads.
+    static let webReloadButton = "web-reload-button"
+    /// `value` is the page's URL; `setValue` types an address and navigates.
+    static let webAddressField = "web-address-field"
+    static let webOpenInBrowserButton = "web-open-in-browser-button"
+    /// `value` is the load progress, 0–1, while the page loads.
+    static let webProgress = "web-progress"
+    static let webSignInOffer = "web-sign-in-offer"
+    static let webImportSignInButton = "web-import-sign-in-button"
+    static let labsWebImportSignInButton = "labs-web-import-sign-in-button"
+    static let labsWebClearSignInButton = "labs-web-clear-sign-in-button"
+    static let labsWebConfirmClearButton = "labs-web-confirm-clear-button"
+    /// The page itself; `value` is its URL.
+    static let webView = "web-view"
+    static let webLoadError = "web-load-error"
+    static let webTryAgainButton = "web-try-again-button"
+    static let webShowHereButton = "web-show-here-button"
+    /// The bar's notice of a finished download; `value` is the file's name,
+    /// or `failed`.
+    static let webDownloadNotice = "web-download-notice"
+    static let webDownloadShowInFinderButton = "web-download-show-in-finder-button"
+    /// The bar asking whether to open an app or download a file the page
+    /// asked for; `value` is `openApp` or `download`.
+    static let webRequestBar = "web-request-bar"
+    /// Open or Download.
+    static let webRequestAllowButton = "web-request-allow-button"
+    static let webRequestIgnoreButton = "web-request-ignore-button"
+    /// The running download's progress; `value` is 0–1, absent while its
+    /// size is unknown.
+    static let webDownloadProgress = "web-download-progress"
+    /// A page's `alert`, `confirm` or `prompt`, over the page; `value` is
+    /// the kind.
+    static let webDialog = "web-dialog"
+    static let webDialogOKButton = "web-dialog-ok-button"
+    static let webDialogCancelButton = "web-dialog-cancel-button"
+    /// A `prompt`'s text; `setValue` replaces it.
+    static let webDialogTextField = "web-dialog-text-field"
+    static let webOpenLocationCommand = "web-open-location-command"
+    static let webReloadCommand = "web-reload-command"
+    static let webStopCommand = "web-stop-command"
+    static let webBackCommand = "web-back-command"
+    static let webForwardCommand = "web-forward-command"
+    /// The Tab menu's web commands, registered by the focused web tab so a
+    /// driver can invoke them without the menu.
+    static let webOpenLocationInvoke = "web-open-location-invoke"
+    static let webReloadInvoke = "web-reload-invoke"
+    static let webStopInvoke = "web-stop-invoke"
+    static let webBackInvoke = "web-back-invoke"
+    static let webForwardInvoke = "web-forward-invoke"
+    static let artifactLinkOpeningPicker = "artifact-link-opening-picker"
     /// A VM tab's whole content; `value` is its `VMTabPhase.label`.
     static let vmTab = "vm-tab"
     static let vmSurface = "vm-surface"
@@ -329,6 +394,7 @@ enum AccessibilityID {
     static let vmLabsOff = "vm-labs-off"
     static let labsVMsToggle = "labs-vms-toggle"
     static let labsReviewToggle = "labs-review-toggle"
+    static let labsWebTabsToggle = "labs-web-tabs-toggle"
     /// The turn summary picker. `value` is the mode's raw value (`off`,
     /// `oneLine`, `bullets`); setting it picks one.
     static let turnSummaryPicker = "turn-summary-picker"
@@ -409,6 +475,7 @@ enum AccessibilityID {
     /// One per row; `label` is the issue identifier, `#123`, or the path.
     static let composerMentionRow = "composer-mention-row"
     static let composerModelControl = "composer-model-control"
+    static let composerProviderOption = "composer.provider.option"
     static let composerEffortControl = "composer-effort-control"
     static let composerPermissionModeControl = "composer-permission-mode-control"
     static let composerCollaborationModeControl = "composer-collaboration-mode-control"
@@ -508,6 +575,7 @@ enum AccessibilityID {
     static let elicitationOption = "elicitation-option"
     static let permissionAllowButton = "permission-allow-button"
     static let permissionDenyButton = "permission-deny-button"
+    static let permissionDecisionButton = "permission-decision-button"
     static let permissionSuggestionButton = "permission-suggestion-button"
     static let refreshConversationMenuItem = "refresh-conversation-menu-item"
     static let refreshConversationConfirm = "refresh-conversation-confirm"
@@ -580,6 +648,10 @@ enum AccessibilityID {
     static let infoPaneChildSessionRow = "info-pane-child-session-row"
     static let infoPaneParentSessionRow = "info-pane-parent-session-row"
     static let infoPaneParentSessionToggle = "info-pane-parent-session-toggle"
+    static let infoPaneProgressToggle = "info-pane-progress-toggle"
+    static let infoPaneProgressStep = "info-pane-progress-step"
+    static let composerProgressToggle = "composer-progress-toggle"
+    static let composerProgressStep = "composer-progress-step"
     static let infoPanePlanRow = "info-pane-plan-row"
     static let infoPaneSideChatRow = "info-pane-side-chat-row"
     static let infoPaneRemoteControlMenu = "info-pane-remote-control-menu"
@@ -658,6 +730,27 @@ enum AccessibilityID {
     static let chatForkFailureCloseTab = "chat-fork-failure-close-tab"
     /// The disclosure under a slash command, labelled with its piece id.
     static let slashCommandPrompt = "slash-command-prompt"
+    /// The "Continue" bubble Plume sends after a usage limit or an early
+    /// stop, labelled with its piece id. `value` is `collapsed` or `expanded`; invoking toggles it.
+    static let limitContinueBubble = "limit-continue-bubble"
+
+    // MARK: Turn recovery banner
+
+    /// The banner after a usage limit, a classifier abort or an early stop.
+    /// `value` is `usage-limit resets=<epoch seconds>` (`resets=unknown`
+    /// without a reset time), `classifier-abort`, or `stopped-early
+    /// cause=<cause>`, plus ` auto-continue=<epoch seconds>` while a continue
+    /// is scheduled.
+    static let turnRecoveryBanner = "turn-recovery-banner"
+    static let turnRecoveryResume = "turn-recovery-resume"
+    static let turnRecoveryContinueNow = "turn-recovery-continue-now"
+    static let turnRecoveryCancel = "turn-recovery-cancel"
+    static let turnRecoveryUseReset = "turn-recovery-use-reset"
+    static let turnRecoverySwitchToManual = "turn-recovery-switch-to-manual"
+    static let turnRecoveryDismiss = "turn-recovery-dismiss"
+    /// The "Blocked by auto mode" tag on a tool call the classifier refused,
+    /// labelled with the tool use id.
+    static let toolCallAutoModeBlocked = "tool-call-auto-mode-blocked"
     static let agentMessageShowMore = "agent-message-show-more"
     static let agentMessageHide = "agent-message-hide"
     /// A turn's row, labelled with its turn key: the id of the message that
@@ -672,7 +765,11 @@ enum AccessibilityID {
     /// Any other transcript notice; `value` is its title.
     static let chatNotice = "chat-notice"
     static let chatTurnToggle = "chat-turn-toggle"
-    /// A collapsed turn's bulleted summary, labelled with its turn key.
+    /// A run of a turn's work between its text, labelled with its piece id.
+    /// Its `value` reads as `chatTurnToggle`'s does.
+    static let chatTurnGroup = "chat-turn-group"
+    /// A collapsed turn's or group's bulleted summary, labelled with its
+    /// turn key or group id.
     /// `value` is the bullets, one per line.
     static let chatTurnSummary = "chat-turn-summary"
     /// Always registered; `value` reads `shown` or `hidden`.

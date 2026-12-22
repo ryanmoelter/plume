@@ -85,9 +85,16 @@ final class HomeComposerTab {
     }
 
     /// The draft is already cleared by the composer; its mentions were only
-    /// needed to expand it.
+    /// needed to expand it. The model, effort and permission choices go back
+    /// to a fresh tab's, so the next start doesn't inherit them; the
+    /// provider, transport and Codex collaboration mode stay.
     func didStartTask() {
         MentionResolver.shared.forgetTab(tab.id)
+        tab.model = nil
+        tab.isModelUserChosen = false
+        tab.effort = nil
+        tab.isEffortUserChosen = false
+        tab.permissionModeRaw = nil
     }
 }
 

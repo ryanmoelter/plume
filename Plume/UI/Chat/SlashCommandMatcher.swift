@@ -47,8 +47,8 @@ enum SlashCommandMatcher {
     /// Unlike `query(text:caretLocation:)`, this doesn't depend on the
     /// caret — the composer restyles on every keystroke regardless of where
     /// the caret sits.
-    static func recognizedCommandRange(text: String, commandNames: Set<String>) -> NSRange? {
-        guard text.hasPrefix("/") else { return nil }
+    static func recognizedCommandRange(text: String, commandNames: Set<String>, prefix: String = "/") -> NSRange? {
+        guard text.hasPrefix(prefix) else { return nil }
         let ns = text as NSString
         let tokenEnd = ns.rangeOfCharacter(from: .whitespacesAndNewlines).location
         let tokenLength = tokenEnd == NSNotFound ? ns.length : tokenEnd

@@ -28,7 +28,14 @@ nonisolated struct MenuShortcut: Equatable, Codable {
     /// What Shift-Tab reports as its unmodified character.
     private static let backtab = "\u{19}"
 
-    var keyEquivalent: KeyEquivalent { KeyEquivalent(key) }
+    var keyEquivalent: KeyEquivalent { KeyEquivalent(Character(menuItemKeyEquivalent)) }
+
+    /// What an `NSMenuItem` must carry to match this chord. AppKit reports
+    /// Shift-Tab as backtab, even ignoring modifiers, and an item holding a
+    /// plain tab never matches it.
+    var menuItemKeyEquivalent: String {
+        key == Self.tab && modifiers.contains(.shift) ? Self.backtab : String(key)
+    }
 
     /// Whether this chord may be claimed back from a focused terminal.
     ///

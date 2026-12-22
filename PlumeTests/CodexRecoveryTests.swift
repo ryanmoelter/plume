@@ -14,6 +14,7 @@ struct CodexRecoveryTests {
         var failStart = false
         var echoesWorkspaceRoots = true
         var resumedThread: JSONValue?
+        var history: [JSONValue] = []
         var beforeResumeReply: (() -> Void)?
         var beforeHistoryReply: (() -> Void)?
 
@@ -39,6 +40,8 @@ struct CodexRecoveryTests {
                             fields["runtimeWorkspaceRoots"] = request["params"]?["runtimeWorkspaceRoots"]
                         }
                         result = .object(fields)
+                    } else if method == "thread/items/list" {
+                        result = .object(["data": .array(history)])
                     } else {
                         result = .object(["data": .array([])])
                     }
@@ -99,7 +102,7 @@ struct CodexRecoveryTests {
             workingDirectory: "/workspace", resumeThreadID: nil, model: nil,
             permissionProfile: AgentPermissionPreset.codexWorkspace.id,
             defaultPermissionProfile: AgentPermissionPreset.codexDangerFullAccess.id,
-            isChildSession: true, childNotesDirectory: "/notes/session", environment: [:],
+            isChildSession: true, childNotesDirectories: ["/notes/session", "/notes/children"], environment: [:],
             additionalDirectories: ["/notes/session", "/extra"]
         )
         let brief = HostMessage(
@@ -113,7 +116,7 @@ struct CodexRecoveryTests {
         #expect(session.workingSince == workingSince)
         let start = try #require(h.requests.first { $0["method"] == .string("thread/start") })
         #expect(start["params"]?["permissions"] == .string(":workspace"))
-        #expect(start["params"]?["runtimeWorkspaceRoots"] == .array([.string("/workspace"), .string("/notes/session"), .string("/extra")]))
+        #expect(start["params"]?["runtimeWorkspaceRoots"] == .array([.string("/workspace"), .string("/notes/session"), .string("/notes/children"), .string("/extra")]))
         #expect(!session.hasPendingAdditionalDirectories)
         #expect(session.appliedAdditionalDirectories == ["/extra"])
         session.setAdditionalDirectories([])
@@ -125,7 +128,7 @@ struct CodexRecoveryTests {
         h.client.receive(#"{"method":"item/completed","params":{"threadId":"thread","turnId":"t1","item":{"id":"final","type":"agentMessage","phase":"final_answer","text":"Login works"}}}"#)
         h.client.receive(#"{"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"t1","status":"completed"}}}"#)
         try await waitFor { h.turns.count == 2 }
-        #expect(h.turns.last?["params"]?["runtimeWorkspaceRoots"] == .array([.string("/workspace"), .string("/notes/session")]))
+        #expect(h.turns.last?["params"]?["runtimeWorkspaceRoots"] == .array([.string("/workspace"), .string("/notes/session"), .string("/notes/children")]))
         #expect(outcomes.map(\.isParentDriven) == [true])
         #expect(outcomes.first?.text == "Login works")
 
@@ -143,7 +146,7 @@ struct CodexRecoveryTests {
         defer { session.stop() }
         session.start(
             workingDirectory: "/workspace", resumeThreadID: nil, model: nil,
-            isChildSession: true, childNotesDirectory: "/notes/session", environment: [:]
+            isChildSession: true, childNotesDirectories: ["/notes/session"], environment: [:]
         )
         let brief = HostMessage(display: [.text("Check login")], wire: [.text("Check login")], origin: .fromParent(text: "Check login"))
         session.submit(QueuedMessage(parts: [.host(brief)]))
@@ -215,6 +218,32 @@ struct CodexRecoveryTests {
         #expect(outcomes.first?.wasInterrupted == true)
         #expect(session.queue == [followup])
         #expect(replacement.turns.first?["params"]?["input"]?.arrayValue?.first?["text"] == .string("Queued follow-up"))
+    }
+
+    @Test func resumeClosesOnlyFinishedTurns() async throws {
+        let h = Harness()
+        h.resumedThread = .object([
+            "id": .string("thread"), "status": .object(["type": .string("active")]),
+            "turns": .array([
+                .object(["id": .string("old"), "status": .string("completed")]),
+                .object(["id": .string("current"), "status": .string("inProgress")])
+            ])
+        ])
+        h.history = ["old", "current"].map { id in
+            .object(["turnId": .string(id), "item": .object([
+                "type": .string("agentMessage"), "id": .string("reply"), "text": .string(id)
+            ])])
+        }
+        let session = CodexSession(tabID: UUID(), taskID: UUID(), client: h.client)
+        defer { session.stop() }
+        session.start(workingDirectory: nil, resumeThreadID: "thread", model: nil, environment: [:])
+        let store = session.itemStore
+        try await waitFor { store.transcript(forTab: session.tabID)?.messages.count == 2 }
+        let restored = try #require(store.transcript(forTab: session.tabID)).messages
+        #expect(restored.filter(\.closesTurn).map(\.id) == ["old#reply"])
+
+        h.client.receive(#"{"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"current","status":"completed"}}}"#)
+        #expect(store.transcript(forTab: session.tabID)?.messages.last?.closesTurn == true)
     }
 
     @Test func resumeRestoresRemoteTurnAndQueuesFollowupUntilItEnds() async throws {

@@ -344,9 +344,14 @@ final class ChatRevealModel: NSObject {
             } else {
                 reveal = MessageReveal(position: animates ? 0 : target, target: target)
             }
-            if let rebased = rebasing[id] { reveal.rebase(to: rebased) }
+            // A finished message a fold shortens keeps its position, so the
+            // pieces leaving it still draw what they showed while they go.
+            let staysShown = wasSettled && settling.contains(id)
+            if let rebased = rebasing[id], !staysShown { reveal.rebase(to: rebased) }
             reveal.target = target
-            if !animates || reveal.position > target || (wasSettled && settling.contains(id)) || jumping.contains(id) {
+            if staysShown {
+                if reveal.position < target { reveal.settle() }
+            } else if !animates || reveal.position > target || jumping.contains(id) {
                 reveal.settle()
             }
             next[id] = reveal
@@ -869,7 +874,7 @@ enum ChatReveal {
         case let .listSegment(segment): segment.items.reduce(0) { $0 + length(of: $1.text) }
         case .thinking, .toolCall, .injected, .slashCommandPrompt, .agentPeer, .agentMessageToggle, .notice, .image,
              .working, .waitingOnSubagents: 0
-        case .turnToggle, .turnSummary: 0
+        case .turnToggle, .turnGroup, .turnSummary: 0
         }
     }
 
@@ -939,11 +944,11 @@ enum ChatReveal {
         // piece starts.
         var uncoveredFrom: [String: Double] = [:]
         for piece in current where changed.contains(piece.messageID) && piece.role == .assistant
-            && !piece.content.isActivityIndicator {
+            && !piece.content.isActivityIndicator && !piece.isOutsideReveal {
             let id = piece.messageID
             guard !stopped.contains(id), let reached = position(id) else { continue }
-            guard let before = old[piece.id] else {
-                if uncoveredFrom[id] == nil { uncoveredFrom[id] = Double(piece.revealOffset) }
+            guard let before = old[piece.id], !before.isOutsideReveal else {
+                if piece.revealLength > 0, uncoveredFrom[id] == nil { uncoveredFrom[id] = Double(piece.revealOffset) }
                 continue
             }
             let start = Double(before.revealOffset)

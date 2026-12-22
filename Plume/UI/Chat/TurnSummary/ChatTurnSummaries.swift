@@ -2,20 +2,20 @@ import Foundation
 import Observation
 import os
 
-/// The turn summary for one tab: asks the model about the turns on screen
-/// and puts its answers on their toggles.
+/// The turn summary for one tab: asks the model about the rows on screen,
+/// a finished turn's or a group's, and puts its answers on them.
+/// A row is keyed by its turn's key or its group's id.
 ///
-/// A summary is cached per turn with the hash of the digest it came from,
+/// A summary is cached per row with the hash of the digest it came from,
 /// in memory and outliving the chat's views, so a remount never asks again
-/// and a finished turn whose digest is unchanged is never summarized twice.
-/// One line waits for the turn to finish. Bullets follow a live turn, at
+/// and a settled row whose digest is unchanged is never summarized twice.
+/// One line waits for the row to settle. Bullets follow the live group, at
 /// most once per `ChatTurnSummaryThrottle.interval` and only when its work
-/// changed, then once more when it finishes, and only while collapsed,
-/// since an expanded turn shows no bullets. Only turns whose rows are on
-/// screen are asked about, and a rebuild reads only those turns and the
-/// newest, so its cost doesn't grow with the transcript. A failure leaves
-/// the usual label; a model that threw is asked again after the throttle's
-/// interval.
+/// changed, then once more when it settles, and only while collapsed,
+/// since an expanded row shows no bullets. Only rows on screen are asked
+/// about, and a rebuild reads only those and the newest, so its cost
+/// doesn't grow with the transcript. A failure leaves the usual label; a
+/// model that threw is asked again after the throttle's interval.
 @MainActor
 @Observable
 final class ChatTurnSummaries {
@@ -30,11 +30,18 @@ final class ChatTurnSummaries {
     }
 
     private struct Candidate {
+        /// The row's piece id.
+        var rowID: String
         var opener: ChatMessage
         var work: ArraySlice<ChatMessage>
         var stamp: ChatTurnSummaryStamp
         var isInterrupted: Bool
+        /// The question or plan the turn ended on, whose answer opens the
+        /// next.
+        var asked: ChatTurnDigest.Ask? = nil
         var isExpanded: Bool
+        /// A turn's work ends in its reply; a group's never does.
+        var endsInReply: Bool
     }
 
     /// The build a proposal came from, so a turn scrolled into view before
@@ -144,15 +151,29 @@ final class ChatTurnSummaries {
         func visit(_ toggles: inout [String: ChatTurnCollapse.Toggle], always: Bool) {
             for (id, toggle) in toggles {
                 let key = toggle.turnKey
-                if always || isVisible(key) || queue.contains(key), let candidate = candidate(for: toggle, in: context) {
+                if always || isVisible(key, rowID: ChatTurnCollapse.toggleID(key)) || queue.contains(key),
+                   let candidate = candidate(for: toggle, in: context) {
                     next[key] = candidate
                 }
-                let isFinished = next[key]?.stamp.isFinished ?? (toggle.activity == nil)
-                toggles[id]?.summary = shown(for: key, mode: mode, isFinished: isFinished)
+                let summary = shown(for: key, mode: mode, isFinished: toggle.activity == nil)
+                if toggle.summary != summary { toggles[id]?.summary = summary }
             }
         }
         visit(&plan.earlier.toggles, always: false)
         visit(&plan.newest.toggles, always: true)
+        // By id, and written only where one has a summary: a write copies
+        // the plan, which every earlier turn shares with `PlanCache`.
+        let read = visibleGroupIDs.union(queue).union([plan.newest.liveGroup?.id].compactMap(\.self))
+        func visitGroups(in turns: inout ChatTurnCollapse.Turns) {
+            for key in read.union(summaries.keys) {
+                guard let (place, group) = turns.group(id: key) else { continue }
+                if read.contains(key), let candidate = candidate(for: group, in: context) { next[key] = candidate }
+                let summary = shown(for: key, mode: mode, isFinished: group.activity == nil)
+                if group.summary != summary { turns.members[place.messageID]?.groups[place.block]?.summary = summary }
+            }
+        }
+        visitGroups(in: &plan.earlier)
+        visitGroups(in: &plan.newest)
         proposal = Proposal(mode: mode, candidates: next, context: context)
     }
 
@@ -196,35 +217,96 @@ final class ChatTurnSummaries {
 
     private func readTurnsComingIntoView() {
         guard mode != .off, let context else { return }
-        for toggle in context.plan.earlier.toggles.values where candidates[toggle.turnKey] == nil && isVisible(toggle.turnKey) {
+        for toggle in context.plan.earlier.toggles.values where candidates[toggle.turnKey] == nil
+            && isVisible(toggle.turnKey, rowID: ChatTurnCollapse.toggleID(toggle.turnKey)) {
             candidates[toggle.turnKey] = candidate(for: toggle, in: context)
+        }
+        for id in visibleGroupIDs where candidates[id] == nil {
+            guard let group = (context.plan.newest.group(id: id) ?? context.plan.earlier.group(id: id))?.group else { continue }
+            candidates[id] = candidate(for: group, in: context)
         }
     }
 
-    private func isVisible(_ key: String) -> Bool {
-        visiblePieceIDs.contains(ChatTurnCollapse.toggleID(key)) || visiblePieceIDs.contains(ChatTurnSummaryPiece.id(key))
+    /// The groups whose row or bullets are on screen.
+    private var visibleGroupIDs: Set<String> {
+        Set(visiblePieceIDs.lazy.map(ChatTurnSummaryPiece.key(of:)).filter(ChatTurnCollapse.Group.isID))
     }
 
-    /// The turn's work: the messages after the one that opened it, which
-    /// is the message keyed by the turn.
+    private func isVisible(_ key: String, rowID: String) -> Bool {
+        visiblePieceIDs.contains(rowID) || visiblePieceIDs.contains(ChatTurnSummaryPiece.id(key))
+    }
+
+    /// The message that opened the turn keyed by `key`, or the one holding
+    /// the question or plan call keyed by it.
+    private func openerIndex(of key: String, in messages: [ChatMessage]) -> Int? {
+        index(of: key, in: messages) ?? messages.lastIndex(where: { ChatTurnCollapse.askID(of: $0) == key })
+    }
+
+    /// The turn's work: the messages after the one that opened it. Nil
+    /// while its reply streams, since each chunk would ask again.
     private func candidate(for toggle: ChatTurnCollapse.Toggle, in context: Context) -> Candidate? {
         let key = toggle.turnKey
         let messages = context.messages
-        guard let opener = index(of: key, in: messages) else { return nil }
+        guard let opener = openerIndex(of: key, in: messages) else { return nil }
         var end = opener + 1
         while end < messages.count, context.plan.member(messages[end].id)?.turnKey == key { end += 1 }
         guard end > opener + 1 else { return nil }
         let work = messages[(opener + 1)..<end]
+        guard work.last?.isLive != true else { return nil }
         let isInterrupted = end < messages.count && messages[end].isInterruption
+        let asked = work.last(where: { $0.role == .assistant }).flatMap(ChatTurnDigest.Ask.init)
         return Candidate(
-            opener: messages[opener],
+            rowID: ChatTurnCollapse.toggleID(key),
+            opener: Self.request(openedBy: messages[opener], key: key),
             work: work,
             stamp: ChatTurnSummaryStamp(
-                work: work, isFinished: toggle.activity == nil && work.last?.isLive != true, isInterrupted: isInterrupted
+                work: work, isFinished: true, isInterrupted: isInterrupted, asked: asked
             ),
             isInterrupted: isInterrupted,
-            isExpanded: toggle.isExpanded
+            asked: asked,
+            isExpanded: toggle.isExpanded,
+            endsInReply: true
         )
+    }
+
+    /// The group's work: its run's blocks, from its first to its last, with
+    /// the turn's request before them. Nothing the turn shows falls between
+    /// the two, so every rendered block there is the run's.
+    private func candidate(for group: ChatTurnCollapse.Group, in context: Context) -> Candidate? {
+        let messages = context.messages
+        guard let opener = openerIndex(of: group.turnKey, in: messages),
+              let first = index(of: group.first.messageID, in: messages),
+              let last = index(of: group.last.messageID, in: messages), first <= last else { return nil }
+        var work: [ChatMessage] = []
+        for position in first...last {
+            var message = messages[position]
+            let lower = position == first ? group.first.block : 0
+            let upper = min(position == last ? group.last.block : message.blocks.count - 1, message.blocks.count - 1)
+            guard lower <= upper else { continue }
+            message.blocks = Array(message.blocks[lower...upper])
+            work.append(message)
+        }
+        let isFinished = group.activity == nil
+        return Candidate(
+            rowID: group.id,
+            opener: Self.request(openedBy: messages[opener], key: group.turnKey),
+            work: work[...],
+            stamp: ChatTurnSummaryStamp(work: work[...], isFinished: isFinished),
+            isInterrupted: false,
+            isExpanded: group.isExpanded,
+            endsInReply: false
+        )
+    }
+
+    /// A question or plan opens a turn with the user's answer, which the
+    /// call's result carries.
+    private static func request(openedBy opener: ChatMessage, key: String) -> ChatMessage {
+        guard opener.role == .assistant else { return opener }
+        let answer = opener.blocks.lazy.compactMap { block -> String? in
+            guard case .toolCall(let call) = block, call.id == key else { return nil }
+            return call.result
+        }.first
+        return ChatMessage(id: key, role: .user, blocks: answer.map { [.markdown($0)] } ?? [], timestamp: opener.timestamp)
     }
 
     private func index(of id: String, in messages: [ChatMessage]) -> Int? {
@@ -244,7 +326,7 @@ final class ChatTurnSummaries {
     private func refresh() {
         guard mode != .off else { return }
         var earliestRetry: Date?
-        for (key, candidate) in candidates where isVisible(key) {
+        for (key, candidate) in candidates where isVisible(key, rowID: candidate.rowID) {
             guard mode == .bullets ? !candidate.isExpanded : candidate.stamp.isFinished else { continue }
             if let summary = summaries[key], summary.mode == mode, summary.stamp == candidate.stamp { continue }
             if let settled = settled[key], settled.mode == mode, settled.stamp == candidate.stamp { continue }
@@ -307,6 +389,8 @@ final class ChatTurnSummaries {
                 work: candidate.work,
                 isFinished: candidate.stamp.isFinished,
                 isInterrupted: candidate.isInterrupted,
+                endsInReply: candidate.endsInReply,
+                asked: candidate.asked,
                 mode: mode,
                 model: model,
                 previousHash: previous
@@ -341,8 +425,9 @@ nonisolated struct ChatTurnSummaryStamp: Hashable, Sendable {
     var answeredCallCount: Int
     var isFinished: Bool
     var isInterrupted: Bool
+    var asked: ChatTurnDigest.Ask?
 
-    init(work: ArraySlice<ChatMessage>, isFinished: Bool, isInterrupted: Bool = false) {
+    init(work: ArraySlice<ChatMessage>, isFinished: Bool, isInterrupted: Bool = false, asked: ChatTurnDigest.Ask? = nil) {
         messageCount = work.count
         blockCount = work.reduce(0) { $0 + $1.blocks.count }
         answeredCallCount = work.reduce(0) { count, message in
@@ -358,6 +443,7 @@ nonisolated struct ChatTurnSummaryStamp: Hashable, Sendable {
         }
         self.isFinished = isFinished
         self.isInterrupted = isInterrupted
+        self.asked = asked
     }
 }
 

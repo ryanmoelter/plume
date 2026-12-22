@@ -68,7 +68,7 @@ struct HomeFeed: Equatable {
     private(set) var fromLastTime: [Item] = []
     private(set) var notStarted: [Item] = []
 
-    static let previewCharacterLimit = 280
+    nonisolated static let previewCharacterLimit = 280
 
     init(entries: [Entry]) {
         let agentTabCounts = Dictionary(entries.map { ($0.taskID, 1) }, uniquingKeysWith: +)
@@ -86,7 +86,7 @@ struct HomeFeed: Equatable {
                 status: entry.status,
                 isUnread: entry.isUnread,
                 reason: Self.reason(for: entry),
-                workStartedAt: entry.status.isActive ? entry.workStartedAt : nil,
+                workStartedAt: entry.status.showsElapsed ? entry.workStartedAt : nil,
                 iconName: entry.iconName,
                 iconTint: entry.iconTint,
                 barTint: entry.barTint,
@@ -94,7 +94,7 @@ struct HomeFeed: Equatable {
                 isInactive: isUnstarted,
                 sideWork: entry.sideWork
             )
-            if entry.status.isActive {
+            if entry.status.isActive || entry.status.hidesUnread {
                 running.append(item)
             } else if Self.needsYou(status: entry.status, isUnread: entry.isUnread) {
                 needsYou.append((index, item))
@@ -123,7 +123,7 @@ struct HomeFeed: Equatable {
     }
 
     static func needsYou(status: TaskStatus, isUnread: Bool) -> Bool {
-        guard !status.isActive else { return false }
+        guard !status.isActive, !status.hidesUnread else { return false }
         return status.wantsAttention || status == .interruptedByRestart || status == .error || isUnread
     }
 
@@ -166,7 +166,7 @@ struct HomeFeed: Equatable {
 
     /// The prose of the last assistant message that has any, flattened to one
     /// line for a two-line preview.
-    static func preview(of messages: [ChatMessage]) -> String? {
+    nonisolated static func preview(of messages: [ChatMessage]) -> String? {
         for message in messages.reversed() where message.role == .assistant {
             for block in message.blocks.reversed() {
                 guard case .markdown(let markdown) = block,
@@ -180,7 +180,7 @@ struct HomeFeed: Equatable {
 
     /// Drops code blocks and the line markers that only mean something on
     /// their own line — headings, quotes, list markers — then joins the rest.
-    static func previewText(_ markdown: String) -> String? {
+    nonisolated static func previewText(_ markdown: String) -> String? {
         var openFence: (character: Character, length: Int)?
         var lines: [Substring] = []
         for rawLine in markdown.split(omittingEmptySubsequences: true, whereSeparator: \.isNewline) {
@@ -206,25 +206,25 @@ struct HomeFeed: Equatable {
         return words.trimmingCharacters(in: .whitespaces) + "…"
     }
 
-    private static func fenceOpening(_ line: Substring) -> (character: Character, length: Int)? {
+    private nonisolated static func fenceOpening(_ line: Substring) -> (character: Character, length: Int)? {
         guard let character = line.first, character == "`" || character == "~" else { return nil }
         let length = line.prefix { $0 == character }.count
         return length >= 3 ? (character, length) : nil
     }
 
-    private static func closes(_ fence: (character: Character, length: Int), _ line: Substring) -> Bool {
+    private nonisolated static func closes(_ fence: (character: Character, length: Int), _ line: Substring) -> Bool {
         let run = line.prefix { $0 == fence.character }
         return run.count >= fence.length && run.count == line.trimmingCharacters(in: .whitespaces).count
     }
 
-    private static func strippingLineMarker(_ line: Substring) -> Substring? {
+    private nonisolated static func strippingLineMarker(_ line: Substring) -> Substring? {
         var line = line
         if isRuleOrTableSeparator(line) { return nil }
         while let rest = removingOneMarker(from: line) { line = rest.drop { $0.isWhitespace } }
         return line.isEmpty || line.allSatisfy({ $0 == "#" }) ? nil : line
     }
 
-    private static func removingOneMarker(from line: Substring) -> Substring? {
+    private nonisolated static func removingOneMarker(from line: Substring) -> Substring? {
         let marker = line.prefix { $0 == "#" || $0 == ">" }
         if !marker.isEmpty, line.dropFirst(marker.count).first == " " {
             return line.dropFirst(marker.count)
@@ -240,7 +240,7 @@ struct HomeFeed: Equatable {
         return nil
     }
 
-    private static func isRuleOrTableSeparator(_ line: Substring) -> Bool {
+    private nonisolated static func isRuleOrTableSeparator(_ line: Substring) -> Bool {
         let compact = line.filter { !$0.isWhitespace }
         if compact.count >= 3, let first = compact.first, "-*_".contains(first), compact.allSatisfy({ $0 == first }) {
             return true

@@ -23,10 +23,29 @@ struct ChildSessionFormatsTests {
         let request = try parse(minimal()).get()
         #expect(request.title == "Fix login")
         #expect(request.context == .fresh)
+        #expect(request.presentation == .tab)
         #expect(request.provider == .claudeCode)
         #expect(request.useWorktree == nil)
         #expect(request.wakeWhenDone)
         #expect(request.displayName == "Fix login")
+    }
+
+    @Test func presentationAcceptsOnlyTabsAndSubagents() throws {
+        #expect(try parse(minimal(["presentation": .string("tab")])).get().presentation == .tab)
+        #expect(try parse(minimal(["presentation": .string("subagent")])).get().presentation == .subagent)
+        for value in [JSONValue.string("background"), .bool(false), .string("")] {
+            #expect(parse(minimal(["presentation": value])) == .failure(.invalid("presentation must be tab or subagent")))
+        }
+    }
+
+    @Test func subagentStartsAllowIndependentWorkAndExposeTheSessionID() throws {
+        let id = UUID().uuidString
+        let result = ChildSessionFormats.started(
+            title: "Verify", sessionID: id, name: "verify", notesFolder: "/notes", presentation: .subagent
+        )
+        #expect(result.contains("independent work"))
+        #expect(result.contains("Do not wait or poll"))
+        #expect(ChildSessionFormats.startedSession(in: result)?.sessionID == id)
     }
 
     @Test func codexRequestsUseCodexModelAndEffort() throws {
@@ -36,6 +55,15 @@ struct ChildSessionFormatsTests {
         #expect(request.provider == .codex)
         #expect(request.model?.id == "gpt-5.6-luna")
         #expect(request.effort == .ultra)
+    }
+
+    @Test func antigravityRequestsUseAntigravityModelAndEffort() throws {
+        let request = try parse(minimal([
+            "provider": .string("antigravity"), "model": .string("gemini-4-neon"), "effort": .string("xhigh")
+        ])).get()
+        #expect(request.provider == .antigravity)
+        #expect(request.model?.id == "gemini-4-neon")
+        #expect(request.effort == .xhigh)
     }
 
     @Test func everyOptionalArgumentIsRead() throws {
@@ -67,7 +95,9 @@ struct ChildSessionFormatsTests {
         ["prompt": .string("  ")],
         ["provider": .string("unknown")],
         ["provider": .string("codex"), "context": .string("fork")],
-        ["provider": .string("codex"), "permission_mode": .string("bypassPermissions")]
+        ["provider": .string("codex"), "permission_mode": .string("bypassPermissions")],
+        ["provider": .string("antigravity"), "context": .string("fork")],
+        ["provider": .string("antigravity"), "permission_mode": .string("bypassPermissions")]
     ])
     func badArgumentsAreRefused(_ bad: [String: JSONValue]) {
         guard case .failure(.invalid) = parse(minimal(bad)) else {

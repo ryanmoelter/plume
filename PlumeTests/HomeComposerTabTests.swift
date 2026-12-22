@@ -102,6 +102,25 @@ struct HomeComposerTabTests {
         #expect(TabLaunchChoices(fresh) == home.launchChoices)
     }
 
+    @Test func aStartResetsModelEffortAndPermissionButKeepsTheProvider() {
+        let settings = settings()
+        let home = HomeComposerTab(id: UUID(), settings: settings)
+        home.tab.provider = .codex
+        home.tab.codexCollaborationMode = .plan
+        choosing(on: home.tab)
+        let fresh = HomeComposerTab(id: UUID(), settings: settings)
+        fresh.tab.provider = .codex
+        fresh.tab.codexCollaborationMode = .plan
+        let sent = home.launchChoices
+
+        home.didStartTask()
+
+        #expect(sent.modelRaw == "claude-test-model")
+        #expect(home.launchChoices == fresh.launchChoices)
+        #expect(home.tab.provider == .codex)
+        #expect(home.tab.codexCollaborationMode == .plan)
+    }
+
     // MARK: Send
 
     private func resolver() -> MentionResolver {

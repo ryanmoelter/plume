@@ -22,7 +22,7 @@ import Testing
         let menu = NSMenu()
         menu.autoenablesItems = false
         let item = NSMenuItem(
-            title: "Next Tab", action: #selector(Target.fire), keyEquivalent: String(shortcut.key)
+            title: "Next Tab", action: #selector(Target.fire), keyEquivalent: shortcut.menuItemKeyEquivalent
         )
         item.keyEquivalentModifierMask = MenuShortcut.appKitFlags(shortcut.modifiers)
         item.target = target
@@ -62,5 +62,22 @@ import Testing
     /// so a bare Option chord is a usable binding.
     @Test func bareOptionChordFiresDespiteComposing() {
         #expect(fires(MenuShortcut("j", modifiers: [.option]), composed: "∆", flags: .option))
+    }
+
+    /// The window server reports ⌥⇧⇥ as backtab in both character fields.
+    @Test func optionShiftTabFiresTheProviderChord() {
+        let target = Target()
+        let menu = menu(for: ShortcutBindings()[.nextProvider]!, target: target)
+        let backtab = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.option, .shift], timestamp: 0,
+            windowNumber: 0, context: nil, characters: "\u{19}",
+            charactersIgnoringModifiers: "\u{19}", isARepeat: false, keyCode: 48
+        )!
+        _ = menu.performKeyEquivalent(with: backtab)
+        #expect(target.fired)
+    }
+
+    @Test func optionTabFiresTheModelChord() {
+        #expect(fires(ShortcutBindings()[.nextModel]!, composed: "\t", flags: .option))
     }
 }

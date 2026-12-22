@@ -108,6 +108,12 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     /// brings some, so a piece has time to mount and read it — an id left
     /// here after the row has measured itself does nothing.
     @State private var arrivals: Set<String> = []
+    @State private var delayedArrivals: Set<String> = []
+
+    #if DEBUG
+    /// The finished turn drawn as if it were still live, for `ChatFoldReplay`.
+    @State private var replayedTurn: String?
+    #endif
 
     /// The replies still revealing after their turn ended, keyed to where
     /// each is headed. The working indicator stays until they get there.
@@ -215,6 +221,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
                 workStartedAt: liveTurnStartedAt ?? tabID.flatMap { StatusEngine.shared.workStarted(forTab: $0) },
                 linkDirectory: linkDirectory,
                 arrivals: arrivals,
+                delayedArrivals: delayedArrivals,
                 handoffs: handoffs
             ),
             revealModel: revealModel,
@@ -227,11 +234,22 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
             onVisiblePieceIDs: visiblePiecesChanged,
             onDetachedChange: { jumpButton.isDetached = $0 }
         )
-        .onChange(of: messages, initial: true) { rebuildPieces() }
+        .onChange(of: messages, initial: true) { previous, current in
+            // Codex deltas change the transcript directly. Coalesce growth of
+            // a live row while showing new rows and turn endings immediately.
+            if status == .working, !shownPieces.isEmpty, session is CodexSession,
+               previous.count == current.count, previous.last?.id == current.last?.id,
+               current.last?.isLive == true {
+                scheduleStreamRebuild()
+            } else {
+                rebuildPieces()
+            }
+        }
         .onChange(of: status) { rebuildPieces() }
         .onChange(of: pendingToolUseIDs) { rebuildPieces() }
         .onChange(of: rebuildRequest) { rebuildPieces() }
         .onChange(of: turnExpansion.overrides) { rebuildPieces() }
+        .onChange(of: turnExpansion.groupOverrides) { rebuildPieces() }
         .onChange(of: settings.collapsesFinishedTurns) { rebuildPieces() }
         .onChange(of: turnSummaryInputs) { rebuildPieces() }
         .background { LiveMessageObserver(tabID: tabID, onChange: scheduleStreamRebuild) }
@@ -250,6 +268,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
                 jump(to: id)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: ChatFoldReplay.requested)) { _ in replayLastFold() }
         #endif
         .overlay(alignment: .bottom) {
             ChatJumpToBottomButton(visibility: jumpButton, bottomInset: floatingPanelHeight) {
@@ -284,16 +303,43 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         rebuildPieces()
     }
 
-    /// Holds the reader on the toggle row, which both directions leave in
-    /// place: the turn's work opens and closes below it.
+    /// The turn's work opens and closes below the row, and the list keeps
+    /// what it opened in view (`ChatListController.toggle`). `key` is a
+    /// turn's key, or a group's piece id.
     private func toggleTurn(_ key: String) {
+        if let row = pieces.first(where: { $0.id == key }), case .turnGroup(let group) = row.content {
+            commands.toggle(rowID: key, turnKey: nil, isExpanding: !group.isExpanded)
+            turnExpansion.setExpanded(!group.isExpanded, group: group.id, turn: group.turnKey)
+            return
+        }
         let id = ChatTurnCollapse.toggleID(key)
         guard let row = pieces.first(where: { $0.id == id }), case .turnToggle(let toggle) = row.content
         else { return }
-        commands.hold(pieceID: id, overridingFollow: true)
+        commands.toggle(rowID: id, turnKey: key, isExpanding: !toggle.isExpanded)
         // The overrides changing rebuilds the pieces.
         turnExpansion.setExpanded(!toggle.isExpanded, turn: key)
     }
+
+    #if DEBUG
+    /// Opens the last finished turn without its row, the way it looked live,
+    /// then lets go of it, so the list folds it as it does at a turn's end.
+    private func replayLastFold() {
+        guard replayedTurn == nil, !ChatTurnCollapse.holdsTurnOpen(status), heldTurnTargets.isEmpty else { return }
+        let key = shownPieces.lazy.reversed().compactMap { piece -> String? in
+            if case .turnToggle(let toggle) = piece.content { toggle.turnKey } else { nil }
+        }.first
+        guard let key else { return }
+        replayedTurn = key
+        turnExpansion.setExpanded(false, turn: key)
+        jumpToBottom(animated: false)
+        rebuildRequest += 1
+        Task { @MainActor in
+            try? await Task.sleep(for: ChatFoldReplay.openTime)
+            replayedTurn = nil
+            rebuildRequest += 1
+        }
+    }
+    #endif
 
     private var turnExpansion: ChatTurnExpansion {
         tabID.map(ChatTurnExpansion.forTab) ?? untabbedTurns
@@ -323,10 +369,15 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     }
 
     private var turnPolicy: ChatTurnCollapse.Policy {
-        ChatTurnCollapse.Policy(
+        var overrides = turnExpansion.overrides
+        #if DEBUG
+        if let replayedTurn { overrides[replayedTurn] = true }
+        #endif
+        return ChatTurnCollapse.Policy(
             collapsesFinishedTurns: settings.collapsesFinishedTurns,
-            overrides: turnExpansion.overrides,
-            sentAt: turnExpansion.sentAt
+            overrides: overrides,
+            sentAt: turnExpansion.sentAt,
+            groupOverrides: turnExpansion.groupOverrides
         )
     }
 
@@ -443,7 +494,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
             jumping: jumping,
             rebasing: rebasing
         )
-        let turnEnded = status == .awaitingReply || status == .waitingOnSubagents
+        let turnEnded = status == .awaitingReply || status == .waitingOnSubagents || status == .monitoring
         heldTurnTargets = turnEnded ? revealModel?.unsettledTargets ?? [:] : [:]
         if !heldTurnTargets.isEmpty { rebuilt = split(.working) }
         // Only now is `turns` the plan whose pieces the list draws.
@@ -451,6 +502,9 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         turnSummaries?.commit()
         liveTurnStartedAt = turns.liveTurnStartedAt ?? turns.subagentWaitStartedAt
         builtHiddenBlocks = turns.hiddenBlocks
+        #if DEBUG
+        if let replayedTurn { rebuilt.removeAll { $0.id == ChatTurnCollapse.toggleID(replayedTurn) } }
+        #endif
         pieces = rebuilt
         showRevealedPieces()
         outline = cache.outline
@@ -485,7 +539,10 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         let handoffs = ChatListMotion.handoffs(previous: shownPieces, current: shown) { rows[$0] ?? departing[$0] }
         shownOptimisticRows = rows.filter { OptimisticRow.isOptimistic(messageID: $0.key) }
         let arrived = ChatListMotion.arrivals(previous: previousPieceIDs, current: ids).subtracting(handoffs.keys)
-        if !arrived.isEmpty { arrivals = arrived }
+        if !arrived.isEmpty {
+            arrivals = arrived
+            delayedArrivals = ChatListMotion.delayedArrivals(previous: shownPieces, current: shown, arrivals: arrived)
+        }
         previousPieceIDs = ids
         self.handoffs = ChatListMotion.handoffs(handoffs, carrying: self.handoffs, current: ids)
         shownPieces = shown
@@ -550,16 +607,16 @@ private struct LiveMessageObserver: View {
 
     var body: some View {
         let session = tabID.flatMap { AgentSessionManager.shared.existingSession(for: $0) }
-        // Codex streams directly into CodexItemStore rather than exposing a
-        // trailing `streamingText` value. Reading its revision here keeps
-        // this tiny observer invalidated without making ChatMessageList
-        // depend on the store or duplicating its transcript rows.
-        let codexRevision = if let tabID, session is CodexSession {
-            CodexItemStore.shared.revision(forTab: tabID)
+        // Antigravity streams directly into AntigravityItemStore rather than
+        // exposing a trailing `streamingText` value. Reading its revision here
+        // keeps this tiny observer invalidated without making ChatMessageList
+        // depend on the store or duplicating rows.
+        let antigravityRevision = if let tabID, session is AntigravitySession {
+            AntigravityItemStore.shared.revision(forTab: tabID)
         } else { -1 }
         Color.clear
             .onChange(of: ChatStreamHandoff.LiveMessage(session: session)) { onChange() }
-            .onChange(of: codexRevision) { onChange() }
+            .onChange(of: antigravityRevision) { onChange() }
     }
 }
 

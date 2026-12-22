@@ -12,20 +12,21 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
     /// `awaitingReply`, which claims a turn actually ended.
     case notStarted
     case working
-    /// The agent's own turn is over but subagents it spawned are still
-    /// working. Not `working`, which would tell the user they cannot reply
+    /// The agent's own turn is over but subagents or child sessions it
+    /// started are still working. Not `working`, which would tell the user they cannot reply
     /// yet, and not `awaitingReply`, which would call the task settled.
     case waitingOnSubagents
     /// The agent's turn is over but work it started, such as a backgrounded
-    /// command, a `Monitor` or a `Workflow`, is still running. Derived for
-    /// display by `StatusEngine.status(forTab:)` from `BackgroundTaskTracker`;
-    /// no event ever sets it. Subagents rank above it, and so does every
-    /// other status except `notStarted`, `done` and `monitoring`.
+    /// command or a `Workflow`, is still running, so the agent isn't done.
+    /// Derived for display by `StatusEngine.status(forTab:)` from
+    /// `BackgroundTaskTracker`; no event ever sets it. Ranks just below
+    /// `waitingOnSubagents`, and never shows the unread dot.
     case waitingOnBackgroundTasks
     /// The agent's turn is over and its only running work is `Monitor`s,
     /// which start new turns when something happens rather than finishing
     /// work the agent waits on. Derived like `waitingOnBackgroundTasks`,
-    /// which outranks it.
+    /// which outranks it. A session also reports it while a stopped turn is
+    /// due to continue on its own (`TurnRecovery`).
     case monitoring
     /// The one resting state: the agent's turn is over and it is the user's
     /// move. Covers a finished turn and a cleanly exited process alike, which
@@ -78,29 +79,58 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
         }
     }
 
-    /// Higher wins when aggregating tab statuses into a task status. Every
-    /// state that wants the user outranks `working`, because a tab stalled on
-    /// a question is more worth surfacing than one still busy. Among those,
-    /// the more consequential the answer, the higher — and an unnamed summons
-    /// ranks below every named one, so a tie shows the reason it can state.
+    /// Higher wins when aggregating tab statuses into a task status.
+    ///
+    /// - An error tops the ladder: the agent is stuck until the user acts.
+    /// - Every named summons outranks `working`, because a tab stalled on a
+    ///   question is more worth surfacing than one still busy; the more
+    ///   consequential the answer, the higher.
+    /// - The blue states follow, then a draft, which resolves an interruption
+    ///   and so outranks it.
+    /// - `needsTerminalInput` sits with the resting states, because the
+    ///   terminal hook that reports it also fires when a turn simply ends.
     var priority: Int {
         switch self {
         case .notStarted: 0
         case .done: 1
-        case .monitoring: 2
-        case .waitingOnBackgroundTasks: 3
-        case .awaitingReply: 4
+        case .awaitingReply: 2
+        case .needsTerminalInput: 3
+        case .monitoring: 4
         case .interrupted: 5
         case .interruptedByRestart: 6
         case .drafted: 7
-        case .error: 8
+        case .waitingOnBackgroundTasks: 8
         case .waitingOnSubagents: 9
         case .working: 10
-        case .needsTerminalInput: 11
-        case .permissionNeeded: 12
-        case .questionAsked: 13
-        case .planApproval: 14
+        case .permissionNeeded: 11
+        case .questionAsked: 12
+        case .planApproval: 13
+        case .error: 14
         }
+    }
+
+    /// Whether a child session in this status still has its parent waiting
+    /// on it: it is working or wants something before it can finish. An
+    /// error ends the child's work, so it does not.
+    var keepsParentWaiting: Bool {
+        switch self {
+        case .working, .waitingOnSubagents, .waitingOnBackgroundTasks, .permissionNeeded, .questionAsked, .planApproval:
+            true
+        case .notStarted, .done, .awaitingReply, .needsTerminalInput, .monitoring, .interrupted, .interruptedByRestart,
+             .drafted, .error:
+            false
+        }
+    }
+
+    /// Whether a badge counts up the current stretch of work.
+    var showsElapsed: Bool {
+        isActive || hidesUnread
+    }
+
+    /// Delegated work still running, drawn blue in place of the unread dot.
+    /// The dot shows once the work ends and the tab drops to `awaitingReply`.
+    var hidesUnread: Bool {
+        self == .waitingOnSubagents || self == .waitingOnBackgroundTasks
     }
 
     /// Whether the agent has stopped and wants a specific answer.
@@ -125,16 +155,18 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
     /// - A tab that was waiting on an answer never got one, and quitting is
     ///   what stopped it. That reads as `interruptedByRestart` — the question
     ///   or plan is still there in the transcript, unanswered.
-    /// - `working`, `waitingOnSubagents`, `waitingOnBackgroundTasks`,
-    ///   `monitoring` and `awaitingReply` claimed a live process and say nothing that outlives
+    /// - A stored `monitoring` is a stopped turn that was due to continue,
+    ///   which quitting drops, so it reads as `interruptedByRestart` too.
+    /// - `working`, `waitingOnSubagents`, `waitingOnBackgroundTasks` and
+    ///   `awaitingReply` claimed a live process and say nothing that outlives
     ///   it, so they read as `notStarted`.
     /// - `drafted` reads as `notStarted` too: the draft is persisted on its
     ///   own, and `StatusEngine` derives `drafted` from it again.
     var afterRelaunch: TaskStatus {
         switch self {
         case .interrupted, .interruptedByRestart, .error, .done: self
-        case .planApproval, .questionAsked, .permissionNeeded, .needsTerminalInput: .interruptedByRestart
-        case .notStarted, .working, .waitingOnSubagents, .waitingOnBackgroundTasks, .monitoring, .awaitingReply, .drafted:
+        case .planApproval, .questionAsked, .permissionNeeded, .needsTerminalInput, .monitoring: .interruptedByRestart
+        case .notStarted, .working, .waitingOnSubagents, .waitingOnBackgroundTasks, .awaitingReply, .drafted:
             .notStarted
         }
     }
@@ -181,6 +213,8 @@ nonisolated enum TabKind: String, CaseIterable, Sendable {
     case reviewQueue
     /// Edits one markdown file, `TaskTab.markdownPath`.
     case markdown
+    /// A web page, mainly a claude.ai artifact; `TaskTab.webURL` is the page last shown.
+    case web
 }
 
 /// What a `.device` tab mirrors. Persisted on `TaskTab.devicePlatformRaw`.
@@ -198,6 +232,7 @@ nonisolated enum DevicePlatform: String, Sendable {
 nonisolated enum AgentProviderKind: String, CaseIterable, Sendable, Identifiable {
     case claudeCode = "claude-code"
     case codex
+    case antigravity
 
     var id: String { rawValue }
 
@@ -205,6 +240,23 @@ nonisolated enum AgentProviderKind: String, CaseIterable, Sendable, Identifiable
         switch self {
         case .claudeCode: "Claude Code"
         case .codex: "Codex"
+        case .antigravity: "Antigravity"
+        }
+    }
+
+    var menuDisplayName: String {
+        switch self {
+        case .claudeCode: "Claude Code"
+        case .codex: "Codex (Beta)"
+        case .antigravity: "Antigravity (Beta)"
+        }
+    }
+
+    var sectionHeaderTitle: String {
+        switch self {
+        case .claudeCode: "Claude"
+        case .codex: "Codex (Beta)"
+        case .antigravity: "Antigravity (Beta)"
         }
     }
 
@@ -212,6 +264,15 @@ nonisolated enum AgentProviderKind: String, CaseIterable, Sendable, Identifiable
         switch self {
         case .claudeCode: "ClaudeLogo"
         case .codex: "ChatGPTLogo"
+        case .antigravity: "AntigravityLogo"
+        }
+    }
+
+    var cliCommand: String {
+        switch self {
+        case .claudeCode: "claude"
+        case .codex: "codex"
+        case .antigravity: "agy"
         }
     }
 
@@ -219,6 +280,7 @@ nonisolated enum AgentProviderKind: String, CaseIterable, Sendable, Identifiable
         switch self {
         case .claudeCode: AgentModel.selectable
         case .codex: AgentModel.codexSelectable
+        case .antigravity: AgentModel.antigravitySelectable
         }
     }
 
@@ -226,6 +288,7 @@ nonisolated enum AgentProviderKind: String, CaseIterable, Sendable, Identifiable
         switch self {
         case .claudeCode: AgentEffort.allCases.filter { $0 != .ultra }
         case .codex: AgentEffort.allCases
+        case .antigravity: [.low, .medium, .high, .xhigh]
         }
     }
 
@@ -233,11 +296,24 @@ nonisolated enum AgentProviderKind: String, CaseIterable, Sendable, Identifiable
         switch self {
         case .claudeCode: PermissionMode.allCases.map { .init(id: $0.rawValue, label: $0.label) }
         case .codex: AgentPermissionPreset.codexPresets
+        case .antigravity: AgentPermissionPreset.antigravityPresets
         }
     }
 
     /// Transports this CLI can run on.
-    var supportedTransports: [AgentTransport] { AgentTransport.allCases }
+    var supportedTransports: [AgentTransport] {
+        switch self {
+        case .claudeCode: AgentTransport.allCases
+        case .codex: AgentTransport.allCases
+        case .antigravity: [.headless]
+        }
+    }
+
+    var supportsFork: Bool { self == .claudeCode }
+    var supportsDynamicEfforts: Bool { self == .codex || self == .antigravity }
+    var supportsAdditionalDirectories: Bool { self == .claudeCode || self == .codex }
+    var supportsRemoteControl: Bool { self == .claudeCode || self == .codex }
+    var supportsChildSessions: Bool { self == .claudeCode || self == .codex || self == .antigravity }
 
     func resolvedTransport(preferring preferred: AgentTransport) -> AgentTransport {
         supportedTransports.contains(preferred) ? preferred : supportedTransports[0]

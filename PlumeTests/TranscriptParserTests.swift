@@ -135,6 +135,25 @@ struct TranscriptParserTests {
         #expect(call.summary.plainText == "echo hi")
     }
 
+    @Test func aResultDatesItsCall() {
+        let transcript = TranscriptParser.parse(data([
+            #"""
+            {"type":"assistant","uuid":"a1","isSidechain":false,"message":{"role":"assistant","content":[{"type":"tool_use","id":"tool-1","name":"Bash","input":{"command":"echo hi"}}]}}
+            """#,
+            #"""
+            {"type":"user","uuid":"u1","isSidechain":false,"timestamp":"2026-12-15T15:28:16.500Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool-1","content":"hi"}]}}
+            """#,
+        ]))
+
+        guard case .toolCall(let call) = transcript.messages[0].blocks.first else {
+            Issue.record("expected a tool call block")
+            return
+        }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        #expect(call.answeredAt == formatter.date(from: "2026-12-15T15:28:16.500Z"))
+    }
+
     @Test func aFailedResultMarksItsCall() {
         let transcript = TranscriptParser.parse(data([
             #"""

@@ -246,6 +246,50 @@ struct CodexSessionTests {
         #expect(!session.isWorking)
     }
 
+    @Test func aTurnFinishesWithAnOpenToolAndAnUnphasedReply() throws {
+        let (session, client, _) = makeSession()
+        let tab = session.tabID
+        let store = session.itemStore
+        client.receive(#"{"method":"turn/started","params":{"threadId":"t","turn":{"id":"a"}}}"#)
+        client.receive(#"{"method":"item/completed","params":{"turnId":"a","item":{"id":"u","type":"userMessage","content":[{"type":"text","text":"Go"}]}}}"#)
+        client.receive(#"{"method":"item/started","params":{"turnId":"a","item":{"id":"tool","type":"commandExecution","command":"sleep 10"}}}"#)
+        client.receive(#"{"method":"item/completed","params":{"turnId":"a","item":{"id":"answer","type":"agentMessage","text":"Started"}}}"#)
+
+        let live = try #require(store.transcript(forTab: tab)).messages
+        let running = ChatTurnCollapse.plan(for: live, status: .working, policy: .init())
+        #expect(running.member("a#answer")?.isHidden == false)
+        #expect(running.newest.live?.activity != nil)
+        #expect(running.newest.liveGroup == nil)
+
+        client.receive(#"{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"a","status":"completed","items":[]}}}"#)
+        let completed = try #require(store.transcript(forTab: tab)).messages
+        #expect(completed.filter(\.closesTurn).map(\.id) == ["a#answer"])
+        #expect(!completed.contains { $0.isLive })
+        for status in [TaskStatus.working, .waitingOnSubagents, .waitingOnBackgroundTasks] {
+            let plan = ChatTurnCollapse.plan(for: completed, status: status, policy: .init())
+            #expect(plan.member("a#answer")?.isHidden == false)
+            #expect(plan.member("a#tool")?.isHidden == true)
+            #expect(plan.toggle(before: "a#tool")?.activity == nil)
+            #expect(plan.finishedMessageIDs == ["a#tool", "a#answer"])
+            #expect(plan.suppressesWorkingIndicator == (status == .working))
+        }
+
+        let snapshot = try #require(store.snapshot(tabID: tab, threadID: "t"))
+        let reopened = CodexItemStore()
+        let data = try JSONEncoder().encode(snapshot)
+        reopened.restoreSnapshot(tabID: tab, snapshot: try JSONDecoder().decode(CodexHistoryCache.Snapshot.self, from: data))
+        #expect(reopened.transcript(forTab: tab)?.messages == completed)
+    }
+
+    @Test func aLateUnknownCompletionCannotAppendBehindANewTurn() {
+        let (session, client, _) = makeSession()
+        client.receive(#"{"method":"turn/started","params":{"threadId":"t","turn":{"id":"new"}}}"#)
+        client.receive(#"{"method":"item/started","params":{"turnId":"new","item":{"id":"answer","type":"agentMessage","text":"Live"}}}"#)
+        client.receive(#"{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"old","status":"completed","items":[{"id":"answer","type":"agentMessage","text":"Stale"}]}}}"#)
+        #expect(session.isWorking)
+        #expect(session.itemStore.transcript(forTab: session.tabID)?.messages.map(\.id) == ["new#answer"])
+    }
+
     @Test func aFailedTurnReportsItsMessage() {
         let (session, client, _) = makeSession()
         client.receive(#"{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"x","status":"failed","error":{"message":"model exploded"}}}}"#)
@@ -560,6 +604,151 @@ struct CodexSessionTests {
         client.receive(#"{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}}"#)
 
         #expect(outcomes.map(\.isParentDriven) == [true])
+    }
+
+    @Test func checklistFollowsOnlyTheActiveRootTurn() async throws {
+        let (session, client, sent) = makeSession()
+        defer {
+            session.stop()
+            session.itemStore.forget(tabID: session.tabID)
+            CodexSubagentStore.shared.forget(tabID: session.tabID)
+        }
+        _ = try await startedTurn(session, client: client, sent: sent)
+        let update = #"{"method":"turn/plan/updated","params":{"threadId":"thread-1","turnId":"turn-1","plan":[{"step":"Read","status":"completed"},{"step":"Test","status":"pending"},{"step":"Edit","status":"inProgress"}]}}"#
+        client.receive(update)
+        #expect(session.turnProgress?.steps.map(\.text) == ["Read", "Test", "Edit"])
+        #expect(session.turnProgress?.count == "1/3")
+        #expect(session.turnProgress?.sidebarStep?.text == "Edit")
+        #expect(session.planProposal == nil)
+
+        let finished = update.replacingOccurrences(of: "pending", with: "completed")
+            .replacingOccurrences(of: "inProgress", with: "completed")
+        client.receive(finished.replacingOccurrences(of: "turn-1", with: "old"))
+        client.receive(finished.replacingOccurrences(of: "thread-1", with: "child"))
+        #expect(session.turnProgress?.count == "1/3")
+        client.receive(finished)
+        #expect(session.turnProgress?.count == "3/3")
+        #expect(session.turnProgress?.sidebarStep == nil)
+
+        client.receive(#"{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"next"}}}"#)
+        #expect(session.turnProgress == nil)
+        let next = update.replacingOccurrences(of: "turn-1", with: "next")
+        client.receive(next)
+        client.receive(#"{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"next","status":"interrupted"}}}"#)
+        client.receive(next)
+        #expect(session.turnProgress == nil)
+    }
+
+    @Test func sideQuestionReconnectLeavesTheDisconnectedSessionAndQueueUntouched() throws {
+        let task = WorkTask(title: "Test", orderIndex: 0)
+        let tab = TaskTab(kind: .agent, orderIndex: 0, task: task)
+        tab.provider = .codex
+        tab.agentSessionID = UUID().uuidString
+        let manager = AgentSessionManager.shared
+        let ownerTabID = UUID()
+        _ = manager.session(for: ownerTabID, taskID: task.id, provider: .codex)
+        defer { manager.closeSession(for: ownerTabID) }
+        // A missed guard must fail ownership checks before starting a server.
+        try #require(manager.claimCodexThread(tab.agentSessionID, for: ownerTabID))
+        let session = try #require(manager.session(for: tab.id, taskID: task.id, provider: .codex) as? CodexSession)
+        defer {
+            manager.closeSession(for: tab.id)
+            session.itemStore.forget(tabID: tab.id)
+        }
+        session.submit(text: "Queued follow-up")
+        session.stop()
+
+        let resumed = AgentLauncher.relaunchHeadless(task: task, tab: tab, requiresEmptyQueue: true)
+
+        #expect(resumed == nil)
+        #expect(manager.existingSession(for: tab.id) as? CodexSession === session)
+        #expect(session.queuedMessages.map(\.plainText) == ["Queued follow-up"])
+    }
+
+    @Test func sideQuestionWaitsForTheResumedThreadAndSkipsAnEmptySnapshot() async throws {
+        let (session, client, sent) = makeSession()
+        defer {
+            session.stop()
+            session.itemStore.forget(tabID: session.tabID)
+            CodexSubagentStore.shared.forget(tabID: session.tabID)
+            CodexCatalogStore.shared.forget(tabID: session.tabID)
+            TabDirectoryStore.shared.forget(tabID: session.tabID)
+        }
+        session.start(workingDirectory: "/tmp/project", resumeThreadID: "saved", model: nil, environment: [:])
+        let sideQuestion = Task { await session.askSideQuestion("What happened?", threadID: "saved") }
+        var cursor = 0
+        try await answer("initialize", result: .object([:]), client: client, sent: sent, cursor: &cursor)
+        try await answer("account/rateLimits/read", result: .object([:]), client: client, sent: sent, cursor: &cursor)
+        try await answer("model/list", result: .object(["data": .array([])]), client: client, sent: sent, cursor: &cursor)
+        try await answer("permissionProfile/list", result: .object(["data": .array([])]), client: client, sent: sent, cursor: &cursor)
+        try await answer("thread/resume", result: .object(["thread": .object(["id": .string("saved")])]),
+                         client: client, sent: sent, cursor: &cursor)
+        try await waitUntil { sent().contains { requestMethod(in: $0) == "thread/items/list" } }
+        #expect(session.sideQuestions.isEmpty)
+        #expect(!sent().contains { requestMethod(in: $0) == "thread/turns/list" })
+        try await answer("thread/items/list", result: .object(["data": .array([])]), client: client, sent: sent, cursor: &cursor)
+        try await answer("thread/turns/list", result: .object(["data": .array([])]), client: client, sent: sent, cursor: &cursor)
+        #expect(await sideQuestion.value == "No completed turns with text are available yet.")
+        let request = sent().compactMap(decodedObject).first { $0["method"] == .string("thread/turns/list") }
+        #expect(request?["params"]?["threadId"] == .string("saved"))
+        #expect(!sent().contains { requestMethod(in: $0) == "turn/start" })
+        #expect(await session.askSideQuestion("Wrong thread", threadID: "other") != nil)
+        #expect(session.sideQuestions.count == 1)
+    }
+
+    @Test func compactWaitsForTurnNotificationAndQueuesOrdinaryMessages() async throws {
+        let (session, client, sent) = makeSession()
+        defer {
+            session.stop()
+            session.itemStore.forget(tabID: session.tabID)
+        }
+        #expect(await session.compact() != nil)
+        var cursor = try await startedTurn(session, client: client, sent: sent)
+        #expect(await session.compact() != nil)
+        client.receive(#"{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}}"#)
+        await waitForObservedCondition { session.compactAvailability == .available }
+        let compact = Task { await session.compact() }
+        try await answer("thread/compact/start", result: .object([:]), client: client, sent: sent, cursor: &cursor)
+        #expect(await compact.value == nil)
+        #expect(await session.compact() != nil)
+        session.submit(text: "after compaction")
+        #expect(session.queuedMessages.count == 1)
+        client.receive(#"{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"manual"}}}"#)
+        #expect(session.queuedMessages.count == 1)
+        client.receive(#"{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"manual","status":"completed"}}}"#)
+        try await answer("turn/start", result: .object(["turn": .object(["id": .string("next")])]),
+                         client: client, sent: sent, cursor: &cursor)
+        #expect(session.queuedMessages.isEmpty)
+    }
+
+    @Test func compactFailureAllowsRetry() async throws {
+        let (session, client, sent) = makeSession()
+        defer {
+            session.stop()
+            session.itemStore.forget(tabID: session.tabID)
+        }
+        var cursor = try await startedTurn(session, client: client, sent: sent)
+        client.receive(#"{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}}"#)
+        await waitForObservedCondition { session.compactAvailability == .available }
+        let compact = Task { await session.compact() }
+        try await waitUntil { sent().contains { self.requestMethod(in: $0) == "thread/compact/start" } }
+        let request = try #require(sent().compactMap(decodedObject).first { $0["method"] == .string("thread/compact/start") })
+        #expect(request["params"]?["threadId"] == .string("thread-1"))
+        let id = try #require(request["id"])
+        cursor += 1
+        session.submit(text: "Keep this message")
+        #expect(session.queuedMessages.count == 1)
+        let error = JSONValue.object(["code": .number(-1), "message": .string("Unavailable")])
+        let data = try JSONEncoder().encode(JSONValue.object(["id": id, "error": error]))
+        client.receive(String(decoding: data, as: UTF8.self))
+        #expect(await compact.value != nil)
+        try await answer("turn/start", result: .object(["turn": .object(["id": .string("next")])]),
+                         client: client, sent: sent, cursor: &cursor)
+        #expect(session.queuedMessages.isEmpty)
+        client.receive(#"{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"next","status":"completed"}}}"#)
+        // The turn/start continuation may still have to acknowledge the queued turn.
+        await waitForObservedCondition { session.compactAvailability == .available }
+        #expect(session.compactAvailability == .available)
     }
 
     /// Starts a thread and a turn, `turn-1`, for "start".

@@ -19,7 +19,7 @@ enum MarkdownSource {
         case .thinking, .toolCall, .injected, .slashCommandPrompt, .notice, .image, .working,
              .waitingOnSubagents, .agentPeer, .agentMessageToggle:
             nil
-        case .turnToggle, .turnSummary:
+        case .turnToggle, .turnGroup, .turnSummary:
             nil
         }
     }

@@ -60,7 +60,7 @@ struct ChildSessionCloseTests {
         let sideways = unrelated.id.uuidString
         #expect(await coordinator.closeSession(.init(sessionID: sideways), from: parent) == .failure(.notRelated(sideways)))
         #expect(await coordinator.closeSession(.init(sessionID: parent.id.uuidString), from: child)
-            == .failure(.failed("This session cannot close sessions.")))
+            == .failure(.notRelated(parent.id.uuidString)))
         #expect(unrelated.isLive)
         #expect(parent.isLive)
     }
@@ -75,6 +75,72 @@ struct ChildSessionCloseTests {
 
         #expect(closed == .success(ChildSessionFormats.closed(title: "Fix", worktree: "/wt/fix")))
         #expect(!task.liveTabs.contains { $0.id == child.id })
+    }
+
+    @Test func aChildCanCloseItsOwnChildButTheRootCannot() async throws {
+        let (task, parent, child) = try makeFamily()
+        let grandchild = TaskStore.addChildTab(to: task, parent: child, in: context)
+        try context.save()
+        let request = CloseSessionRequest(sessionID: grandchild.id.uuidString)
+        let coordinator = ChildSessionCoordinator.shared
+        #expect(await coordinator.closeSession(request, from: parent) == .failure(.notRelated(request.sessionID)))
+        _ = try await coordinator.closeSession(request, from: child).get()
+        #expect(!grandchild.isLive)
+        #expect(child.isLive)
+    }
+
+    @Test func aSubagentMovesWithItsParentAndIsForgottenWhenTheTaskIsArchived() throws {
+        let (task, parent, _) = try makeFamily()
+        let store = PlumeSubagentStore.shared
+        let subagent = store.add(to: parent, provider: .codex)
+        defer { store.forget(subagent) }
+        let session = AgentSessionManager.shared.session(for: subagent.id, taskID: task.id, provider: .codex)
+        StatusEngine.shared.register(tabID: subagent.id, taskID: task.id, status: .working)
+        let elsewhere = TaskStore.createTask(in: context, siblings: [task])
+        try #require(TaskStore.moveTab(parent, to: elsewhere))
+        #expect(session.taskID == elsewhere.id)
+        #expect(StatusEngine.shared.taskID(forTab: subagent.id) == elsewhere.id)
+        TaskStore.archive(elsewhere)
+        #expect(store.children(of: parent.id).isEmpty)
+        #expect(!subagent.isSessionOpen)
+        #expect(AgentSessionManager.shared.existingSession(for: subagent.id) == nil)
+        #expect(StatusEngine.shared.taskID(forTab: subagent.id) == nil)
+    }
+
+    @Test func aSubagentRepliesToItsImmediateParentAndTakesFollowUpsWithoutATab() async throws {
+        let (task, root, parent) = try makeFamily()
+        let coordinator = ChildSessionCoordinator.shared
+        let store = PlumeSubagentStore.shared
+        let subagent = store.add(to: parent, provider: .claudeCode)
+        defer { TaskStore.closeTab(parent, in: context) }
+        try context.save()
+        #expect(task.tabs.count == 2)
+        #expect(subagent.task == nil)
+        #expect(subagent.modelContext == nil)
+        #expect(TaskStore.openChildren(of: parent).isEmpty)
+        #expect(ChildSessionCoordinator.launchDirectories(for: parent) == [AppPaths.sideSessionNotesDirectory(parentTabID: parent.id).path])
+        let child = try #require(AgentSessionManager.shared.session(for: subagent.id, taskID: task.id) as? HeadlessSession)
+        coordinator.attach(to: child, task: task, tab: subagent)
+        let lines = Lines()
+        child.debugLineSink = { lines.all.append($0) }
+        let parentSession = try workingSession(of: parent, in: task, lines: lines)
+        coordinator.attach(to: parentSession, task: task, tab: parent)
+        let request = SendMessageRequest(to: subagent.id.uuidString, message: "inspect again")
+        #expect(await coordinator.simulateMessage(request, from: root) == .failure(.notRelated(request.to)))
+        _ = try await coordinator.simulateMessage(request, from: parent).get()
+        #expect(lines.all.last?.contains(request.message) == true)
+        child.handle(try #require(StreamJSONDecoder.decode(line: Self.result)))
+        #expect(!lines.all.contains { $0.contains("DONE") })
+        parentSession.handle(try #require(StreamJSONDecoder.decode(line: Self.result)))
+        #expect(lines.all.contains { $0.contains("DONE") })
+        #expect(coordinator.simulateUserMessage(in: root) == nil)
+        _ = try await coordinator.simulateMessage(request, from: parent).get()
+        #expect(child.isWorking)
+        child.handle(try #require(StreamJSONDecoder.decode(line: Self.result)))
+        _ = try await coordinator.closeSession(.init(sessionID: request.to), from: parent).get()
+        #expect(store.child(id: subagent.id) == nil)
+        #expect(AgentSessionManager.shared.existingSession(for: subagent.id) == nil)
+        #expect(ChildSessionCoordinator.launchDirectories(for: parent).isEmpty)
     }
 
     @Test func aWorkingChildIsRefusedWithoutForce() async throws {

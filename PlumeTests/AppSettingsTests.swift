@@ -24,6 +24,18 @@ struct AppSettingsTests {
         #expect(settings.worktreeBasePath == nil)
     }
 
+    #if DEBUG
+    @Test func codexProgressDefaultsToComposerAndRemembersDebugOverride() {
+        let defaults = makeDefaults()
+        let settings = AppSettings(defaults: defaults)
+        #expect(!settings.showsCodexProgressInInfoPane)
+        settings.showsCodexProgressInInfoPane = true
+        #expect(AppSettings(defaults: defaults).showsCodexProgressInInfoPane)
+        settings.showsCodexProgressInInfoPane = false
+        #expect(!AppSettings(defaults: defaults).showsCodexProgressInInfoPane)
+    }
+    #endif
+
     @Test func worktreeBasePathPersists() {
         let defaults = makeDefaults()
         let settings = AppSettings(defaults: defaults)
@@ -162,6 +174,48 @@ struct AppSettingsTests {
 
         let reloaded = AppSettings(defaults: defaults)
         #expect(reloaded.defaultEffort == .xhigh)
+    }
+
+    @Test func switchingDefaultProviderClampsDefaultEffortToSupportedLevels() {
+        let defaults = makeDefaults()
+        let settings = AppSettings(defaults: defaults)
+        settings.defaultEffort = .max
+        #expect(settings.resolvedDefaultEffort(for: .antigravity) == .xhigh)
+
+        settings.defaultProvider = .antigravity
+        #expect(settings.defaultEffort == .xhigh)
+        #expect(AgentProviderKind.antigravity.efforts.contains(settings.defaultEffort))
+
+        let reloaded = AppSettings(defaults: defaults)
+        #expect(reloaded.defaultProvider == .antigravity)
+        #expect(reloaded.defaultEffort == .xhigh)
+    }
+
+    @Test func initClampsStoredEffortIncompatibleWithStoredProvider() {
+        let defaults = makeDefaults()
+        defaults.set(AgentProviderKind.antigravity.rawValue, forKey: "providerID")
+        defaults.set(AgentEffort.max.rawValue, forKey: "defaultEffortRaw")
+
+        let settings = AppSettings(defaults: defaults)
+        #expect(settings.defaultProvider == .antigravity)
+        #expect(settings.defaultEffort == .xhigh)
+    }
+
+    @Test func antigravityAutoCompactOverrideDefaultsEmptyPersistsAndValidates() {
+        let defaults = makeDefaults()
+        let initial = AppSettings(defaults: defaults)
+        #expect(initial.antigravityAutoCompactOverride == "")
+        #expect(initial.validatedAntigravityAutoCompactOverride == nil)
+
+        initial.antigravityAutoCompactOverride = " 300K \n"
+        let reloadedValid = AppSettings(defaults: defaults)
+        #expect(reloadedValid.antigravityAutoCompactOverride == " 300K \n")
+        #expect(reloadedValid.validatedAntigravityAutoCompactOverride == "300K")
+
+        reloadedValid.antigravityAutoCompactOverride = "100.1%"
+        let reloadedInvalid = AppSettings(defaults: defaults)
+        #expect(reloadedInvalid.antigravityAutoCompactOverride == "100.1%")
+        #expect(reloadedInvalid.validatedAntigravityAutoCompactOverride == nil)
     }
 
     @Test func showsPullRequestStatusDefaultsToOnWhenUnset() {

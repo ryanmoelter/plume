@@ -235,6 +235,7 @@ struct TaskRowView: View {
         let nestedAgentTabs = TaskStore.nestedAgentTabs(of: task)
         let titleProvider = showsAgentProviders ? TaskRowDetails.titleProvider(in: nestedAgentTabs) : nil
         let agentTabIDs = nestedAgentTabs.map(\.item.id)
+        let progress = sidebarProgress
         let hasSeveralAgents = agentTabIDs.count > 1
         let links = linkSets(of: nestedAgentTabs)
         let working = Set(links.flatMap(\.issues).map(\.identifier))
@@ -301,6 +302,7 @@ struct TaskRowView: View {
                     status: status,
                     workStartedAt: StatusEngine.shared.workStarted(forTask: task.id),
                     isUnread: isUnread,
+                    delegatedWorkHidesUnread: false,
                     glyphWidth: hasSeveralAgents ? Self.badgeColumnWidth : nil
                 )
             }
@@ -313,6 +315,16 @@ struct TaskRowView: View {
 
             if let title = cap.toggleTitle, let symbol = cap.toggleSymbol {
                 agentCapToggle(title: title, symbol: symbol)
+            }
+
+            if let progress, let step = progress.sidebarStep {
+                HStack(spacing: 4) {
+                    Text(step.text).lineLimit(1)
+                    Text(progress.count).monospacedDigit().fixedSize()
+                }
+                .font(.caption)
+                .emphasis(.secondary)
+                .plumeID(AccessibilityID.taskProgress, label: step.text, value: progress.count)
             }
 
             // A folded header's activity shows here until it unfolds.
@@ -329,7 +341,8 @@ struct TaskRowView: View {
             agentTabIDs: agentTabIDs,
             provider: titleProvider,
             starter: titleMark?.starter,
-            isUnread: isUnread
+            isUnread: isUnread,
+            progress: progress
         ))
         .plumeID(AccessibilityID.taskRow, label: TitleStore.shared.displayTitle(for: task), value: isSelected ? "selected" : nil, invoke: selectRow)
         // Adding or closing an agent tab changes how many groups the row
@@ -397,6 +410,20 @@ struct TaskRowView: View {
         for directory in change.gitToWatch { GitStateStore.shared.watch(directory) }
         for directory in change.pullRequestsToWatch { PullRequestStore.shared.watch(directory) }
         watched.apply(change)
+    }
+
+    private var sidebarProgress: CodexTurnProgress? {
+        let tabs = task.orderedLiveTabs.filter { $0.kind == .agent && $0.provider == .codex && $0.transport == .headless }
+        let focused = focusedAgentTabID
+        var firstUnfinished: CodexTurnProgress?
+        for tab in tabs {
+            if let session = AgentSessionManager.shared.existingSession(for: tab.id) as? CodexSession,
+               let progress = session.turnProgress, progress.sidebarStep != nil {
+                if tab.id == focused { return progress }
+                if firstUnfinished == nil { firstUnfinished = progress }
+            }
+        }
+        return firstUnfinished
     }
 
     /// A selected terminal keeps the last focused agent's group unfolded.
@@ -865,11 +892,13 @@ struct TaskRowView: View {
         return references.filter { seen.insert($0).inserted }
     }
 
+    /// A tab still waiting on its own delegated work keeps its dot to itself,
+    /// but another tab's unread turn still shows over it.
     static func isUnread(_ task: WorkTask, status: TaskStatus) -> Bool {
-        UnreadStore.showsUnread(
-            taskStatus: status,
-            hasUnreadTab: UnreadStore.shared.hasUnread(among: TaskStore.unreadSourceTabIDs(of: task))
-        )
+        let unread = TaskStore.unreadSourceTabIDs(of: task).filter {
+            UnreadStore.shared.isUnread(tabID: $0) && !StatusEngine.shared.status(forTab: $0).hidesUnread
+        }
+        return !unread.isEmpty && !status.wantsAttention
     }
 
     private func accessibilityLabel(
@@ -877,14 +906,16 @@ struct TaskRowView: View {
         agentTabIDs: [UUID],
         provider: AgentProviderKind?,
         starter: TaskRowDetails.Starter?,
-        isUnread: Bool
+        isUnread: Bool,
+        progress: CodexTurnProgress?
     ) -> String {
-        ([provider?.displayName, TitleStore.shared.displayTitle(for: task)].compactMap { $0 }
+        let progressLabel = if let progress, let step = progress.sidebarStep { "\(step.text), \(progress.count)" } else { nil as String? }
+        return ([provider?.displayName, TitleStore.shared.displayTitle(for: task)].compactMap { $0 }
             + (starter.map { [$0.accessibilityText] } ?? [])
             + (task.taskDescription.isEmpty ? [] : [task.taskDescription])
             + (isUnread ? ["unread"] : [])
             + lines.compactMap { TaskRowDetails.accessibilityText($0, forgeForDirectory: PullRequestStore.shared.forge(for:)) }
-            + [TaskActivityRow.accessibilityText(tabIDs: agentTabIDs)].compactMap { $0 }).joined(separator: ", ")
+            + [progressLabel, TaskActivityRow.accessibilityText(tabIDs: agentTabIDs)].compactMap { $0 }).joined(separator: ", ")
     }
 }
 

@@ -8,6 +8,7 @@ struct UnreadPersistence {
     var unread: UnreadStore = .shared
     var transcripts: TranscriptStore = .shared
     var codexItems: CodexItemStore = .shared
+    var antigravityItems: AntigravityItemStore = .shared
     var codexCache: CodexHistoryCache? = .shared
 
     static func persists(_ tab: TaskTab) -> Bool {
@@ -27,6 +28,10 @@ struct UnreadPersistence {
         }
         codexItems.onLatestItemChanged = { [unread] tabID, itemID in
             guard let tab = tab(tabID), Self.persists(tab), tab.provider == .codex else { return }
+            unread.latestMessageChanged(tabID: tabID, to: itemID)
+        }
+        antigravityItems.onLatestItemChanged = { [unread] tabID, itemID in
+            guard let tab = tab(tabID), Self.persists(tab), tab.provider == .antigravity else { return }
             unread.latestMessageChanged(tabID: tabID, to: itemID)
         }
         // A Claude Code tab's transcript read is already on its way. A Codex
@@ -72,6 +77,8 @@ struct UnreadPersistence {
                     guard unread.isAwaitingRestore(tabID: tabID) else { return }
                     unread.latestMessageChanged(tabID: tabID, to: latest)
                 })
+            case .antigravity:
+                unread.latestMessageChanged(tabID: tab.id, to: nil)
             }
         }
         return cacheReads

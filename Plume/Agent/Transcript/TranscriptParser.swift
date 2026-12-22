@@ -351,7 +351,8 @@ nonisolated enum TranscriptParser {
                             result: nil,
                             artifact: ArtifactToolCall(name: name, input: input),
                             sentFiles: SentUserFiles(name: name, input: input),
-                            agentMessageSend: AgentMessageSend(name: name, input: input)
+                            agentMessageSend: AgentMessageSend(name: name, input: input),
+                            calledAt: entry.timestamp
                         )
                         pendingAssistantBlocks.append(.toolCall(call))
                         pendingToolCalls[id] = .pendingAssistant(blockIndex: pendingAssistantBlocks.count - 1)
@@ -413,7 +414,8 @@ nonisolated enum TranscriptParser {
                         images: result.images,
                         isError: result.isError,
                         workflowLaunch: entry.toolUseResult?.workflowLaunch,
-                        directoryMove: directoryMove
+                        directoryMove: directoryMove,
+                        answeredAt: entry.timestamp
                     )
                 }
 
@@ -548,7 +550,8 @@ nonisolated enum TranscriptParser {
             images: [ChatImage],
             isError: Bool,
             workflowLaunch: WorkflowLaunch?,
-            directoryMove: DirectoryMove?
+            directoryMove: DirectoryMove?,
+            answeredAt: Date?
         ) {
             guard let location = pendingToolCalls.removeValue(forKey: toolUseId) else { return }
             switch location {
@@ -559,8 +562,10 @@ nonisolated enum TranscriptParser {
                 call.result = content
                 call.resultImages = images
                 call.didFail = isError
+                call.isBlockedByAutoMode = AutoModeDenial.blocks(result: content, isError: isError)
                 if call.name == WorkflowLaunch.toolName { call.workflowLaunch = workflowLaunch?.named(fallback: call.summary.detail) }
                 call.directoryMove = directoryMove
+                call.answeredAt = answeredAt
                 pendingAssistantBlocks[blockIndex] = .toolCall(call)
             case .flushedMessage(let messageIndex, let blockIndex):
                 guard transcript.messages.indices.contains(messageIndex),
@@ -570,8 +575,10 @@ nonisolated enum TranscriptParser {
                 call.result = content
                 call.resultImages = images
                 call.didFail = isError
+                call.isBlockedByAutoMode = AutoModeDenial.blocks(result: content, isError: isError)
                 if call.name == WorkflowLaunch.toolName { call.workflowLaunch = workflowLaunch?.named(fallback: call.summary.detail) }
                 call.directoryMove = directoryMove
+                call.answeredAt = answeredAt
                 transcript.messages[messageIndex].blocks[blockIndex] = .toolCall(call)
             }
         }

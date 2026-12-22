@@ -24,11 +24,43 @@ final class PlumeMCPServer {
 
     let name = PlumeMCPServer.serverName
 
-    enum Role: Equatable {
+    nonisolated enum Role: Equatable {
         case parent
-        /// A session another one started, which may message its parent but
-        /// start no sessions of its own.
-        case child(parentID: String)
+        case child(parentID: String, canStartTabs: Bool)
+        case subagent(parentID: String)
+
+        @MainActor
+        init(tab: TaskTab, isSubagent: Bool) {
+            if isSubagent {
+                self = .subagent(parentID: tab.parentTabIDRaw)
+            } else if tab.isChildSession {
+                self = .child(
+                    parentID: tab.parentTabIDRaw,
+                    canStartTabs: tab.effectiveChildSessionDepth < TaskTab.maximumChildSessionDepth
+                )
+            } else {
+                self = .parent
+            }
+        }
+
+        var parentID: String? {
+            switch self {
+            case .parent: nil
+            case .child(let id, _), .subagent(let id): id
+            }
+        }
+
+        var canStartTabs: Bool {
+            switch self {
+            case .parent: true
+            case .child(_, let allowed): allowed
+            case .subagent: false
+            }
+        }
+
+        var tools: [PlumeMCPTool] {
+            if case .subagent = self { [.sendMessage] } else { PlumeMCPTool.allCases }
+        }
     }
 
     struct ToolCall: Equatable {
@@ -46,6 +78,8 @@ final class PlumeMCPServer {
     }
 
     private let role: () -> Role
+    private let parentProvider: AgentProviderKind
+    private let eagerForAntigravity: Bool
     private let callTool: (ToolCall) async -> ToolResult
     /// The `permission_mode` a pending proposal was made with, by its id.
     private let proposalPermissionMode: (String) -> PermissionMode?
@@ -55,19 +89,16 @@ final class PlumeMCPServer {
 
     init(
         role: @escaping () -> Role,
+        parentProvider: AgentProviderKind = .claudeCode,
+        eagerForAntigravity: Bool = false,
         proposalPermissionMode: @escaping (String) -> PermissionMode? = { _ in nil },
         callTool: @escaping (ToolCall) async -> ToolResult
     ) {
         self.role = role
+        self.parentProvider = parentProvider
+        self.eagerForAntigravity = eagerForAntigravity
         self.proposalPermissionMode = proposalPermissionMode
         self.callTool = callTool
-    }
-
-    func tools(for role: Role) -> [PlumeMCPTool] {
-        switch role {
-        case .parent: PlumeMCPTool.allCases
-        case .child: [.sendMessage]
-        }
     }
 
     nonisolated static func isPlumeTool(_ toolName: String) -> Bool {
@@ -137,7 +168,20 @@ final class PlumeMCPServer {
         case "initialize":
             return Self.result(id: id, initializeResult(params: params))
         case "tools/list":
-            return Self.result(id: id, .object(["tools": .array(tools(for: role()).map { Self.definition($0, role: role()) })]))
+            let currentRole = role()
+            return Self.result(
+                id: id,
+                .object([
+                    "tools": .array(currentRole.tools.map {
+                        Self.definition(
+                            $0,
+                            role: currentRole,
+                            parentProvider: parentProvider,
+                            eagerForAntigravity: eagerForAntigravity
+                        )
+                    })
+                ])
+            )
         case "tools/call":
             return await callResult(id: id, params: params)
         case "ping":
@@ -168,11 +212,14 @@ final class PlumeMCPServer {
     }
 
     private func initializeResult(params: [String: JSONValue]) -> JSONValue {
-        .object([
+        let instructions = parentProvider == .antigravity
+            ? ChildSessionFormats.antigravityInstructions(for: role())
+            : ChildSessionFormats.instructions(for: role())
+        return .object([
             "protocolVersion": params["protocolVersion"] ?? .string(Self.protocolVersion),
             "capabilities": .object(["tools": .object([:])]),
             "serverInfo": .object(["name": .string(name), "version": .string("1")]),
-            "instructions": .string(ChildSessionFormats.instructions(for: role()))
+            "instructions": .string(instructions)
         ])
     }
 
@@ -182,11 +229,15 @@ final class PlumeMCPServer {
             return Self.error(id: id, code: -32602, message: "Unknown tool: \(name)")
         }
         let result: ToolResult
-        if tools(for: role()).contains(tool) {
+        if role().tools.contains(tool) {
+            let meta = params["_meta"]?.objectValue
+            // Without an id the transcript also carries, an offer card has no row to draw on.
+            let toolUseID = meta?["claudecode/toolUseId"]?.stringValue
+                ?? meta?["toolCallId"]?.stringValue
             let call = ToolCall(
                 tool: tool,
                 arguments: params["arguments"]?.objectValue ?? [:],
-                toolUseID: params["_meta"]?.objectValue?["claudecode/toolUseId"]?.stringValue
+                toolUseID: toolUseID
             )
             let running = Task { await callTool(call) }
             let key = Self.key(id)
@@ -194,7 +245,7 @@ final class PlumeMCPServer {
             result = await running.value
             inFlight[key] = nil
         } else {
-            result = .failure("\(tool.rawValue) is not available here: a session another session started can only message the session that started it.")
+            result = .failure("\(tool.rawValue) is not available here. A subagent can only message its parent.")
         }
         var payload: [String: JSONValue] = [
             "content": .array([.object(["type": .string("text"), "text": .string(result.text)])])
@@ -215,11 +266,20 @@ final class PlumeMCPServer {
         ])
     }
 
-    private static func definition(_ tool: PlumeMCPTool, role: Role) -> JSONValue {
-        .object([
+    private static func definition(
+        _ tool: PlumeMCPTool,
+        role: Role,
+        parentProvider: AgentProviderKind,
+        eagerForAntigravity: Bool
+    ) -> JSONValue {
+        var fields: [String: JSONValue] = [
             "name": .string(tool.rawValue),
             "description": .string(ChildSessionFormats.description(of: tool, role: role)),
-            "inputSchema": ChildSessionFormats.inputSchema(of: tool, role: role)
-        ])
+            "inputSchema": ChildSessionFormats.inputSchema(of: tool, role: role, parentProvider: parentProvider)
+        ]
+        if eagerForAntigravity {
+            fields["_meta"] = .object(["antigravity/alwaysLoad": .bool(true)])
+        }
+        return .object(fields)
     }
 }

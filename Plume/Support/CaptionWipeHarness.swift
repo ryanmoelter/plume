@@ -3,7 +3,7 @@ import AppKit
 import SwiftUI
 
 /// `PLUME_CAPTION_HARNESS=1` opens a small window with a real collapsed
-/// `ChatTurnToggleRow` that loops a scripted live turn: the working verb,
+/// `ChatTurnRow` that loops a scripted live turn: the working verb,
 /// four Bash labels sharing a prefix, the finish, then a one-line summary.
 /// It lets the control server record the row's wipes (`recordStart` with
 /// `target={"id":"caption-harness"}`) without a live agent.
@@ -38,7 +38,7 @@ private struct CaptionWipeHarnessView: View {
     ]
 
     var body: some View {
-        ChatTurnToggleRow(toggle: toggle, key: toggle.turnKey, onToggle: {})
+        ChatTurnRow(label: toggle, key: toggle.turnKey, controlID: AccessibilityID.chatTurnToggle, help: ("", ""), onToggle: {})
             .frame(width: 480, alignment: .leading)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -68,7 +68,7 @@ private struct CaptionWipeHarnessView: View {
     }
 
     private static func describe(_ toggle: ChatTurnCollapse.Toggle) -> String {
-        ChatTurnToggleRow.controlValue(of: toggle)
+        ChatTurnRow.controlValue(of: toggle)
     }
 }
 #endif

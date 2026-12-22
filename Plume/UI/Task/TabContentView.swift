@@ -185,6 +185,13 @@ struct TabContentView: View {
             } else {
                 Color.clear
             }
+        case .web:
+            // The page keeps its web view, so a hidden tab unmounts.
+            if isVisible {
+                WebTabView(tab: tab, isVisible: isVisible, isFocused: isFocused)
+            } else {
+                Color.clear
+            }
         }
     }
 }
@@ -325,8 +332,13 @@ private struct HeadlessAgentTabContent: View {
     /// this tab's transcript. Resuming on top of one forks the transcript and
     /// leaves both sides blind to the other's turns.
     private func isSessionWrittenElsewhere() -> Bool {
-        if tab.provider == .codex {
+        switch tab.provider {
+        case .codex:
             return AgentSessionManager.shared.isCodexThreadOwnedElsewhere(tab.agentSessionID, by: tab.id)
+        case .antigravity:
+            return false
+        case .claudeCode:
+            break
         }
         guard
             let sessionID = tab.agentSessionID,

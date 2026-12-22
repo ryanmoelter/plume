@@ -20,6 +20,91 @@ struct ChatActivityPacerTests {
         .init(id: name, activity: tool(name), isAnswered: true)
     }
 
+    /// A quick agent's turn: text, a call answered before the next build,
+    /// text, another call. Each group names its own call, and keeps it
+    /// after it is answered, rather than reading the working verb.
+    @Test func eachLiveGroupNamesItsCallThroughAQuickTurn() {
+        func call(_ id: String, answered: Bool) -> ChatBlock {
+            var call = ToolCall(id: id, name: "Bash", summary: ToolCallSummary(name: "Bash", detail: id), input: .json("{}"))
+            call.result = answered ? "ok" : nil
+            return .toolCall(call)
+        }
+        func msg(_ id: String, _ role: ChatMessage.Role, _ blocks: [ChatBlock], live: Bool = false) -> ChatMessage {
+            ChatMessage(id: id, role: role, blocks: blocks, timestamp: t0, isLive: live)
+        }
+        let pacing = ChatActivityPacing()
+        func shown(_ messages: [ChatMessage], at seconds: TimeInterval) -> (Activity?, String?) {
+            var plan = ChatTurnCollapse.plan(for: messages, status: .working, policy: .init())
+            pacing.pace(&plan, at: at(seconds))
+            pacing.commit()
+            guard let group = plan.newest.liveGroup else { return (nil, nil) }
+            return (ChatTurnRow.displayedActivity(of: group, at: at(seconds)), group.id)
+        }
+        let u = msg("u1", .user, [.markdown("Go")])
+        let first = [u, msg("a1", .assistant, [.markdown("Checking."), call("c1", answered: false)])]
+        #expect(shown(first, at: 0).0 == .working)
+        #expect(shown(first, at: 0.5).0 == .tool(name: "Bash", detail: "c1"))
+        let answered = [u, msg("a1", .assistant, [.markdown("Checking."), call("c1", answered: true)])]
+        #expect(shown(answered, at: 1).0 == .tool(name: "Bash", detail: "c1"))
+        let streaming = answered + [msg("a2", .assistant, [.markdown("Next")], live: true)]
+        #expect(shown(streaming, at: 1.5).1 == nil)
+        let second = answered + [msg("a2", .assistant, [.markdown("Next."), call("c2", answered: true)])]
+        #expect(shown(second, at: 2).0 == .tool(name: "Bash", detail: "c2"))
+        #expect(shown(second, at: 3).0 == .tool(name: "Bash", detail: "c2"))
+        #expect(shown(second, at: 8).0 == .tool(name: "Bash", detail: "c2"))
+    }
+
+    /// The previous group's call held, or still queued, never shows on the
+    /// group past the text after it.
+    @Test func aNewGroupNeverNamesTheCallsBeforeIt() {
+        var pacer = ChatActivityPacer()
+        pacer.receive(tool("Cat"), calls: [call("Cat")], turn: "u1", group: "g1", at: at(0))
+        pacer.receive(.working, calls: [call("Cat")], turn: "u1", group: nil, at: at(0.5))
+        pacer.receive(.working, calls: [call("Cat")], turn: "u1", group: "g2", at: at(1))
+        #expect(pacer.displayed(at: at(1)) == .working)
+
+        pacer.receive(tool("Ls"), calls: [call("Cat"), call("Ls")], turn: "u1", group: "g2", at: at(1.2))
+        #expect(pacer.displayed(at: at(1 + ChatActivityPacer.hold)) == tool("Ls"))
+
+        pacer.receive(tool("Rm"), calls: ["Cat", "Ls", "Rm"].map(call), turn: "u1", group: "g3", at: at(5))
+        #expect(pacer.displayed(at: at(5)) == .working)
+        #expect(pacer.displayed(at: at(5 + ChatActivityPacer.leadIn)) == tool("Rm"))
+    }
+
+    /// Groups came and went while the chat was away. The new live group
+    /// goes straight to its own call rather than flipping through theirs.
+    @Test func aGroupMetAfterATaskSwitchSkipsTheGroupsBeforeIt() {
+        func call(_ id: String, answered: Bool) -> ChatBlock {
+            var call = ToolCall(id: id, name: "Bash", summary: ToolCallSummary(name: "Bash", detail: id), input: .json("{}"))
+            call.result = answered ? "ok" : nil
+            return .toolCall(call)
+        }
+        let pacing = ChatActivityPacing()
+        func group(_ blocks: [ChatBlock], at seconds: TimeInterval) -> ChatTurnCollapse.Group? {
+            let messages = [
+                ChatMessage(id: "u1", role: .user, blocks: [.markdown("Go")], timestamp: t0),
+                ChatMessage(id: "a1", role: .assistant, blocks: blocks, timestamp: t0)
+            ]
+            var plan = ChatTurnCollapse.plan(for: messages, status: .working, policy: .init())
+            pacing.pace(&plan, at: at(seconds))
+            pacing.commit()
+            return plan.newest.liveGroup
+        }
+        _ = group([call("c1", answered: false)], at: 0)
+        let met = group([
+            call("c1", answered: true), .markdown("Next."),
+            call("c2", answered: true), call("c3", answered: true), .markdown("Then."),
+            call("c4", answered: false)
+        ], at: 60)
+        let shown = stride(from: 60.0, through: 64, by: 0.1).compactMap { time in
+            met.flatMap { ChatTurnRow.displayedActivity(of: $0, at: at(time)) }
+        }
+        #expect(!shown.isEmpty)
+        #expect(shown.allSatisfy { $0 == .working || $0 == .tool(name: "Bash", detail: "c4") })
+        #expect(met.flatMap { ChatTurnRow.displayedActivity(of: $0, at: at(60 + ChatActivityPacer.leadIn)) }
+            == .tool(name: "Bash", detail: "c4"))
+    }
+
     @Test func eachActivityHoldsLongEnoughToRead() {
         var pacer = ChatActivityPacer()
         pacer.receive(tool("Read"), turn: "u1", at: at(0))
@@ -58,7 +143,7 @@ struct ChatActivityPacerTests {
         pacer.receive(tool("A"), turn: "u1", at: at(0))
         pacer.receive(tool("B"), turn: "u1", at: at(0.1))
         let entries = Array(ChatActivityPacerSchedule(pacer: pacer).entries(from: at(5), mode: .normal).prefix(10))
-        #expect(entries == [at(5)])
+        #expect(entries == [at(5), .distantFuture])
     }
 
     @Test func anActivityAfterAQuietSpellShowsAtOnce() {
@@ -111,6 +196,101 @@ struct ChatActivityPacerTests {
         #expect(pacer.displayed(at: at(0.4)) == tool("Edit"))
     }
 
+    /// A call that waits on approval and answers at once still names
+    /// itself afterwards, rather than the working verb.
+    @Test func aCallApprovedAndAnsweredAtOnceStillShows() {
+        var pacer = ChatActivityPacer()
+        pacer.receive(.waitingForYou, calls: [call("Bash")], turn: "u1", group: "g", at: at(0))
+        #expect(pacer.displayed(at: at(0)) == .waitingForYou)
+        pacer.receive(.working, calls: [answered("Bash")], turn: "u1", group: "g", at: at(1))
+        #expect(pacer.displayed(at: at(1)) == tool("Bash"))
+        #expect(pacer.displayed(at: at(5)) == tool("Bash"))
+    }
+
+    /// A group that read the working verb before its call arrived shows
+    /// the call once the lead-in ends, rather than holding the verb.
+    @Test func theVerbNeverHoldsACallBack() {
+        var pacer = ChatActivityPacer()
+        pacer.receive(tool("Read"), calls: [answered("Read")], turn: "u1", group: "g1", at: at(0))
+        pacer.receive(.working, calls: [answered("Read")], turn: "u1", group: "g2", at: at(2))
+        #expect(pacer.displayed(at: at(2)) == .working)
+        pacer.receive(tool("Bash"), calls: [answered("Read"), call("Bash")], turn: "u1", group: "g2", at: at(2.1))
+        #expect(pacer.displayed(at: at(2.1)) == tool("Bash"))
+    }
+
+    /// A replay of a Haiku turn, timed from its transcript: text, a Bash
+    /// call (in Manual mode parked on a permission prompt, then approved),
+    /// answered within a second, then the next text. Each build renders once, and
+    /// between builds the row renders only at its schedule's entries, minus
+    /// the last future one, which SwiftUI never draws. Through every call the row
+    /// names the pending call after the lead-in, not the working verb, and
+    /// a prompt, which hides the group for a while, never leads in again.
+    @Test(arguments: [true, false]) func aReplayedTurnNamesEachPendingCall(manual: Bool) {
+        func bash(_ id: String, _ folder: String, answered: Bool) -> ChatBlock {
+            var call = ToolCall(
+                id: id, name: "Bash",
+                summary: ToolCallSummary(name: "Bash", detail: "ls \(folder)", description: "List entries in \(folder)"),
+                input: .json("{}")
+            )
+            call.result = answered ? "ok" : nil
+            return .toolCall(call)
+        }
+        func msg(_ id: String, _ blocks: [ChatBlock], _ role: ChatMessage.Role = .assistant) -> ChatMessage {
+            ChatMessage(id: id, role: role, blocks: blocks, timestamp: t0)
+        }
+        struct Build { var at: TimeInterval; var messages: [ChatMessage]; var status: TaskStatus }
+        var builds: [Build] = []
+        var transcript = [msg("u1", [.markdown("List some folders.")], .user)]
+        var clock = 0.0
+        for (index, folder) in ["/usr", "/bin", "/sbin"].enumerated() {
+            let id = "c\(index)"
+            transcript.append(msg("t\(index)", [.markdown("I'll list \(folder).")]))
+            builds.append(Build(at: clock + 0.78, messages: transcript, status: .working))
+            transcript.append(msg("a\(index)", [bash(id, folder, answered: false)]))
+            builds.append(Build(at: clock + 0.91, messages: transcript, status: .working))
+            if manual {
+                builds.append(Build(at: clock + 0.95, messages: transcript, status: .permissionNeeded))
+                builds.append(Build(at: clock + 1.40, messages: transcript, status: .working))
+            }
+            transcript[transcript.count - 1] = msg("a\(index)", [bash(id, folder, answered: true)])
+            builds.append(Build(at: clock + 1.64, messages: transcript, status: .working))
+            clock += 1.45
+        }
+
+        let pacing = ChatActivityPacing()
+        var renders: [(at: TimeInterval, shown: Activity?)] = []
+        for (index, build) in builds.enumerated() {
+            var plan = ChatTurnCollapse.plan(for: build.messages, status: build.status, policy: .init())
+            pacing.pace(&plan, at: at(build.at))
+            pacing.commit()
+            guard let group = plan.newest.liveGroup, group.activity != nil else {
+                renders.append((build.at, nil))
+                continue
+            }
+            let until = index + 1 < builds.count ? builds[index + 1].at : build.at + 10
+            let entries = Array(ChatActivityPacerSchedule(pacer: group.pacer).entries(from: at(build.at), mode: .normal).prefix(50))
+            let drawn = entries.count > 1 ? entries.dropLast() : entries[...]
+            for date in drawn where date < at(until) {
+                renders.append((date.timeIntervalSince(t0), ChatTurnRow.displayedActivity(of: group, at: date)))
+            }
+        }
+        func onScreen(at seconds: TimeInterval) -> Activity? {
+            renders.last { $0.at <= seconds + 0.0001 }?.shown
+        }
+        for (index, folder) in ["/usr", "/bin", "/sbin"].enumerated() {
+            let start = Double(index) * 1.45
+            let call = Activity.describedTool(name: "Bash", description: "List entries in \(folder)")
+            #expect(onScreen(at: start + 0.92) == .working, "\(folder): the lead-in")
+            if manual {
+                #expect(onScreen(at: start + 1.2) == nil, "\(folder): the prompt shows the parked call instead")
+                #expect(onScreen(at: start + 1.5) == call, "\(folder): approved")
+            } else {
+                #expect(onScreen(at: start + 1.2) == call, "\(folder): pending")
+            }
+            #expect(onScreen(at: start + 2.0) == call, "\(folder): answered")
+        }
+    }
+
     @Test func finishingAndANewTurnShowAtOnce() {
         var pacer = ChatActivityPacer()
         pacer.receive(tool("Read"), turn: "u1", at: at(0))
@@ -136,15 +316,24 @@ struct ChatActivityPacerTests {
         #expect(pacer.displayed(at: at(1)) == .waitingForYou)
     }
 
+    private func livePlan(_ activity: Activity) -> ChatTurnCollapse.Plan {
+        var plan = ChatTurnCollapse.Plan()
+        plan.newest.live = .init(turnKey: "u1", activity: activity)
+        plan.newest.liveGroupPlace = .init(messageID: "a1", block: 0)
+        plan.newest.members["a1"] = .init(turnKey: "u1", groups: [0: .init(
+            id: "a1/0/group", turnKey: "u1", isExpanded: false,
+            first: .init(messageID: "a1", block: 0), last: .init(messageID: "a1", block: 0), activity: activity
+        )])
+        return plan
+    }
+
     /// The tab's pacer outlives the list, so coming back after a while
     /// shows the newest activity rather than the backlog it left.
     @Test func aRemountDoesNotReplayTheBacklog() {
         let tabID = UUID()
         defer { ChatActivityPacing.forget(tabID: tabID) }
         func plan(_ activity: Activity) -> ChatTurnCollapse.Plan {
-            var plan = ChatTurnCollapse.Plan()
-            plan.newest.toggles["a1"] = .init(turnKey: "u1", isExpanded: false, activity: activity)
-            return plan
+            livePlan(activity)
         }
         for (index, name) in ["A", "B", "C", "D"].enumerated() {
             var paced = plan(tool(name))
@@ -153,9 +342,9 @@ struct ChatActivityPacerTests {
         }
         var remounted = plan(tool("D"))
         ChatActivityPacing.forTab(tabID).pace(&remounted, at: at(30))
-        let toggle = remounted.newest.toggles["a1"]
-        #expect(toggle?.pacer?.displayed(at: at(30)) == tool("D"))
-        #expect(toggle?.pacer?.nextChange(after: at(30)) == nil)
+        let group = remounted.newest.liveGroup
+        #expect(group?.pacer?.displayed(at: at(30)) == tool("D"))
+        #expect(group?.pacer?.nextChange(after: at(30)) == nil)
     }
 
     @Test func theControlValueNamesWhatShowsAndWhatIsNewest() {
@@ -164,8 +353,10 @@ struct ChatActivityPacerTests {
         pacer.receive(tool("Bash"), turn: "u1", at: at(0.2))
         var toggle = ChatTurnCollapse.Toggle(turnKey: "u1", isExpanded: false, activity: tool("Bash"))
         toggle.pacer = pacer
-        #expect(ChatTurnToggleRow.controlValue(of: toggle, at: at(0.3)) == "collapsed, live: Read | latest: Bash")
-        #expect(ChatTurnToggleRow.controlValue(of: toggle, at: at(2)) == "collapsed, live: Bash")
+        #expect(ChatTurnRow.controlValue(of: toggle, at: at(0.3)) == "collapsed, live: Read | latest: Bash")
+        #expect(ChatTurnRow.controlValue(of: toggle, at: at(2)) == "collapsed, live: Bash")
+        toggle.startedAt = at(0)
+        #expect(ChatTurnRow.controlValue(of: toggle, at: at(2)) == "collapsed, live: Bash · 2s")
     }
 
     /// Eight quick Reads that all finished before a rebuild saw them: each
@@ -281,15 +472,13 @@ struct ChatActivityPacerTests {
     /// A plan paced and thrown away leaves the queue as it was.
     @Test func onlyTheCommittedPlanMovesThePacer() {
         let pacing = ChatActivityPacing()
-        var live = ChatTurnCollapse.Plan()
-        live.newest.toggles["a1"] = .init(turnKey: "u1", isExpanded: false, activity: tool("Read"))
+        var live = livePlan(tool("Read"))
         pacing.pace(&live, at: at(0))
         pacing.commit()
         var finished = ChatTurnCollapse.Plan()
         finished.newest.toggles["a1"] = .init(turnKey: "u1", isExpanded: false, duration: 3)
         pacing.pace(&finished, at: at(0.1))
-        var held = ChatTurnCollapse.Plan()
-        held.newest.toggles["a1"] = .init(turnKey: "u1", isExpanded: false, activity: tool("Bash"))
+        var held = livePlan(tool("Bash"))
         pacing.pace(&held, at: at(0.2))
         pacing.commit()
         #expect(pacing.pacer.turnKey == "u1")

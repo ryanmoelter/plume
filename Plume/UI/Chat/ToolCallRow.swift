@@ -17,13 +17,20 @@ struct ToolCallRow: View, ThemedView {
 
     @Environment(\.chatSubagentOpener) private var subagentOpener
     @Environment(\.chatProposalBoard) private var proposalBoard
+    @Environment(\.chatLinkTabID) private var linkTabID
 
     @State private var expanded = false
     @State private var isHoveringArtifact = false
 
     var body: some View {
         if let interactive = call.interactive {
-            InteractiveToolRow(payload: interactive, isPending: isPending, resultText: call.result, openPlan: onOpenPlan)
+            InteractiveToolRow(
+                payload: interactive,
+                isPending: isPending,
+                resultText: call.result,
+                didFail: call.didFail,
+                openPlan: onOpenPlan
+            )
         } else if let artifactURL = call.artifactURL {
             artifactButton(artifactURL)
         } else if let sent = call.sentFiles, !call.didFail {
@@ -35,6 +42,7 @@ struct ToolCallRow: View, ThemedView {
             ChildSessionProposalCard(
                 proposalID: proposalID,
                 board: proposalBoard,
+                proposedSubagent: call.proposesSubagent,
                 fallback: { ChildSessionFormats.proposalFallback(of: call) }
             )
         } else if let subagentOpener, let runID = call.workflowLaunch?.runID,
@@ -57,6 +65,10 @@ struct ToolCallRow: View, ThemedView {
 
     /// The subagent this call spawned, once its transcript exists.
     private func spawnedSubagent(opener: ChatSubagentOpener) -> SubagentTranscript? {
+        if PlumeMCPTool.startSession.matches(call.name), !call.didFail, let result = call.result,
+           let started = ChildSessionFormats.startedSession(in: result) {
+            return opener.plumeSubagent(sessionID: started.sessionID)
+        }
         guard ChatSubagentOpener.spawnToolNames.contains(call.name) else { return nil }
         return opener.subagent(forToolUseID: call.id)
     }
@@ -105,6 +117,9 @@ struct ToolCallRow: View, ThemedView {
                         .truncationMode(.tail)
                         .padding(.leading, Self.iconWidth + Self.iconSpacing)
                 }
+                if call.isBlockedByAutoMode {
+                    AutoModeBlockedTag(toolUseID: call.id)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .font(typography.caption.font)
@@ -147,8 +162,8 @@ struct ToolCallRow: View, ThemedView {
         return true
     }
 
-    private static let iconWidth: CGFloat = 16
-    private static let iconSpacing: CGFloat = 4
+    static let iconWidth: CGFloat = 16
+    static let iconSpacing: CGFloat = 4
 
     /// Whether the call has been sent and nothing has come back, which the
     /// collapsed line says with a working indicator so a slow command reads
@@ -240,7 +255,7 @@ struct ToolCallRow: View, ThemedView {
     /// opens it, since opening it is the reason to look at the row at all.
     private func artifactButton(_ url: URL) -> some View {
         Button {
-            ChatLinkOpener.open(.web(url))
+            ChatLinkOpener.open(.web(url), besideTab: linkTabID)
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: ArtifactSymbol.filled)
@@ -248,7 +263,7 @@ struct ToolCallRow: View, ThemedView {
                 Text(call.artifact?.title ?? "Untitled artifact")
                     .lineLimit(1)
                     .truncationMode(.tail)
-                LinkOpenIcon(isFilled: true)
+                LinkOpenIcon(isFilled: true, opensInPlume: ChatLinkOpener.opensInWebTab(url))
             }
             .font(typography.body.font)
             .padding(.horizontal, 14)
@@ -264,7 +279,7 @@ struct ToolCallRow: View, ThemedView {
         .plumeHover { isHoveringArtifact = $0 }
         .help(url.absoluteString)
         .plumeID(AccessibilityID.toolCallArtifactLink, label: call.id, value: url.absoluteString) {
-            ChatLinkOpener.open(.web(url))
+            ChatLinkOpener.open(.web(url), besideTab: linkTabID)
         }
         // Half the gap between prose and a tool call, so the button stands
         // apart from the calls around it.

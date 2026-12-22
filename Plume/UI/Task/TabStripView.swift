@@ -234,6 +234,13 @@ struct TabStripView: View {
             Button(action: openMarkdownFile) {
                 Label("Markdown File…", systemImage: "doc.text")
             }
+            if AppSettings.shared.labsWebTabsEnabled {
+                Button {
+                    addTab(.web)
+                } label: {
+                    Label("Web Tab", systemImage: "globe")
+                }
+            }
         } label: {
             Image(systemName: "plus")
                 .frame(width: 22, height: 22)
@@ -248,6 +255,9 @@ struct TabStripView: View {
         .plumeMenuItem(AccessibilityID.newTerminalTabMenuItem, label: paneLabel) { addTab(.terminal) }
         .plumeMenuItem(AccessibilityID.newAndroidDeviceTabMenuItem, label: paneLabel) { addTab(.device) }
         .plumeMenuItem(AccessibilityID.newMarkdownTabMenuItem, label: paneLabel, invoke: openMarkdownFile)
+        .plumeMenuItem(
+            AccessibilityID.newWebTabMenuItem, label: paneLabel, isPresent: AppSettings.shared.labsWebTabsEnabled
+        ) { addTab(.web) }
     }
 
     private func openMarkdownFile() {
@@ -371,6 +381,7 @@ private struct TabChip: View {
 
     private var backgroundStatus: (status: TaskStatus, symbol: StatusSymbol)? {
         switch StatusEngine.shared.status(forTab: tab.id) {
+        case .waitingOnSubagents: (.waitingOnSubagents, .subagents)
         case .waitingOnBackgroundTasks: (.waitingOnBackgroundTasks, .backgroundTasks)
         case .monitoring where !UnreadStore.shared.isUnread(tabID: tab.id): (.monitoring, .monitor)
         default: nil
@@ -379,7 +390,9 @@ private struct TabChip: View {
 
     private var unseenHelp: String? {
         if BellStore.shared.hasUnseenBell(tabID: tab.id) { return "This terminal rang a bell" }
-        if UnreadStore.shared.isUnread(tabID: tab.id) { return "Finished a turn you haven't read" }
+        if UnreadStore.shared.isUnread(tabID: tab.id), !StatusEngine.shared.status(forTab: tab.id).hidesUnread {
+            return "Finished a turn you haven't read"
+        }
         return nil
     }
 
@@ -437,6 +450,10 @@ private struct TabChip: View {
                     .accessibilityHidden(true)
             case .markdown:
                 Image(systemName: "doc.text")
+                    .font(.caption)
+                    .accessibilityHidden(true)
+            case .web:
+                Image(systemName: "globe")
                     .font(.caption)
                     .accessibilityHidden(true)
             }
@@ -540,14 +557,16 @@ private struct TabChip: View {
                 Button("Move Next to Parent") { TaskStore.moveNextToParent(tab) }
             }
             Divider()
-            if tab.kind == .agent {
-                Button(AgentTabMenu.transportSwitchLabel(for: tab.transport, provider: tab.provider)) {
-                    isConfirmingTransportSwitch = true
+            if offersTransportSwitch || offersRefresh || offersStartFresh {
+                if offersTransportSwitch {
+                    Button(AgentTabMenu.transportSwitchLabel(for: tab.transport, provider: tab.provider)) {
+                        isConfirmingTransportSwitch = true
+                    }
                 }
                 if offersRefresh {
                     Button(AgentTabMenu.refreshLabel, action: requestRefresh)
                 }
-                if let sessionID = tab.agentSessionID, !sessionID.isEmpty {
+                if offersStartFresh {
                     Button("Start Fresh Conversation") { isConfirmingStartFresh = true }
                 }
                 Divider()
@@ -682,13 +701,17 @@ private struct TabChip: View {
                 label: controlLabel,
                 isPresent: offersMoveNextToParent
             ) { TaskStore.moveNextToParent(tab) }
-            .plumeMenuItem(AccessibilityID.tabSwitchTransportMenuItem, label: controlLabel, isPresent: tab.kind == .agent) {
+            .plumeMenuItem(
+                AccessibilityID.tabSwitchTransportMenuItem,
+                label: controlLabel,
+                isPresent: offersTransportSwitch
+            ) {
                 isConfirmingTransportSwitch = true
             }
             .plumeMenuItem(
                 AccessibilityID.tabStartFreshMenuItem,
                 label: controlLabel,
-                isPresent: tab.kind == .agent && !(tab.agentSessionID ?? "").isEmpty
+                isPresent: offersStartFresh
             ) { isConfirmingStartFresh = true }
             .plumeMenuItem(
                 AccessibilityID.tabMoveToNewTaskMenuItem,
@@ -697,6 +720,14 @@ private struct TabChip: View {
                 invoke: moveToNewTask
             )
             .plumeReadStateMenuItem(tabIDs: [tab.id], label: controlLabel)
+    }
+
+    private var offersTransportSwitch: Bool {
+        tab.kind == .agent && tab.provider.supportedTransports.count > 1
+    }
+
+    private var offersStartFresh: Bool {
+        tab.kind == .agent && !(tab.agentSessionID ?? "").isEmpty
     }
 
     private var offersRefresh: Bool {

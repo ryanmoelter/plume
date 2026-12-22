@@ -42,8 +42,11 @@ struct FadeWipeText<Value: Equatable, Content: View>: View {
     /// Far longer than a wipe, so it only fires when a completion was lost.
     static var watchdog: Duration { .seconds(1) }
 
+    /// `from` is text a row this one replaced showed, which the first
+    /// appearance wipes from.
     init(
         _ text: Value,
+        from: Value? = nil,
         key: AnyHashable? = nil,
         width: Width = .widest,
         @ViewBuilder content: @escaping (Value) -> Content
@@ -52,7 +55,7 @@ struct FadeWipeText<Value: Equatable, Content: View>: View {
         self.key = key
         self.width = width
         self.content = content
-        _state = State(initialValue: FadeWipeState(text))
+        _state = State(initialValue: FadeWipeState(from ?? text))
     }
 
     var body: some View {
@@ -94,7 +97,11 @@ struct FadeWipeText<Value: Equatable, Content: View>: View {
         }
         // Unmounting mid-wipe drops its completion.
         .onAppear {
-            if state.phase != .idle { settle(on: text) }
+            if state.phase != .idle || reduceMotion {
+                settle(on: text)
+            } else if state.shown != text {
+                withAnimation(Self.wipe) { perform(state.retarget(text)) }
+            }
         }
     }
 

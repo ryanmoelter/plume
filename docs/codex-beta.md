@@ -18,6 +18,12 @@ is detected. Missing-CLI download links remain available in Settings.
 - The default Headless transport provides Plume’s chat UI. Terminal mode runs
   the Codex TUI and has a different remote-access scope, described below.
 
+## Chat controls
+
+Type `$` to see skills and Plume commands. Use `$add-dir` to link a folder, `$btw` to ask about completed turns, `$rc` to toggle shared remote control, or `$compact` to free context in an idle conversation. If a skill has the same name, use `/` for the Plume command.
+
+When Codex shares a checklist, expand the current step above the composer to see all steps. Search All Conversations includes live and locally saved Codex messages. Older history outside the cache becomes searchable when you reopen the chat.
+
 ## Generated files
 
 Codex can write a report, image, or other file into the workspace and link to

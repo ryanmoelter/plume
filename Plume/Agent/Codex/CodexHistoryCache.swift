@@ -13,14 +13,16 @@ actor CodexHistoryCache {
         let item: JSONValue
         let completed: Bool
         let historical: Bool
+        let turnCompleted: Bool?
 
         init(stableID: String, turnID: String? = nil, item: JSONValue,
-             completed: Bool = false, historical: Bool = false) {
+             completed: Bool = false, historical: Bool = false, turnCompleted: Bool? = nil) {
             self.stableID = stableID
             self.turnID = turnID
             self.item = item
             self.completed = completed
             self.historical = historical
+            self.turnCompleted = turnCompleted
         }
     }
 
@@ -47,7 +49,7 @@ actor CodexHistoryCache {
     private let directory: URL
     private let debounce: Duration
     private let limits: Limits
-    private var pending: [UUID: Snapshot] = [:]
+    private var pending: [UUID: @Sendable () -> Snapshot] = [:]
     private var revisions: [UUID: UUID] = [:]
     private var writes: [UUID: Task<Void, Never>] = [:]
 
@@ -61,7 +63,7 @@ actor CodexHistoryCache {
     /// regresses to the previous disk snapshot during the debounce interval.
     /// A cache miss or incompatible/corrupt data is ordinary and nonfatal.
     func load(tabID: UUID, threadID: String) -> Snapshot? {
-        if let snapshot = pending[tabID] {
+        if let snapshot = pending[tabID]?() {
             return snapshot.threadID == threadID ? bounded(snapshot)?.snapshot : nil
         }
         let url = file(tabID)
@@ -79,10 +81,15 @@ actor CodexHistoryCache {
     /// Coalesces streaming bursts; a new thread replaces this tab's old
     /// snapshot rather than appending to another conversation's history.
     func schedule(tabID: UUID, snapshot: Snapshot) {
+        schedule(tabID: tabID, readSnapshot: { snapshot })
+    }
+
+    /// Defer walking the transcript until a load, flush or debounced write.
+    func schedule(tabID: UUID, readSnapshot: @escaping @Sendable () -> Snapshot) {
         writes.removeValue(forKey: tabID)?.cancel()
         let revision = UUID()
         revisions[tabID] = revision
-        pending[tabID] = snapshot
+        pending[tabID] = readSnapshot
         let debounce = debounce
         writes[tabID] = Task { [weak self] in
             do { try await Task.sleep(for: debounce) } catch { return }
@@ -115,7 +122,7 @@ actor CodexHistoryCache {
     }
 
     private func commit(tabID: UUID, revision: UUID) {
-        guard revisions[tabID] == revision, let snapshot = pending[tabID] else { return }
+        guard revisions[tabID] == revision, let snapshot = pending[tabID]?() else { return }
         writes.removeValue(forKey: tabID)
         revisions.removeValue(forKey: tabID)
         pending.removeValue(forKey: tabID)

@@ -15,6 +15,7 @@ final class ChatListAnimator: NSObject {
         var to: CGFloat
         var start: TimeInterval
         var duration: TimeInterval
+        var curve = Curve.easeOut
 
         func value(at now: TimeInterval) -> CGFloat {
             from + (to - from) * progress(at: now)
@@ -22,13 +23,30 @@ final class ChatListAnimator: NSObject {
 
         func progress(at now: TimeInterval) -> CGFloat {
             guard duration > 0 else { return 1 }
-            let t = min(max((now - start) / duration, 0), 1)
-            return ChatListAnimator.easeOut(CGFloat(t))
+            let t = CGFloat(min(max((now - start) / duration, 0), 1))
+            switch curve {
+            case .easeOut: return ChatListAnimator.easeOut(t)
+            case .linear: return t
+            case .spring: return CGFloat(HomeSectionReveal.springProgress(Double(t)))
+            }
+        }
+
+        /// The share of the duration that has passed, uneased.
+        func elapsed(at now: TimeInterval) -> CGFloat {
+            guard duration > 0 else { return 1 }
+            return CGFloat(min(max((now - start) / duration, 0), 1))
         }
 
         func isFinished(at now: TimeInterval) -> Bool {
             now - start >= duration
         }
+    }
+
+    nonisolated enum Curve {
+        case easeOut
+        case linear
+        /// A fold's critically damped spring (`HomeSectionReveal`).
+        case spring
     }
 
     /// A scroll whose destination is a rule, not a number.
@@ -85,8 +103,16 @@ final class ChatListAnimator: NSObject {
 
     var isAnimating: Bool { !eases.isEmpty || scroll != nil }
 
-    func ease(_ key: String, from: CGFloat, to: CGFloat, duration: TimeInterval) {
-        eases[key] = Ease(from: from, to: to, start: CACurrentMediaTime(), duration: duration)
+    /// An ease with a `delay` holds at `from` until it starts.
+    func ease(
+        _ key: String,
+        from: CGFloat,
+        to: CGFloat,
+        duration: TimeInterval,
+        delay: TimeInterval = 0,
+        curve: Curve = .easeOut
+    ) {
+        eases[key] = Ease(from: from, to: to, start: CACurrentMediaTime() + delay, duration: duration, curve: curve)
         resume()
     }
 
@@ -101,6 +127,16 @@ final class ChatListAnimator: NSObject {
     func beginScroll(from: CGFloat, to target: ChatListScrollTarget, duration: TimeInterval) {
         scroll = Scroll(from: from, start: CACurrentMediaTime(), duration: duration, target: target)
         resume()
+    }
+
+    /// Has the scroll in flight reach `offset` now and carry on to `target`,
+    /// which resolves to `destination`, in the time it had left.
+    func redirectScroll(to target: ChatListScrollTarget, passing offset: CGFloat, destination: CGFloat) {
+        guard var scroll else { return }
+        let progress = scroll.progress(at: CACurrentMediaTime())
+        scroll.target = target
+        if progress < 0.999 { scroll.from = (offset - destination * progress) / (1 - progress) }
+        self.scroll = scroll
     }
 
     func cancelScroll() {

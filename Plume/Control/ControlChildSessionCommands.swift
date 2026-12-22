@@ -12,11 +12,12 @@ nonisolated struct ChildSessionStartParams: Decodable, Equatable {
     var useWorktree: Bool?
     var context: String?
     var provider: String?
+    var presentation: String?
     var model: String?
     var effort: String?
 
     private enum CodingKeys: String, CodingKey {
-        case parent, title, prompt, background, name, context, provider, model, effort
+        case parent, title, prompt, background, name, context, provider, presentation, model, effort
         case useWorktree = "use_worktree"
     }
 }
@@ -58,13 +59,14 @@ nonisolated struct ChildSessionProposeParams: Decodable, Equatable {
     var useWorktree: Bool?
     var context: String?
     var provider: String?
+    var presentation: String?
     var model: String?
     var effort: String?
     var permissionMode: String?
     var toolUseID: String?
 
     private enum CodingKeys: String, CodingKey {
-        case parent, title, prompt, background, name, context, provider, model, effort
+        case parent, title, prompt, background, name, context, provider, presentation, model, effort
         case useWorktree = "use_worktree"
         case permissionMode = "permission_mode"
         case toolUseID = "tool_use_id"
@@ -153,10 +155,25 @@ nonisolated struct ChildSessionResult: Encodable, Equatable {
     var taskID: String?
 }
 
+nonisolated struct ChildSessionList: Encodable, Equatable {
+    struct Entry: Encodable, Equatable {
+        let sessionID: UUID
+        let title: String
+        let provider: String
+        let presentation: String
+        let working: Bool
+        let pendingPermissions: Int
+    }
+
+    let parentTabID: UUID
+    let children: [Entry]
+}
+
 nonisolated struct ChildSessionProposalsResult: Encodable, Equatable {
     struct Entry: Encodable, Equatable {
         let taskID: String
         let title: String
+        let presentation: String
         let name: String?
         /// `pending`, `started`, `dismissed` or `expired`.
         let state: String
@@ -173,13 +190,29 @@ nonisolated struct ChildSessionProposalsResult: Encodable, Equatable {
 /// propose, list, start and dismiss proposals, without a model in the loop.
 @MainActor
 enum ControlChildSessionCommands {
+    static func list(_ params: ChildSessionProposalsParams, in context: ModelContext) throws -> ChildSessionList {
+        let parent = try tab(params.parent, in: context)
+        func entry(_ child: TaskTab, presentation: String) -> ChildSessionList.Entry {
+            let session = AgentSessionManager.shared.existingSession(for: child.id)
+            return .init(
+                sessionID: child.id, title: TitleStore.shared.chipTitle(for: child),
+                provider: child.provider.rawValue, presentation: presentation,
+                working: session?.isWorking == true || (session as? CodexSession)?.hasPendingParentBrief == true,
+                pendingPermissions: session?.pendingPermissions.count ?? 0
+            )
+        }
+        let tabs = TaskStore.openChildren(of: parent).map { entry($0, presentation: "tab") }
+        let agents = PlumeSubagentStore.shared.children(of: parent.id).map { entry($0, presentation: "subagent") }
+        return ChildSessionList(parentTabID: parent.id, children: tabs + agents)
+    }
+
     static func start(_ params: ChildSessionStartParams, in context: ModelContext) async throws -> ChildSessionResult {
         let parent = try tab(params.parent, in: context)
         var arguments: [String: JSONValue] = ["initiation": .string(StartSessionRequest.Initiation.userAsked.rawValue)]
         for (key, value) in [
             ("title", params.title), ("prompt", params.prompt), ("background", params.background),
             ("name", params.name), ("context", params.context), ("provider", params.provider),
-            ("model", params.model), ("effort", params.effort)
+            ("presentation", params.presentation), ("model", params.model), ("effort", params.effort)
         ] {
             if let value { arguments[key] = .string(value) }
         }
@@ -189,19 +222,19 @@ enum ControlChildSessionCommands {
         case .success(let parsed): request = parsed
         case .failure(let error): throw ControlError.badParams(error.message)
         }
-        let before = Set(parent.task?.liveTabs.map(\.id) ?? [])
         // A driver stands in for the agent, not the user, so nothing here approves bypass.
         switch await ChildSessionCoordinator.shared.startSession(request, from: parent, approvedByUser: false) {
         case .success(let message):
-            let child = parent.task?.liveTabs.first { !before.contains($0.id) && $0.parentTabID == parent.id }
-            return ChildSessionResult(parentTabID: parent.id, childTabID: child?.id, message: message)
+            let childID = ChildSessionFormats.startedSession(in: message).flatMap { UUID(uuidString: $0.sessionID) }
+            return ChildSessionResult(parentTabID: parent.id, childTabID: childID, message: message)
         case .failure(let error):
             throw ControlError.badParams(error.message)
         }
     }
 
     static func report(_ params: ChildSessionReportParams, in context: ModelContext) async throws -> ChildSessionResult {
-        let child = try tab(params.child, in: context)
+        let agent = params.child.flatMap(UUID.init(uuidString:)).flatMap { PlumeSubagentStore.shared.child(id: $0) }
+        let child = try agent ?? tab(params.child, in: context)
         guard let parent = ChildSessionCoordinator.shared.parent(of: child) else {
             throw ControlError.notFound("an open parent of tab \(child.id)")
         }
@@ -226,6 +259,7 @@ enum ControlChildSessionCommands {
         let transcript = switch child.provider {
         case .claudeCode: TranscriptStore.shared.transcript(forTab: child.id)
         case .codex: CodexItemStore.shared.transcript(forTab: child.id)
+        case .antigravity: AntigravityItemStore.shared.transcript(forTab: child.id)
         }
         let messages = transcript?.messages ?? []
         let reply = messages.last { message in
@@ -271,7 +305,8 @@ enum ControlChildSessionCommands {
             case .elsewhere: "elsewhere"
             }
             return .init(
-                taskID: proposal.id, title: proposal.title, name: proposal.name, state: state,
+                taskID: proposal.id, title: proposal.title, presentation: proposal.presentation ?? "tab",
+                name: proposal.name, state: state,
                 startedSessionID: proposal.startedSessionID, createdAt: proposal.createdAt
             )
         })
@@ -391,7 +426,7 @@ enum ControlChildSessionCommands {
         for (key, value) in [
             ("title", params.title), ("prompt", params.prompt), ("background", params.background),
             ("name", params.name), ("context", params.context), ("provider", params.provider), ("model", params.model),
-            ("effort", params.effort), ("permission_mode", params.permissionMode)
+            ("presentation", params.presentation), ("effort", params.effort), ("permission_mode", params.permissionMode)
         ] {
             if let value { arguments[key] = .string(value) }
         }

@@ -1,5 +1,46 @@
 import SwiftUI
 
+extension ToolCall {
+    var proposesSubagent: Bool {
+        guard case .json(let text) = input,
+              let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+              let presentation = object["presentation"] as? String else { return false }
+        return presentation.trimmingCharacters(in: .whitespacesAndNewlines) == StartSessionRequest.Presentation.subagent.rawValue
+    }
+}
+
+struct StartedSessionRow: View, ThemedView {
+    @Environment(\.theme) var theme
+    @Environment(\.chatSubagentOpener) private var opener
+
+    let sessionID: String
+    let name: String
+    let isSubagent: Bool
+    let control: String
+    let label: String
+    let value: String
+
+    var body: some View {
+        let subagent = isSubagent ? opener?.plumeSubagent(sessionID: sessionID) : nil
+        let open: () -> Void = {
+            if let subagent { opener?.open(subagent) }
+            else if !isSubagent { ChildSessionCoordinator.shared.select(sessionID: sessionID) }
+        }
+        Button(action: open) {
+            Label("Started as \(name)", systemImage: isSubagent ? StatusSymbol.subagents.name : "arrow.turn.down.right")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help(isSubagent ? "Show this subagent" : "Show this session")
+        .font(typography.caption.font)
+        .emphasis(.secondary)
+        .plumeID(control, label: label, value: value, invoke: open)
+        .disabled(isSubagent && subagent == nil)
+        .chatTextColumn()
+    }
+}
+
 /// What a chat's proposal cards act on: the stored proposals of the tab that
 /// made them. That is the chat's own tab, or for a child, its parent.
 ///
@@ -43,12 +84,13 @@ final class ChildSessionProposalStoreCache {
 
 /// A `start_session` call that proposed a session rather than starting one:
 /// its title and brief, with Start and Dismiss while it is pending, then what
-/// became of it. A started card selects the child's tab.
+/// became of it.
 struct ChildSessionProposalCard: View, ThemedView {
     @Environment(\.theme) var theme
 
     let proposalID: String
     let board: ChatProposalBoard
+    let proposedSubagent: Bool
     /// The call's own title and brief, for a proposal the store doesn't hold.
     let fallback: () -> (title: String, prompt: String)
 
@@ -67,14 +109,15 @@ struct ChildSessionProposalCard: View, ThemedView {
 
     private func card(_ stored: ChildSessionProposalStore) -> some View {
         let proposal = stored.proposal(id: proposalID)
+        let isSubagent = proposal.map { $0.presentation == StartSessionRequest.Presentation.subagent.rawValue } ?? proposedSubagent
         let text = proposal.map { (title: $0.title, prompt: $0.prompt) } ?? fallback()
         let activity = ChildSessionProposalActivity.shared
         let isStarting = activity.isStarting(proposalID, in: board.tabID)
         let state = stored.cardState(id: proposalID, now: .now)
         return VStack(alignment: .leading, spacing: DecisionCard.rowSpacing) {
             DecisionCardHeader(
-                title: "Proposed session",
-                symbol: "arrow.turn.down.right",
+                title: isSubagent ? "Proposed subagent" : "Proposed session",
+                symbol: isSubagent ? StatusSymbol.subagents.name : "arrow.turn.down.right",
                 subject: state == .pending ? .inquiry : nil
             )
             Text(text.title)
@@ -84,7 +127,7 @@ struct ChildSessionProposalCard: View, ThemedView {
                 .chatTextColumn()
             DecisionCardBrief(text: text.prompt, isExpanded: isBriefExpanded, isTruncated: $isBriefTruncated)
                 .chatTextColumn()
-            footer(state: state, isStarting: isStarting)
+            footer(state: state, isStarting: isStarting, isSubagent: isSubagent)
             if state != .pending {
                 briefToggle.chatTextColumn()
             }
@@ -102,7 +145,7 @@ struct ChildSessionProposalCard: View, ThemedView {
     }
 
     @ViewBuilder
-    private func footer(state: ChildSessionProposalCardState, isStarting: Bool) -> some View {
+    private func footer(state: ChildSessionProposalCardState, isStarting: Bool, isSubagent: Bool) -> some View {
         switch state {
         case .pending:
             HStack(spacing: DecisionCard.nestedPadding) {
@@ -122,24 +165,10 @@ struct ChildSessionProposalCard: View, ThemedView {
             .font(typography.caption.font)
             .chatTextColumn()
         case .started(let sessionID, let name):
-            Button {
-                ChildSessionCoordinator.shared.select(sessionID: sessionID)
-            } label: {
-                Label("Started as \(name)", systemImage: "arrow.turn.down.right")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .help("Show this session")
-            .font(typography.caption.font)
-            .emphasis(.secondary)
-            .plumeID(
-                AccessibilityID.proposalStartedRow,
-                label: proposalID,
-                value: name,
-                invoke: { ChildSessionCoordinator.shared.select(sessionID: sessionID) }
+            StartedSessionRow(
+                sessionID: sessionID, name: name, isSubagent: isSubagent,
+                control: AccessibilityID.proposalStartedRow, label: proposalID, value: name
             )
-            .chatTextColumn()
         case .dismissed:
             settled("Dismissed")
         case .expired:

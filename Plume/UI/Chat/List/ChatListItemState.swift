@@ -11,6 +11,9 @@ final class ChatListItemState {
     /// Off for a piece the stream is writing, so a new line draws whole below
     /// the eased frame instead of being cut off while its space opens.
     var clipsContent = true
+    /// Where a folding row's content starts, from the top of its frame.
+    /// Nil for a row at rest.
+    var foldContentTop: CGFloat?
 
     /// How far a row's host reaches past the item's own frame, above and
     /// below, so a chat chip on its first or last line is not cut off.
@@ -44,20 +47,23 @@ private struct ContainerHeight: ViewModifier {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured in
                 onMeasure(measured)
             }
+            .offset(y: state.foldContentTop ?? 0)
             .frame(height: state.containerHeight, alignment: .top)
             // A shape rather than a conditional `.clipped()`, so toggling
             // never restructures the chain and remounts the content.
-            .clipShape(OverflowClip(allowsOverflow: !state.clipsContent))
+            .clipShape(OverflowClip(allowsOverflow: !state.clipsContent, overhang: state.foldContentTop != nil ? 0 : ChatListItemState.overhang))
     }
 }
 
-/// The view's own bounds plus the row's overhang, or those bounds extended
-/// far enough downward that nothing below them is clipped.
-private nonisolated struct OverflowClip: Shape {
+/// The view's own bounds plus `overhang`, or those bounds extended far
+/// enough downward that nothing below them is clipped. A folding row takes
+/// no overhang, or its last points would stay drawn once it reaches zero.
+nonisolated struct OverflowClip: Shape {
     let allowsOverflow: Bool
+    var overhang = ChatListItemState.overhang
 
     func path(in rect: CGRect) -> Path {
-        var clip = rect.insetBy(dx: 0, dy: -ChatListItemState.overhang)
+        var clip = rect.insetBy(dx: 0, dy: -overhang)
         if allowsOverflow { clip.size.height += 100_000 }
         return Path(clip)
     }

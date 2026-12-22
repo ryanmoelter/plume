@@ -47,6 +47,27 @@ struct GeneralSettingsPane: View {
                 Text("Task titles")
             }
 
+            if settings.labsWebTabsEnabled {
+                Section {
+                    Picker("Open artifact links", selection: $settings.artifactLinkOpening) {
+                        ForEach(ArtifactLinkOpening.allCases) { Text($0.label).tag($0) }
+                    }
+                    .plumeID(
+                        AccessibilityID.artifactLinkOpeningPicker,
+                        value: settings.artifactLinkOpening.rawValue,
+                        setValue: { raw in
+                            guard let opening = ArtifactLinkOpening(rawValue: raw) else { return }
+                            settings.artifactLinkOpening = opening
+                        }
+                    )
+                } header: {
+                    Text("Links")
+                } footer: {
+                    Text(settings.artifactLinkOpening.commandHint)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
             Section {
                 HStack {
                     TextField("Worktree base path", text: worktreeBasePathBinding, prompt: Text(".plume/worktrees/"))

@@ -90,11 +90,11 @@ enum SyntheticKey {
         // `charactersIgnoringModifiers` is what both the menu and
         // `TerminalShortcutMonitor` match on, so it carries the unmodified
         // character while `characters` carries what the chord composes to.
-        let bare = String(shortcut.key)
+        let isBacktab = shortcut.key == "\t" && flags.contains(.shift)
+        // AppKit reports Shift-Tab as backtab in both fields.
+        let bare = isBacktab ? "\u{19}" : String(shortcut.key)
         let characters: String
-        if shortcut.key == "\t", flags.contains(.shift) {
-            characters = "\u{19}"
-        } else if namedKey != nil {
+        if namedKey != nil || isBacktab {
             characters = bare
         } else {
             characters = composed(code, flags: flags) ?? bare

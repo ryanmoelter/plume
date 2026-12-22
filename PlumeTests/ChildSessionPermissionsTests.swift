@@ -6,8 +6,7 @@ import Testing
 /// A child gets the mode it asks for, even one above its parent's, or its
 /// parent's when it asks for none. Bypass needs the setting, and the user's
 /// approval unless the parent is in bypass; without them the child gets auto.
-/// A parent in plan mode starts nothing, and a child whose parent closed
-/// still gets only `send_message`.
+/// A parent in plan mode starts nothing. A subagent can only message its parent.
 @MainActor
 struct ChildSessionPermissionsTests {
     private let context: ModelContext
@@ -89,7 +88,7 @@ struct ChildSessionPermissionsTests {
         #expect(task.tabs.count == 1)
     }
 
-    @Test func aChildWhoseParentClosedStillGetsOnlySendMessage() async throws {
+    @Test func aChildWhoseParentClosedCanStillStartItsOwnSessions() async throws {
         let task = TaskStore.createTask(in: context, siblings: [])
         let orphan = try #require(task.tabs.first)
         orphan.parentTabIDRaw = UUID().uuidString
@@ -99,7 +98,7 @@ struct ChildSessionPermissionsTests {
 
         let list = await server.handle(.object(["jsonrpc": .string("2.0"), "id": .number(1), "method": .string("tools/list")]))
         let names = list?["result"]?["tools"]?.arrayValue?.compactMap { $0["name"]?.stringValue }
-        #expect(names == ["send_message"])
+        #expect(names == PlumeMCPTool.allCases.map(\.rawValue))
 
         let reply = await server.handle(.object([
             "jsonrpc": .string("2.0"), "id": .number(2), "method": .string("tools/call"),
@@ -110,5 +109,33 @@ struct ChildSessionPermissionsTests {
         #expect(reply?["result"]?["isError"]?.boolValue == true)
         let text = reply?["result"]?["content"]?.arrayValue?.first?["text"]?.stringValue ?? ""
         #expect(text.contains("is closed"))
+    }
+
+    @Test func theDeepestTabCanStartOnlySubagentsAndSubagentsCannotDelegate() async throws {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        var parent = try #require(task.tabs.first)
+        let coordinator = ChildSessionCoordinator.shared
+        var request = StartSessionRequest(title: "Inspect", prompt: "Check login", initiation: .userAsked)
+        for depth in 1...3 {
+            _ = try coordinator.propose(request, from: parent).get()
+            parent = TaskStore.addChildTab(to: task, parent: parent, in: context)
+            #expect(parent.effectiveChildSessionDepth == depth)
+        }
+        parent.permissionMode = .manual
+        let refusal = try #require(coordinator.raiseOffer(request, from: parent, toolUseID: UUID().uuidString))
+        #expect(refusal.message.contains("depth limit"))
+        #expect(coordinator.propose(request, from: parent) == .failure(refusal))
+        #expect(await coordinator.startSession(request, from: parent, approvedByUser: true) == .failure(refusal))
+        request.presentation = .subagent
+        _ = try coordinator.propose(request, from: parent).get()
+        let child = PlumeSubagentStore.shared.add(to: parent, provider: .claudeCode)
+        defer { TaskStore.closeTab(parent, in: context) }
+        let session = HeadlessSession(tabID: child.id, taskID: task.id)
+        coordinator.attach(to: session, task: task, tab: child)
+        let server = try #require(session.mcpServer)
+        let list = await server.handle(.object(["jsonrpc": .string("2.0"), "id": .number(1), "method": .string("tools/list")]))
+        #expect(list?["result"]?["tools"]?.arrayValue?.compactMap { $0["name"]?.stringValue } == ["send_message"])
+        #expect(await coordinator.startSession(request, from: child, approvedByUser: true)
+            == .failure(.failed("A subagent cannot start sessions of its own.")))
     }
 }

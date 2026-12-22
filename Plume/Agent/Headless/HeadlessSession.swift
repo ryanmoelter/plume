@@ -137,6 +137,10 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     @ObservationIgnored private var latestRemoteControlRequestID: String?
     @ObservationIgnored private var enablesRemoteControlIfClaudeDefaultsOn = false
     @ObservationIgnored private let claudeRemoteControlDefault: ClaudeRemoteControlDefault
+    /// A resumed session reports `init` only on its first turn, so the
+    /// answer to `initialize` is the first sign its process is running.
+    private var hasAnsweredInitialize = false
+    @ObservationIgnored private var carriesTurnRecovery = false
 
     /// Requests waiting on the user. Never auto-answered: an unanswered
     /// request stalls its tool call indefinitely, which is the whole reason
@@ -252,6 +256,10 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         dismissedSideQuestionID = sideQuestions.last?.id
     }
 
+    /// The banner offering a way out of a turn that ended on a usage limit,
+    /// a classifier abort or an early stop.
+    @ObservationIgnored let turnRecovery = TurnRecovery()
+
     /// Why the last rewind did not happen, until the user dismisses it.
     private(set) var rewindFailure: String?
 
@@ -345,7 +353,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// The first thing the user said, kept as the text a title is drawn from.
     /// Captured here rather than read back from the transcript, which the
     /// opening turn has not been written to yet.
-    private var openingMessage: String?
+    private(set) var openingMessage: String?
 
     /// Whether the user has sent anything to this process yet.
     ///
@@ -354,7 +362,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// chat shows that as a `ChatStartFailure` in place of the conversation;
     /// a notification saying the agent stopped would blame the user's own
     /// launch for stopping something that never ran.
-    private var hasUserSubmitted = false
+    private(set) var hasUserSubmitted = false
 
     /// Plume's own MCP tools, served over the control plane. Set before
     /// `start`, because the `initialize` request names the server.
@@ -385,6 +393,10 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// Host messages still on their way in when a held turn end stopped
     /// waiting for them, so the turn the CLI begins next answers them.
     @ObservationIgnored private var hostMessagesAwaitingTurn = HostMessageTally()
+    /// The host messages of a stopped turn `turnRecovery` offers to continue.
+    /// The continue's turn finishes their work, so its end reports to whoever
+    /// sent them.
+    @ObservationIgnored private var hostMessagesToContinue = HostMessageTally()
 
     @ObservationIgnored private let statusEngine: StatusEngine
     @ObservationIgnored private let quotaStore: QuotaStore
@@ -413,6 +425,19 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         self.usagePoller = usagePoller
         self.backgroundTasks = backgroundTasks
         self.claudeRemoteControlDefault = claudeRemoteControlDefault
+        turnRecovery.onSchedule = { [weak self] in
+            guard let self, !isWorking else { return }
+            reportStatus(.monitoring)
+        }
+        turnRecovery.onLetGo = { [weak self] in
+            guard let self, !isWorking else { return }
+            let own = self.statusEngine.ownStatus(forTab: self.tabID)
+            guard own == .error || own == .monitoring else { return }
+            reportStatus(.awaitingReply, notifiable: false)
+        }
+        turnRecovery.send = { [weak self] text in
+            self?.submit(QueuedMessage(parts: [.user([.text(text)])], isRecoveryContinue: true))
+        }
     }
 
     #if DEBUG
@@ -427,6 +452,28 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
 
     func debugSendInitialize() {
         sendInitialize()
+    }
+
+    /// Answers `initialize` as a running CLI would, for a session with no process.
+    func debugAnswerInitialize() {
+        let requestID = nextRequestID()
+        pendingControlRequests[requestID] = .initialize
+        handle(.controlResponse(ControlResponse(requestID: requestID, subtype: "success", payload: [:], errorMessage: nil)))
+    }
+
+    /// Starts a turn with nothing sent, as the CLI's own turns do, so an
+    /// injected end finds the state a real turn leaves.
+    func debugBeginTurn() {
+        beginUnpromptedTurn()
+    }
+
+    /// Kills the process mid-turn, which its exit then reports. `terminate()`
+    /// would not do: a process it ends never reports its exit.
+    func debugKillMidTurn() -> AgentProcess? {
+        guard let process, let pid = process.processIdentifier else { return nil }
+        beginUnpromptedTurn()
+        kill(pid, SIGKILL)
+        return process
     }
 
     /// Feeds the live-text path without a process, so `SmokeHarness` can
@@ -534,6 +581,12 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         close()?.terminate()
     }
 
+    /// Keeps the banner and its pending continue through `close`, for a
+    /// relaunch whose new session inherits them.
+    func carryTurnRecoveryToRelaunch() {
+        carriesTurnRecovery = true
+    }
+
     /// Stops the process for a restart. The caller waits on the returned
     /// process's exit before resuming, so the two never share the transcript.
     ///
@@ -545,6 +598,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// reply from the stopping process counts as an answer to the latest
     /// request: a refusal may come from the shutdown itself.
     func stopForRestart() -> AgentProcess? {
+        if isWorking { turnRecovery.recordTurnInFlight(nil) }
         isRestarting = true
         latestRemoteControlRequestID = nil
         requeue(delivering: deliveringMessages.filter { $0.state != .absorbed })
@@ -572,6 +626,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         endBackgroundTaskWakeHold()
         isClosed = true
         clearPendingRestart()
+        if markingExited && !carriesTurnRecovery { turnRecovery.clear() } else { turnRecovery.suspend() }
         mcpServer?.cancelAllCalls()
         if detachingIntent { onRemoteControlIntentChanged = nil }
         let closing = process
@@ -662,6 +717,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// The turn `messages` make, with the preamble decided only as it is sent.
     private func outgoing(_ messages: [QueuedMessage]) -> OutgoingTurn {
         var turn = OutgoingTurn(parts: messages.flatMap(\.parts))
+        turn.isRecoveryContinue = messages.allSatisfy(\.isRecoveryContinue)
         // A note in front of a slash command would stop the CLI reading it as one.
         guard turn.userBlocks != nil,
               !turn.body.plainText.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/")
@@ -676,7 +732,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// Its host messages keep their wire form and marker, and the preamble
     /// waits for the next message the user sends.
     private func requeue(_ turn: OutgoingTurn, atFront: Bool, wasAbsorbed: Bool = false) {
-        let message = QueuedMessage(parts: turn.parts)
+        let message = QueuedMessage(parts: turn.parts, isRecoveryContinue: turn.isRecoveryContinue)
         if atFront {
             queue.insert(message, at: 0)
         } else {
@@ -707,6 +763,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     private func startTurn(carrying messages: [QueuedMessage], requeueAtFront: Bool = true) -> Bool {
         // The previous turn's reply may still be unread, and `beginTurn` forgets it.
         let liveMessageID = streamingMessageID
+        turnRecovery.messageSent(isContinue: messages.allSatisfy(\.isRecoveryContinue))
         beginTurn()
         let turn = outgoing(messages)
         // The CLI writes the prompt row under this uuid, which is how a fork learns it.
@@ -714,6 +771,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         guard send(StreamJSONEncoder.userTurn(blocks: turn.wire, uuid: uuid)) else {
             requeue(turn, atFront: requeueAtFront)
             isWorking = false
+            turnRecovery.recordTurnInFlight(nil)
+            if hasExited { reportStatus(.error, notifiable: false) }
             return false
         }
         // A slash command may write no row under the uuid.
@@ -722,6 +781,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         }
         recordSent(turn, uuid: uuid, liveMessageID: liveMessageID)
         turnHostMessages += HostMessageTally(turn.hosts)
+        if turn.isRecoveryContinue { turnHostMessages += hostMessagesToContinue }
+        hostMessagesToContinue = HostMessageTally()
         onHostMessagesWritten?(turn.preamble + turn.hosts)
         return true
     }
@@ -746,8 +807,11 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     }
 
     private func startTurn(carryingQueue messages: [QueuedMessage], requeueAtFront: Bool) -> Delivery {
-        if openingMessage == nil { openingMessage = messages.map(\.display).mergedIntoOneTurn.plainText }
-        hasUserSubmitted = true
+        // Plume's own continue is not the user speaking, so it never titles the tab.
+        if !messages.allSatisfy(\.isRecoveryContinue) {
+            if openingMessage == nil { openingMessage = messages.map(\.display).mergedIntoOneTurn.plainText }
+            hasUserSubmitted = true
+        }
         // A failed send keeps the message queued, so a restart can still
         // deliver it instead of dropping what the user typed.
         guard startTurn(carrying: messages, requeueAtFront: requeueAtFront) else {
@@ -952,6 +1016,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         // The user stopped the work in progress, so the subagents settling
         // afterwards is no turn ending worth announcing.
         reportStatus(.interrupted)
+        turnRecovery.cancelAutoContinue()
     }
 
     var hasWorkingSubagents: Bool {
@@ -1090,6 +1155,12 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         contextWindow = contextWindow ?? previous.contextWindow
         contextUsedTokens = contextUsedTokens ?? previous.contextUsedTokens
         if previous.restartedAtTurnEnd { requestTitleIfDue() }
+        hostMessagesToContinue = previous.hostMessagesToContinue
+        turnRecovery.inherit(from: previous.turnRecovery, canContinue: !hasExited)
+        // A cancel after the old session closed could not report itself.
+        if !isWorking, !hasExited, turnRecovery.autoContinueAt == nil, statusEngine.ownStatus(forTab: tabID) == .monitoring {
+            reportStatus(.awaitingReply, notifiable: false)
+        }
     }
 
     /// The mode the CLI last confirmed, which decides Plume's own tool
@@ -1635,7 +1706,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// process that has already exited keeps whatever `handleExit` decided.
     private func reportPendingPermissions() {
         guard !hasExited else { return }
-        let resting: TaskStatus = isWorking ? .working : .awaitingReply
+        let resting: TaskStatus = isWorking ? .working : statusUnlessContinuing(.awaitingReply)
         let status = Self.attentionStatus(for: pendingPermissions, hasPendingOffer: !pendingOffers.isEmpty) ?? resting
         reportStatus(status)
     }
@@ -1653,7 +1724,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         // A turn that ended while the offer waited reported its own status
         // over the offer's, as an interrupt does, and that status stands.
         guard statusEngine.ownStatus(forTab: tabID) == .questionAsked else { return }
-        reportStatus(.awaitingReply, notifiable: false)
+        reportStatus(statusUnlessContinuing(.awaitingReply), notifiable: false)
     }
 
     /// What the tab is waiting on, or nil when it is waiting on nothing.
@@ -1677,6 +1748,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         guard let pending = pendingControlRequests.removeValue(forKey: response.requestID) else { return }
         switch pending {
         case .initialize:
+            hasAnsweredInitialize = true
             applyReportedCommands(in: response)
             modelCatalog = ClaudeModelCatalog(payload: response.payload)
             applyClaudeRemoteControlDefault(in: response)
@@ -1806,6 +1878,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         hostMessagesAwaitingTurn = HostMessageTally()
         isWorking = true
         lastError = nil
+        turnRecovery.turnBegan()
         wasInterrupted = false
         reportStatus(.working)
         endSubagentWakeHold()
@@ -1954,10 +2027,15 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             replyID: (result.isError && !wasInterrupted) || (result.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ? nil : lastReplyMessageID
         )
+        let endedHostMessages = turnHostMessages
         turnHostMessages = HostMessageTally()
         // Last, so a message the observer sends finds the queue already moved on.
         defer { onTurnFinished?(outcome) }
         isWorking = false
+        if result.isError, !wasInterrupted { lastError = result.text ?? Self.unexplainedTurnFailure }
+        // Before the status, which says whether Claude will continue on its own.
+        turnRecovery.turnEnded(result, wasInterrupted: wasInterrupted, rejectedLimit: quotaStore.rejectedLimit(at: Date()), error: lastError)
+        keepHostMessagesToContinue(endedHostMessages)
         // The streamed text is not cleared here — see its declaration.
         if wasInterrupted {
             // The turn ends as an error because it was cut short, but the user
@@ -1965,15 +2043,14 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             // failure that never happened.
             reportStatus(.interrupted)
         } else if result.isError {
-            lastError = result.text ?? Self.unexplainedTurnFailure
-            reportStatus(.error, notifiable: hasUserSubmitted)
+            reportStatus(statusUnlessContinuing(.error), notifiable: hasUserSubmitted)
         } else {
             // The transcript read that would report this lands after the
             // status, so a quit in between would store the previous message.
             if let id = lastAssistantMessageID {
                 TranscriptStore.shared.streamReportedLatestMessage(tabID: tabID, messageID: id)
             }
-            reportStatus(.awaitingReply)
+            reportStatus(statusUnlessContinuing(.awaitingReply))
         }
         lastAssistantMessageID = nil
         wasInterrupted = false
@@ -2089,8 +2166,14 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             Log.agent.info("The CLI refused the fork's cut for tab \(self.tabID, privacy: .public); relaunched without it")
             return
         }
-        reportStatus(reported, notifiable: reported != .error || hasUserSubmitted)
+        turnRecovery.processExited(
+            midTurn: unfinished && !wasInterrupted,
+            afterStarting: hasAnsweredInitialize || hasReportedModeAndModel || sessionID != nil || hasCompletedTurn,
+            error: lastError
+        )
+        reportStatus(statusUnlessContinuing(reported), notifiable: reported != .error || hasUserSubmitted)
         if unfinished {
+            keepHostMessagesToContinue(carried)
             onTurnFinished?(AgentTurnOutcome(
                 text: lastError ?? "claude exited with status \(status)",
                 isError: !wasInterrupted,
@@ -2100,6 +2183,14 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
                 exitedMidTurn: true
             ))
         }
+    }
+
+    private func keepHostMessagesToContinue(_ ended: HostMessageTally) {
+        hostMessagesToContinue = turnRecovery.reason?.offersContinue == true ? ended : HostMessageTally()
+    }
+
+    private func statusUnlessContinuing(_ status: TaskStatus) -> TaskStatus {
+        turnRecovery.autoContinueAt == nil ? status : .monitoring
     }
 
     private func reportStatus(_ status: TaskStatus, notifiable: Bool = true) {
@@ -2246,10 +2337,13 @@ struct QueuedMessage: Identifiable, Equatable {
 
     let id: UUID
     let parts: [Part]
+    /// A continue `TurnRecovery` sent, whose turn doesn't reset its cap.
+    var isRecoveryContinue = false
 
-    init(id: UUID = UUID(), parts: [Part]) {
+    init(id: UUID = UUID(), parts: [Part], isRecoveryContinue: Bool = false) {
         self.id = id
         self.parts = parts
+        self.isRecoveryContinue = isRecoveryContinue
     }
 
     var display: [UserContentBlock] { parts.map(\.display).mergedIntoOneTurn }
@@ -2272,6 +2366,7 @@ struct OutgoingTurn: Equatable {
     let parts: [QueuedMessage.Part]
     /// Host text carried in front of what the user wrote.
     var preamble: [HostMessage] = []
+    var isRecoveryContinue = false
 
     var display: [UserContentBlock] { parts.map(\.display).mergedIntoOneTurn }
     /// The wire form, before any preamble.

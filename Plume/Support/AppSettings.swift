@@ -21,10 +21,12 @@ final class AppSettings {
         static let confirmSystemInitiatedQuit = "confirmSystemInitiatedQuit"
         static let composerSendKeyRaw = "composerSendKeyRaw"
         static let escapeInterruptsTurn = "escapeInterruptsTurn"
+        static let autoContinuesStoppedReplies = "autoContinuesStoppedReplies"
         static let summarizesTaskTitles = "summarizesTaskTitles"
         static let keepsPlumeShortcutsOnMac = "keepsPlumeShortcutsOnMac"
         static let recentRemoteDeviceModels = "recentRemoteDeviceModels"
         static let queuedMessageDeliveryRaw = "queuedMessageDeliveryRaw"
+        static let artifactLinkOpeningRaw = "artifactLinkOpeningRaw"
         static let defaultAgentTransportRaw = "defaultAgentTransportRaw"
         static let defaultPermissionModeRaw = "defaultPermissionModeRaw"
         static let defaultClaudeModelRaw = "defaultClaudeModelRaw"
@@ -35,6 +37,9 @@ final class AppSettings {
         static let animateChatMotion = "animateRowHeight"
         static let animateCharacterReveal = "animateCharacterReveal"
         static let collapsesFinishedTurns = "collapsesFinishedTurns"
+        #if DEBUG
+        static let showsCodexProgressInInfoPane = "showsCodexProgressInInfoPane"
+        #endif
         /// Written alongside `accentTintRaw` for older builds, which read only
         /// this key. It wins over `accentTintRaw` unless it still holds
         /// `extendedAccentSentinel`, since an older build may have changed it.
@@ -83,6 +88,7 @@ final class AppSettings {
         static let keepsAwakeWithLidClosed = "keepsAwakeWithLidClosed"
         static let labsVMsEnabled = "labsVMsEnabled"
         static let labsReviewEnabled = "labsReviewEnabled"
+        static let labsWebTabsEnabled = "labsWebTabsEnabled"
         static let turnSummaryMode = "PlumeTurnSummaryMode"
         static let keepsAwakeForRemoteControl = "keepsAwakeForRemoteControl"
         static let keepsAwakeForRemoteControlOnBattery = "keepsAwakeForRemoteControlOnBattery"
@@ -91,6 +97,7 @@ final class AppSettings {
         static let showsBypassPermissions = "showsBypassPermissions"
         static let showsCodexFullAccess = "showsCodexFullAccess"
         static let defaultCodexCollaborationModeRaw = "defaultCodexCollaborationModeRaw"
+        static let antigravityAutoCompactOverride = "antigravityAutoCompactOverride"
         static let shortcutBindings = "shortcutBindings"
         static let hasPromptedForFullDiskAccess = "hasPromptedForFullDiskAccess"
         static let bundledSkillsPromptDismissed = "bundledSkillsPromptDismissed"
@@ -134,8 +141,9 @@ final class AppSettings {
         self.defaults = defaults
         self.dismissedMissingProviders = Set((defaults.stringArray(forKey: Key.dismissedMissingProviders) ?? []).compactMap(AgentProviderKind.init(rawValue:)))
         self.worktreeBasePath = defaults.string(forKey: Key.worktreeBasePath)
-        self.defaultProvider = defaults.string(forKey: Key.providerID)
+        let initialProvider = defaults.string(forKey: Key.providerID)
             .flatMap(AgentProviderKind.init(rawValue:)) ?? .claudeCode
+        self.defaultProvider = initialProvider
 
         // `double(forKey:)` returns 0 for an unset key, so 0 (and anything
         // outside the clamped range) falls back to the default.
@@ -165,6 +173,7 @@ final class AppSettings {
         self.escapeInterruptsTurn = defaults.object(forKey: Key.escapeInterruptsTurn) == nil
             ? true
             : defaults.bool(forKey: Key.escapeInterruptsTurn)
+        self.autoContinuesStoppedReplies = defaults.bool(forKey: Key.autoContinuesStoppedReplies)
         self.summarizesTaskTitles = defaults.object(forKey: Key.summarizesTaskTitles) == nil
             ? true
             : defaults.bool(forKey: Key.summarizesTaskTitles)
@@ -174,6 +183,8 @@ final class AppSettings {
         self.recentRemoteDeviceModels = defaults.stringArray(forKey: Key.recentRemoteDeviceModels) ?? []
         self.queuedMessageDelivery = defaults.string(forKey: Key.queuedMessageDeliveryRaw)
             .flatMap(QueuedMessageDelivery.init(rawValue:)) ?? .endOfTurn
+        self.artifactLinkOpening = defaults.string(forKey: Key.artifactLinkOpeningRaw)
+            .flatMap(ArtifactLinkOpening.init(rawValue:)) ?? .besideChat
 
         self.defaultAgentTransport = defaults.string(forKey: Key.defaultAgentTransportRaw)
             .flatMap(AgentTransport.init(rawValue:)) ?? .headless
@@ -191,8 +202,11 @@ final class AppSettings {
         self.defaultCodexCollaborationMode = defaults.string(forKey: Key.defaultCodexCollaborationModeRaw)
             .flatMap(CodexCollaborationMode.init(rawValue:)) ?? .default
 
-        self.defaultEffort = defaults.string(forKey: Key.defaultEffortRaw)
-            .flatMap { raw in AgentProviderKind.claudeCode.efforts.first { $0.rawValue == raw } } ?? Self.defaultEffort
+        self.antigravityAutoCompactOverride = defaults.string(forKey: Key.antigravityAutoCompactOverride) ?? ""
+
+        let storedEffort = defaults.string(forKey: Key.defaultEffortRaw)
+            .flatMap { raw in AgentEffort.allCases.first { $0.rawValue == raw } } ?? Self.defaultEffort
+        self.defaultEffort = Self.resolvedEffort(storedEffort, for: initialProvider)
 
         // Unset must read as true, which `bool(forKey:)` cannot express.
         self.animateChatMotion = defaults.object(forKey: Key.animateChatMotion) == nil
@@ -201,6 +215,9 @@ final class AppSettings {
         self.animateCharacterReveal = defaults.object(forKey: Key.animateCharacterReveal) == nil
             ? true
             : defaults.bool(forKey: Key.animateCharacterReveal)
+        #if DEBUG
+        self.showsCodexProgressInInfoPane = defaults.bool(forKey: Key.showsCodexProgressInInfoPane)
+        #endif
         self.collapsesFinishedTurns = defaults.object(forKey: Key.collapsesFinishedTurns) == nil
             ? true
             : defaults.bool(forKey: Key.collapsesFinishedTurns)
@@ -316,9 +333,11 @@ final class AppSettings {
         self.keepsAwakeWithLidClosed = defaults.bool(forKey: Key.keepsAwakeWithLidClosed)
         self.labsVMsEnabled = defaults.bool(forKey: Key.labsVMsEnabled)
         self.labsReviewEnabled = defaults.bool(forKey: Key.labsReviewEnabled)
+        self.labsWebTabsEnabled = defaults.bool(forKey: Key.labsWebTabsEnabled)
         #if DEBUG
         // Set in init, so the forced value never reaches the defaults.
         if ProcessInfo.processInfo.environment["PLUME_LABS_REVIEW"] == "1" { self.labsReviewEnabled = true }
+        if ProcessInfo.processInfo.environment["PLUME_LABS_WEB_TABS"] == "1" { self.labsWebTabsEnabled = true }
         #endif
         self.turnSummaryMode = defaults.string(forKey: Key.turnSummaryMode).flatMap(TurnSummaryMode.init(rawValue:)) ?? .oneLine
         #if DEBUG
@@ -418,6 +437,10 @@ final class AppSettings {
     var defaultProvider: AgentProviderKind {
         didSet {
             defaults.set(defaultProvider.rawValue, forKey: Key.providerID)
+            let validEffort = Self.resolvedEffort(defaultEffort, for: defaultProvider)
+            if validEffort != defaultEffort {
+                defaultEffort = validEffort
+            }
         }
     }
 
@@ -486,6 +509,14 @@ final class AppSettings {
         }
     }
 
+    /// Whether a Claude reply that stops early continues on its own, rather
+    /// than waiting for the banner's Continue. `TurnRecovery` owns the rule.
+    var autoContinuesStoppedReplies: Bool {
+        didSet {
+            defaults.set(autoContinuesStoppedReplies, forKey: Key.autoContinuesStoppedReplies)
+        }
+    }
+
     /// Whether a task with several top-level chats takes a summary of their
     /// titles as its title (`TaskTitleSummarizer`).
     var summarizesTaskTitles: Bool {
@@ -551,6 +582,12 @@ final class AppSettings {
         return resolved
     }
 
+    var artifactLinkOpening: ArtifactLinkOpening {
+        didSet {
+            defaults.set(artifactLinkOpening.rawValue, forKey: Key.artifactLinkOpeningRaw)
+        }
+    }
+
     /// Transport a new agent tab starts with. The TUI stays reachable as an
     /// escape hatch by flipping this, or per-tab via the tab menu.
     var defaultAgentTransport: AgentTransport {
@@ -587,6 +624,21 @@ final class AppSettings {
         }
     }
 
+    /// Optional override for `agy`'s `AGY_CLI_AUTO_COMPACT_OVERRIDE` environment
+    /// variable (e.g. `"300K"`, `"0.5M"`, `"700000"`, or `"80%"`). Empty leaves
+    /// `agy`'s default untouched; takes effect on the next session start.
+    var antigravityAutoCompactOverride: String {
+        didSet {
+            defaults.set(antigravityAutoCompactOverride, forKey: Key.antigravityAutoCompactOverride)
+        }
+    }
+
+    /// Validated `antigravityAutoCompactOverride` accepted by `agy`, or `nil`
+    /// when blank or invalid.
+    var validatedAntigravityAutoCompactOverride: String? {
+        ACPCommand.validatedAutoCompactOverride(antigravityAutoCompactOverride)
+    }
+
     var defaultCodexPermissionProfile: AgentPermissionPreset {
         AgentPermissionPreset.codexPresets.first { $0.id == defaultCodexPermissionProfileRaw }
             ?? .codexWorkspace
@@ -598,6 +650,29 @@ final class AppSettings {
         didSet {
             defaults.set(defaultEffort.rawValue, forKey: Key.defaultEffortRaw)
         }
+    }
+
+    /// Resolves an effort into one supported by `provider`, clamping to the
+    /// closest supported level in `AgentEffort.allCases` order when `effort`
+    /// is outside `provider.efforts`.
+    nonisolated static func resolvedEffort(_ effort: AgentEffort, for provider: AgentProviderKind) -> AgentEffort {
+        let supported = provider.efforts
+        if supported.contains(effort) { return effort }
+        if let targetIndex = AgentEffort.allCases.firstIndex(of: effort) {
+            let closest = supported.min { lhs, rhs in
+                let lhsDistance = abs((AgentEffort.allCases.firstIndex(of: lhs) ?? 0) - targetIndex)
+                let rhsDistance = abs((AgentEffort.allCases.firstIndex(of: rhs) ?? 0) - targetIndex)
+                return lhsDistance < rhsDistance
+            }
+            if let closest { return closest }
+        }
+        if supported.contains(.medium) { return .medium }
+        return supported.first ?? Self.defaultEffort
+    }
+
+    /// The app's default effort projected into `provider`'s supported levels.
+    func resolvedDefaultEffort(for provider: AgentProviderKind) -> AgentEffort {
+        Self.resolvedEffort(defaultEffort, for: provider)
     }
 
     /// Whether the chat list moves rather than jumps: a row easing between
@@ -628,6 +703,14 @@ final class AppSettings {
             defaults.set(collapsesFinishedTurns, forKey: Key.collapsesFinishedTurns)
         }
     }
+
+    #if DEBUG
+    var showsCodexProgressInInfoPane: Bool {
+        didSet { defaults.set(showsCodexProgressInInfoPane, forKey: Key.showsCodexProgressInInfoPane) }
+    }
+    #else
+    let showsCodexProgressInInfoPane = false
+    #endif
 
     static let accentPaletteSlotRange = ThemeChrome.paletteSlots
     /// Stored for the system accent, so an absent key still means first launch.
@@ -968,6 +1051,14 @@ final class AppSettings {
     var labsReviewEnabled: Bool {
         didSet {
             defaults.set(labsReviewEnabled, forKey: Key.labsReviewEnabled)
+        }
+    }
+
+    /// Labs: web tabs, which show an artifact beside its chat. Off opens no
+    /// new ones and leaves open ones alone.
+    var labsWebTabsEnabled: Bool {
+        didSet {
+            defaults.set(labsWebTabsEnabled, forKey: Key.labsWebTabsEnabled)
         }
     }
 

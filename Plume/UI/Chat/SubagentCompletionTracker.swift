@@ -28,11 +28,31 @@ final class SubagentCompletionTracker {
     /// see it land.
     static let lingerDuration: Duration = .seconds(30)
 
-    private struct Key: Hashable {
+    struct Key: Hashable {
         let tabID: UUID
         let subagentID: String
     }
 
+    /// A tab's native subagents and its Plume subagents publish separately,
+    /// and each read replaces only its own source's rows.
+    enum Source: Hashable {
+        case native
+        case plume
+    }
+
+    private struct SourceKey: Hashable {
+        let tabID: UUID
+        let source: Source
+    }
+
+    struct Badge: Identifiable, Equatable {
+        let id: Key
+        let title: String
+        let status: TaskStatus
+    }
+
+    private var badges: [UUID: [Badge]] = [:]
+    private var sourceBadges: [SourceKey: [Badge]] = [:]
     private var completedAt: [Key: ContinuousClock.Instant] = [:]
     private var timers: [Key: Task<Void, Never>] = [:]
     /// Subagents that were already finished the first time their tab was
@@ -40,7 +60,7 @@ final class SubagentCompletionTracker {
     private var preCompleted: Set<Key> = []
     /// Tabs this store has read at least once, which is what makes the next
     /// read's finishes observed transitions rather than history.
-    private var readTabs: Set<UUID> = []
+    private var readTabs: Set<SourceKey> = []
     /// Bumped when a linger elapses. `hasSettled` reads a clock rather than
     /// stored state, so without an observable change to depend on, SwiftUI
     /// would have no reason to re-render when the moment arrives.
@@ -54,14 +74,27 @@ final class SubagentCompletionTracker {
     /// Records the current statuses and starts a timer for each newly
     /// finished subagent. Call from `.onChange`/`.task` — never from `body`,
     /// which would make the render invalidate itself.
-    func observe(_ subagents: [SubagentTranscript], tabID: UUID) {
+    func observe(
+        _ subagents: [SubagentTranscript], tabID: UUID, historicalIDs: Set<String> = [], source: Source = .native
+    ) {
+        let rows = subagents.compactMap { subagent -> Badge? in
+            if subagent.status == .notStarted, historicalIDs.contains(subagent.id) { return nil }
+            return Badge(id: Key(tabID: tabID, subagentID: subagent.id), title: subagent.title, status: subagent.status)
+        }
+        let sourceKey = SourceKey(tabID: tabID, source: source)
+        sourceBadges[sourceKey] = rows
+        let combined = (sourceBadges[SourceKey(tabID: tabID, source: .native)] ?? [])
+            + (sourceBadges[SourceKey(tabID: tabID, source: .plume)] ?? [])
+        if badges[tabID] != combined { badges[tabID] = combined }
         let finished = Set(subagents.filter { isFinished($0.status) }.map { Key(tabID: tabID, subagentID: $0.id) })
 
-        if readTabs.insert(tabID).inserted {
+        if readTabs.insert(sourceKey).inserted {
             preCompleted.formUnion(finished)
             return
         }
 
+        // Codex can hydrate finished children one at a time after the first read.
+        preCompleted.formUnion(finished.filter { historicalIDs.contains($0.subagentID) })
         for key in finished where completedAt[key] == nil && !preCompleted.contains(key) {
             completedAt[key] = .now
             // The timer lives here rather than in the view for the same reason
@@ -91,9 +124,16 @@ final class SubagentCompletionTracker {
     /// Whether a finished subagent has lingered long enough to move into the
     /// completed section.
     func hasSettled(_ subagent: SubagentTranscript, tabID: UUID) -> Bool {
+        hasSettled(Key(tabID: tabID, subagentID: subagent.id), status: subagent.status)
+    }
+
+    func visibleBadges(forTab tabID: UUID) -> [Badge] {
+        (badges[tabID] ?? []).filter { !hasSettled($0.id, status: $0.status) }
+    }
+
+    private func hasSettled(_ key: Key, status: TaskStatus) -> Bool {
         _ = settledGeneration
-        let key = Key(tabID: tabID, subagentID: subagent.id)
-        guard isFinished(subagent.status) else { return false }
+        guard isFinished(status) else { return false }
         if preCompleted.contains(key) { return true }
         guard let since = completedAt[key] else { return false }
         return since.duration(to: .now) >= linger
@@ -108,12 +148,14 @@ final class SubagentCompletionTracker {
     /// Drops a closed tab's rows, alongside the other per-tab stores a delete
     /// clears.
     func forget(tabID: UUID) {
+        badges.removeValue(forKey: tabID)
+        for key in sourceBadges.keys where key.tabID == tabID { sourceBadges.removeValue(forKey: key) }
         for key in completedAt.keys where key.tabID == tabID {
             completedAt.removeValue(forKey: key)
             timers.removeValue(forKey: key)?.cancel()
         }
         preCompleted.subtract(preCompleted.filter { $0.tabID == tabID })
-        readTabs.remove(tabID)
+        readTabs = readTabs.filter { $0.tabID != tabID }
     }
 
     private func expire(_ key: Key) {

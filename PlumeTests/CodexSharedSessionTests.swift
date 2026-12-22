@@ -103,7 +103,7 @@ struct CodexSharedSessionTests {
         }
         codex.start(
             workingDirectory: "/parent", resumeThreadID: nil, model: nil,
-            childNotesDirectory: "/notes/parent", environment: [:]
+            childNotesDirectories: ["/notes/parent"], environment: [:]
         )
         for _ in 0..<1000 {
             if codex.sessionID == "parent" { break }
@@ -183,7 +183,7 @@ struct CodexSharedSessionTests {
         }
         try #require(childSession.sessionID == "child")
         #expect(h.newThreadParameters.first?["dynamicTools"]?.arrayValue?.compactMap { $0["name"]?.stringValue } == [
-            "plume_presence", "plume_send_message"
+            "plume_presence", "plume_start_session", "plume_send_message", "plume_dismiss_task", "plume_close_session"
         ])
         h.client.receive(#"{"method":"turn/started","params":{"threadId":"child","turn":{"id":"user-turn"}}}"#)
 
@@ -200,8 +200,11 @@ struct CodexSharedSessionTests {
         #expect(stale["error"]?["code"] == .number(-32601))
         let sideways = try await call(911, "plume_send_message", to: sibling.id.uuidString, message: "Sibling note")
         #expect(sideways["result"]?["success"] == .bool(false))
-        let start = try await call(912, "plume_start_session", to: "parent", message: "Start")
-        #expect(start["result"]?["success"] == .bool(false))
+        h.client.receive(#"{"id":912,"method":"item/tool/call","params":{"threadId":"child","turnId":"user-turn","callId":"call-912","tool":"plume_start_session","arguments":{"title":"Verify","prompt":"Check the result","initiation":"user_asked","presentation":"subagent"}}}"#)
+        let approval = try #require(childSession.pendingPermissions.first)
+        #expect(approval.toolUseID == "user-turn#call-912")
+        childSession.resolve(approval, with: .deny(message: "Declined"))
+        #expect(h.responses.first { $0["id"] == .number(912) }?["result"]?["success"] == .bool(false))
         let dismiss = try await call(913, "plume_dismiss_task", to: "parent", message: "Dismiss")
         #expect(dismiss["result"]?["success"] == .bool(false))
         #expect(parentSession.userMessagePreamble?() == nil)

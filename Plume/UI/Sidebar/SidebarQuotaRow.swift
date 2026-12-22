@@ -39,7 +39,9 @@ struct SidebarQuotaRow: View, ThemedView {
         let rowIsStale = snapshot.map {
             QuotaFreshness.isStale(receivedAt: $0.lastHeardAt, now: quota.now)
         } ?? false
-        let extras = SidebarQuotaExtras(snapshot: snapshot, alwaysShows: settings.alwaysShowsCreditAndFableQuota, now: quota.now)
+        let extras = SidebarQuotaExtras(snapshot: snapshot, alwaysShows: settings.alwaysShowsCreditAndFableQuota,
+            readsUsage: settings.readsClaudeUsage, now: quota.now
+        )
         let windows = snapshot.flatMap { Self.hasWindows($0) ? $0 : nil }
         let isChecking = poller.status == .checking
 
@@ -153,7 +155,15 @@ struct SidebarQuotaExtras: Equatable {
 
     var showsAny: Bool { showsFable || showsCredit }
 
-    init(snapshot: QuotaSnapshot?, alwaysShows: Bool, now: Date) {
+    /// With `readsUsage` off, credit and a `get_usage` Fable window are
+    /// hidden, "always" included. A Fable window from the stream still shows.
+    init(snapshot: QuotaSnapshot?, alwaysShows: Bool, readsUsage: Bool = true, now: Date) {
+        guard readsUsage else {
+            let streamFable = snapshot?.fableSource == .endpoint ? nil : snapshot?.rateLimit.fable
+            showsFable = (streamFable?.utilization ?? 0) > 0
+            showsCredit = false
+            return
+        }
         showsFable = alwaysShows || (snapshot?.rateLimit.fable?.utilization ?? 0) > 0
         let hasNoLimit = snapshot?.credit.map { $0.limitCents == nil } ?? false
         showsCredit = !hasNoLimit && (alwaysShows || Self.creditIsRelevant(snapshot, now: now))
@@ -279,12 +289,13 @@ struct UsageCreditSection: View, ThemedView {
         VStack(alignment: .leading, spacing: 2) {
             Text("Usage credits").font(.headline)
             if let fraction {
-                let attention = StatuslineAttention.attention(percent: fraction * 100)
+                let pacing = UsageCreditFormat.pacing(credit, now: .now)
+                let attention = StatuslineAttention.quotaAttention(percent: fraction * 100, pacing: pacing)
                 MeterView(
                     fraction: fraction,
                     color: StatuslineColors.meter(for: attention, colors: colors),
                     attention: attention,
-                    pacing: UsageCreditFormat.pacing(credit, now: .now),
+                    pacing: pacing,
                     isStale: isStale,
                     height: PacingMark.barHeight * 2
                 )
@@ -504,5 +515,53 @@ struct SidebarCodexQuotaRow: View, ThemedView {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Codex account quota")
         .plumeID("sidebar-codex-quota-row")
+    }
+}
+
+/// Keep the Antigravity row visible while installed, even before its first reading.
+struct SidebarAntigravityQuotaRow: View, ThemedView {
+    @Environment(\.theme) var theme
+    @State private var quota = AntigravityQuotaStore.shared
+
+    var body: some View {
+        HStack(spacing: 8) {
+            AgentProviderIcon(provider: .antigravity, size: 16)
+                .opacity(quota.windows.isEmpty ? colors.emphasis[.secondary] : 1)
+            if quota.hasDisplayableUsage {
+                ViewThatFits(in: .horizontal) {
+                    AntigravityQuotaStrip(
+                        windows: quota.windows,
+                        credits: quota.credits,
+                        receivedAt: quota.receivedAt,
+                        sidebar: true
+                    )
+                    AntigravityQuotaStrip(
+                        windows: quota.windows,
+                        credits: quota.credits,
+                        receivedAt: quota.receivedAt,
+                        layout: .stacked,
+                        sidebar: true
+                    )
+                }
+                .transition(.opacity)
+            } else if quota.showsCreditsOnly, let credits = quota.credits {
+                AntigravityCreditsDash(credits: credits, sidebar: true)
+                    .transition(.opacity)
+            } else {
+                Text("\u{2014}")
+                    .foregroundStyle(colors.foreground.opacity(colors.emphasis[.secondary]))
+                    .accessibilityLabel(quota.windows.isEmpty ? "No quota reading yet" : "No quota usage")
+                    .transition(.opacity)
+            }
+            Spacer(minLength: 0)
+        }
+        .animation(QuotaTransition.animation, value: quota.visibleWindows.map(\.id))
+        .font(typography.caption.font)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .padding(.horizontal, SidebarFooterMetrics.inset)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Antigravity account quota")
+        .plumeID("sidebar-antigravity-quota-row")
     }
 }

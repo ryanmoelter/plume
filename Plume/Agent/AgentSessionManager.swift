@@ -8,16 +8,32 @@ import Foundation
 @MainActor
 @Observable
 final class AgentSessionManager {
-    static let shared = AgentSessionManager(codexItemStore: .shared)
+    static let shared = AgentSessionManager(
+        codexItemStore: .shared,
+        antigravityItemStore: .shared,
+        antigravityCatalogStore: .shared
+    )
 
     private var sessions: [UUID: any AgentSession] = [:]
     @ObservationIgnored private let codexClientFactory: @MainActor () -> CodexAppServerClient
+    @ObservationIgnored private let acpClientFactory: @MainActor () -> ACPClient
 
     private let codexItemStore: CodexItemStore
+    private let antigravityItemStore: AntigravityItemStore
+    private let antigravityCatalogStore: AntigravityCatalogStore
 
-    init(codexItemStore: CodexItemStore = CodexItemStore(), codexClientFactory: @escaping @MainActor () -> CodexAppServerClient = { .sharedSessionClient() }) {
+    init(
+        codexItemStore: CodexItemStore = CodexItemStore(),
+        codexClientFactory: @escaping @MainActor () -> CodexAppServerClient = { .sharedSessionClient() },
+        antigravityItemStore: AntigravityItemStore = AntigravityItemStore(),
+        antigravityCatalogStore: AntigravityCatalogStore = AntigravityCatalogStore(),
+        acpClientFactory: @escaping @MainActor () -> ACPClient = { .makeDefaultClient() }
+    ) {
         self.codexItemStore = codexItemStore
         self.codexClientFactory = codexClientFactory
+        self.antigravityItemStore = antigravityItemStore
+        self.antigravityCatalogStore = antigravityCatalogStore
+        self.acpClientFactory = acpClientFactory
     }
     /// Reserves resumed threads before the asynchronous handshake publishes
     /// sessionID, closing the window in which two tabs could both resume.
@@ -63,9 +79,18 @@ final class AgentSessionManager {
         let session: any AgentSession = switch provider {
         case .claudeCode: HeadlessSession(tabID: tabID, taskID: taskID, initialEffort: initialEffort)
         case .codex: CodexSession(tabID: tabID, taskID: taskID, initialEffort: initialEffort, client: codexClientFactory(), itemStore: codexItemStore)
+        case .antigravity:
+            AntigravitySession(
+                tabID: tabID,
+                taskID: taskID,
+                client: acpClientFactory(),
+                itemStore: antigravityItemStore,
+                catalogStore: antigravityCatalogStore
+            )
         }
         (session as? HeadlessSession)?.titleContextProvider = titleContextProvider
         (session as? CodexSession)?.titleContextProvider = titleContextProvider
+        (session as? AntigravitySession)?.titleContextProvider = titleContextProvider
 
         sessions[tabID] = session
         return session
@@ -78,9 +103,12 @@ final class AgentSessionManager {
         return sessions.removeValue(forKey: tabID)
     }
 
+    /// A deliberate close, so a turn it cuts short is not offered again
+    /// after a relaunch. Quitting goes through `closeAll`, which keeps it.
     func closeSession(for tabID: UUID) {
         sessions.removeValue(forKey: tabID)?.stop()
         codexThreadClaims.removeValue(forKey: tabID)
+        TurnInFlightMarkers.shared.record(nil, tabID: tabID)
     }
 
     func closeAll() {

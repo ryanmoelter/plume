@@ -8,6 +8,11 @@ nonisolated struct StartSessionRequest: Equatable {
         case offer
     }
 
+    enum Presentation: String, CaseIterable {
+        case tab
+        case subagent
+    }
+
     enum Context: String, CaseIterable {
         case fresh
         /// The child resumes a copy of the parent's whole conversation.
@@ -17,15 +22,20 @@ nonisolated struct StartSessionRequest: Equatable {
     static let titleLimit = 60
     static let nameLimit = 24
     static let minimumBackground = 80
-    static let codexForkError = "Codex sessions require fresh context. Put the conversation details in background."
+    static let codexForkError = forkRefusalError(for: .codex)
+
+    static func forkRefusalError(for provider: AgentProviderKind) -> String {
+        "\(provider.displayName) sessions require fresh context. Put the conversation details in background."
+    }
 
     var title: String
     var prompt: String
     var initiation: Initiation
+    var presentation: Presentation = .tab
     var name: String?
     var background: String?
     var context: Context = .fresh
-    /// Nil follows the parent: a worktree when the parent works in one.
+    /// By default a tab follows its parent's worktree choice and a subagent shares the folder.
     var useWorktree: Bool?
     var provider: AgentProviderKind = .claudeCode
     var model: AgentModel?
@@ -50,9 +60,19 @@ nonisolated struct StartSessionRequest: Equatable {
             return .failure(.invalid("initiation must be one of \(Initiation.allCases.map(\.rawValue).joined(separator: ", "))"))
         }
         var request = StartSessionRequest(title: title, prompt: prompt, initiation: initiation)
+        if let value = arguments["presentation"], value != .null {
+            guard let raw = text("presentation"), let presentation = Presentation(rawValue: raw) else {
+                return .failure(.invalid("presentation must be tab or subagent"))
+            }
+            request.presentation = presentation
+        }
         if let value = arguments["provider"], value != .null {
-            guard let raw = text("provider"), let provider = AgentProviderKind(rawValue: raw) else {
-                return .failure(.invalid("provider must be claude-code or codex"))
+            let supported = AgentProviderKind.allCases.filter(\.supportsChildSessions)
+            guard let raw = text("provider"),
+                  let provider = AgentProviderKind(rawValue: raw),
+                  supported.contains(provider)
+            else {
+                return .failure(.invalid("provider must be \(Self.formattedList(supported.map(\.rawValue)))"))
             }
             request.provider = provider
         }
@@ -70,8 +90,8 @@ nonisolated struct StartSessionRequest: Equatable {
             }
             request.context = context
         }
-        if request.provider == .codex, request.context == .fork {
-            return .failure(.invalid(codexForkError))
+        if !request.provider.supportsFork, request.context == .fork {
+            return .failure(.invalid(Self.forkRefusalError(for: request.provider)))
         }
         if let background = text("background"), request.context == .fresh {
             guard background.count >= minimumBackground else {
@@ -95,7 +115,10 @@ nonisolated struct StartSessionRequest: Equatable {
         }
         if let raw = text("permission_mode") {
             guard request.provider == .claudeCode else {
-                return .failure(.invalid("permission_mode applies only to Claude Code. Codex children start with Workspace permissions."))
+                let message = request.provider == .codex
+                    ? "permission_mode applies only to Claude Code. Codex children start with Workspace permissions."
+                    : "permission_mode applies only to Claude Code."
+                return .failure(.invalid(message))
             }
             guard let mode = PermissionMode.recognizing(raw) else {
                 return .failure(.invalid("permission_mode must be one of \(PermissionMode.allCases.map(\.token).joined(separator: ", "))"))
@@ -104,6 +127,16 @@ nonisolated struct StartSessionRequest: Equatable {
         }
         request.wakeWhenDone = arguments["wake_when_done"]?.boolValue ?? true
         return .success(request)
+    }
+
+    /// Formats a list like `"a"`, `"a or b"`, or `"a, b, or c"`.
+    private static func formattedList(_ items: [String]) -> String {
+        switch items.count {
+        case 0: ""
+        case 1: items[0]
+        case 2: "\(items[0]) or \(items[1])"
+        default: items.dropLast().joined(separator: ", ") + ", or " + items[items.count - 1]
+        }
     }
 
     /// A fork launches where the parent's transcript is, so it shares the

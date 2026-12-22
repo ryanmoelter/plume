@@ -451,6 +451,7 @@ final class ChatFindModel {
         let expanded = commands.revealMatch(
             match,
             turnKey: isShown && !reopening ? nil : turnKey,
+            group: group(hiding: match, turn: turnKey),
             reopening: reopening,
             direction: direction,
             obstructedTop: obstructedTop
@@ -464,9 +465,14 @@ final class ChatFindModel {
     /// collapses it. Opens it again without moving the viewport.
     private func keepCurrentTurnOpen() {
         guard let commands, let match = current, let turnKey = turnKey(of: match),
-              commands.expandTurnForFind(turnKey) else { return }
+              commands.expandTurnForFind(turnKey, group: group(hiding: match, turn: turnKey)) else { return }
         foldedTurns.remove(turnKey)
         openedTurns.insert(turnKey)
+    }
+
+    private func group(hiding match: ChatFindMatch, turn key: String?) -> String? {
+        guard key != nil, let messageID = corpus?.messageIDs[match.pieceID], let inputs else { return nil }
+        return ChatTurnCollapse.groupID(hiding: match.pieceID, messageID: messageID, in: inputs.messages)
     }
 
     private func turnKey(of match: ChatFindMatch) -> String? {

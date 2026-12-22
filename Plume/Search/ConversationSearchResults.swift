@@ -13,9 +13,10 @@ nonisolated struct ConversationSearchTab: Equatable, Sendable {
     /// Whether the tab draws Plume's chat, where a result can land in the
     /// find bar. A terminal-transport tab draws the CLI's own interface.
     var showsChat: Bool
-    /// False for a tab searched by its title only: a terminal, a Codex tab,
+    /// False for a tab searched by its title only: a terminal,
     /// or an agent tab with no conversation yet.
     var indexesMessages = true
+    var isHeadlessCodex = false
     var transcriptPath: String?
     var sessionID: String?
     var workingDirectory: String?
@@ -173,7 +174,12 @@ nonisolated enum ConversationSearchGrouping {
         var byTask: [UUID: [ConversationSearchRawHit]] = [:]
         var taskOrder = titles.order
         for hit in hits.sorted(by: newestFirst) {
-            guard let tab = tabs[hit.tabID] else { continue }
+            guard let tab = tabs[hit.tabID], tab.indexesMessages else { continue }
+            if tab.isHeadlessCodex {
+                guard let threadID = tab.sessionID, hit.sourcePath == "codex/" + threadID else { continue }
+            } else if hit.sourcePath?.hasPrefix("codex/") == true {
+                continue
+            }
             if byTask[tab.taskID] == nil, titles.byTask[tab.taskID] == nil { taskOrder.append(tab.taskID) }
             byTask[tab.taskID, default: []].append(hit)
         }

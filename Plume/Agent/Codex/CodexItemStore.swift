@@ -20,20 +20,61 @@ final class CodexItemStore {
         case completed
     }
 
-    private struct Items {
+    fileprivate nonisolated struct Items: Sendable {
         var order: [String] = []
         var values: [String: JSONValue] = [:]
         var revision = 0
         var revisions: [String: Int] = [:]
         var historical: Set<String> = []
         var completed: Set<String> = []
+        var completedTurns: Set<String> = []
+        var cachedCompletedTurns: Set<String> = []
         var cached: Set<String> = []
         var linearCalls: [String: [LinearEvidence]] = [:]
         var linearOrder: [String] = []
         var linearRevision = 0
+
+        @MainActor
+        func message(for id: String) -> ChatMessage? {
+            guard let item = values[id] else { return nil }
+            let finished = CodexItemStore.turnID(of: id).map { isFinished(turn: $0, item: id) } ?? false
+            let isLive = !finished && !historical.contains(id) && !completed.contains(id) && !cached.contains(id)
+            return CodexItemStore.message(item, isLive: isLive)
+        }
+
+        func isFinished(turn: String, item: String) -> Bool {
+            completedTurns.contains(turn) || (cached.contains(item) && cachedCompletedTurns.contains(turn))
+        }
     }
 
-    private var tabs: [UUID: Items] = [:]
+    @Observable
+    fileprivate final class Tab {
+        var items: Items
+        @ObservationIgnored var rendered: Transcript?
+        @ObservationIgnored var positions: [String: Int] = [:]
+        @ObservationIgnored var changed: Set<String> = []
+
+        init(_ items: Items) { self.items = items }
+
+        func update(_ items: Items, key: String) {
+            if rendered != nil { changed.insert(key) }
+            self.items = items
+        }
+    }
+
+    // Only insertion and removal invalidate other tabs. Streaming edits
+    // invalidate readers of the individual tab's items.
+    private var tabs: [UUID: Tab] = [:]
+
+    private func store(_ items: Items, for tabID: UUID, changed key: String? = nil) {
+        if let key, let tab = tabs[tabID], !tab.items.cached.contains(key) {
+            tab.update(items, key: key)
+        } else {
+            tabs[tabID] = Tab(items)
+        }
+        persist(tabID: tabID)
+    }
+    private(set) var contentRevisions: [UUID: UInt64] = [:]
     private var reportedLinearRevisions: [UUID: Int] = [:]
     private let cache: CodexHistoryCache?
     private let linearActivity: CodexLinearActivity?
@@ -43,6 +84,7 @@ final class CodexItemStore {
     private var savedCopies: Set<UUID> = []
     private var restoredTabs: Set<UUID> = []
     private var restoringTabs: Set<UUID> = []
+    @ObservationIgnored private var pendingWrites: [UUID: @Sendable () -> CodexHistoryCache.Snapshot] = [:]
     @ObservationIgnored private var cacheWrites: [UUID: Task<Void, Never>] = [:]
     /// Reports the ID of a tab's last item the first time it is known and
     /// whenever it changes.
@@ -104,7 +146,7 @@ final class CodexItemStore {
     /// Shared with offline child history; any live item already present wins.
     func restoreSnapshot(tabID: UUID, snapshot: CodexHistoryCache.Snapshot) {
         guard !hydratedTabs.contains(tabID) else { return }
-        var current = tabs[tabID] ?? Items()
+        var current = tabs[tabID]?.items ?? Items()
         var restoredOrder: [String] = []
         var restoredIDs = Set<String>()
         for entry in snapshot.entries {
@@ -116,13 +158,13 @@ final class CodexItemStore {
             current.values[entry.stableID] = normalized(entry.item, stableID: entry.stableID)
             current.cached.insert(entry.stableID)
             if entry.completed { current.completed.insert(entry.stableID) }
+            if entry.turnCompleted == true, let id = entry.turnID { current.cachedCompletedTurns.insert(id) }
             if entry.historical { current.historical.insert(entry.stableID) }
             refreshLinearEvidence(key: entry.stableID, in: &current)
         }
         current.order = restoredOrder + current.order.filter { !restoredIDs.contains($0) }
-        tabs[tabID] = current
         if !current.cached.isEmpty { savedCopies.insert(tabID) }
-        persist(tabID: tabID)
+        store(current, for: tabID)
     }
 
     /// Called only after all authoritative history pages were received.
@@ -131,7 +173,7 @@ final class CodexItemStore {
         savedCopies.remove(tabID)
         // Cached-only entries absent from the server no longer belong to its
         // authoritative transcript (for example after a rollback).
-        if var items = tabs[tabID] {
+        if var items = tabs[tabID]?.items {
             for key in items.cached {
                 items.values.removeValue(forKey: key)
                 items.completed.remove(key)
@@ -143,7 +185,8 @@ final class CodexItemStore {
             }
             items.order.removeAll { items.cached.contains($0) }
             items.cached.removeAll()
-            tabs[tabID] = items
+            items.cachedCompletedTurns.removeAll()
+            tabs[tabID] = Tab(items)
         }
         persist(tabID: tabID)
     }
@@ -153,34 +196,53 @@ final class CodexItemStore {
         await cache?.flush(tabID: tabID)
     }
 
+    func boundSnapshotReader(tabID: UUID, threadID: String) -> (@Sendable () -> CodexHistoryCache.Snapshot)? {
+        guard threadIDs[tabID] == threadID else { return nil }
+        return snapshotReader(tabID: tabID, threadID: threadID)
+    }
+
+    func snapshotReader(tabID: UUID, threadID: String) -> (@Sendable () -> CodexHistoryCache.Snapshot)? {
+        guard let items = tabs[tabID]?.items else { return nil }
+        return { Self.snapshot(items: items, threadID: threadID) }
+    }
+
     func snapshot(tabID: UUID, threadID: String) -> CodexHistoryCache.Snapshot? {
-        guard let items = tabs[tabID] else { return nil }
+        tabs[tabID].map { Self.snapshot(items: $0.items, threadID: threadID) }
+    }
+
+    private nonisolated static func snapshot(items: Items, threadID: String) -> CodexHistoryCache.Snapshot {
         return CodexHistoryCache.Snapshot(threadID: threadID, entries: items.order.compactMap { key in
             guard let item = items.values[key] else { return nil }
-            return .init(stableID: key, turnID: key.firstIndex(of: "#").map { String(key[..<$0]) }, item: item,
-                         completed: items.completed.contains(key), historical: items.historical.contains(key))
+            let turnID = Self.turnID(of: key)
+            return .init(stableID: key, turnID: turnID, item: item,
+                         completed: items.completed.contains(key), historical: items.historical.contains(key),
+                         turnCompleted: turnID.flatMap { items.isFinished(turn: $0, item: key) ? true : nil })
         })
     }
 
     /// The stable ID of the tab's last item, in the form a cached snapshot's
     /// entries carry.
     func latestItemID(forTab tabID: UUID) -> String? {
-        tabs[tabID]?.order.last
+        tabs[tabID]?.items.order.last
     }
 
     private func persist(tabID: UUID) {
+        contentRevisions[tabID, default: 0] &+= 1
         reportLatestItem(tabID: tabID)
-        if let revision = tabs[tabID]?.linearRevision, reportedLinearRevisions[tabID] != revision {
+        if let revision = tabs[tabID]?.items.linearRevision, reportedLinearRevisions[tabID] != revision {
             reportedLinearRevisions[tabID] = revision
             linearActivity?.replaceParent(tabID: tabID, evidence: linearEvidence(forTab: tabID))
         }
         guard let cache, let threadID = threadIDs[tabID], tabs[tabID] != nil,
               restoredTabs.contains(tabID) || hydratedTabs.contains(tabID) else { return }
-        guard let snapshot = snapshot(tabID: tabID, threadID: threadID) else { return }
-        let previous = cacheWrites[tabID]
+        guard let readSnapshot = snapshotReader(tabID: tabID, threadID: threadID) else { return }
+        pendingWrites[tabID] = readSnapshot
+        guard cacheWrites[tabID] == nil else { return }
         cacheWrites[tabID] = Task {
-            await previous?.value
-            await cache.schedule(tabID: tabID, snapshot: snapshot)
+            while let read = pendingWrites.removeValue(forKey: tabID) {
+                await cache.schedule(tabID: tabID, readSnapshot: read)
+            }
+            cacheWrites.removeValue(forKey: tabID)
         }
     }
 
@@ -192,17 +254,17 @@ final class CodexItemStore {
     func replace(tabID: UUID, items: [JSONValue]) {
         var replacement = Items()
         for item in items { upsert(item, turnID: nil, lifecycle: .snapshot, into: &replacement) }
-        tabs[tabID] = replacement
         reportedLinearRevisions.removeValue(forKey: tabID)
-        persist(tabID: tabID)
+        store(replacement, for: tabID)
     }
 
-    func revision(forTab tabID: UUID) -> Int { tabs[tabID]?.revision ?? 0 }
+    func revision(forTab tabID: UUID) -> Int { tabs[tabID]?.items.revision ?? 0 }
+    func linearRevision(forTab tabID: UUID) -> Int { tabs[tabID]?.items.linearRevision ?? 0 }
 
     /// History pages contain `{item, turnId}` entries. Notifications can
     /// arrive while pages are loading; preserve those newer values and rows.
-    func mergeHistory(tabID: UUID, entries: [JSONValue], since revision: Int) {
-        let current = tabs[tabID] ?? Items()
+    func mergeHistory(tabID: UUID, entries: [JSONValue], since revision: Int, completedTurns: Set<String> = []) {
+        let current = tabs[tabID]?.items ?? Items()
         var page = Items()
         for entry in entries {
             let turnID = entry["turnId"]?.stringValue
@@ -216,6 +278,7 @@ final class CodexItemStore {
         // incremental history paging and preserves notifications received
         // after the captured revision.
         var merged = current
+        merged.completedTurns.formUnion(completedTurns)
         for id in page.order {
             guard let value = page.values[id] else { continue }
             if let rawID = value["id"]?.stringValue,
@@ -226,7 +289,7 @@ final class CodexItemStore {
             if let liveRevision = merged.revisions[id], liveRevision > revision {
                 continue
             }
-            if merged.values[id] == nil { insertHistorical(id, into: &merged) }
+            if merged.values[id] == nil { merged.order.append(id) }
             merged.cached.remove(id)
             merged.values[id] = value
             merged.revisions[id] = revision
@@ -234,20 +297,43 @@ final class CodexItemStore {
             if page.completed.contains(id) { merged.completed.insert(id) }
             refreshLinearEvidence(key: id, in: &merged)
         }
+        let firstLive = current.order.firstIndex { !current.historical.contains($0) } ?? current.order.count
+        reconcileOrder(in: &merged, originalCount: current.order.count, incoming: page.order, historyBoundary: firstLive)
         merged.linearOrder = merged.order.filter { merged.linearCalls[$0] != nil }
-        tabs[tabID] = merged
-        persist(tabID: tabID)
+        store(merged, for: tabID)
+    }
+
+    func completeTurn(tabID: UUID, turnID: String, items: [JSONValue], onlyIfKnown: Bool = false) {
+        var current = tabs[tabID]?.items ?? Items()
+        if onlyIfKnown, !current.order.contains(where: { Self.turnID(of: $0) == turnID }) { return }
+        current.completedTurns.insert(turnID)
+        let originalCount = current.order.count
+        var seen = Set<String>()
+        var incoming: [String] = []
+        for item in items {
+            guard let id = item["id"]?.stringValue else { continue }
+            let key = stableID(id, turnID: turnID)
+            guard seen.insert(key).inserted else { continue }
+            incoming.append(key)
+            upsert(item, turnID: turnID, lifecycle: .snapshot, into: &current)
+        }
+        if current.order.count > originalCount {
+            reconcileOrder(in: &current, originalCount: originalCount, incoming: incoming)
+            current.linearOrder = current.order.filter { current.linearCalls[$0] != nil }
+        }
+        store(current, for: tabID)
     }
 
     func upsert(tabID: UUID, item: JSONValue, turnID: String? = nil, lifecycle: ItemLifecycle = .snapshot) {
-        var items = tabs[tabID] ?? Items()
+        var items = tabs[tabID]?.items ?? Items()
+        guard let id = item["id"]?.stringValue else { return }
+        let key = stableID(id, turnID: turnID)
         upsert(item, turnID: turnID, lifecycle: lifecycle, into: &items)
-        tabs[tabID] = items
-        persist(tabID: tabID)
+        store(items, for: tabID, changed: key)
     }
 
     func append(tabID: UUID, itemID: String, turnID: String? = nil, field: String, delta: String) {
-        guard var items = tabs[tabID],
+        guard var items = tabs[tabID]?.items,
               let key = resolveKey(itemID, turnID: turnID, in: items),
               (!items.completed.contains(key) || items.cached.contains(key)),
               case .object(var object)? = items.values[key]
@@ -256,15 +342,14 @@ final class CodexItemStore {
         // `object["id"]` is already the resolved key; do not namespace it a
         // second time when a turn id was supplied for the lookup.
         upsert(.object(object), turnID: nil, lifecycle: .snapshot, into: &items)
-        tabs[tabID] = items
-        persist(tabID: tabID)
+        store(items, for: tabID, changed: key)
     }
 
     /// Stream directly into the row reserved by `item/started`, not the
     /// shared trailing-text overlay: tools may start before prose completes.
     func appendText(tabID: UUID, itemID: String, turnID: String? = nil, type: String, field: String, index: Int? = nil, delta: String) {
         guard !delta.isEmpty else { return }
-        var items = tabs[tabID] ?? Items()
+        var items = tabs[tabID]?.items ?? Items()
         let key = resolveKey(itemID, turnID: turnID, in: items) ?? stableID(itemID, turnID: turnID)
         guard !items.completed.contains(key) || items.cached.contains(key) else { return }
         var object: [String: JSONValue]
@@ -286,29 +371,27 @@ final class CodexItemStore {
             object[field] = .string((object[field]?.stringValue ?? "") + delta)
         }
         upsert(.object(object), turnID: nil, lifecycle: .snapshot, into: &items)
-        tabs[tabID] = items
-        persist(tabID: tabID)
+        store(items, for: tabID, changed: key)
     }
 
     func set(tabID: UUID, itemID: String, turnID: String? = nil, field: String, value: JSONValue) {
-        guard var items = tabs[tabID],
+        guard var items = tabs[tabID]?.items,
               let key = resolveKey(itemID, turnID: turnID, in: items),
               (!items.completed.contains(key) || items.cached.contains(key)),
               case .object(var object)? = items.values[key]
         else { return }
         object[field] = value
         upsert(.object(object), turnID: nil, lifecycle: .snapshot, into: &items)
-        tabs[tabID] = items
-        persist(tabID: tabID)
+        store(items, for: tabID, changed: key)
     }
 
     func item(tabID: UUID, id: String) -> JSONValue? {
-        guard let items = tabs[tabID], let key = resolveKey(id, turnID: nil, in: items) else { return nil }
+        guard let items = tabs[tabID]?.items, let key = resolveKey(id, turnID: nil, in: items) else { return nil }
         return items.values[key]
     }
 
     func fileChangeInput(tabID: UUID, itemID: String, turnID: String? = nil) -> [String: JSONValue] {
-        guard let items = tabs[tabID],
+        guard let items = tabs[tabID]?.items,
               let key = resolveKey(itemID, turnID: turnID, in: items),
               let item = items.values[key]
         else { return [:] }
@@ -323,22 +406,51 @@ final class CodexItemStore {
     }
 
     func transcript(forTab tabID: UUID) -> Transcript? {
-        guard let items = tabs[tabID] else { return nil }
-        let messages = items.order.compactMap { id in
-            items.values[id].flatMap {
-                Self.message(
-                    $0,
-                    isLive: !items.historical.contains(id)
-                        && !items.completed.contains(id)
-                        && !items.cached.contains(id)
-                )
+        guard let tab = tabs[tabID] else { return nil }
+        let items = tab.items
+        defer { tab.changed.removeAll(keepingCapacity: true) }
+
+        // A delta can fill an empty row between two tool calls. Rebuild
+        // when visibility changes in the middle or a turn ending moves.
+        if tab.rendered != nil {
+            for id in tab.changed {
+                let message = items.message(for: id)
+                if let index = tab.positions[id], var message {
+                    message.closesTurn = tab.rendered?.messages[index].closesTurn ?? false
+                    tab.rendered?.messages[index] = message
+                } else if tab.positions[id] == nil, message == nil {
+                    continue
+                } else if id == items.order.last, let message,
+                          let index = tab.rendered?.messages.count,
+                          Self.turnID(of: id).map({ !items.isFinished(turn: $0, item: id) }) ?? true {
+                    tab.positions[id] = index
+                    tab.rendered?.messages.append(message)
+                } else {
+                    tab.rendered = nil
+                    break
+                }
             }
+            if let rendered = tab.rendered { return rendered }
         }
-        return Transcript(messages: messages)
+        tab.positions.removeAll(keepingCapacity: true)
+        var messages: [ChatMessage] = []
+        var endings: [String: Int] = [:]
+        for id in items.order {
+            guard let message = items.message(for: id) else { continue }
+            if let turn = Self.turnID(of: id), items.isFinished(turn: turn, item: id) {
+                endings[turn] = messages.count
+            }
+            tab.positions[id] = messages.count
+            messages.append(message)
+        }
+        for index in endings.values { messages[index].closesTurn = true }
+        let transcript = Transcript(messages: messages)
+        tab.rendered = transcript
+        return transcript
     }
 
     func linearEvidence(forTab tabID: UUID, subagent: LinearSubagentRef? = nil) -> [LinearEvidence] {
-        guard let items = tabs[tabID] else { return [] }
+        guard let items = tabs[tabID]?.items else { return [] }
         return items.linearOrder.flatMap { key in
             (items.linearCalls[key] ?? []).map {
                 LinearEvidence(identifier: $0.identifier, tool: $0.tool, requestedState: $0.requestedState,
@@ -371,7 +483,7 @@ final class CodexItemStore {
         // A saved suffix may contain a later reply that settled a live plan.
         // Wait for authoritative history before offering any proposal action.
         guard !savedCopies.contains(tabID) else { return nil }
-        guard let items = tabs[tabID] else { return nil }
+        guard let items = tabs[tabID]?.items else { return nil }
         for id in items.order.indices.reversed() {
             let key = items.order[id]
             guard let item = items.values[key], !items.cached.contains(key) else { continue }
@@ -399,6 +511,7 @@ final class CodexItemStore {
     }
 
     func forget(tabID: UUID) {
+        contentRevisions.removeValue(forKey: tabID)
         // Archive/close clears live state while retaining offline history.
         tabs.removeValue(forKey: tabID)
         linearActivity?.replaceParent(tabID: tabID, evidence: [])
@@ -460,6 +573,10 @@ final class CodexItemStore {
         return "\(turnID)#\(itemID)"
     }
 
+    private nonisolated static func turnID(of key: String) -> String? {
+        key.firstIndex(of: "#").map { String(key[..<$0]) }
+    }
+
     private func normalized(_ item: JSONValue, stableID: String) -> JSONValue {
         guard case .object(var object) = item else { return item }
         object["id"] = .string(stableID)
@@ -491,10 +608,42 @@ final class CodexItemStore {
         return .object(new)
     }
 
-    private func insertHistorical(_ id: String, into items: inout Items) {
-        guard !items.order.contains(id) else { return }
-        let firstLive = items.order.firstIndex { !items.historical.contains($0) }
-        items.order.insert(id, at: firstLive ?? items.order.endIndex)
+    /// History and turn completion can supply a missing steer after its reply
+    /// streamed. Keep live rows in place and use them to position the gaps.
+    private func reconcileOrder(in items: inout Items, originalCount: Int, incoming: [String], historyBoundary: Int? = nil) {
+        guard items.order.count > originalCount, originalCount > 0 else { return }
+        let original = items.order.prefix(originalCount)
+        let positions = Dictionary(uniqueKeysWithValues: original.enumerated().map { ($1, $0) })
+        var insertions: [Int: [String]] = [:]
+        var missing: [String] = []
+        var anchor: Int?
+        for key in incoming {
+            guard let index = positions[key] else {
+                missing.append(key)
+                continue
+            }
+            if !missing.isEmpty {
+                let before = anchor == nil ? min(historyBoundary ?? index, index) : index
+                insertions[before, default: []].append(contentsOf: missing)
+                missing = []
+            }
+            anchor = index
+        }
+        if !missing.isEmpty {
+            var end = max(historyBoundary ?? originalCount, anchor.map { $0 + 1 } ?? 0)
+            if let last = missing.last, let turn = Self.turnID(of: last),
+               let index = original.lastIndex(where: { Self.turnID(of: $0) == turn }) {
+                end = index + 1
+            }
+            insertions[end, default: []].append(contentsOf: missing)
+        }
+        var order: [String] = []
+        for index in original.indices {
+            if let gap = insertions[index] { order.append(contentsOf: gap) }
+            order.append(original[index])
+        }
+        if let tail = insertions[originalCount] { order.append(contentsOf: tail) }
+        items.order = order
     }
 
     private func migrateLegacy(_ legacyID: String, to id: String, in items: inout Items) {
@@ -522,19 +671,8 @@ final class CodexItemStore {
             let blocks = userBlocks(item["content"]?.arrayValue ?? [])
             guard !blocks.isEmpty else { return nil }
             return ChatMessage(id: id, role: .user, blocks: blocks, timestamp: nil)
-        case "agentMessage":
-            var message = textMessage(id: id, role: .assistant, block: .markdown(item["text"]?.stringValue ?? ""), isLive: isLive)
-            // Codex's counterpart of Claude's `end_turn`, which ends a collapsed turn's work.
-            if item["phase"]?.stringValue == "final_answer" { message?.stopReason = "end_turn" }
-            return message
-        case "plan":
-            let text = item["text"]?.stringValue ?? item["proposed_plan"]?.stringValue ?? ""
-            return textMessage(
-                id: id,
-                role: .assistant,
-                block: .markdown(text.isEmpty ? "" : "## Plan\n\n" + text),
-                isLive: isLive
-            )
+        case "agentMessage", "plan":
+            return replyMessage(item, id: id, type: type, isLive: isLive)
         case "reasoning":
             let summary = strings(item["summary"]).joined(separator: "\n")
             let content = strings(item["content"]).joined(separator: "\n")
@@ -602,17 +740,7 @@ final class CodexItemStore {
         case "dynamicToolCall":
             let namespace = item["namespace"]?.stringValue.map { "\($0)." } ?? ""
             let tool = item["tool"]?.stringValue ?? "Tool"
-            if namespace.isEmpty, PlumeMCPTool.allCases.contains(where: { $0.codexName == tool }) {
-                let text = item["contentItems"]?.arrayValue?.compactMap { $0["text"]?.stringValue }.joined(separator: "\n")
-                var childCall = call(
-                    id, tool, summary: tool, input: .json(pretty(item["arguments"])),
-                    // A send draws as a bubble only once it has a result.
-                    result: text?.nonEmpty ?? (item["success"] == .bool(true) || item["status"]?.stringValue == "completed" ? "" : nil)
-                )
-                childCall.didFail = item["success"] == .bool(false)
-                childCall.agentMessageSend = AgentMessageSend(name: tool, input: item["arguments"]?.objectValue ?? [:])
-                return childCall
-            }
+            if let childCall = plumeToolCall(item, id: id) { return childCall }
             let output = CodexImageDecoder.extracting(item["contentItems"])
             return call(id, tool, summary: namespace + tool, input: .json(pretty(item["arguments"])), result: prettyResult(output.text), images: output.images)
         case "collabAgentToolCall":
@@ -642,7 +770,7 @@ final class CodexItemStore {
         }
     }
 
-    private static func call(_ id: String, _ name: String, summary: String, lines: ToolCallLines? = nil, input: ToolCallInput, result: String?, images: [ChatImage] = []) -> ToolCall {
+    private nonisolated static func call(_ id: String, _ name: String, summary: String, lines: ToolCallLines? = nil, input: ToolCallInput, result: String?, images: [ChatImage] = []) -> ToolCall {
         let detail = summary == name ? nil : summary
         let detailStyle: ToolCallSummary.DetailStyle = ["Bash", "Edit", "Read"].contains(name) ? .code : .prose
         return ToolCall(
@@ -655,7 +783,67 @@ final class CodexItemStore {
         )
     }
 
-    private static func textMessage(id: String, role: ChatMessage.Role, block: ChatBlock, isLive: Bool = false) -> ChatMessage? {
+    nonisolated static func proseMessage(_ entry: CodexHistoryCache.Entry) -> ChatMessage? {
+        let item = entry.item
+        let id = entry.stableID
+        guard let type = item["type"]?.stringValue else { return nil }
+        switch type {
+        case "userMessage":
+            let blocks = (item["content"]?.arrayValue ?? []).flatMap { value -> [ChatBlock] in
+                guard value["type"]?.stringValue == "text", let text = value["text"]?.stringValue else { return [] }
+                return userTextBlocks(text)
+            }
+            return blocks.isEmpty ? nil : ChatMessage(id: id, role: .user, blocks: blocks, timestamp: nil)
+        case "dynamicToolCall":
+            guard let call = plumeToolCall(item, id: id) else { return nil }
+            return ChatMessage(id: id, role: .assistant, blocks: [.toolCall(call)], timestamp: nil)
+        default:
+            return replyMessage(item, id: id, type: type, isLive: false)
+        }
+    }
+
+    private nonisolated static func replyMessage(_ item: JSONValue, id: String, type: String, isLive: Bool) -> ChatMessage? {
+        switch type {
+        case "agentMessage":
+            var message = textMessage(id: id, role: .assistant, block: .markdown(item["text"]?.stringValue ?? ""), isLive: isLive)
+            message?.replyPhase = item["phase"]?.stringValue.flatMap(ChatMessage.ReplyPhase.init(rawValue:))
+            return message
+        case "plan":
+            let text = item["text"]?.stringValue ?? item["proposed_plan"]?.stringValue ?? ""
+            return textMessage(
+                id: id,
+                role: .assistant,
+                block: .markdown(text.isEmpty ? "" : "## Plan\n\n" + text),
+                isLive: isLive
+            )
+        default: return nil
+        }
+    }
+
+    private nonisolated static func userTextBlocks(_ text: String) -> [ChatBlock] {
+        let split = InjectedContent.splittingLeadingSystemReminders(text)
+        guard split.reminders.contains(where: { $0.hasPrefix("<\(SideSessionEvent.tag)") }) else {
+            return [userTextBlock(text)]
+        }
+        let events = InjectedContent.classifyingLeading(split.reminders).map { ChatBlock.injected($0.kind, text: $0.text) }
+        return split.rest.isEmpty ? events : events + [userTextBlock(split.rest)]
+    }
+
+    private nonisolated static func plumeToolCall(_ item: JSONValue, id: String) -> ToolCall? {
+        guard item["namespace"]?.stringValue == nil, let tool = item["tool"]?.stringValue,
+              PlumeMCPTool.allCases.contains(where: { $0.codexName == tool }) else { return nil }
+        let text = item["contentItems"]?.arrayValue?.compactMap { $0["text"]?.stringValue }.joined(separator: "\n")
+        var childCall = call(
+            id, tool, summary: tool, input: .json(pretty(item["arguments"])),
+            // A send draws as a bubble only once it has a result.
+            result: text?.nonEmpty ?? (item["success"] == .bool(true) || item["status"]?.stringValue == "completed" ? "" : nil)
+        )
+        childCall.didFail = item["success"] == .bool(false)
+        childCall.agentMessageSend = AgentMessageSend(name: tool, input: item["arguments"]?.objectValue ?? [:])
+        return childCall
+    }
+
+    private nonisolated static func textMessage(id: String, role: ChatMessage.Role, block: ChatBlock, isLive: Bool = false) -> ChatMessage? {
         switch block {
         case .markdown(let text) where text.isEmpty: return nil
         case .thinking(let text) where text.isEmpty: return nil
@@ -672,12 +860,7 @@ final class CodexItemStore {
             switch value["type"]?.stringValue {
             case "text":
                 guard let text = value["text"]?.stringValue else { return [] }
-                let split = InjectedContent.splittingLeadingSystemReminders(text)
-                guard split.reminders.contains(where: { $0.hasPrefix("<\(SideSessionEvent.tag)") }) else {
-                    return [userTextBlock(text)]
-                }
-                let events = InjectedContent.classifyingLeading(split.reminders).map { ChatBlock.injected($0.kind, text: $0.text) }
-                return split.rest.isEmpty ? events : events + [userTextBlock(split.rest)]
+                return userTextBlocks(text)
             case "skill":
                 let name = value["name"]?.stringValue ?? "Skill"
                 return [.injected(.skill(name: name), text: value["path"]?.stringValue ?? "")]
@@ -699,7 +882,7 @@ final class CodexItemStore {
         }
     }
 
-    private static func userTextBlock(_ text: String) -> ChatBlock {
+    private nonisolated static func userTextBlock(_ text: String) -> ChatBlock {
         let kind = InjectedContent.classify(text: text, isMeta: false)
         return kind.isUserProse ? .markdown(kind.bodyText(text)) : .injected(kind, text: text)
     }
@@ -724,7 +907,7 @@ final class CodexItemStore {
         return pretty(value).nonEmpty
     }
 
-    private static func pretty(_ value: JSONValue?) -> String {
+    private nonisolated static func pretty(_ value: JSONValue?) -> String {
         guard let value,
               let data = try? JSONEncoder.pretty.encode(value)
         else { return "{}" }
@@ -732,7 +915,7 @@ final class CodexItemStore {
     }
 }
 
-private extension JSONEncoder {
+nonisolated private extension JSONEncoder {
     static var pretty: JSONEncoder {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]

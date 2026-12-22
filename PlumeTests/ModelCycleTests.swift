@@ -15,6 +15,19 @@ import Testing
         #expect(ModelCycle.nextModel(in: models, after: nil)?.id == "a")
     }
 
+    /// The CLI's catalog lists aliases, while a running session reports the
+    /// model each one resolved to at the start of every turn.
+    @Test func runningModelIsFoundThroughItsAlias() {
+        let aliases = ["opus", "fable", "sonnet", "haiku"].map { AgentModel(id: $0, label: $0) }
+        let resolved = [
+            "opus": "claude-opus-5-5", "fable": "claude-fable-5-2",
+            "sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5",
+        ]
+        #expect(ModelCycle.nextModel(in: aliases, after: .opus5dot5, resolvedIDs: resolved)?.id == "fable")
+        #expect(ModelCycle.nextModel(in: aliases, after: AgentModel(unrecognizedID: "claude-haiku-5-5"), resolvedIDs: resolved)?.id == "opus")
+        #expect(ModelCycle.nextModel(in: aliases, after: AgentModel(unrecognizedID: "claude-sonnet-5-5[1m]"), resolvedIDs: resolved)?.id == "haiku")
+    }
+
     @Test func emptyModelListHasNoNext() {
         #expect(ModelCycle.nextModel(in: [], after: nil) == nil)
     }
