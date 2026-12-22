@@ -31,7 +31,7 @@ final class MarkdownOpenPrompt {
     }
 }
 
-/// The search behind the palette: lists each scope's markdown files once,
+/// The search behind the palette: lists each scope's openable files once,
 /// then ranks them off the main actor as the query changes.
 @MainActor
 @Observable
@@ -131,11 +131,11 @@ final class MarkdownOpenPaletteModel {
 
     private nonisolated static func prepare(_ entries: [MentionCandidate.FileEntry], root: String) async -> Listing {
         await Task.detached(priority: .userInitiated) {
-            let markdown = MarkdownOpenSearch.markdownFiles(in: entries)
-            let prepared = markdown.map(FileMentionMatcher.Prepared.init)
+            let files = MarkdownOpenSearch.openableFiles(in: entries)
+            let prepared = files.map(FileMentionMatcher.Prepared.init)
             return Listing(
                 files: prepared,
-                recent: MarkdownOpenSearch.byRecency(markdown, root: root).prefix(MarkdownOpenSearch.resultLimit).map(\.path),
+                recent: MarkdownOpenSearch.byRecency(files, root: root).prefix(MarkdownOpenSearch.resultLimit).map(\.path),
                 existing: Set(prepared.map(\.entry.path))
             )
         }.value
@@ -255,8 +255,9 @@ struct MarkdownOpenPaletteHost: View {
     }
 }
 
-/// A Spotlight-style finder for the project's markdown files, with a row
-/// that creates the typed file and a button for the open panel.
+/// A Spotlight-style finder for the project's markdown, images and
+/// videos, with a row that creates the typed markdown file and a button for
+/// the open panel.
 struct MarkdownOpenPalette: View {
     let task: WorkTask
     let request: MarkdownOpenPrompt.Request
@@ -326,7 +327,7 @@ struct MarkdownOpenPalette: View {
                 .font(.title2)
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 2) {
-                TextField("Search markdown files", text: $model.query)
+                TextField("Search markdown, images and videos", text: $model.query)
                     .textFieldStyle(.plain)
                     .font(.title2)
                     .focused($fieldFocused)
@@ -398,7 +399,7 @@ struct MarkdownOpenPalette: View {
         if FileMentionIndex.standardizedPath(scope.root) == FileMentionIndex.standardizedPath(NSHomeDirectory()) {
             return "The home folder itself isn't searched. Type a name to create a file here."
         }
-        return "No markdown files here yet."
+        return "No markdown, images or videos here yet."
     }
 
     private func handleKey(_ key: MarkdownOpenPaletteMonitor.Key) -> Bool {
@@ -412,7 +413,7 @@ struct MarkdownOpenPalette: View {
                 await model.settle()
                 guard case .file = model.selectedRow, let row = model.selectedRow,
                       let path = try? await model.path(for: row) else { return }
-                MarkdownTabActions.revealInFinder(path: path)
+                FileTabActions.revealInFinder(path: path)
             }
         }
         return true
@@ -423,7 +424,7 @@ struct MarkdownOpenPalette: View {
             do {
                 guard let path = try await model.path(for: row) else { return }
                 guard MarkdownOpenPrompt.shared.request?.id == request.id, task.modelContext != nil else { return }
-                TaskStore.openMarkdownTab(path: path, in: task, pane: request.pane, context: context)
+                TaskStore.openFileTab(path: path, in: task, pane: request.pane, context: context)
                 dismiss(restoringFocus: false)
             } catch {
                 model.errorMessage = error.localizedDescription
@@ -438,7 +439,7 @@ struct MarkdownOpenPalette: View {
         // After the dismissal commits, so the palette leaves while the
         // panel opens rather than waiting behind it.
         DispatchQueue.main.async { [task, context] in
-            MarkdownTabActions.chooseAndOpen(in: task, pane: pane, directory: directory, context: context)
+            FileTabActions.chooseAndOpen(in: task, pane: pane, directory: directory, context: context)
         }
     }
 
@@ -474,7 +475,7 @@ private struct MarkdownOpenRowView: View {
         switch row {
         case .file(let path):
             HStack(spacing: 10) {
-                Image(systemName: "doc.text")
+                Image(systemName: FileTabContent.shown(for: path).symbol)
                     .foregroundStyle(.secondary)
                     .frame(width: 18)
                 VStack(alignment: .leading, spacing: 1) {

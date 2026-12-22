@@ -190,12 +190,14 @@ struct TabContentView: View {
             } else {
                 ReviewLabOffPlaceholder()
             }
-        case .markdown:
-            // The document keeps its views, so a hidden tab unmounts.
-            if isVisible {
+        case .file:
+            // The document or media outlives its view, so a hidden tab unmounts.
+            if !isVisible {
+                Color.clear
+            } else if tab.fileContent == .markdown {
                 MarkdownEditorTabView(task: task, tab: tab, isVisible: isVisible, isFocused: isFocused)
             } else {
-                Color.clear
+                FileMediaTabView(tab: tab, isVisible: isVisible, isFocused: isFocused)
             }
         case .web:
             // The page keeps its web view, so a hidden tab unmounts.

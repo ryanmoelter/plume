@@ -1,0 +1,99 @@
+import SwiftUI
+
+extension FileTabContent {
+    var symbol: String {
+        switch self {
+        case .markdown: "doc.text"
+        case .image: "photo"
+        case .video: "video"
+        }
+    }
+}
+
+/// A file tab on an image or a video. Unmounted while hidden; the document in
+/// `FileMediaStore` keeps the media across mounts.
+struct FileMediaTabView: View {
+    let tab: TaskTab
+    let isVisible: Bool
+    let isFocused: Bool
+
+    @Environment(\.paneAnchor) private var paneAnchor
+    @State private var document: FileMediaDocument?
+
+    var body: some View {
+        ZStack {
+            if let document {
+                FileMediaView(document: document)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Nothing here takes typing, so it only has to leave the tab before it.
+        .claimsPaneFocus(isVisible: isVisible, isFocused: isFocused) {
+            paneAnchor?.window?.makeFirstResponder(nil)
+        }
+        .onAppear {
+            guard document == nil, let path = tab.markdownPath else { return }
+            document = FileMediaStore.shared.show(tabID: tab.id, path: path)
+        }
+        .onDisappear {
+            guard let document else { return }
+            FileMediaStore.shared.hide(tabID: tab.id, document)
+            self.document = nil
+        }
+    }
+}
+
+private struct FileMediaView: View {
+    let document: FileMediaDocument
+
+    var body: some View {
+        ZStack {
+            switch document.phase {
+            case .loading:
+                ProgressView()
+                    .controlSize(.small)
+                    .transition(.opacity)
+            case .image(let image, let isAnimated):
+                FileImageCanvas(image: image, isAnimated: isAnimated)
+                    .accessibilityLabel(document.fileName)
+                    .transition(.opacity)
+            case .video(let player, let naturalSize):
+                InlineVideoPlayer(file: document.url, player: player)
+                    .fittedInTab(naturalSize)
+                    .transition(.opacity)
+            case .failed:
+                unavailable(
+                    "Can't Open \(document.fileName)",
+                    symbol: "exclamationmark.triangle",
+                    message: document.content == .video
+                        ? "The video may be damaged or incomplete, or in a format Plume can't play."
+                        : "The image may be damaged or incomplete, or too large to show."
+                )
+                .transition(.opacity)
+            case .missing:
+                unavailable(
+                    "\(document.fileName) Is Missing",
+                    symbol: "trash",
+                    message: "The file was deleted or moved. If it comes back, it shows here again."
+                )
+                .transition(.opacity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .contain)
+        .plumeID(AccessibilityID.fileMedia, label: document.fileName, value: document.phase.word)
+        .animation(.easeOut(duration: 0.2), value: document.phase.word)
+    }
+
+    private func unavailable(_ title: String, symbol: String, message: String) -> some View {
+        let reveal = { FileTabActions.revealInFinder(path: document.path) }
+        return ContentUnavailableView {
+            Label(title, systemImage: symbol)
+        } description: {
+            Text(message)
+        } actions: {
+            Button("Reveal in Finder", action: reveal)
+                .plumeID(AccessibilityID.fileMediaRevealButton, label: document.fileName, invoke: reveal)
+        }
+    }
+}

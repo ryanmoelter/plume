@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import AVFoundation
 import Foundation
 import SwiftData
 
@@ -10,7 +11,7 @@ nonisolated struct MarkdownOpenParams: Decodable, Equatable {
     var taskID: String?
 }
 
-/// Names a markdown tab by `tabID`, or by a substring of its title; without
+/// Names a file tab by `tabID`, or by a substring of its title; without
 /// either, the frontmost window's selected tab. `maxLength` caps the `text`
 /// `markdown.state` returns, in UTF-16 units.
 nonisolated struct MarkdownTabParams: Decodable, Equatable {
@@ -55,8 +56,11 @@ nonisolated struct MarkdownStateResult: Encodable, Equatable {
     let tabID: UUID
     let taskID: UUID?
     let path: String
-    /// `loading`, `loaded` or `failed`; `error` says why it failed, or why
-    /// a reload couldn't read the file.
+    /// `markdown`, `image` or `video`.
+    let content: String
+    /// For markdown, `loading`, `loaded` or `failed`; `error` says why it
+    /// failed, or why a reload couldn't read the file. For media, the word
+    /// of its `FileMediaDocument.Phase`.
     let loadState: String
     let error: String?
     let isDirty: Bool
@@ -70,10 +74,24 @@ nonisolated struct MarkdownStateResult: Encodable, Equatable {
     /// Set by `markdown.save` only: whether the save replaced a change made
     /// outside Plume, which File ▸ Save would have asked about first.
     var overwroteOutsideChange: Bool?
+    /// Set for an image or video tab that has been shown.
+    var media: MediaState?
+
+    struct MediaState: Encodable, Equatable {
+        /// In points, absent while nothing is shown.
+        let width: Double?
+        let height: Double?
+        /// How many versions of the file it has shown.
+        let loadCount: Int
+        /// Seconds into a video, and whether it is playing.
+        let position: Double?
+        let isPlaying: Bool?
+    }
 }
 
 /// `markdown.open`, `markdown.state`, `markdown.save`, `markdown.alert`,
-/// `markdown.undo` and `markdown.redo`.
+/// `markdown.undo` and `markdown.redo`. `open` and `state` also take image
+/// and video tabs.
 /// The File menu's open panel is modal, so a driver opens a file here
 /// instead.
 @MainActor
@@ -81,8 +99,8 @@ enum ControlMarkdownCommands {
     static func open(_ params: MarkdownOpenParams) async throws -> MarkdownStateResult {
         let path = (params.path as NSString).expandingTildeInPath
         guard path.hasPrefix("/") else { throw ControlError.badParams("path must be absolute") }
-        guard MarkdownFileKind.isMarkdown(path: path) else { throw ControlError.badParams("not a markdown file: \(path)") }
-        guard MarkdownFileKind.isRegularFile(path: path) else { throw ControlError.notFound("file \(path)") }
+        guard FileTabContent(path: path) != nil else { throw ControlError.badParams(FileTabContent.refusal(of: path)) }
+        guard FileTabContent.isRegularFile(path: path) else { throw ControlError.notFound("file \(path)") }
         guard let window = CLICommandHandler.shared.frontmostWindow else { throw ControlError.noWindow }
         let task: WorkTask
         if let name = params.taskID {
@@ -93,8 +111,12 @@ enum ControlMarkdownCommands {
             }
             task = selected
         }
-        guard TaskStore.canAddTab(.markdown, to: task) else { throw ControlError.badParams("that task takes no markdown tabs") }
-        let tab = TaskStore.openMarkdownTab(path: path, in: task, context: window.context)
+        guard TaskStore.canAddTab(.file, to: task) else { throw ControlError.badParams("that task takes no file tabs") }
+        let tab = TaskStore.openFileTab(path: path, in: task, context: window.context)
+        guard tab.fileContent == .markdown else {
+            await FileMediaStore.shared.document(for: tab.id, path: tab.markdownPath ?? path).loaded()
+            return mediaState(of: tab)
+        }
         let document = MarkdownDocumentStore.shared.document(for: tab.id, path: tab.markdownPath ?? path)
         await document.loaded()
         return state(of: tab, document: document)
@@ -102,7 +124,8 @@ enum ControlMarkdownCommands {
 
     static func state(_ params: MarkdownTabParams) throws -> MarkdownStateResult {
         if let maxLength = params.maxLength, maxLength < 0 { throw ControlError.badParams("maxLength must be at least 0") }
-        let tab = try markdownTab(params)
+        let tab = try fileTab(params)
+        guard tab.fileContent == .markdown else { return mediaState(of: tab) }
         let document = MarkdownDocumentStore.shared.existingDocument(for: tab.id)
         var result = state(of: tab, document: document)
         if let text = document?.text as NSString? {
@@ -177,6 +200,12 @@ enum ControlMarkdownCommands {
     }
 
     private static func markdownTab(_ params: MarkdownTabParams) throws -> TaskTab {
+        let tab = try fileTab(params)
+        guard tab.fileContent == .markdown else { throw ControlError.badParams("tab \(tab.id) isn't a markdown tab") }
+        return tab
+    }
+
+    private static func fileTab(_ params: MarkdownTabParams) throws -> TaskTab {
         let tab: TaskTab
         if params.tabID != nil || params.label != nil {
             let tasks = try ControlTabCommands.liveTasks(in: try ControlTabCommands.frontmostContext())
@@ -188,8 +217,35 @@ enum ControlMarkdownCommands {
             else { throw ControlError.notFound("a selected tab") }
             tab = selected
         }
-        guard tab.kind == .markdown else { throw ControlError.badParams("tab \(tab.id) isn't a markdown tab") }
+        guard tab.kind == .file else { throw ControlError.badParams("tab \(tab.id) isn't a file tab") }
         return tab
+    }
+
+    private static func mediaState(of tab: TaskTab) -> MarkdownStateResult {
+        let document = FileMediaStore.shared.existingDocument(for: tab.id)
+        let size = document?.phase.naturalSize
+        let player: AVPlayer? = if case .video(let player, _) = document?.phase { player } else { nil }
+        return MarkdownStateResult(
+            tabID: tab.id,
+            taskID: tab.task?.id,
+            path: tab.markdownPath ?? "",
+            content: FileTabContent.shown(for: tab.markdownPath).rawValue,
+            loadState: document?.phase.word ?? "unopened",
+            error: nil,
+            isDirty: false,
+            diskState: MarkdownDocument.DiskState.inSync.rawValue,
+            length: 0,
+            selection: .init(location: 0, length: 0),
+            media: document.map {
+                .init(
+                    width: size.map { Double($0.width) },
+                    height: size.map { Double($0.height) },
+                    loadCount: $0.loadCount,
+                    position: player?.currentTime().seconds,
+                    isPlaying: player.map { $0.timeControlStatus != .paused }
+                )
+            }
+        )
     }
 
     private static func state(of tab: TaskTab, document: MarkdownDocument?) -> MarkdownStateResult {
@@ -200,6 +256,7 @@ enum ControlMarkdownCommands {
             tabID: tab.id,
             taskID: tab.task?.id,
             path: document?.path ?? tab.markdownPath ?? "",
+            content: FileTabContent.markdown.rawValue,
             loadState: document?.loadState.word ?? "unopened",
             error: error,
             isDirty: document?.isDirty ?? false,

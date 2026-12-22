@@ -61,7 +61,7 @@ struct TaskCommands {
     /// Nil unless the selected tab shows a pull request.
     let showPullRequestMode: ((ReviewMode) -> Void)?
     /// Nil where tabs can't be added.
-    let openMarkdownFile: (() -> Void)?
+    let openFile: (() -> Void)?
     /// Nil unless the selected tab is a markdown tab that needs saving.
     let saveSelectedTab: (() -> Void)?
 }
@@ -231,10 +231,10 @@ struct PlumeCommands: Commands {
 
             Divider()
 
-            Button("Open…") { task?.openMarkdownFile?() }
+            Button("Open…") { task?.openFile?() }
                 .keyboardShortcut(PlumeShortcuts.open)
                 .plumeID(AccessibilityID.openMarkdownCommand)
-                .disabled(task?.openMarkdownFile == nil)
+                .disabled(task?.openFile == nil)
         }
 
         // A terminal keeps these chords; see `PlumeShortcuts`.

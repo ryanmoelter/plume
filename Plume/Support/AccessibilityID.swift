@@ -281,7 +281,7 @@ enum AccessibilityID {
     static let newTaskInvoke = "new-task-invoke"
     static let newTerminalTaskInvoke = "new-terminal-task-invoke"
     static let newAndroidDeviceTabMenuItem = "new-android-device-tab-menu-item"
-    /// Both show the markdown open palette.
+    /// Both show the open palette.
     static let newMarkdownTabMenuItem = "new-markdown-tab-menu-item"
     static let openMarkdownCommand = "open-markdown-command"
     /// `label` is the project root; `value` is "searching" or "ready".
@@ -301,6 +301,9 @@ enum AccessibilityID {
     static let markdownDiskBanner = "markdown-disk-banner"
     static let markdownReloadButton = "markdown-reload-button"
     static let markdownKeepMineButton = "markdown-keep-mine-button"
+    /// An image or video tab's content, labelled with the file name; `value` is its `FileMediaDocument.Phase` word.
+    static let fileMedia = "file-media"
+    static let fileMediaRevealButton = "file-media-reveal-button"
     static let markdownRevealButton = "markdown-reveal-button"
     static let markdownShowHereButton = "markdown-show-here-button"
     static let markdownSaveMenuItem = "markdown-save-menu-item"

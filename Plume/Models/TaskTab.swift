@@ -110,7 +110,7 @@ final class TaskTab {
     var reviewTargetRaw: String? = nil
     var issueTargetRaw: Data? = nil
 
-    /// The file a `.markdown` tab edits.
+    /// The file a `.file` tab shows, markdown or media.
     var markdownPath: String? = nil
 
     /// The page a `.web` tab last committed, so a relaunch reopens it.
@@ -350,6 +350,11 @@ final class TaskTab {
         set { permissionModeRaw = newValue?.id }
     }
 
+    /// Nil unless this is a file tab.
+    var fileContent: FileTabContent? {
+        kind == .file ? FileTabContent.shown(for: markdownPath) : nil
+    }
+
     var displayTitle: String {
         if let title, !title.isEmpty { return title }
         switch kind {
@@ -360,8 +365,8 @@ final class TaskTab {
         case .review:
             return reviewTarget.pullRequest.map { "#\($0.number)" } ?? "Review"
         case .reviewQueue: return "Reviews"
-        case .markdown:
-            return markdownPath.map { ($0 as NSString).lastPathComponent } ?? "Markdown"
+        case .file:
+            return markdownPath.map { ($0 as NSString).lastPathComponent } ?? "File"
         case .issueQueue: return "Issues"
         case .issue: return issueTarget?.identifier ?? "Issue"
         case .web:

@@ -120,10 +120,11 @@ enum ChatLinkOpener {
     /// request destination. Nil takes the defaults row's. A pull request
     /// link opens in Plume when that is the destination and a task is on
     /// screen; `allowsPlume` false, or holding ⌘, sends it to the browser.
-    /// A markdown file opens as a tab of that task the same way, and is
-    /// revealed in Finder otherwise. With the Web tabs lab on, a claude.ai
-    /// artifact follows `AppSettings.artifactLinkOpening`, and ⌘ picks the
-    /// other destination; its web tab opens beside `besideTab`, the chat the link was clicked in.
+    /// A markdown, image or video file opens as a tab of that task the same
+    /// way, and any other file is revealed in Finder. With the Web tabs lab
+    /// on, a claude.ai artifact follows `AppSettings.artifactLinkOpening`,
+    /// and ⌘ picks the other destination; its web tab opens beside
+    /// `besideTab`, the chat the link was clicked in.
     @MainActor
     static func open(_ target: Target, directory: URL? = nil, allowsPlume: Bool = true, besideTab: UUID? = nil) {
         switch target {
@@ -150,8 +151,8 @@ enum ChatLinkOpener {
         case .file(let url):
             let routesToPlume = allowsPlume && !NSEvent.modifierFlags.contains(.command)
             Task.detached(priority: .userInitiated) {
-                if routesToPlume, MarkdownFileKind.opensAsTab(path: url.path),
-                   await MainActor.run(body: { MarkdownTabOpening.shared.open(path: url.path) }) {
+                if opensInFileTab(url, routesToPlume: routesToPlume),
+                   await MainActor.run(body: { FileTabOpening.shared.open(path: url.path) }) {
                     return
                 }
                 NSWorkspace.shared.activateFileViewerSelecting([url])
@@ -159,6 +160,11 @@ enum ChatLinkOpener {
         case .unopenable:
             break
         }
+    }
+
+    /// Checks the disk, so call it off the main actor.
+    nonisolated static func opensInFileTab(_ url: URL, routesToPlume: Bool) -> Bool {
+        routesToPlume && FileTabContent.opensAsTab(path: url.path)
     }
 }
 

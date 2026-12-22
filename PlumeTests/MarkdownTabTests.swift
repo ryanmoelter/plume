@@ -28,22 +28,22 @@ struct MarkdownTabTests {
 
     @Test func aTabHasNoFileByDefaultAndIsNamedForItsFile() {
         let task = TaskStore.createTask(in: context, siblings: [])
-        let tab = TaskStore.addTab(to: task, kind: .markdown, in: context)
+        let tab = TaskStore.addTab(to: task, kind: .file, in: context)
         #expect(tab.markdownPath == nil)
-        #expect(tab.displayTitle == "Markdown")
+        #expect(tab.displayTitle == "File")
         tab.markdownPath = "/tmp/docs/README.md"
         #expect(tab.displayTitle == "README.md")
     }
 
     @Test func openingTheSameFileTwiceSelectsTheOneTab() {
         let task = TaskStore.createTask(in: context, siblings: [])
-        let first = TaskStore.openMarkdownTab(path: "/tmp/docs/README.md", in: task, context: context)
+        let first = TaskStore.openFileTab(path: "/tmp/docs/README.md", in: task, context: context)
         TaskStore.addTab(to: task, kind: .terminal, in: context)
 
-        let second = TaskStore.openMarkdownTab(path: "/tmp/docs/../docs/README.md", in: task, context: context)
+        let second = TaskStore.openFileTab(path: "/tmp/docs/../docs/README.md", in: task, context: context)
 
         #expect(second.id == first.id)
-        #expect(task.tabs.filter { $0.kind == .markdown }.count == 1)
+        #expect(task.tabs.filter { $0.kind == .file }.count == 1)
         #expect(task.selectedTabID == first.id)
     }
 
@@ -57,9 +57,9 @@ struct MarkdownTabTests {
         try Data("# Notes\n".utf8).write(to: real.appending(path: "notes.md"))
         let viaAlias = alias.appending(path: "notes.md").path
         let task = TaskStore.createTask(in: context, siblings: [])
-        let first = TaskStore.openMarkdownTab(path: viaAlias, in: task, context: context)
+        let first = TaskStore.openFileTab(path: viaAlias, in: task, context: context)
 
-        let second = TaskStore.openMarkdownTab(path: real.appending(path: "notes.md").path, in: task, context: context)
+        let second = TaskStore.openFileTab(path: real.appending(path: "notes.md").path, in: task, context: context)
 
         #expect(second.id == first.id)
         #expect(first.markdownPath == viaAlias)
@@ -70,7 +70,7 @@ struct MarkdownTabTests {
         let selected = task.orderedTabs[0]
         let terminal = TaskStore.addTab(to: task, kind: .terminal, selecting: false, in: context)
 
-        let tab = TaskStore.openMarkdownTab(path: "/tmp/a.md", in: task, context: context)
+        let tab = TaskStore.openFileTab(path: "/tmp/a.md", in: task, context: context)
 
         #expect(task.orderedTabs.map(\.id) == [selected.id, tab.id, terminal.id])
         #expect(task.selectedTabID == tab.id)
@@ -85,7 +85,7 @@ struct MarkdownTabTests {
         let terminal = TaskStore.addTab(to: task, kind: .terminal, selecting: false, in: context)
         TaskStore.selectTab(selectingTheChild ? child : parent, in: task)
 
-        let tab = TaskStore.openMarkdownTab(path: "/tmp/a.md", in: task, context: context)
+        let tab = TaskStore.openFileTab(path: "/tmp/a.md", in: task, context: context)
 
         #expect(task.orderedTabs.map(\.id) == [parent.id, child.id, tab.id, terminal.id])
     }
@@ -99,13 +99,13 @@ struct MarkdownTabTests {
         TaskStore.selectTab(left, in: task)
         #expect(task.panes.map { $0.map(\.id) } == [[left.id], [right.id, trailing.id]])
 
-        let tab = TaskStore.openMarkdownTab(path: "/tmp/a.md", in: task, pane: 1, context: context)
+        let tab = TaskStore.openFileTab(path: "/tmp/a.md", in: task, pane: 1, context: context)
 
         #expect(task.panes.map { $0.map(\.id) } == [[left.id], [right.id, tab.id, trailing.id]])
         #expect(task.selectedTabID == tab.id)
 
         TaskStore.selectTab(left, in: task)
-        let again = TaskStore.openMarkdownTab(path: "/tmp/a.md", in: task, pane: 0, context: context)
+        let again = TaskStore.openFileTab(path: "/tmp/a.md", in: task, pane: 0, context: context)
         #expect(again.id == tab.id)
         #expect(again.paneIndex == 1)
         #expect(task.selectedTabID == tab.id)
@@ -140,7 +140,7 @@ struct MarkdownTabTests {
         #expect(response.ok)
         #expect(response.created == true)
         let tab = try #require(task.tabs.first { $0.id == response.tabID })
-        #expect(tab.kind == .markdown)
+        #expect(tab.kind == .file)
         #expect(tab.markdownPath == path)
         #expect(task.selectedTabID == selected)
 
@@ -173,10 +173,10 @@ struct MarkdownTabTests {
         let missing = await handler.handle(.openMarkdown(.init(path: "/nonexistent/\(UUID()).md", taskID: task.id, select: false)))
         let relative = await handler.handle(.openMarkdown(.init(path: "notes.md", taskID: task.id, select: false)))
 
-        #expect(other.error?.contains("not a markdown file") == true)
+        #expect(other.error?.contains("expected markdown") == true)
         #expect(missing.error?.contains("no such file") == true)
         #expect(!relative.ok)
-        #expect(task.tabs.allSatisfy { $0.kind != .markdown })
+        #expect(task.tabs.allSatisfy { $0.kind != .file })
     }
 
     @Test func theCommandLineRefusesAnArchivedTask() async throws {
@@ -192,14 +192,14 @@ struct MarkdownTabTests {
 
         #expect(byTask.error?.contains("is archived") == true)
         #expect(byTab.error?.contains("is archived") == true)
-        #expect(task.tabs.allSatisfy { $0.kind != .markdown })
+        #expect(task.tabs.allSatisfy { $0.kind != .file })
     }
 
     @Test func deletingATaskFromCodeKeepsOneWithUnsavedMarkdown() async throws {
         let path = try markdownFile()
         defer { try? FileManager.default.removeItem(atPath: path) }
         let task = TaskStore.createTask(in: context, siblings: [])
-        let tab = TaskStore.openMarkdownTab(path: path, in: task, context: context)
+        let tab = TaskStore.openFileTab(path: path, in: task, context: context)
         let handler = makeHandler(task: task)
         let store = MarkdownDocumentStore.shared
         let document = store.document(for: tab.id, path: path)
@@ -256,10 +256,10 @@ struct MarkdownTabTests {
         try Data("hi".utf8).write(to: notes)
         try Data("hi".utf8).write(to: text)
 
-        #expect(MarkdownFileKind.opensAsTab(path: notes.path))
-        #expect(!MarkdownFileKind.opensAsTab(path: directory.appending(path: "missing.md").path))
-        #expect(!MarkdownFileKind.opensAsTab(path: directory.appending(path: "folder.md").path))
-        #expect(!MarkdownFileKind.opensAsTab(path: text.path))
+        #expect(FileTabContent.opensAsTab(path: notes.path))
+        #expect(!FileTabContent.opensAsTab(path: directory.appending(path: "missing.md").path))
+        #expect(!FileTabContent.opensAsTab(path: directory.appending(path: "folder.md").path))
+        #expect(!FileTabContent.opensAsTab(path: text.path))
     }
 
     @Test func theAlertsNameTheFiles() {

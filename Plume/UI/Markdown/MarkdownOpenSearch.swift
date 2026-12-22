@@ -41,8 +41,8 @@ nonisolated enum MarkdownOpenSearch {
     /// stating each one for its modification date.
     static let recencyStatLimit = 5_000
 
-    static func markdownFiles(in entries: [MentionCandidate.FileEntry]) -> [MentionCandidate.FileEntry] {
-        entries.filter { !$0.isDirectory && MarkdownFileKind.isMarkdown(path: $0.path) }
+    static func openableFiles(in entries: [MentionCandidate.FileEntry]) -> [MentionCandidate.FileEntry] {
+        entries.filter { !$0.isDirectory && FileTabContent(path: $0.path) != nil }
     }
 
     /// Most recently modified first.
@@ -177,7 +177,7 @@ nonisolated enum MarkdownNewFilePath {
             try Data().write(to: url, options: .withoutOverwriting)
         } catch {
             guard FileManager.default.fileExists(atPath: url.path) else { throw error }
-            guard MarkdownFileKind.isRegularFile(path: url.path) else { throw CreateError.isAFolder(relativePath) }
+            guard FileTabContent.isRegularFile(path: url.path) else { throw CreateError.isAFolder(relativePath) }
         }
         return url.path
     }

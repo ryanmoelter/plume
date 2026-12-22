@@ -54,12 +54,13 @@ struct MarkdownOpenPaletteTests {
 
     // MARK: Listing and ranking
 
-    @Test func onlyMarkdownFilesAreListed() {
+    @Test func onlyFilesATabOpensAreListed() {
         let entries = [
             entry("docs", folder: true), entry("docs/a.md"), entry("b.markdown"), entry("c.mdown"), entry("d.mkd"),
-            entry("e.txt"), entry("f.swift"), entry("folder.md", folder: true),
+            entry("e.txt"), entry("f.swift"), entry("folder.md", folder: true), entry("shots/g.PNG"), entry("h.mov"), entry("i.webm"),
         ]
-        #expect(MarkdownOpenSearch.markdownFiles(in: entries).map(\.path) == ["docs/a.md", "b.markdown", "c.mdown", "d.mkd"])
+        #expect(MarkdownOpenSearch.openableFiles(in: entries).map(\.path)
+            == ["docs/a.md", "b.markdown", "c.mdown", "d.mkd", "shots/g.PNG", "h.mov"])
     }
 
     @Test func resultsComeFirstAndTheCreateRowLast() {
@@ -180,11 +181,11 @@ struct MarkdownOpenPaletteTests {
 
         let row = try #require(model.selectedRow)
         let path = try #require(try await model.path(for: row))
-        let tab = TaskStore.openMarkdownTab(path: path, in: task, context: context)
+        let tab = TaskStore.openFileTab(path: path, in: task, context: context)
 
         let expected = URL(fileURLWithPath: root).appending(path: "notes/today.md").standardizedFileURL.path
         #expect(path == expected)
-        #expect(MarkdownFileKind.isRegularFile(path: expected))
+        #expect(FileTabContent.isRegularFile(path: expected))
         #expect(try Data(contentsOf: URL(fileURLWithPath: expected)).isEmpty)
         #expect(tab.markdownPath == (expected as NSString).standardizingPath)
         #expect(task.selectedTabID == tab.id)
@@ -246,7 +247,7 @@ struct MarkdownOpenPaletteTests {
         #expect(model.rows == [.create("../todo.md")])
         let path = try #require(try await model.path(for: .create("../todo.md")))
         #expect(path == URL(fileURLWithPath: parent).appending(path: "todo.md").standardizedFileURL.path)
-        #expect(MarkdownFileKind.isRegularFile(path: path))
+        #expect(FileTabContent.isRegularFile(path: path))
     }
 
     @Test func creatingOverAnExistingFileKeepsItsText() throws {

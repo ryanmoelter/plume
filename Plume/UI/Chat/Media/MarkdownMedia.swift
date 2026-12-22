@@ -58,7 +58,7 @@ nonisolated struct MarkdownMedia: Hashable, Sendable {
         }
     }
 
-    static let videoExtensions: Set<String> = ["mp4", "mov", "m4v", "webm"]
+    static let videoExtensions = FileTabContent.videoExtensions.union(unplayableVideoExtensions)
     /// AVFoundation plays none of these, so they never load inline.
     static let unplayableVideoExtensions: Set<String> = ["webm"]
 

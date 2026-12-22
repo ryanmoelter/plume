@@ -1097,8 +1097,11 @@ enum RemoteMediaStore {
     /// The header is read first: an image claiming more than
     /// `RemoteMediaLimits.maxImagePixels` is refused undecoded. A GIF or PNG
     /// with several frames loads whole so it can animate, within the
-    /// animation budget; anything else is downsampled.
-    nonisolated static func decodedImage(_ file: URL, for media: MarkdownMedia? = nil) -> Resolved? {
+    /// animation budget; anything else is downsampled to `maxPixelSize`, or
+    /// keeps every pixel when that is nil.
+    nonisolated static func decodedImage(
+        _ file: URL, for media: MarkdownMedia? = nil, maxPixelSize: Int? = Self.maxPixelSize
+    ) -> Resolved? {
         guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
               let type = (CGImageSourceGetType(source) as String?).flatMap(UTType.init),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
@@ -1115,7 +1118,7 @@ enum RemoteMediaStore {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize ?? max(pixelWidth, pixelHeight),
         ]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
         // The original's size, not the thumbnail's, so a large image keeps
@@ -1182,7 +1185,7 @@ enum RemoteMediaStore {
     }
 
     /// The video's display size in points, at 2x like an image.
-    private nonisolated static func videoSize(_ file: URL) async -> CGSize? {
+    nonisolated static func videoSize(_ file: URL) async -> CGSize? {
         let asset = AVURLAsset(url: file)
         guard let track = try? await asset.loadTracks(withMediaType: .video).first,
               let (natural, transform) = try? await track.load(.naturalSize, .preferredTransform)

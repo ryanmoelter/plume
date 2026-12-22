@@ -212,7 +212,7 @@ private enum SentFileActions {
     }
 
     static func reveal(_ file: URL) {
-        ChatLinkOpener.open(.file(file))
+        ChatLinkOpener.open(.file(file), allowsPlume: false)
     }
 
     /// The icon for the file's type rather than the file itself, which would

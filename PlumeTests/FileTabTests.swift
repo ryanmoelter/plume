@@ -1,0 +1,128 @@
+import Foundation
+import SwiftData
+import Testing
+
+@testable import Plume
+
+/// What a file tab stores and how it shows its file: markdown in the editor,
+/// images and videos in the media view, which never has unsaved changes.
+@MainActor
+@Suite(.hangGuard)
+struct FileTabTests {
+    private let context: ModelContext
+
+    init() throws {
+        let container = try ModelContainer(
+            for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),
+            configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
+        )
+        context = ModelContext(container)
+    }
+
+    /// Stores written while the tab held only markdown have this value.
+    @Test func theStoredKindStaysMarkdown() {
+        #expect(TabKind.file.rawValue == "markdown")
+    }
+
+    @Test func aTabStoredAsMarkdownOpensInTheMarkdownEditor() throws {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let tab = TaskStore.addTab(to: task, kind: .terminal, in: context)
+        tab.kindRaw = "markdown"
+        tab.markdownPath = "/tmp/docs/README.md"
+        try context.save()
+
+        let id = tab.id
+        let stored = try #require(try ModelContext(context.container).fetch(FetchDescriptor<TaskTab>()).first { $0.id == id })
+        #expect(stored.kind == .file)
+        #expect(stored.fileContent == .markdown)
+        #expect(stored.displayTitle == "README.md")
+    }
+
+    @Test(arguments: [
+        ("/a/README.md", FileTabContent.markdown), ("/a/notes.MKD", .markdown),
+        ("/a/shot.png", .image), ("/a/Shot.JPEG", .image), ("/a/loop.gif", .image), ("/a/logo.svg", .image), ("/a/p.avif", .image),
+        ("/a/demo.mp4", .video), ("/a/demo.MOV", .video), ("/a/demo.m4v", .video),
+    ])
+    func theExtensionPicksTheContent(path: String, content: FileTabContent) {
+        #expect(FileTabContent(path: path) == content)
+        #expect(FileTabContent.shown(for: path) == content)
+    }
+
+    @Test(arguments: ["/a/demo.webm", "/a/notes.txt", "/a/png", "/a/.png", "/a/main.swift"])
+    func otherFilesOpenNoTabButAnOpenOneKeepsTheEditor(path: String) {
+        #expect(FileTabContent(path: path) == nil)
+        #expect(FileTabContent.shown(for: path) == .markdown)
+    }
+
+    @Test func noExtensionHasTwoContents() {
+        let all = FileTabContent.allCases.flatMap(\.extensions)
+        #expect(Set(all).count == all.count)
+    }
+
+    @Test func openingTheSameImageTwiceSelectsTheOneTab() {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let first = TaskStore.openFileTab(path: "/tmp/shot.png", in: task, context: context)
+        let video = TaskStore.openFileTab(path: "/tmp/demo.mov", in: task, context: context)
+
+        let again = TaskStore.openFileTab(path: "/tmp/x/../shot.png", in: task, context: context)
+
+        #expect(again.id == first.id)
+        #expect(first.fileContent == .image)
+        #expect(video.fileContent == .video)
+        #expect(task.selectedTabID == first.id)
+    }
+
+    @Test func aMediaTabHasNothingToSaveAndClosesUnasked() async throws {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let tab = TaskStore.openFileTab(path: "/tmp/\(UUID()).png", in: task, context: context)
+        _ = FileMediaStore.shared.document(for: tab.id, path: tab.markdownPath ?? "")
+
+        FileTabActions.save(tab)
+        #expect(MarkdownDocumentStore.shared.existingDocument(for: tab.id) == nil)
+        TaskStore.closeTab(tab, in: context)
+        #expect(FileMediaStore.shared.existingDocument(for: tab.id) == nil)
+    }
+
+    @Test func aLinkToAFileATabOpensStaysInPlumeUnlessItIsMissingOrSentOut() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "FileTabTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let names = ["notes.md", "shot.png", "loop.gif", "demo.mov", "main.swift", "clip.webm"]
+        for name in names { try Data("x".utf8).write(to: directory.appending(path: name)) }
+
+        let opened = names.filter { ChatLinkOpener.opensInFileTab(directory.appending(path: $0), routesToPlume: true) }
+        #expect(opened == ["notes.md", "shot.png", "loop.gif", "demo.mov"])
+        #expect(!ChatLinkOpener.opensInFileTab(directory.appending(path: "shot.png"), routesToPlume: false))
+        #expect(!ChatLinkOpener.opensInFileTab(directory.appending(path: "missing.png"), routesToPlume: true))
+    }
+
+    @Test(arguments: ["png", "mp4"])
+    func theCommandLineOpensMedia(fileExtension: String) async throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: "FileTabTests-\(UUID().uuidString).\(fileExtension)")
+        try Data("x".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let handler = CLICommandHandler()
+        let context = context
+        handler.orderedWindows = { [] }
+        handler.directories = TabDirectoryStore()
+        handler.registerWindow(UUID(), .init(
+            window: { nil },
+            task: { id in task.id == id ? task : nil },
+            taskIDForTab: { _ in task.id },
+            context: context,
+            reveal: { _ in }
+        ))
+
+        let response = await handler.handle(.openMarkdown(.init(path: url.path, taskID: task.id, select: false)))
+
+        #expect(response.ok)
+        #expect(task.tabs.first { $0.id == response.tabID }?.fileContent == FileTabContent(path: url.path))
+    }
+
+    @Test func aRefusalListsWhatOpens() {
+        let refusal = FileTabContent.refusal(of: "/a/clip.webm")
+        #expect(refusal.contains("/a/clip.webm"))
+        for fileExtension in [".md", ".png", ".svg", ".mp4"] { #expect(refusal.contains(fileExtension)) }
+    }
+}

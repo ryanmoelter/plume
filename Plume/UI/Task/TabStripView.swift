@@ -230,8 +230,8 @@ struct TabStripView: View {
             } label: {
                 Label("Device Tab", systemImage: "ipad.landscape.and.iphone")
             }
-            Button(action: openMarkdownFile) {
-                Label("Markdown File…", systemImage: "doc.text")
+            Button(action: openFile) {
+                Label("File…", systemImage: "doc")
             }
             if AppSettings.shared.labsIssuesEnabled {
                 Button("Issues Tab", systemImage: "checklist") { addTab(.issueQueue) }
@@ -257,13 +257,13 @@ struct TabStripView: View {
         .plumeMenuItem(AccessibilityID.newTerminalTabMenuItem, label: paneLabel) { addTab(.terminal) }
         .plumeMenuItem("new-issues-tab-menu-item", label: paneLabel, isPresent: AppSettings.shared.labsIssuesEnabled) { addTab(.issueQueue) }
         .plumeMenuItem(AccessibilityID.newAndroidDeviceTabMenuItem, label: paneLabel) { addTab(.device) }
-        .plumeMenuItem(AccessibilityID.newMarkdownTabMenuItem, label: paneLabel, invoke: openMarkdownFile)
+        .plumeMenuItem(AccessibilityID.newMarkdownTabMenuItem, label: paneLabel, invoke: openFile)
         .plumeMenuItem(
             AccessibilityID.newWebTabMenuItem, label: paneLabel, isPresent: AppSettings.shared.labsWebTabsEnabled
         ) { addTab(.web) }
     }
 
-    private func openMarkdownFile() {
+    private func openFile() {
         MarkdownOpenPrompt.shared.show(for: task, pane: pane)
     }
 
@@ -404,7 +404,7 @@ private struct TabChip: View {
     }
 
     private var hasUnsavedChanges: Bool {
-        tab.kind == .markdown && MarkdownDocumentStore.shared.needsSave(tabID: tab.id)
+        tab.fileContent == .markdown && MarkdownDocumentStore.shared.needsSave(tabID: tab.id)
     }
 
     /// An attached child needs no marker: the strip's underline groups it.
@@ -457,8 +457,8 @@ private struct TabChip: View {
                 Image(systemName: ReviewQueueTabView.symbol)
                     .font(.caption)
                     .accessibilityHidden(true)
-            case .markdown:
-                Image(systemName: "doc.text")
+            case .file:
+                Image(systemName: FileTabContent.shown(for: tab.markdownPath).symbol)
                     .font(.caption)
                     .accessibilityHidden(true)
             case .web:
@@ -472,7 +472,7 @@ private struct TabChip: View {
                     .truncationMode(.tail)
                     .font(.callout)
                     .frame(maxWidth: 180, alignment: .leading)
-                    .help(tab.kind == .markdown ? (tab.markdownPath.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? "") : "")
+                    .help(tab.kind == .file ? (tab.markdownPath.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? "") : "")
             }
 
             if hasUnsavedChanges {
@@ -537,10 +537,12 @@ private struct TabChip: View {
             invoke: select
         )
         .contextMenu {
-            if tab.kind == .markdown {
-                Button("Save") { MarkdownTabActions.save(tab) }
-                    .disabled(!hasUnsavedChanges)
-                Button("Reveal in Finder") { MarkdownTabActions.revealInFinder(tab) }
+            if tab.kind == .file {
+                if tab.fileContent == .markdown {
+                    Button("Save") { FileTabActions.save(tab) }
+                        .disabled(!hasUnsavedChanges)
+                }
+                Button("Reveal in Finder") { FileTabActions.revealInFinder(tab) }
                 Divider()
             }
             if tab.isEmulatorTab {
@@ -675,11 +677,11 @@ private struct TabChip: View {
             .plumeMenuItem(
                 AccessibilityID.markdownSaveMenuItem,
                 label: controlLabel,
-                isPresent: tab.kind == .markdown,
+                isPresent: tab.fileContent == .markdown,
                 isEnabled: hasUnsavedChanges
-            ) { MarkdownTabActions.save(tab) }
-            .plumeMenuItem(AccessibilityID.markdownRevealMenuItem, label: controlLabel, isPresent: tab.kind == .markdown) {
-                MarkdownTabActions.revealInFinder(tab)
+            ) { FileTabActions.save(tab) }
+            .plumeMenuItem(AccessibilityID.markdownRevealMenuItem, label: controlLabel, isPresent: tab.kind == .file) {
+                FileTabActions.revealInFinder(tab)
             }
             .plumeMenuItem(
                 AccessibilityID.shutDownEmulatorMenuItem,

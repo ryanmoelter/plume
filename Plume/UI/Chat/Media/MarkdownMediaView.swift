@@ -549,17 +549,22 @@ struct MediaFlowLayout: Layout {
 /// play, and the player stops when SwiftUI dismantles the view.
 struct InlineVideoPlayer: NSViewRepresentable {
     let file: URL
+    /// One the caller keeps across mounts, already holding `file`. Without
+    /// it, the view makes its own.
+    var player: AVPlayer?
 
     func makeNSView(context: Context) -> AVPlayerView {
         let view = AVPlayerView()
         view.controlsStyle = .inline
         view.showsFullScreenToggleButton = true
-        view.player = AVPlayer(url: file)
+        view.player = player ?? AVPlayer(url: file)
         return view
     }
 
     func updateNSView(_ view: AVPlayerView, context: Context) {
-        if (view.player?.currentItem?.asset as? AVURLAsset)?.url != file {
+        if let player {
+            if view.player !== player { view.player = player }
+        } else if (view.player?.currentItem?.asset as? AVURLAsset)?.url != file {
             view.player = AVPlayer(url: file)
         }
     }
