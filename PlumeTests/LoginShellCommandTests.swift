@@ -129,12 +129,12 @@ struct LoginShellCommandTests {
     // MARK: - Replaying
 
     @Test func theReplayingShellIsThePreludeQuotedForSh() {
-        let prelude = LoginShellCommand.replayingPrelude(shell: "/bin/zsh", injectsIntegration: true)
+        let prelude = LoginShellCommand.replayingPrelude(shell: "/bin/zsh", integration: "detect")
         #expect(LoginShellCommand.replayingLoginShell(shell: "/bin/zsh") == "/bin/sh -c \(shellQuoted(prelude))")
     }
 
     @Test func thePreludePrintsDeletesAndUnsetsTheCopyBeforeExec() throws {
-        let prelude = LoginShellCommand.replayingPrelude(shell: "/bin/zsh", injectsIntegration: true)
+        let prelude = LoginShellCommand.replayingPrelude(shell: "/bin/zsh", integration: "detect")
         let cat = try #require(prelude.range(of: #"cat -- "$PLUME_RESTORE_HISTORY""#))
         let remove = try #require(prelude.range(of: #"rm -f -- "$PLUME_RESTORE_HISTORY""#))
         let unset = try #require(prelude.range(of: "unset PLUME_RESTORE_HISTORY;"))
@@ -145,14 +145,14 @@ struct LoginShellCommandTests {
     }
 
     @Test func zshGetsItsIntegrationDirectory() {
-        let prelude = LoginShellCommand.replayingPrelude(shell: "/opt/homebrew/bin/zsh", injectsIntegration: true)
+        let prelude = LoginShellCommand.replayingPrelude(shell: "/opt/homebrew/bin/zsh", integration: "detect")
         #expect(prelude.contains(#"export ZDOTDIR="$GHOSTTY_RESOURCES_DIR/shell-integration/zsh""#))
         #expect(prelude.contains(#"export GHOSTTY_ZSH_ZDOTDIR="$ZDOTDIR""#))
         #expect(prelude.hasSuffix("exec '/opt/homebrew/bin/zsh' -li"))
     }
 
     @Test func bashGetsItsIntegrationInPOSIXMode() {
-        let prelude = LoginShellCommand.replayingPrelude(shell: "/opt/homebrew/bin/bash", injectsIntegration: true)
+        let prelude = LoginShellCommand.replayingPrelude(shell: "/opt/homebrew/bin/bash", integration: "detect")
         #expect(prelude.contains(#"export GHOSTTY_BASH_INJECT=1 ENV="$GHOSTTY_RESOURCES_DIR/shell-integration/bash/ghostty.bash""#))
         #expect(prelude.contains(#"export GHOSTTY_BASH_ENV="$ENV""#))
         #expect(prelude.contains("GHOSTTY_BASH_UNEXPORT_HISTFILE=1"))
@@ -160,17 +160,24 @@ struct LoginShellCommandTests {
     }
 
     @Test(arguments: [
-        ("/bin/bash", true), ("/opt/homebrew/bin/fish", true), ("/bin/zsh", false), ("/opt/homebrew/bin/bash", false),
+        ("/bin/bash", "detect"), ("/bin/bash", "bash"), ("/opt/homebrew/bin/fish", "detect"), ("/bin/zsh", "none"),
+        ("/opt/homebrew/bin/bash", "none"), ("/bin/zsh", "bash"), ("/opt/homebrew/bin/bash", "zsh"),
     ])
-    func noIntegrationStartsThePlainLoginShell(shell: String, injects: Bool) {
-        let prelude = LoginShellCommand.replayingPrelude(shell: shell, injectsIntegration: injects)
+    func noIntegrationStartsThePlainLoginShell(shell: String, integration: String) {
+        let prelude = LoginShellCommand.replayingPrelude(shell: shell, integration: integration)
         #expect(!prelude.contains("GHOSTTY"))
         #expect(prelude.hasSuffix("exec \(shellQuoted(shell)) -li"))
     }
 
+    @Test(arguments: [("/bin/zsh", "zsh"), ("/opt/homebrew/bin/bash", "bash")])
+    func namingTheShellInjectsAsDetectDoes(shell: String, integration: String) {
+        #expect(LoginShellCommand.replayingPrelude(shell: shell, integration: integration)
+            == LoginShellCommand.replayingPrelude(shell: shell, integration: "detect"))
+    }
+
     @Test(arguments: [nil, ""])
     func theReplayingShellFallsBackToZsh(shell: String?) {
-        #expect(LoginShellCommand.replayingPrelude(shell: shell, injectsIntegration: false).hasSuffix("exec '/bin/zsh' -li"))
+        #expect(LoginShellCommand.replayingPrelude(shell: shell, integration: "none").hasSuffix("exec '/bin/zsh' -li"))
     }
 
     /// Runs the command, since only a shell can say whether the quoting holds.

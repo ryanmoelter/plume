@@ -69,6 +69,7 @@ final class TerminalSession {
     @ObservationIgnored var replay: TerminalReplay?
     @ObservationIgnored var hasPrintedReplay = false
     @ObservationIgnored let createdAt = ContinuousClock.now
+    @ObservationIgnored private var commandBoundaries = CommandBoundaries()
 
     /// The platform view presenting this session, held strongly.
     ///
@@ -190,6 +191,11 @@ final class TerminalSession {
         // is the normal one.
         if tail.isWholeScreen, tail.lineCount <= grid.rows, isRunningRawProgram { return nil }
         return tail.text
+    }
+
+    /// Whether the title just reported marks a command starting or ending.
+    func isAtCommandBoundary() -> Bool {
+        commandBoundaries.isBoundary(program: foregroundPid.flatMap { TerminalForeground.isTabShell($0) ? nil : $0 })
     }
 
     private var isRunningRawProgram: Bool {

@@ -117,10 +117,9 @@ enum GhosttyConfigLoader {
         resolvedValue(for: "font-family", in: expanded)
     }
 
-    /// Whether ghostty picks its shell integration from the command, its
-    /// default.
-    static func detectsShellIntegration(in expanded: ExpandedConfig) -> Bool {
-        (resolvedValue(for: "shell-integration", in: expanded) ?? "detect") == "detect"
+    /// `detect`, ghostty's default, `none`, or the name of a shell to force.
+    static func shellIntegration(in expanded: ExpandedConfig) -> String {
+        resolvedValue(for: "shell-integration", in: expanded) ?? "detect"
     }
 
     /// The `font-style` ghostty would end up using.

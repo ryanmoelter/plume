@@ -87,13 +87,24 @@ struct PlumeApp: App {
     }
 
     /// Every tab, archived ones included, or nil when the store can't vouch
-    /// for that: one just moved aside and started empty still has its tabs.
+    /// for that: one moved aside, which a user can still put back, has others.
     private static func allTabIDs(in context: ModelContext) -> Set<UUID>? {
-        guard !storeWasMovedAside, let tabs = try? context.fetch(FetchDescriptor<TaskTab>()) else { return nil }
+        guard !wasMovedAsideRecently(AppPaths.storeFile), let tabs = try? context.fetch(FetchDescriptor<TaskTab>()) else { return nil }
         return Set(tabs.map(\.id))
     }
 
-    private static var storeWasMovedAside = false
+    /// Whether `archiveStore` left a copy beside `store` within the age limit
+    /// of the output its tabs saved.
+    static func wasMovedAsideRecently(_ store: URL, now: Date = .now) -> Bool {
+        let siblings = (try? FileManager.default.contentsOfDirectory(atPath: store.deletingLastPathComponent().path)) ?? []
+        let prefix = store.lastPathComponent + "."
+        return siblings.contains { name in
+            guard name.hasPrefix(prefix), name.hasSuffix(".bak"),
+                  let moved = TimeInterval(name.dropFirst(prefix.count).dropLast(4))
+            else { return false }
+            return now.timeIntervalSince1970 - moved < TerminalHistoryDisk.maxAge
+        }
+    }
 
     /// Opens the store, and on failure moves it aside and starts empty rather
     /// than leaving an installed app that cannot launch. Losing the data beats
@@ -110,7 +121,6 @@ struct PlumeApp: App {
         }
 
         archiveStore(store)
-        storeWasMovedAside = true
 
         do {
             return try ModelContainer(for: schema, configurations: [configuration])

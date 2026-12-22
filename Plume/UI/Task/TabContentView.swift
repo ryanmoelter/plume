@@ -514,7 +514,7 @@ private struct TerminalTabHost: View {
         var command = LoginShellCommand.loginShell()
         if let replay {
             environment[LoginShellCommand.restoreHistoryEnvironmentKey] = replay.copy.path
-            command = LoginShellCommand.replayingLoginShell(injectsIntegration: GhosttyRuntime.shared.detectsShellIntegration)
+            command = LoginShellCommand.replayingLoginShell(integration: GhosttyRuntime.shared.shellIntegration)
         }
         return TerminalSurfaceOptions(
             workingDirectory: TabDirectoryStore.shared.startingDirectory(for: tab, in: task),

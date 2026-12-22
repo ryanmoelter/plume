@@ -54,10 +54,8 @@ final class GhosttyRuntime {
     /// family, which is how a variable font's named instances are reached.
     private(set) var resolvedCodeFontStyle: String?
 
-    /// False when the user's config sets `shell-integration` to anything but
-    /// `detect`: Ghostty then skips injection or forces it itself, so a
-    /// replaying prelude must not inject on its own.
-    private(set) var detectsShellIntegration = true
+    /// The user's `shell-integration`, which a replaying prelude follows.
+    private(set) var shellIntegration = "detect"
 
     /// The theme names the user's config declares and resolved to. Nil when
     /// the config names no theme or its theme failed to load, so the bundled
@@ -81,7 +79,7 @@ final class GhosttyRuntime {
             resolvedCodeFontFamily = GhosttyConfigLoader.resolvedFontFamily(in: expanded)
             resolvedCodeFontWeight = GhosttyConfigLoader.resolvedFontWeight(in: expanded)
             resolvedCodeFontStyle = GhosttyConfigLoader.resolvedFontStyle(in: expanded)
-            detectsShellIntegration = GhosttyConfigLoader.detectsShellIntegration(in: expanded)
+            shellIntegration = GhosttyConfigLoader.shellIntegration(in: expanded)
 
             // The config reaches libghostty as generated contents, not as a
             // file path, so the `theme` directive can be stripped first — see

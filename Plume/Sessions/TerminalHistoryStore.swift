@@ -160,7 +160,9 @@ nonisolated final class TerminalHistoryDisk: @unchecked Sendable {
     @discardableResult
     func waitForWrites(timeout: TimeInterval) -> Bool {
         let done = DispatchSemaphore(value: 0)
-        queue.async { done.signal() }
+        // A semaphore doesn't raise the priority of what it waits for, and a
+        // busy Mac leaves a utility queue waiting past the timeout.
+        queue.async(qos: .userInitiated, flags: .enforceQoS) { done.signal() }
         return done.wait(timeout: .now() + timeout) == .success
     }
 
@@ -300,6 +302,7 @@ final class TerminalHistoryStore {
     func commandBoundaryReached(in session: TerminalSession) {
         guard session.recordsHistory, !isBackingOff(session) else { return }
         if let last = lastTried[session.id], clock.now - last < Self.commandCaptureInterval { return }
+        guard session.isAtCommandBoundary() else { return }
         captureTimed(session)
     }
 

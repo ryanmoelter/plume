@@ -66,6 +66,28 @@ struct GhosttyShellIntegrationContractTests {
         #expect(!output.copyRemains)
     }
 
+    /// Ghostty sets these itself for a shell named in `shell-integration`.
+    @Test func zshLoadsOnceWhenGhosttyAlreadyInjected() throws {
+        let output = try run(
+            shell: "/bin/zsh",
+            probe: "print -r -- PROBE:${+_ghostty_integration_loaded}:${ZDOTDIR-unset}",
+            environment: ["ZDOTDIR": try integrationDirectory().appending(path: "zsh").path],
+            integration: "zsh"
+        )
+        #expect(output.text.contains("PROBE:1:unset"))
+    }
+
+    @Test(.enabled(if: FileManager.default.isExecutableFile(atPath: homebrewBash)))
+    func bashLoadsOnceWhenGhosttyAlreadyInjected() throws {
+        let output = try run(
+            shell: Self.homebrewBash,
+            probe: "echo PROBE:$(declare -F _ghostty_precmd):${ENV-unset}",
+            environment: ["ENV": try integrationDirectory().appending(path: "bash/ghostty.bash").path, "GHOSTTY_BASH_INJECT": "1"],
+            integration: "bash"
+        )
+        #expect(output.text.contains("PROBE:_ghostty_precmd:unset"))
+    }
+
     @Test func anotherShellStartsPlainAfterReplaying() throws {
         let output = try run(shell: "/bin/sh", probe: "echo PROBE:${PLUME_RESTORE_HISTORY-unset}")
         #expect(output.replayedFirst)
@@ -83,7 +105,7 @@ struct GhosttyShellIntegrationContractTests {
 
     /// Runs the real command with an empty home, so no profile of the
     /// developer's interferes, and feeds the probe on stdin.
-    private func run(shell: String, probe: String, environment extra: [String: String] = [:]) throws -> Output {
+    private func run(shell: String, probe: String, environment extra: [String: String] = [:], integration: String = "detect") throws -> Output {
         let home = FileManager.default.temporaryDirectory.appending(path: "integration-home-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
@@ -92,7 +114,7 @@ struct GhosttyShellIntegrationContractTests {
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", LoginShellCommand.replayingLoginShell(shell: shell)]
+        process.arguments = ["-c", LoginShellCommand.replayingLoginShell(shell: shell, integration: integration)]
         process.environment = [
             "HOME": home.path,
             "PATH": "/usr/bin:/bin",

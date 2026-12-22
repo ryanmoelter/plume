@@ -1,4 +1,5 @@
 import Foundation
+import GhosttyTerminal
 import SwiftData
 import Testing
 @testable import Plume
@@ -140,6 +141,24 @@ struct TerminalHistoryDiskTests {
 
         #expect(contents(second.copy)?.components(separatedBy: "Restored · ").count == 2)
         #expect(contents(second.copy)?.hasPrefix("\u{1B}[0mhello\n$") == true)
+    }
+
+    @Test func relaunchingDropsTheLoginLinesAtTheTopOnly() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let disk = disk()
+        let quoted = "Last login: Tue Dec  1 08:00:00 on ttys009"
+        var screen = "Last login: Tue Dec 22 09:37:18 on console\n$ cat log\n\(quoted)"
+        for time in ["09:38:50", "09:39:18"] {
+            disk.write(screen: screen, tabID: tab)
+            let replay = try #require(await disk.makeReplay(tabID: tab))
+            #expect(contents(replay.copy) == "\u{1B}[0m$ cat log\n\(quoted)\u{1B}[0m\n" + TerminalHistoryDisk.replayFooter(marker: replay.marker))
+            screen = "Last login: Tue Dec  2 \(time) from host.local\n$ cat log\n\(quoted)"
+        }
+    }
+
+    @Test(arguments: ["Last login: yesterday", "Last login: Tue Dec 22 09:37:18 on ttys001 by me", "  Last login: Tue Dec 22 09:37:18 on console"])
+    func aLineThatOnlyLooksLikeLoginsStays(line: String) {
+        #expect(TerminalHistoryTrimmer.prepare("\(line)\n$ ")?.contains("Last login") == true)
     }
 
     @Test func theMarkerHoldsNoSpaceThatReadsBackDifferently() {
@@ -376,5 +395,56 @@ struct TerminalForegroundTests {
 
     @Test func findsAProcessesParent() {
         #expect(TerminalForeground.parent(of: getpid()) == getppid())
+    }
+
+    @Test func onlyAShellInTheShellsPlaceIsTheTabsShell() throws {
+        #expect(!TerminalForeground.isTabShell(getpid()))
+        #expect(TerminalForeground.executableName(of: 1) == "launchd")
+        #expect(TerminalForeground.isShell(named: "fish", loginShell: "/bin/zsh"))
+        #expect(TerminalForeground.isShell(named: "myshell", loginShell: "/opt/bin/myshell"))
+        for program in ["vim", "less", "login", "claude"] {
+            #expect(!TerminalForeground.isShell(named: program, loginShell: "/bin/zsh"))
+        }
+    }
+
+    @Test func aProgramThatKeepsSettingItsTitleCountsOnce() {
+        var boundaries = CommandBoundaries()
+        let reports: [pid_t?] = [nil, 10, 10, 10, nil, nil, 11, 11, 12]
+        #expect(reports.map { boundaries.isBoundary(program: $0) } == [true, true, false, false, true, true, true, false, true])
+    }
+}
+
+@MainActor
+struct ClosedTerminalSessionTests {
+    @Test func aLateTitleSavesNothing() {
+        GhosttyRuntime.shared.start()
+        let id = UUID()
+        let session = SurfaceManager.shared.session(for: id, options: .init())
+        session.recordsHistory = true
+        #expect(session.onTitleReport != nil)
+
+        SurfaceManager.shared.closeSession(for: id)
+
+        #expect(!session.recordsHistory)
+        #expect(session.onTitleReport == nil)
+    }
+}
+
+@MainActor
+struct MovedAsideStoreTests {
+    @Test func aStoreMovedAsideCountsForAsLongAsItsOutputIsKept() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "moved-aside-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = directory.appending(path: "Plume.store")
+        try Data("not a database".utf8).write(to: store)
+        try Data().write(to: directory.appending(path: "Plume.store.backup.bak"))
+        #expect(!PlumeApp.wasMovedAsideRecently(store))
+
+        _ = PlumeApp.makeModelContainer(at: store)
+
+        #expect(PlumeApp.wasMovedAsideRecently(store))
+        #expect(PlumeApp.wasMovedAsideRecently(store, now: .now + TerminalHistoryDisk.maxAge - 60))
+        #expect(!PlumeApp.wasMovedAsideRecently(store, now: .now + TerminalHistoryDisk.maxAge + 60))
     }
 }

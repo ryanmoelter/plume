@@ -225,8 +225,14 @@ nonisolated enum TerminalHistoryTrimmer {
     static let maxLines = 2000
     static let maxBytes = 256 * 1024
 
+    /// `login`'s format, such as `Last login: Tue Dec  2 09:37:18 on ttys001`.
+    private static var loginLine: Regex<Substring> {
+        /Last login: [A-Z][a-z]{2} [A-Z][a-z]{2} [ 0-9][0-9] [0-9]{2}:[0-9]{2}:[0-9]{2} (?:on|from) \S+/
+    }
+
     /// Nil when nothing visible is left. Otherwise bracketed and ending in a
-    /// newline, without the line an earlier restore printed as `marker`.
+    /// newline, without the line an earlier restore printed as `marker` or the
+    /// lines `login` printed at the top, one per relaunch.
     static func prepare(
         _ screen: String,
         droppingMarker marker: String? = nil,
@@ -236,6 +242,7 @@ nonisolated enum TerminalHistoryTrimmer {
         let sanitized = TerminalHistorySanitizer.sanitize(String(newestLines(of: screen, count: maxLines)))
         var lines = sanitized.split(separator: "\n", omittingEmptySubsequences: false).map(trimmingTrailingSpaces)
         if let marker { lines.removeAll { $0 == marker } }
+        lines = Array(lines.drop { $0.wholeMatch(of: loginLine) != nil })
         while let last = lines.last, !hasVisibleText(last) { lines.removeLast() }
         lines = Array(lines.suffix(maxLines))
 

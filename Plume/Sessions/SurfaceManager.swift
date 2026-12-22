@@ -83,6 +83,9 @@ final class SurfaceManager {
         closeCounts[id, default: 0] += 1
         CodexTerminalMonitor.shared.stop(tabID: id)
         guard let session = sessions.removeValue(forKey: id) else { return }
+        // A title still on its way would save the output of a closed tab.
+        session.recordsHistory = false
+        session.onTitleReport = nil
         session.releaseHostedView()
         if sessions.isEmpty { detachedTicker.stop() }
         Log.ghostty.info("Closed surface for tab \(id, privacy: .public)")
