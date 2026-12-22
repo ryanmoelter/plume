@@ -68,6 +68,9 @@ struct ChatFoldRun {
     /// Rows opening along with the run but out of sight, which take their
     /// place once it is open.
     var waiting: [String] = []
+    /// A row already showing as the run begins, which leads it and grows on
+    /// from what it drew. Its gap stays in the layout, outside its height.
+    var opener: String?
     /// Extra closed height, from rows that measured other than their
     /// estimate as they opened.
     private var lag: CGFloat = 0
