@@ -323,6 +323,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     private(set) var queue: [QueuedMessage] = []
 
     var queuedMessages: [[UserContentBlock]] { queue.map(\.display) }
+    var queuedMessageIDs: [UUID] { queue.map(\.id) }
     private(set) var withdrawnQueuedMessages: [[UserContentBlock]] = []
 
     /// Messages written into the running turn that the CLI has not put in

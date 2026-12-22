@@ -51,6 +51,7 @@ final class AntigravitySession: AgentSession {
 
     private(set) var queue: [QueuedMessage] = []
     var queuedMessages: [[UserContentBlock]] { queue.map(\.display) }
+    var queuedMessageIDs: [UUID] { queue.map(\.id) }
     private(set) var withdrawnQueuedMessages: [[UserContentBlock]] = []
 
     var mcpServer: PlumeMCPServer?

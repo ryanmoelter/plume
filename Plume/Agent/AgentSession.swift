@@ -52,6 +52,8 @@ protocol AgentSession: AnyObject, Observable {
     var hasReportedModeAndModel: Bool { get }
 
     var queuedMessages: [[UserContentBlock]] { get }
+    /// One per entry of `queuedMessages`, stable while the entry waits.
+    var queuedMessageIDs: [UUID] { get }
     /// Every message `removeQueuedMessage` took off the queue, oldest first,
     /// so whoever queued one can tell it never went to the agent.
     var withdrawnQueuedMessages: [[UserContentBlock]] { get }

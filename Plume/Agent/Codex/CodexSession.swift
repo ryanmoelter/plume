@@ -121,6 +121,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
     private(set) var hasReportedModeAndModel = false
     private(set) var queue: [QueuedMessage] = []
     var queuedMessages: [[UserContentBlock]] { queue.map(\.display) }
+    var queuedMessageIDs: [UUID] { queue.map(\.id) }
     private(set) var withdrawnQueuedMessages: [[UserContentBlock]] = []
     private(set) var sentMessages: [OptimisticSentMessage] = []
     /// The sent message whose `turn/start` has not reported its turn id yet.
