@@ -234,13 +234,17 @@ private extension InfoPaneFacts.LinearIssueFacts {
 /// edge shows, with the actions menu below it. A mentioned issue opens its
 /// menu instead, so the menu takes the open mark's place. A working issue
 /// with no URL yet also opens its menu, and shows no mark.
-private struct IssueRow: View, ThemedView {
+struct IssueRow: View, ThemedView {
     @Environment(\.theme) var theme
 
     let issue: InfoPaneFacts.LinearIssueFacts
     /// Marks a mentioned issue lingering among the working ones.
     let showsBubble: Bool
     let actions: InfoPaneLinearActions
+    /// Draws its mark behind the status glyph.
+    var requestForge: ForgeKind?
+    /// Pull requests for this issue that no row beneath it shows.
+    var otherRequests: [String] = []
 
     @State private var isHoveringMenu = false
     @State private var titleHeight: CGFloat?
@@ -287,6 +291,7 @@ private struct IssueRow: View, ThemedView {
             Image(systemName: "questionmark.bubble").emphasis(.secondary)
         } else if let type = issue.stateType {
             LinearIssueGlyph(stateType: type, progress: issue.startedProgress, colorHex: issue.stateColor, changeKey: issue.id)
+                .modifier(ForgeMarkBehind(forge: requestForge))
         } else {
             Image(systemName: "circle.dotted").emphasis(.subtle)
         }
@@ -303,7 +308,9 @@ private struct IssueRow: View, ThemedView {
     }
 
     private var detailParts: [String] {
-        [issue.statusWord, issue.stateName, issue.assignee, issue.attribution].compactMap { $0 }
+        [issue.statusWord, issue.stateName].compactMap(\.self)
+            + otherRequests
+            + [issue.assignee, issue.attribution].compactMap(\.self)
     }
 
     private func activate() {

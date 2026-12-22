@@ -65,17 +65,19 @@ struct GitHubMentionQueryTests {
 
     @Test func aLinkedLookupDecodesChecksAndReviewers() throws {
         let request = GitHubMentionQuery.pullRequests(numbers: [5], owner: "o", name: "r")
+        #expect(request.query.contains("headRefName"))
         #expect(request.query.contains("statusCheckRollup"))
         #expect(request.query.contains("reviewRequests(first: 1) { totalCount }"))
         let json = """
         {"data":{"repository":{"p5":{"number":5,"title":"t","url":"https://github.com/o/r/pull/5",
-         "state":"OPEN","isDraft":false,"reviewDecision":"REVIEW_REQUIRED",
+         "state":"OPEN","isDraft":false,"headRefName":"o-1","reviewDecision":"REVIEW_REQUIRED",
          "reviewRequests":{"totalCount":1},"latestReviews":{"totalCount":0},
          "commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"nodes":[
           {"__typename":"CheckRun","name":"build","conclusion":null,"status":"IN_PROGRESS"}]}}}}]}}}}}
         """
         let entry = try #require(try GitHubMentionQuery.decodePullRequests(data(json), numbers: [5])[5])
         #expect(entry.hasReviewers)
+        #expect(entry.headBranch == "o-1")
         #expect(entry.reviewDecision == .none)
         #expect(entry.checkContexts == [CheckContext(name: "build", status: "IN_PROGRESS")])
     }

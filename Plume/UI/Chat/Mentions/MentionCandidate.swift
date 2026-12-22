@@ -67,6 +67,7 @@ nonisolated enum MentionCandidate: Identifiable, Hashable, Sendable {
         var reviewDecision: ReviewDecision = .none
         var hasReviewers = false
         var checkContexts: [CheckContext] = []
+        var headBranch: String?
     }
 
     var id: String {

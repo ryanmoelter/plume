@@ -35,6 +35,7 @@ struct InfoPaneContent: View, ThemedView {
     @Binding var showsPinnedPullRequests: Bool
     @Binding var showsEditedPullRequests: Bool
     @Binding var showsMentionedPullRequests: Bool
+    @Binding var showsMentionedLinks: Bool
 
     @State private var settings = AppSettings.shared
     @State private var isFolderDropTargeted = false
@@ -124,6 +125,25 @@ struct InfoPaneContent: View, ThemedView {
                 showsCreated: $showsCreatedLinearIssues,
                 showsMentioned: $showsMentionedLinearIssues
             )
+        case .links:
+            if let linear = facts.linear {
+                LinksSection(
+                    work: InfoPaneLinkedWork(
+                        linear: linear,
+                        items: InfoPanePullRequestItem.items(
+                            branch: facts.pullRequest,
+                            branchName: facts.branch?.name,
+                            linked: facts.linkedPullRequests
+                        ),
+                        stack: facts.stack
+                    ),
+                    references: facts.linkedPullRequests.map(\.reference),
+                    canPinPullRequests: facts.canPinPullRequests,
+                    linearActions: linearActions,
+                    pullRequestActions: pullRequestActions,
+                    showsMentioned: $showsMentionedLinks
+                )
+            }
         }
     }
 
@@ -600,33 +620,15 @@ struct InfoPaneCollapsedIcons: View, ThemedView {
                 Text("\(facts.artifacts.count)")
             }
             .emphasis(.secondary)
-        case .pullRequests:
-            if let pullRequest = facts.collapsedPullRequest, pullRequest.hasPullRequest {
-                PullRequestChip(
-                    state: pullRequest.state,
-                    emphasis: .secondary,
-                    forge: pullRequest.forge,
-                    checkRollup: { pullRequest.checkRollup ?? $0.checkRollup() },
-                    showsNumber: false,
-                    font: typography.caption.font,
-                    fontSize: typography.caption.size,
-                    imageScale: .medium
-                )
-            } else if facts.stack != nil {
-                Image(systemName: StackGraphLayout.symbol)
-                    .emphasis(.secondary)
-                    .help("This branch is in a stack")
-            }
+        case .pullRequests: pullRequestIcon
+        case .links:
+            if (facts.linear?.workingCount ?? 0) > 0 { linearIcon }
+            pullRequestIcon
         case .branch:
             Image(systemName: "tree")
                 .emphasis(.secondary)
                 .help("In a worktree")
-        case .linearIssues:
-            HStack(spacing: 2) {
-                LinearLogo()
-                Text("\(facts.linear?.workingCount ?? 0)")
-            }
-            .emphasis(.secondary)
+        case .linearIssues: linearIcon
         case .remoteControl:
             Image(systemName: StatusSymbol.remoteControl.name)
                 .foregroundStyle(colors.attention)
@@ -634,6 +636,34 @@ struct InfoPaneCollapsedIcons: View, ThemedView {
         case .folder, .sideChat, .parentSession:
             EmptyView()
         }
+    }
+
+    @ViewBuilder
+    private var pullRequestIcon: some View {
+        if let pullRequest = facts.collapsedPullRequest, pullRequest.hasPullRequest {
+            PullRequestChip(
+                state: pullRequest.state,
+                emphasis: .secondary,
+                forge: pullRequest.forge,
+                checkRollup: { pullRequest.checkRollup ?? $0.checkRollup() },
+                showsNumber: false,
+                font: typography.caption.font,
+                fontSize: typography.caption.size,
+                imageScale: .medium
+            )
+        } else if facts.stack != nil {
+            Image(systemName: StackGraphLayout.symbol)
+                .emphasis(.secondary)
+                .help("This branch is in a stack")
+        }
+    }
+
+    private var linearIcon: some View {
+        HStack(spacing: 2) {
+            LinearLogo()
+            Text("\(facts.linear?.workingCount ?? 0)")
+        }
+        .emphasis(.secondary)
     }
 }
 

@@ -32,6 +32,7 @@ struct InfoPanePullRequestItem: Equatable, Identifiable {
     let forge: ForgeKind?
     /// What the title reads before the forge has answered.
     let placeholderTitle: String
+    var headBranch: String?
 
     var title: String { summary?.title ?? placeholderTitle }
     var numberLabel: String { (forge ?? .github).requestNumberLabel(number) }
@@ -39,6 +40,7 @@ struct InfoPanePullRequestItem: Equatable, Identifiable {
     /// The branch's own first, then pinned, then mentioned.
     static func items(
         branch: InfoPaneFacts.PullRequestFacts?,
+        branchName: String? = nil,
         linked: [InfoPaneFacts.LinkedPullRequestFacts]
     ) -> [InfoPanePullRequestItem] {
         var items: [InfoPanePullRequestItem] = []
@@ -51,7 +53,8 @@ struct InfoPanePullRequestItem: Equatable, Identifiable {
                 url: branch.url,
                 reference: nil,
                 forge: branch.forge,
-                placeholderTitle: (branch.forge ?? summary.forge).requestNumberLabel(summary.number)
+                placeholderTitle: (branch.forge ?? summary.forge).requestNumberLabel(summary.number),
+                headBranch: branchName
             ))
         }
         for role in [Role.pinned, .mentioned] {
@@ -67,7 +70,8 @@ struct InfoPanePullRequestItem: Equatable, Identifiable {
                     url: URL(string: reference.url),
                     reference: reference,
                     forge: reference.forge,
-                    placeholderTitle: "\(reference.owner)/\(reference.repo)"
+                    placeholderTitle: "\(reference.owner)/\(reference.repo)",
+                    headBranch: linked.pullRequest?.headBranch
                 ))
             }
         }
@@ -291,25 +295,14 @@ struct PullRequestsSection: View, ThemedView {
         }
     }
 
-    @ViewBuilder
     private func row(_ item: InfoPanePullRequestItem, isLone: Bool = false) -> some View {
-        PullRequestRow(item: item, isLone: isLone, actions: actions, pinAnother: isLone ? { showsPinPopover = true } : nil)
-        if let summary = item.summary, summary.state == .open, !summary.checkContexts.isEmpty {
-            PullRequestChecksRow(
-                item: item,
-                summary: summary,
-                showsPopover: Binding(
-                    get: { checksPopoverItemID == item.id },
-                    set: { shows in
-                        if shows {
-                            checksPopoverItemID = item.id
-                        } else if checksPopoverItemID == item.id {
-                            checksPopoverItemID = nil
-                        }
-                    }
-                )
-            )
-        }
+        PullRequestItemRows(
+            item: item,
+            isLone: isLone,
+            actions: actions,
+            pinAnother: isLone ? { showsPinPopover = true } : nil,
+            checksPopoverItemID: $checksPopoverItemID
+        )
     }
 
     private func header(_ groups: InfoPanePullRequestGroups, isExpanded: Bool, action: @escaping () -> Void) -> some View {
@@ -350,6 +343,36 @@ struct PullRequestsSection: View, ThemedView {
         .padding(-OverlaidControlWash.inset)
     }
 
+}
+
+/// A pull request's row and, while it is open, its checks.
+struct PullRequestItemRows: View {
+    let item: InfoPanePullRequestItem
+    var isLone = false
+    let actions: InfoPanePullRequestActions
+    var pinAnother: (() -> Void)?
+    /// The item whose check list popover is showing.
+    @Binding var checksPopoverItemID: String?
+
+    var body: some View {
+        PullRequestRow(item: item, isLone: isLone, actions: actions, pinAnother: pinAnother)
+        if let summary = item.summary, summary.state == .open, !summary.checkContexts.isEmpty {
+            PullRequestChecksRow(
+                item: item,
+                summary: summary,
+                showsPopover: Binding(
+                    get: { checksPopoverItemID == item.id },
+                    set: { shows in
+                        if shows {
+                            checksPopoverItemID = item.id
+                        } else if checksPopoverItemID == item.id {
+                            checksPopoverItemID = nil
+                        }
+                    }
+                )
+            )
+        }
+    }
 }
 
 /// The open and copy actions every pull request row's menu offers.

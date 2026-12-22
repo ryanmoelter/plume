@@ -13,9 +13,14 @@ enum LinearIssueCap {
 
     static func layout(total: Int, isExpanded: Bool) -> Layout {
         guard total > limit else { return Layout(visibleCount: total, toggleTitle: nil, toggleSymbol: nil) }
-        if isExpanded {
-            return Layout(visibleCount: total, toggleTitle: "Show fewer", toggleSymbol: "chevron.up")
-        }
-        return Layout(visibleCount: limit, toggleTitle: "Show \(total - limit) more", toggleSymbol: "chevron.down")
+        return toggle(hiddenCount: total - limit, visibleCount: isExpanded ? total : limit, isExpanded: isExpanded)
+    }
+
+    static func toggle(hiddenCount: Int, visibleCount: Int, isExpanded: Bool) -> Layout {
+        Layout(
+            visibleCount: visibleCount,
+            toggleTitle: isExpanded ? "Show fewer" : "Show \(hiddenCount) more",
+            toggleSymbol: isExpanded ? "chevron.up" : "chevron.down"
+        )
     }
 }

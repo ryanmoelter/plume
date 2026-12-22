@@ -7,7 +7,7 @@ nonisolated enum GitHubMentionQuery {
 
     static let fields = "number title url state isDraft updatedAt"
     /// What a linked pull request's row draws beyond a mention's fields.
-    private static let statusFields = "reviewDecision "
+    private static let statusFields = "headRefName reviewDecision "
         + "reviewRequests(first: 1) { totalCount } latestReviews(first: 1) { totalCount } "
         + "commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) "
         + "{ nodes { __typename ... on StatusContext { context state createdAt targetUrl } "
@@ -116,6 +116,7 @@ nonisolated enum GitHubMentionQuery {
         let reviewRequests: GitHubPRNode.Count?
         let latestReviews: GitHubPRNode.Count?
         let commits: GitHubPRNode.Commits?
+        let headRefName: String?
 
         var entry: MentionCandidate.PullRequestEntry? {
             guard let number, let url, let state = PullRequestState(rawValue: state ?? "") else { return nil }
@@ -131,7 +132,8 @@ nonisolated enum GitHubMentionQuery {
                 updatedAt: updatedAt,
                 reviewDecision: ReviewDecision(rawValue: reviewDecision),
                 hasReviewers: (reviewRequests?.totalCount ?? 0) + (latestReviews?.totalCount ?? 0) > 0,
-                checkContexts: contexts
+                checkContexts: contexts,
+                headBranch: headRefName
             )
         }
     }

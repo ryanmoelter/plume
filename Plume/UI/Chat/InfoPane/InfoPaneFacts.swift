@@ -182,10 +182,14 @@ struct InfoPaneFacts: Equatable {
         if !liveSubagents.isEmpty || !completedSubagents.isEmpty { sections.append(.subagents) }
         if !workflows.isEmpty { sections.append(.workflows) }
         if !backgroundTasks.isEmpty { sections.append(.backgroundTasks) }
-        if pullRequest?.hasPullRequest == true || !linkedPullRequests.isEmpty || canPinPullRequests || stack != nil {
-            sections.append(.pullRequests)
+        let showsPullRequests = pullRequest?.hasPullRequest == true || !linkedPullRequests.isEmpty
+            || canPinPullRequests || stack != nil
+        switch (showsPullRequests, linear != nil) {
+        case (true, true): sections.append(.links)
+        case (true, false): sections.append(.pullRequests)
+        case (false, true): sections.append(.linearIssues)
+        case (false, false): break
         }
-        if linear != nil { sections.append(.linearIssues) }
         if planTitle != nil { sections.append(.plan) }
         if !artifacts.isEmpty { sections.append(.artifacts) }
         if sideChatCount > 0 { sections.append(.sideChat) }
@@ -194,6 +198,9 @@ struct InfoPaneFacts: Equatable {
         if branch != nil { sections.append(.branch) }
         return sections
     }
+
+    private var marksLinear: Bool { (linear?.workingCount ?? 0) > 0 }
+    private var marksPullRequest: Bool { pullRequest?.hasPullRequest == true || stack != nil }
 
     /// What the collapsed form draws an icon for. Where the conversation runs
     /// rarely changes, so the row only marks a worktree.
@@ -204,9 +211,10 @@ struct InfoPaneFacts: Equatable {
             case .workflows: workflows.contains { !$0.isFinished }
             case .childSessions: true
             case .branch: branch?.isWorktree == true
-            case .linearIssues: (linear?.workingCount ?? 0) > 0
+            case .linearIssues: marksLinear
             case .remoteControl: remoteControl == .on
-            case .pullRequests: pullRequest?.hasPullRequest == true || stack != nil
+            case .pullRequests: marksPullRequest
+            case .links: marksLinear || marksPullRequest
             case .folder, .sideChat, .parentSession: false
             case .backgroundTasks, .plan, .artifacts, .progress: true
             }
@@ -534,6 +542,9 @@ enum InfoPaneSection: Equatable {
     /// The branch's stack or its own pull request, then pinned and
     /// mentioned ones.
     case pullRequests
+    /// Linear issues with their pull requests under them. Takes the place of
+    /// `linearIssues` and `pullRequests` when both would show.
+    case links
 }
 
 enum InfoPaneLayout {

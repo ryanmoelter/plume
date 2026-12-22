@@ -68,6 +68,7 @@ final class AppSettings {
         static let infoPaneSubagentsExpanded = "infoPaneSubagentsExpanded"
         static let infoPaneWorkflowsExpanded = "infoPaneWorkflowsExpanded"
         static let infoPaneLinearExpanded = "infoPaneLinearExpanded"
+        static let infoPaneLinksExpanded = "infoPaneLinksExpanded"
         static let infoPaneBackgroundTasksExpanded = "infoPaneBackgroundTasksExpanded"
         static let infoPaneArtifactsExpanded = "infoPaneArtifactsExpanded"
         static let infoPaneSessionsExpanded = "infoPaneSessionsExpanded"
@@ -282,6 +283,9 @@ final class AppSettings {
         self.infoPaneLinearExpanded = defaults.object(forKey: Key.infoPaneLinearExpanded) == nil
             ? true
             : defaults.bool(forKey: Key.infoPaneLinearExpanded)
+        self.infoPaneLinksExpanded = defaults.object(forKey: Key.infoPaneLinksExpanded) == nil
+            ? true
+            : defaults.bool(forKey: Key.infoPaneLinksExpanded)
         self.infoPaneBackgroundTasksExpanded = defaults.object(forKey: Key.infoPaneBackgroundTasksExpanded) == nil
             ? true
             : defaults.bool(forKey: Key.infoPaneBackgroundTasksExpanded)
@@ -914,6 +918,12 @@ final class AppSettings {
     var infoPaneLinearExpanded: Bool {
         didSet {
             defaults.set(infoPaneLinearExpanded, forKey: Key.infoPaneLinearExpanded)
+        }
+    }
+
+    var infoPaneLinksExpanded: Bool {
+        didSet {
+            defaults.set(infoPaneLinksExpanded, forKey: Key.infoPaneLinksExpanded)
         }
     }
 

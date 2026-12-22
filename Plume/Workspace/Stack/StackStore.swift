@@ -100,6 +100,19 @@ final class StackStore {
         return PullRequestStore.forgeClient(kind: kind, originURL: originURL)
     }
 
+#if DEBUG
+    @ObservationIgnored private var fixtureDirectories: Set<String> = []
+
+    /// Publishes a GitHub stack for `directory` with no git or `gh` call.
+    /// Nothing reads the directory afterwards.
+    func seedFixture(directory: String, snapshot: StackSnapshot, pullRequests: [String: PullRequest]) {
+        fixtureDirectories.insert(directory)
+        snapshots[directory] = snapshot
+        pullRequestMaps[directory] = pullRequests
+        forges[directory] = .github
+    }
+#endif
+
     func snapshot(for directory: String?) -> StackSnapshot? {
         directory.flatMap { snapshots[$0] }
     }
@@ -217,6 +230,9 @@ final class StackStore {
     }
 
     private func refresh(_ directory: String, unlessMissing stateDirectory: String? = nil, retriesFailedLookup: Bool = false) {
+#if DEBUG
+        if fixtureDirectories.contains(directory) { return }
+#endif
         guard !loading.contains(directory) else {
             reloadRequested.insert(directory)
             if retriesFailedLookup { retryRequested.insert(directory) }
