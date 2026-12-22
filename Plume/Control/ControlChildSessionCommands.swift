@@ -153,6 +153,8 @@ nonisolated struct AgentMessageWaitParams: Decodable, Equatable {
     var to: String?
     var text: String?
     var quiet: Bool?
+    /// A sample quota alert instead of a message, which needs no `from` or `text`.
+    var alert: Bool?
 }
 
 nonisolated struct ChildSessionResult: Encodable, Equatable {
@@ -287,16 +289,35 @@ enum ControlChildSessionCommands {
         return ChildSessionResult(parentTabID: parent.id, childTabID: nil, message: taken ?? "")
     }
 
-    /// Leaves a `plume agent message` waiting for `to`, which needs no
-    /// running turn. The result's parent is the recipient.
+    /// Leaves a `plume agent message`, or a quota alert, waiting for `to`,
+    /// which needs no running turn. The result's parent is the recipient.
     static func waitAgentMessage(_ params: AgentMessageWaitParams, in context: ModelContext) throws -> ChildSessionResult {
-        guard let text = params.text else { throw ControlError.badParams("agent-message.wait needs text") }
-        let (sender, recipient) = (try tab(params.from, in: context), try tab(params.to, in: context))
+        let recipient = try tab(params.to, in: context)
         let isQuiet = params.quiet ?? false
-        ChildSessionCoordinator.shared.simulateWaiting(
-            AgentMessaging.note(text, from: sender, to: recipient), for: recipient, isQuiet: isQuiet
+        let sender: TaskTab?
+        let note: ChildSessionWakePolicy.Note
+        if params.alert == true {
+            sender = nil
+            note = sampleQuotaAlert(for: recipient)
+        } else {
+            guard let text = params.text else { throw ControlError.badParams("agent-message.wait needs text") }
+            let from = try tab(params.from, in: context)
+            sender = from
+            note = AgentMessaging.note(text, from: from, to: recipient)
+        }
+        ChildSessionCoordinator.shared.simulateWaiting(note, for: recipient, isQuiet: isQuiet)
+        return ChildSessionResult(parentTabID: recipient.id, childTabID: sender?.id, message: isQuiet ? "held" : "queued")
+    }
+
+    private static func sampleQuotaAlert(for recipient: TaskTab) -> ChildSessionWakePolicy.Note {
+        let alert = QuotaWatch.Alert(
+            windowID: "5h", label: "5h", percent: 90, resetsAt: .now.addingTimeInterval(2 * 60 * 60), threshold: 90
         )
-        return ChildSessionResult(parentTabID: recipient.id, childTabID: sender.id, message: isQuiet ? "held" : "queued")
+        return .init(
+            childID: nil,
+            text: ChildSessionFormats.quotaAlertNote([alert], provider: recipient.provider.quotaName, now: .now),
+            kind: .fromOutside, quotaWindows: [alert.windowID], waitingID: UUID()
+        )
     }
 
     static func propose(_ params: ChildSessionProposeParams, in context: ModelContext) throws -> ChildSessionResult {

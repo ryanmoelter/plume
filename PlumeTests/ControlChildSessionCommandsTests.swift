@@ -105,6 +105,14 @@ struct ControlChildSessionCommandsTests {
             return
         }
         #expect(wait == AgentMessageWaitParams(from: "Fix", to: "Lead", text: "Hi", quiet: true))
+
+        guard case .waitAgentMessage(let alert) = try decode(
+            #"{"id":"7","command":"agent-message.wait","to":"Lead","alert":true}"#
+        ) else {
+            Issue.record("expected agent-message.wait")
+            return
+        }
+        #expect(alert == AgentMessageWaitParams(to: "Lead", alert: true))
     }
 
     @Test func aReportedMessageAnswersAsSendMessageDoes() async throws {
