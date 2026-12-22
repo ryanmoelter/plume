@@ -13,6 +13,9 @@ struct QueuedMessageStackTests {
     final class Model {
         var items: [QueuedMessageItem] = []
         var maxHeight: CGFloat = 200
+        var reduceMotion = false
+        /// Sets the cap from the chat's measured height, as the chat tab does.
+        @ObservationIgnored var capFollowsWindow = false
         @ObservationIgnored var heights: [CGFloat] = []
     }
 
@@ -25,7 +28,12 @@ struct QueuedMessageStackTests {
                 QueuedMessageStack(items: model.items, maxHeight: model.maxHeight, bottomSpacing: 8)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { model.heights.append($0) }
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                guard model.capFollowsWindow, let cap = QueuedMessageStack.maxHeight(inChatOfHeight: height) else { return }
+                model.maxHeight = cap
+            }
             .environment(\.theme, Snapshot.fixedTheme(.light))
+            .environment(\._accessibilityReduceMotion, model.reduceMotion)
         }
     }
 
@@ -95,6 +103,22 @@ struct QueuedMessageStackTests {
         return window.contentView.map(find)?.first { $0.frame.height == maxHeight }
     }
 
+    private func scrollToTop() throws {
+        let scrollView = try #require(stackScrollView)
+        scrollView.contentView.scroll(to: .zero)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+    }
+
+    private var longChip: ControlEntry? { chips.first { $0.label?.hasPrefix("Line 1") == true } }
+
+    private func expectNewestInView(sourceLocation: SourceLocation = #_sourceLocation) throws {
+        #expect(try #require(chips.last).frame.maxY == viewport.maxY - 8, sourceLocation: sourceLocation)
+    }
+
+    private func expectLongChipAtItsStart(sourceLocation: SourceLocation = #_sourceLocation) throws {
+        #expect((0...6).contains(try #require(longChip).frame.minY - viewport.minY), sourceLocation: sourceLocation)
+    }
+
     private var longText: String { (1...40).map { "Line \($0)" }.joined(separator: "\n") }
 
     @Test func eachChangeMovesTheChatOnce() async throws {
@@ -152,13 +176,31 @@ struct QueuedMessageStackTests {
         #expect(try #require(chips.last).frame.maxY == viewport.maxY - 8)
     }
 
+    @Test(arguments: [1, 12])
+    func theNewestStaysInViewAsTheWindowShrinks(steps: Int) async throws {
+        defer { window.contentView = nil }
+        model.capFollowsWindow = true
+        window.setContentSize(CGSize(width: 900, height: 700))
+        let paragraph = String(repeating: "The schema change is final and the tests pass. ", count: 12)
+        model.items = [item("One"), item("Two"), item(paragraph)]
+        try await settle()
+        try expectNewestInView()
+
+        for step in 1...steps {
+            let progress = CGFloat(step) / CGFloat(steps)
+            window.setContentSize(CGSize(width: 900 - 600 * progress, height: 700 - 380 * progress))
+            window.contentView?.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(16))
+        }
+        try await settle()
+        try expectNewestInView()
+    }
+
     @Test func aResizeLeavesAStackTheUserScrolledUp() async throws {
         defer { window.contentView = nil }
         model.items = (1...8).map { item("Message \($0)") }
         try await settle()
-        let scrollView = try #require(stackScrollView)
-        scrollView.contentView.scroll(to: .zero)
-        scrollView.reflectScrolledClipView(scrollView.contentView)
+        try scrollToTop()
         try await settle()
         #expect(try #require(chips.first).frame.minY == viewport.minY)
 
@@ -167,29 +209,133 @@ struct QueuedMessageStackTests {
         #expect(try #require(chips.first).frame.minY == viewport.minY)
     }
 
-    @Test func anOpenedMessageShowsFromItsStart() async throws {
+    @Test(arguments: [false, true], [0, 2])
+    func anOpenedMessageShowsFromItsStart(reduceMotion: Bool, chipsAbove: Int) async throws {
         defer { window.contentView = nil }
-        model.items = [item("One"), item("Two"), item(longText)]
+        model.reduceMotion = reduceMotion
+        model.items = (0..<chipsAbove).map { item("Above \($0)") } + [item(longText)]
         try await settle()
-        try invoke(chips.last)
+        try invoke(longChip)
         try await settle()
-        #expect((0...6).contains(try #require(chips.last).frame.minY - viewport.minY))
+        try expectLongChipAtItsStart()
 
-        try invoke(chips.last)
+        try invoke(longChip)
         try await settle()
-        #expect(try #require(chips.last).frame.maxY == viewport.maxY - 8)
+        try expectNewestInView()
     }
 
-    @Test func aClosedMessageStaysInViewAboveOthers() async throws {
+    @Test(arguments: [false, true])
+    func aClosedMessageStaysInViewAboveOthers(reduceMotion: Bool) async throws {
         defer { window.contentView = nil }
+        model.reduceMotion = reduceMotion
         model.items = [item(longText)] + (1...8).map { item("Message \($0)") }
         try await settle()
-        let long = { [self] in chips.first { $0.label?.hasPrefix("Line 1") == true } }
-        try invoke(long())
+        try invoke(longChip)
         try await settle()
-        try invoke(long())
+        try expectLongChipAtItsStart()
+        try invoke(longChip)
         try await settle()
-        #expect(viewport.contains(try #require(long()).frame))
+        #expect(viewport.contains(try #require(longChip).frame))
+    }
+
+    @Test(arguments: [false, true], [0, 2])
+    func laterChangesLeaveAnOpenedMessageInPlace(reduceMotion: Bool, chipsAbove: Int) async throws {
+        defer { window.contentView = nil }
+        model.reduceMotion = reduceMotion
+        model.items = (0..<chipsAbove).map { item("Above \($0)") } + [item(longText)]
+        try await settle()
+        try invoke(longChip)
+        try await settle()
+
+        model.items.append(item("Below"))
+        try await settle()
+        try expectLongChipAtItsStart()
+
+        model.maxHeight = 150
+        try await settle()
+        try expectLongChipAtItsStart()
+    }
+
+    @Test(arguments: [false, true], [0, 2])
+    func aResizeLeavesAnOpenedMessageInPlace(reduceMotion: Bool, chipsAbove: Int) async throws {
+        defer { window.contentView = nil }
+        model.reduceMotion = reduceMotion
+        model.items = (0..<chipsAbove).map { item("Above \($0)") } + [item(longText)]
+        try await settle()
+        try invoke(longChip)
+        try await settle()
+
+        model.maxHeight = 150
+        try await settle()
+        try expectLongChipAtItsStart()
+    }
+
+    @Test(arguments: [false, true], [0, 100, 200])
+    func aMessageArrivingAsAnotherOpensLeavesItInPlace(reduceMotion: Bool, milliseconds: Int) async throws {
+        defer { window.contentView = nil }
+        model.reduceMotion = reduceMotion
+        model.items = [item("One"), item("Two"), item(longText)]
+        try await settle()
+        try invoke(longChip)
+        try await Task.sleep(for: .milliseconds(milliseconds))
+        model.items.append(item("Below"))
+        try await settle()
+        try expectLongChipAtItsStart()
+
+        model.maxHeight = 150
+        try await settle()
+        try expectLongChipAtItsStart()
+    }
+
+    // MARK: - Following the newest again
+
+    @Test(arguments: [0, 1])
+    func theNewestStaysInViewAfterAScrolledStackDrains(remaining: Int) async throws {
+        defer { window.contentView = nil }
+        model.items = (1...8).map { item("Message \($0)") }
+        try await settle()
+        try scrollToTop()
+        try await settle()
+
+        model.items = Array(model.items.prefix(remaining))
+        try await settle()
+        for number in 1...8 {
+            model.items.append(item("Later \(number)"))
+            try await settle()
+        }
+        try expectNewestInView()
+    }
+
+    @Test(arguments: [false, true], [0, 8])
+    func theNewestStaysInViewAfterAMessageCloses(reduceMotion: Bool, chipsAbove: Int) async throws {
+        defer { window.contentView = nil }
+        model.reduceMotion = reduceMotion
+        model.items = (0..<chipsAbove).map { item("Above \($0)") } + [item(longText)]
+        try await settle()
+        try invoke(longChip)
+        try await settle()
+        try invoke(longChip)
+        try await settle()
+
+        model.items += (1...8).map { item("Message \($0)") }
+        try await settle()
+        try expectNewestInView()
+    }
+
+    /// Nothing scrolls while the chips fit, so nothing reports the change.
+    @Test(arguments: [false, true])
+    func theNewestStaysInViewAfterAMessageOpensWithRoomToSpare(reduceMotion: Bool) async throws {
+        defer { window.contentView = nil }
+        model.reduceMotion = reduceMotion
+        model.maxHeight = 500
+        model.items = [item((1...8).map { "Line \($0)" }.joined(separator: "\n"))]
+        try await settle()
+        try invoke(longChip)
+        try await settle()
+
+        model.items += (1...12).map { item("Message \($0)") }
+        try await settle()
+        try expectNewestInView()
     }
 
     @Test func theChatKeepsItsClicksAroundTheChips() async throws {

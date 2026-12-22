@@ -132,6 +132,8 @@ struct QueuedMessageStack: View, ThemedView {
     @State private var toggle: Toggle?
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var isAtBottom = true
+    /// Changes of size whose frame is not out yet.
+    @State private var unsettledResizes = 0
 
     var body: some View {
         Color.clear
@@ -163,14 +165,11 @@ struct QueuedMessageStack: View, ThemedView {
             .animation(animation, value: items.map(\.id))
         }
         .scrollPosition($position)
-        // The newest stays in view until the user scrolls away from it.
-        .defaultScrollAnchor(isAtBottom ? .bottom : .top)
+        // The newest stays in view until the user scrolls away from it. A
+        // chip that is opening keeps its start in view instead.
+        .defaultScrollAnchor(isAtBottom && toggle == nil ? .bottom : .top)
         .onScrollGeometryChange(for: ScrollState.self) { ScrollState($0) } action: { old, new in
-            if new.hasSizes(of: old) {
-                isAtBottom = new.isAtBottom
-            } else {
-                keepPlace(new)
-            }
+            keepPlace(from: old, to: new)
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollIndicators(isOverflowing ? .automatic : .never)
@@ -232,12 +231,22 @@ struct QueuedMessageStack: View, ThemedView {
     }
 
     /// Follows each step of a chip's opening or closing, and each resize.
-    private func keepPlace(_ scroll: ScrollState) {
-        if let toggle {
+    private func keepPlace(from old: ScrollState, to new: ScrollState) {
+        let isResize = !new.hasSizes(of: old)
+        if isResize {
+            unsettledResizes += 1
+            AfterCommit.perform { unsettledResizes -= 1 }
+        }
+        // In the frame of a resize the scroll view can also go back to its
+        // old offset, which is not the user scrolling up.
+        let staysAtBottom = isAtBottom && toggle == nil && unsettledResizes > 0
+        isAtBottom = new.isAtBottom || staysAtBottom
+
+        if isResize, let toggle {
             // As near the top as the chips below it allow, so an opened
             // message reads from its start and a closed one stays in view.
             position.scrollTo(id: toggle.chipID, anchor: .top)
-        } else if isAtBottom, !scroll.isAtBottom {
+        } else if staysAtBottom, !new.isAtBottom {
             position.scrollTo(edge: .bottom)
         }
     }
