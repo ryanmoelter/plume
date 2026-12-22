@@ -67,6 +67,10 @@ nonisolated enum StreamJSONEncoder {
         return controlRequest(id: requestID, body: body)
     }
 
+    static func getSettings(requestID: String) -> String? {
+        controlRequest(id: requestID, body: ["subtype": .string("get_settings")])
+    }
+
     /// `cancelQueued` also drops the user turns the CLI holds behind the
     /// running one.
     static func interrupt(requestID: String, cancelQueued: Bool = false) -> String? {

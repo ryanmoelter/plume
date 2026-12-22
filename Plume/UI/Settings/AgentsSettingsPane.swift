@@ -76,6 +76,13 @@ struct AgentsSettingsPane: View {
                             Text(label(for: option)).tag(option)
                         }
                     }
+                    .plumeID(
+                        AccessibilityID.settingsDefaultClaudeModelPicker,
+                        label: label(for: settings.defaultClaudeModel),
+                        value: settings.defaultClaudeModel.rawValue,
+                        setValue: { settings.defaultClaudeModel = ClaudeModelDefault(rawValue: $0) }
+                    )
+                    .task { await ClaudeModelCatalogStore.shared.refreshUserLevel() }
                     Toggle("Show bypass permissions", isOn: $settings.showsBypassPermissions)
                     Picker("Deliver queued messages", selection: $settings.queuedMessageDelivery) {
                         Text("At the end of the turn").tag(QueuedMessageDelivery.endOfTurn)
@@ -213,8 +220,11 @@ struct AgentsSettingsPane: View {
     private func label(for option: ClaudeModelDefault) -> String {
         switch option {
         case .followClaudeCode:
-            return ClaudeCodeSettingsResolver.resolvedDefaultModel()
-                .map { "Follow Claude Code (\($0.label))" } ?? "Follow Claude Code"
+            return ClaudeStartingModel.resolve(
+                catalog: ClaudeModelCatalogStore.shared.userLevelCatalog,
+                configuredID: ClaudeCodeSettingsResolver.configuredModelID()
+            )
+            .map { "Follow Claude Code (\($0.model.label))" } ?? "Follow Claude Code"
         case .model(let model):
             return model.label
         }

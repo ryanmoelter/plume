@@ -6,6 +6,7 @@ struct ClaudeModelDefaultTests {
         ClaudeModelDefault.followClaudeCode,
         .model(.opus),
         .model(.fable),
+        .model(.opus5dot6),
         .model(.opus5dot5),
         .model(.haiku4dot5At200K),
     ])

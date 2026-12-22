@@ -124,6 +124,7 @@ enum AccessibilityID {
 
     static let settingsPane = "settings-pane"
     static let settingsDefaultProviderPicker = "settings-default-provider-picker"
+    static let settingsDefaultClaudeModelPicker = "settings-default-claude-model-picker"
     static let settingsThemeReloadButton = "settings-theme-reload-button"
     static let settingsAccentSwatch = "settings-accent-swatch"
     static let settingsExtendedPaletteToggle = "settings-extended-palette-toggle"
