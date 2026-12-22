@@ -410,7 +410,8 @@ struct OptimisticSentMessageTests {
         #expect(expansion.handOver(departing: [optimistic.message], shown: shown, to: messages) == [optimistic.id: "u1"])
         #expect(expansion.overrides == ["u0": false, "u1": true])
         let plan = ChatTurnCollapse.plan(for: messages, status: .working, policy: .init(overrides: expansion.overrides))
-        #expect(plan.toggle(before: "a1")?.isExpanded == true)
+        #expect(plan.newest.live?.turnKey == "u1")
+        #expect(plan.newest.liveGroup == nil)
     }
 
     /// The turn moves even without an override, so its clock keeps the
@@ -441,20 +442,44 @@ struct OptimisticSentMessageTests {
         #expect(ChatListMotion.handoffs(previous: previous, current: current, rows: rows([user("u1", "hi")])).isEmpty)
     }
 
-    /// The collapsed live turn's row takes the working indicator's place
+    /// The live turn's newest group takes the working indicator's place
     /// rather than growing in beside it as it fades.
-    @Test func theWorkingIndicatorHandsOffToTheLiveRow() {
+    @Test func theWorkingIndicatorHandsOffToTheLiveGroup() {
         func row(expanded: Bool, live: Bool = true) -> ChatPiece {
-            let toggle = ChatTurnCollapse.Toggle(turnKey: "u1", isExpanded: expanded, activity: live ? .working : nil)
-            return ChatPiece(id: "u1/turn", messageID: "u1/turn", role: .assistant, content: .turnToggle(toggle), wash: .none)
+            let group = ChatTurnCollapse.Group(
+                id: "a1/1/group", turnKey: "u1", isExpanded: expanded,
+                first: .init(messageID: "a1", block: 1), last: .init(messageID: "a1", block: 1), activity: live ? .working : nil
+            )
+            return ChatPiece(id: group.id, messageID: "a1", role: .assistant, content: .turnGroup(group), wash: .none)
         }
         let user = piece("u1/0", message: "u1", role: .user)
         let indicator = ChatPiece(id: ChatPieceSplitter.workingID, messageID: ChatPieceSplitter.workingID, role: .assistant, content: .working, wash: .none)
         let previous = [user, indicator]
 
-        #expect(ChatListMotion.handoffs(previous: previous, current: [user, row(expanded: false)], rows: rows([])) == ["u1/turn": indicator.id])
+        #expect(ChatListMotion.handoffs(previous: previous, current: [user, row(expanded: false)], rows: rows([])) == ["a1/1/group": indicator.id])
         #expect(ChatListMotion.handoffs(previous: previous, current: [user, row(expanded: true), indicator], rows: rows([])).isEmpty)
         #expect(ChatListMotion.handoffs(previous: previous, current: [user, row(expanded: false, live: false)], rows: rows([])).isEmpty)
+    }
+
+    /// When text settles the live group and the indicator returns below
+    /// it in one build, the indicator waits out the group's label wipe so
+    /// two working captions never show at once.
+    @Test func theReturningIndicatorWaitsForTheSettlingGroup() {
+        func group(live: Bool) -> ChatPiece {
+            let group = ChatTurnCollapse.Group(
+                id: "a1/1/group", turnKey: "u1", isExpanded: false,
+                first: .init(messageID: "a1", block: 1), last: .init(messageID: "a1", block: 1), activity: live ? .working : nil
+            )
+            return ChatPiece(id: group.id, messageID: "a1", role: .assistant, content: .turnGroup(group), wash: .none)
+        }
+        let indicator = ChatPiece(id: ChatPieceSplitter.workingID, messageID: ChatPieceSplitter.workingID, role: .assistant, content: .working, wash: .none)
+        let text = piece("a2/0", message: "a2", role: .assistant)
+        let current = [group(live: false), text, indicator]
+
+        #expect(ChatListMotion.delayedArrivals(previous: [group(live: true)], current: current, arrivals: [text.id, indicator.id])
+            == [indicator.id])
+        #expect(ChatListMotion.delayedArrivals(previous: [group(live: false)], current: current, arrivals: [text.id, indicator.id]).isEmpty)
+        #expect(ChatListMotion.delayedArrivals(previous: [group(live: true)], current: current, arrivals: [text.id]).isEmpty)
     }
 
     /// The indicator's id returns every turn, so its pair lives only for

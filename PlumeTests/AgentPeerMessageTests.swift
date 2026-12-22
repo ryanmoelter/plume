@@ -111,17 +111,16 @@ struct AgentPeerMessageTests {
         #expect(result.map(\.kindName) == ["toolCall"])
     }
 
-    /// A piece holds one wash, so a send in a reply that needs attention
-    /// takes the attention wash and stays inside the one box.
-    @Test func aSendInsideAnAttentionReplyStaysInItsBox() {
+    /// Only the pending block of a reply that needs attention takes the
+    /// attention wash; a send before it keeps its bubble.
+    @Test func aSendInsideAnAttentionReplyKeepsItsBubble() {
         let result = pieces([message("m", .assistant, [
             .markdown("Sending."),
             send("t1", to: "a1", "Re-run it."),
             .markdown("Approve this?"),
         ])], status: .permissionNeeded)
         #expect(result.map(\.id) == ["m/0/0", "m/1/0", "m/1/recipient", "m/2/0"])
-        #expect(result.allSatisfy { $0.wash == .attention })
-        #expect(result.map(\.segment) == [.first, .middle, .middle, .last])
+        #expect(result.map(\.wash) == [.none, .agentBubble, .none, .attention])
     }
 
     @Test func aMessageWithoutASenderIsFromASubagent() {

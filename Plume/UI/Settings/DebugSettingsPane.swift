@@ -40,6 +40,7 @@ struct DebugSettingsPane: View {
             MinimapDebugSection()
             UpdatesDebugSection()
             SwitchAnimationsDebugSection()
+            FoldMotionDebugSection()
             ThemeDebugSection()
             GreetingDebugSection()
         }

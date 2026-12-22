@@ -392,11 +392,11 @@ struct CodexItemStoreTests {
         let live = try #require(store.transcript(forTab: tab)).messages
         let running = ChatTurnCollapse.plan(for: live, status: .working, policy: .init())
         #expect(running.member("t#before")?.isHidden == true)
-        #expect(running.member("t#after")?.isHidden == true)
+        #expect(running.member("t#after")?.isHidden == false)
         #expect(running.member("t#answer")?.isHidden == false)
         #expect(running.toggle(before: "t#before")?.turnKey == "t#prompt")
-        #expect(running.toggle(before: "t#after")?.turnKey == "t#steer")
-        #expect(running.toggle(before: "t#after")?.activity == .working)
+        #expect(running.newest.live?.turnKey == "t#steer")
+        #expect(running.toggle(before: "t#after") == nil)
 
         store.completeTurn(tabID: tab, turnID: "t", items: history)
         let finished = try #require(store.transcript(forTab: tab)).messages

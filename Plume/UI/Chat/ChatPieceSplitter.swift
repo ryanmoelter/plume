@@ -38,7 +38,11 @@ enum ChatPieceSplitter {
             let messageHiddenToolUseIDs = isLast ? hiddenToolUseIDs : []
             if let toggle = turns.toggle(before: message.id) {
                 result.append(turnTogglePiece(toggle, previous: previousMessageKind, dimensions: dimensions))
-                if let summary = ChatTurnSummaryPiece.piece(after: toggle, dimensions: dimensions) { result.append(summary) }
+                if let summary = ChatTurnSummaryPiece.piece(
+                    after: toggle, key: toggle.turnKey, turnKey: toggle.turnKey, dimensions: dimensions
+                ) {
+                    result.append(summary)
+                }
                 previousMessageKind = .toolCall
             }
             let member = turns.member(message.id)
@@ -58,6 +62,7 @@ enum ChatPieceSplitter {
                 followsSlashCommand: previousMessage?.slashCommandText != nil,
                 turnKey: member?.turnKey,
                 hiddenBlocks: member?.hiddenBlocks ?? [],
+                groups: member?.groups ?? [:],
                 dimensions: dimensions
             )
             if let reused = memo?.split(for: key) {
@@ -73,7 +78,7 @@ enum ChatPieceSplitter {
             // follows it, and a message whose only call the dock has taken
             // over draws nothing here and must not count as either.
             if !group.isEmpty {
-                previousMessageKind = ChatBlockSpacing.lastRenderedKind(
+                previousMessageKind = key.endsInGroup ? .turnGroup : ChatBlockSpacing.lastRenderedKind(
                     key.shownBlocks,
                     hiddenToolUseIDs: messageHiddenToolUseIDs
                 ) ?? previousMessageKind
@@ -111,7 +116,7 @@ enum ChatPieceSplitter {
         /// tab is active.
         let activity: ChatPiece.Content?
         /// Whether the working indicator closes the message. Not while the
-        /// live turn's collapsed row stands in for it, though the message
+        /// live turn's collapsed group stands in for it, though the message
         /// is still in flight.
         let drawsIndicator: Bool
         let hiddenToolUseIDs: Set<String>
@@ -124,7 +129,17 @@ enum ChatPieceSplitter {
         var turnKey: String?
         /// The blocks a collapsed turn leaves out of this message.
         var hiddenBlocks = IndexSet()
+        /// The turn's group rows, by the block each opens before.
+        var groups: [Int: ChatTurnCollapse.Group] = [:]
         let dimensions: Dimensions
+
+        /// Whether a group row is the last thing the message draws.
+        var endsInGroup: Bool {
+            guard let last = groups.keys.max() else { return false }
+            return !message.blocks.indices.contains {
+                $0 >= last && !hiddenBlocks.contains($0) && ChatBlockSpacing.isRendered(message.blocks[$0])
+            }
+        }
 
         /// The message's blocks less those its collapsed turn hides.
         var shownBlocks: [ChatBlock] {
@@ -159,6 +174,7 @@ enum ChatPieceSplitter {
         let followsSlashCommand: Bool
         let turnKey: String?
         let hiddenBlocks: IndexSet
+        let groups: [Int: ChatTurnCollapse.Group]
         let shownBlocks: [ChatBlock]
         let dimensions: Dimensions
 
@@ -173,15 +189,18 @@ enum ChatPieceSplitter {
             followsSlashCommand = key.followsSlashCommand
             turnKey = key.turnKey
             hiddenBlocks = key.hiddenBlocks
+            groups = key.groups
             shownBlocks = key.shownBlocks
             dimensions = key.dimensions
         }
 
+        /// An assistant message that needs input washes only its pending
+        /// block (`ChatPieceSplitter.isPending`), so the text before it reads
+        /// as the rest of the reply.
         var wash: ChatPiece.Wash {
             switch message.role {
             case .user: isInjectedOnly ? .none : .bubble
-            case .assistant: needsInput ? .attention : .none
-            case .notice: .none
+            case .assistant, .notice: .none
             }
         }
 
@@ -245,6 +264,7 @@ enum ChatPieceSplitter {
             return ChatBlockSpacing.rowTopInset(
                 previous: previousMessageKind,
                 current: current,
+                role: message.role,
                 dimensions: dimensions
             )
         }
@@ -261,6 +281,20 @@ enum ChatPieceSplitter {
         var lastMarkdownPieceIndex: Int?
 
         for (blockIndex, block) in message.blocks.enumerated() {
+            if let group = context.groups[blockIndex] {
+                result.append(groupPiece(group, in: context, leading: result.isEmpty
+                    ? ChatBlockSpacing.rowTopInset(previous: context.previousMessageKind, current: .toolCall, dimensions: context.dimensions)
+                    : ChatBlockSpacing.blockTopInset(
+                        previous: previousBlockKind, current: .toolCall, role: message.role, dimensions: context.dimensions
+                    )))
+                if let summary = ChatTurnSummaryPiece.piece(
+                    after: group, key: group.id, turnKey: group.turnKey, messageID: message.id, dimensions: context.dimensions
+                ) {
+                    result.append(summary)
+                }
+                previousBlockKind = .turnGroup
+                previousWasNote = false
+            }
             // A block that draws nothing takes no item and does not space
             // what follows it — an empty lazy item is exactly the kind of
             // near-zero height the ceiling exists to keep away from.
@@ -275,6 +309,7 @@ enum ChatPieceSplitter {
                 ChatBlockSpacing.rowTopInset(
                     previous: previousBlockKind,
                     current: ChatBlockSpacing.kind(of: block),
+                    role: message.role,
                     dimensions: context.dimensions
                 )
             } else {
@@ -286,13 +321,16 @@ enum ChatPieceSplitter {
                 )
             }
             previousWasNote = isNote
-            let blockPieces = pieces(
+            var blockPieces = pieces(
                 of: block,
                 at: blockIndex,
                 in: context,
                 leading: leading,
                 parse: parse
             )
+            if message.role == .assistant, isPending(blockIndex, in: context) {
+                for index in blockPieces.indices { blockPieces[index].wash = .attention }
+            }
             result += blockPieces
             if MessageContext.prose(of: block) != nil, !blockPieces.isEmpty {
                 lastMarkdownPieceIndex = result.count - 1
@@ -309,9 +347,9 @@ enum ChatPieceSplitter {
                 wash: context.wash,
                 topInset: result.isEmpty
                     ? context.leadingInset
-                    : previousBlockKind == .toolCall
-                        ? context.dimensions.messageBlockSpacing
-                        : context.dimensions.workingIndicatorSpacing
+                    : previousBlockKind == .other && activity != .working
+                        ? context.dimensions.workingIndicatorSpacing
+                        : context.dimensions.messageBlockSpacing
             ))
         }
 
@@ -428,7 +466,7 @@ enum ChatPieceSplitter {
             messageID: context.message.id,
             role: context.message.role,
             content: .agentPeer(link),
-            wash: peerRowWash(in: context),
+            wash: .none,
             topInset: rowFirst ? leading : 0
         )
         return rowFirst ? [row] + bubble : bubble + [row]
@@ -467,7 +505,7 @@ enum ChatPieceSplitter {
             messageID: message.id,
             role: message.role,
             content: .agentPeer(link),
-            wash: peerRowWash(in: context),
+            wash: .none,
             topInset: rowFirst ? leading : 0
         )
         return rowFirst ? [row] + bubble : bubble + [row]
@@ -504,18 +542,6 @@ enum ChatPieceSplitter {
         return nil
     }
 
-    /// A piece holds one wash, so a bubble can't nest inside an attention
-    /// box. In a message that needs attention, the bubble and its row take
-    /// the attention wash instead, and the box contains them rather than
-    /// breaking around them.
-    private static func bubbleWash(in context: MessageContext) -> ChatPiece.Wash {
-        context.wash == .attention ? .attention : .agentBubble
-    }
-
-    private static func peerRowWash(in context: MessageContext) -> ChatPiece.Wash {
-        context.wash == .attention ? .attention : .none
-    }
-
     /// A message between agents as a bubble of markdown pieces. One longer
     /// than `AgentMessageCollapse` allows collapses behind a toggle row, and
     /// every piece then carries `key`.
@@ -532,11 +558,11 @@ enum ChatPieceSplitter {
             idPrefix: key,
             messageID: message.id,
             role: message.role,
-            wash: bubbleWash(in: context),
+            wash: .agentBubble,
             leading: leading,
             dimensions: context.dimensions
         )
-        if !body.isEmpty, body[0].wash == .agentBubble { body[0].startsWashGroup = true }
+        if !body.isEmpty { body[0].startsWashGroup = true }
         let width = context.dimensions.contentWidth
         let lineCounts = body.map { AgentMessageCollapse.estimatedLines($0.copySource ?? "", width: width) }
         guard !body.isEmpty, AgentMessageCollapse.isCollapsible(lineCounts: lineCounts) else { return body }
@@ -556,7 +582,7 @@ enum ChatPieceSplitter {
             messageID: message.id,
             role: message.role,
             content: .agentMessageToggle(isExpanded: isExpanded),
-            wash: bubbleWash(in: context),
+            wash: .agentBubble,
             topInset: context.dimensions.messageBlockSpacing
         )
         return (body + [toggle]).map { piece in
@@ -697,6 +723,18 @@ enum ChatPieceSplitter {
     /// the list keeps one row and moves it rather than swapping two.
     static func agentMessageToggleID(_ key: String) -> String { "\(key)/toggle" }
 
+    /// A run of a turn's work, spaced like the tool rows it folds.
+    private static func groupPiece(_ group: ChatTurnCollapse.Group, in context: MessageContext, leading: CGFloat) -> ChatPiece {
+        ChatPiece(
+            id: group.id,
+            messageID: context.message.id,
+            role: context.message.role,
+            content: .turnGroup(group),
+            wash: .none,
+            topInset: leading
+        )
+    }
+
     /// The row opening a turn. It stands apart from the user's
     /// message above and spaces what follows it like a tool row, so the
     /// turn's calls pack under it when it opens.
@@ -746,6 +784,14 @@ enum ChatPieceSplitter {
             guard !piece.content.isActivityIndicator else { return piece }
             piece.selectableLength = ChatReveal.length(of: piece.content)
             guard message.role == .assistant else { return piece }
+            // A live group stands in for the working indicator, which shows
+            // without waiting for the reveal. A settled one does the same, so
+            // settling while the text above still reveals doesn't hide it.
+            piece.isOutsideReveal = switch piece.content {
+            case .turnGroup, .turnSummary: true
+            default: false
+            }
+            guard !piece.isOutsideReveal else { return piece }
             piece.revealOffset = offset
             piece.revealLength = piece.selectableLength
             offset += piece.revealLength

@@ -1,23 +1,26 @@
 import Foundation
 
-/// Folds a turn's work behind one row: what the turn is doing while it
-/// works, then "Worked for 1m 34s".
+/// Folds a turn's work in two steps: while the turn works, behind a row per
+/// run of work between its text; once it finishes, behind one row reading
+/// "Worked for 1m 34s".
 ///
 /// A turn is a stretch of work that ends when the agent pauses. A message
 /// the user sent (`ChatMessage.isSentByUser`) always opens one, and any other
 /// input, such as a background task reporting back or another agent's
 /// message, opens one when it arrives after a pause (`ChatMessage.endsTurn`).
 /// Its work is everything the agent did on the way to its reply: thinking,
-/// tool calls, subagents and the text between them. Collapsed, the turn shows
-/// the toggle row and then only what the reader still needs: the final
-/// reply, notices, the questions and plans the user answered, the subagents
-/// it started, the images and videos it showed, and what the user sent
-/// mid-turn.
+/// tool calls, subagents and the text between them. A finished turn that is
+/// collapsed shows its toggle row and then only what the reader still needs:
+/// the final reply, notices, the questions and plans the user answered, the
+/// subagents it started, the images and videos it showed, and what the user
+/// sent mid-turn. A live turn has no toggle row: collapsed, it also shows its
+/// text, and folds each run of the rest behind a `Group` row, the newest of
+/// which says what the turn is doing.
 ///
-/// The toggle row is a piece of its own, and the work stays ordinary pieces
-/// after it that a collapsed turn simply never builds. So a collapsed turn
-/// costs one row, and expanding it inserts rows below the toggle rather than
-/// growing it. `docs/chat-list.md` has the design.
+/// Every row is a piece of its own, and the work stays ordinary pieces after
+/// it that a collapsed turn or group simply never builds. So expanding one
+/// inserts rows below it rather than growing it. `docs/chat-list.md` has the
+/// design.
 enum ChatTurnCollapse {
     /// What the reader asked for, on top of the default.
     struct Policy: Equatable {
@@ -33,6 +36,10 @@ enum ChatTurnCollapse {
         /// than from when the CLI took the copy in, so its clock never jumps
         /// back at the swap.
         var sentAt: [String: Date] = [:]
+        /// Groups the reader expanded (true) or collapsed (false) by hand,
+        /// by group id, keyed by turn. A group starts as the setting says:
+        /// collapsed while `collapsesFinishedTurns` is on.
+        var groupOverrides: [String: [String: Bool]] = [:]
 
         static let disabled = Policy(isEnabled: false)
 
@@ -40,6 +47,7 @@ enum ChatTurnCollapse {
         mutating func moveOverrides(_ moves: [String: String]) {
             for (old, new) in moves {
                 if let value = overrides.removeValue(forKey: old) { overrides[new] = value }
+                if let value = groupOverrides.removeValue(forKey: old) { groupOverrides[new] = value }
             }
         }
 
@@ -47,6 +55,7 @@ enum ChatTurnCollapse {
             isEnabled != other.isEnabled
                 || collapsesFinishedTurns != other.collapsesFinishedTurns
                 || overrides[key] != other.overrides[key]
+                || groupOverrides[key] ?? [:] != other.groupOverrides[key] ?? [:]
         }
     }
 
@@ -80,12 +89,12 @@ enum ChatTurnCollapse {
         /// so the waiting indicator after it counts from there.
         var subagentWaitStartedAt: Date? { newest.subagentWaitStartedAt }
 
-        /// The live turn's collapsed row says what the turn is doing, so the
-        /// list draws no working indicator of its own. Nor does a turn whose
-        /// reply ended it, while the tab catches up: its row already reads
-        /// "Worked for".
+        /// The live turn's newest group, collapsed, says what the turn is
+        /// doing, so the list draws no working indicator of its own. Nor does
+        /// a turn whose reply ended it, while the tab catches up: its row
+        /// already reads "Worked for".
         var suppressesWorkingIndicator: Bool {
-            newest.isEndedByReply || newest.toggles.values.contains { $0.activity != nil && !$0.isExpanded }
+            newest.isEndedByReply || newest.liveGroup?.isExpanded == false
         }
 
         /// The messages of every turn `old` may have folded differently.
@@ -121,9 +130,8 @@ enum ChatTurnCollapse {
             guard newest.liveTurnHadPaused, let workStartedAt, let started = newest.liveStartedAt,
                   workStartedAt > started else { return }
             newest.liveStartedAt = workStartedAt
-            for (id, toggle) in newest.toggles where toggle.startedAt != nil {
-                newest.toggles[id]?.startedAt = workStartedAt
-            }
+            newest.live?.startedAt = workStartedAt
+            newest.updateLiveGroup { $0.startedAt = max($0.startedAt ?? workStartedAt, workStartedAt) }
         }
     }
 
@@ -146,6 +154,53 @@ enum ChatTurnCollapse {
         /// Every call the live turn has made, in order, answered or not, for
         /// `ChatActivityPacer`. Empty once the turn has stopped.
         var liveCalls: [Call] = []
+        /// The live turn, once it has work to fold. Nil once it has stopped.
+        var live: Live?
+        /// Where the live turn's newest group sits, while nothing the turn
+        /// shows follows it.
+        var liveGroupPlace: GroupPlace?
+
+        var liveGroup: Group? {
+            liveGroupPlace.flatMap { members[$0.messageID]?.groups[$0.block] }
+        }
+
+        func group(id: String) -> (place: GroupPlace, group: Group)? {
+            guard let place = GroupPlace(groupID: id), let group = members[place.messageID]?.groups[place.block] else { return nil }
+            return (place, group)
+        }
+
+        mutating func updateLiveGroup(_ change: (inout Group) -> Void) {
+            guard let place = liveGroupPlace, var group = members[place.messageID]?.groups[place.block] else { return }
+            change(&group)
+            members[place.messageID]?.groups[place.block] = group
+        }
+    }
+
+    /// What the live turn is doing, which its newest group names.
+    struct Live: Equatable {
+        var turnKey: String
+        var activity: Activity
+        /// When the turn's opening message was sent, which its clock counts
+        /// from.
+        var startedAt: Date?
+    }
+
+    struct GroupPlace: Equatable {
+        var messageID: String
+        var block: Int
+
+        init(messageID: String, block: Int) {
+            self.messageID = messageID
+            self.block = block
+        }
+
+        /// The place `Group.id(messageID:block:)` names. Nil for any other id.
+        init?(groupID: String) {
+            guard Group.isID(groupID) else { return nil }
+            let path = groupID.dropLast(Group.idSuffix.count)
+            guard let slash = path.lastIndex(of: "/"), let block = Int(path[path.index(after: slash)...]) else { return nil }
+            self.init(messageID: String(path[..<slash]), block: block)
+        }
     }
 
     /// One call of the live turn, as its row would name it.
@@ -153,18 +208,66 @@ enum ChatTurnCollapse {
         var id: String
         var activity: Activity
         var isAnswered = false
+        /// Made before the live group's run, or with no live group. The
+        /// group never names it.
+        var precedesLiveGroup = false
     }
 
     struct Member: Equatable {
         var turnKey: String
-        /// Block indices the collapsed turn leaves out. Empty while the turn
-        /// is expanded.
+        /// Block indices the turn leaves out: all its work while collapsed,
+        /// and what its collapsed groups fold while shown in two steps.
         var hiddenBlocks: IndexSet = []
         /// Every block the message draws is hidden, so the splitter skips it.
         var isHidden = false
+        /// The groups whose rows open before these block indices.
+        var groups: [Int: Group] = [:]
     }
 
-    struct Toggle: Equatable {
+    /// A run of a turn's work between the text it shows in two steps,
+    /// folded behind one row: everything the turn would hide but text,
+    /// across message boundaries, until something the turn shows breaks it.
+    /// Its row reads as a turn's does (`RowLabel`).
+    struct Group: Equatable, RowLabel {
+        /// The row's piece id, named by the run's first block.
+        var id: String
+        var turnKey: String
+        var isExpanded: Bool
+        /// The run's first and last blocks, which bound it.
+        var first: GroupPlace
+        var last: GroupPlace
+        /// From the run's first block to its last block or result. Nil
+        /// where either end has no time, as in Codex.
+        var duration: TimeInterval?
+        /// What the turn is doing, on its newest group only, while nothing
+        /// the turn shows follows that group.
+        var activity: Activity?
+        /// When the run's first block was written, which the newest group's
+        /// clock counts from.
+        var startedAt: Date?
+        /// Paces the activity. Set by `ChatActivityPacing`.
+        var pacer: ChatActivityPacer?
+        /// The on-device summary of the run. Set by `ChatTurnSummaries`.
+        var summary: TurnSummaryDisplay?
+
+        static let idSuffix = "/group"
+        static func id(messageID: String, block: Int) -> String { "\(messageID)/\(block)\(idSuffix)" }
+        static func isID(_ id: String) -> Bool { id.hasSuffix(idSuffix) }
+    }
+
+    /// What a turn's row and a group's row read: activity while live,
+    /// "Worked for 8s" or a summary once settled. `ChatTurnRow` draws both
+    /// from it, so the two always read alike.
+    protocol RowLabel {
+        var isExpanded: Bool { get }
+        var duration: TimeInterval? { get }
+        var activity: Activity? { get }
+        var startedAt: Date? { get }
+        var pacer: ChatActivityPacer? { get }
+        var summary: TurnSummaryDisplay? { get }
+    }
+
+    struct Toggle: Equatable, RowLabel {
         var turnKey: String
         var isExpanded: Bool
         /// Set once the turn has stopped working.
@@ -180,11 +283,6 @@ enum ChatTurnCollapse {
         var pacer: ChatActivityPacer?
         /// The on-device summary of the turn. Set by `ChatTurnSummaries`.
         var summary: TurnSummaryDisplay?
-
-        /// A live turn's work grows at the bottom, so a reader following
-        /// the bottom keeps following it; any other turn holds the reader
-        /// on its toggle row.
-        var holdsReaderOnToggle: Bool { activity == nil }
     }
 
     /// What a live turn is doing, as its row names it. The working verb and
@@ -220,13 +318,14 @@ enum ChatTurnCollapse {
 
     /// The turns of `messages`.
     ///
-    /// Every turn with work to hide gets a toggle row, and starts collapsed
-    /// while the setting is on, live or finished, so finishing never moves
-    /// it. A turn is finished once nothing will write to it again. While the
-    /// task works or waits on the user, the last turn is still being written
-    /// unless a message that opens a turn follows it, an optimistic row or an
-    /// interruption included: the work under way then belongs to that
-    /// message. Only the newest turn names an activity.
+    /// Every turn with work to hide starts collapsed while the setting is
+    /// on. Once it has stopped working it gets a toggle row; until then its
+    /// runs of work get group rows instead, the newest of which names the
+    /// activity. A turn is finished once nothing will write to it again.
+    /// While the task works or waits on the user, the last turn is still
+    /// being written unless a message that opens a turn follows it, an
+    /// optimistic row or an interruption included: the work under way then
+    /// belongs to that message.
     ///
     /// `replyIsFinal` says the tab's turn has ended though `status` still
     /// holds it open, as `ChatMessageList` does while a reply reveals.
@@ -264,9 +363,12 @@ enum ChatTurnCollapse {
         var turns = Turns()
         let ending = ending(of: messages[(opener + 1)...], status: status, workStartedAt: workStartedAt)
         if holdsTurnOpen(status), ending == .open, messages.last?.closesTurn != true {
-            turns.liveStartedAt = policy.sentAt[messages[opener].id] ?? messages[opener].timestamp
-            let latest = messages[(opener + 1)...].last { $0.role == .assistant && !$0.isLive }
-            turns.liveTurnHadPaused = latest.map(\.endsTurn) ?? true
+            let work = messages[(opener + 1)...]
+            turns.liveStartedAt = turnStart(openedBy: messages[opener], work: work, isLive: true, policy: policy)
+            let latest = work.last { $0.role == .assistant && !$0.isLive }
+            turns.liveTurnHadPaused = isAsk(messages[opener])
+                ? latest?.endsTurn == true
+                : latest.map(\.endsTurn) ?? true
         }
         if status == .waitingOnSubagents { turns.subagentWaitStartedAt = lastWrite(of: messages[opener...]) }
         let start = workStart(openedAt: opener, in: messages)
@@ -290,9 +392,9 @@ enum ChatTurnCollapse {
         to turns: inout Turns
     ) {
         let opener = messages[openerIndex]
-        let key = opener.id
+        let key = turnKey(openedBy: opener)
         let work = messages[run]
-        let isFollowedByOpener = run.upperBound < messages.count
+        let isFollowedByOpener = run.upperBound < messages.count || work.last.map(isAsk) == true
         let isActive = holdsTurnOpen(status)
         let isFinished = work.last?.closesTurn == true || ending == .paused
             || !work.contains(where: \.isLive) && !(isActive && !isFollowedByOpener)
@@ -302,35 +404,55 @@ enum ChatTurnCollapse {
             replyIsFinal: isFinished || replyIsFinal,
             keepsPendingCall: isNewest && !isFinished && status.wantsAttention
         )
-        let start = policy.sentAt[key] ?? opener.timestamp
-        // A turn with no row has nothing to show hidden blocks again.
-        let hidden = folded.hidesWork ? folded.hiddenBlocks : [:]
+        // An earlier turn still streaming its reply has stopped working: the
+        // next turn already follows it. So has one whose reply ended it, though
+        // the tab may not have said so yet, even while that reply streams, and
+        // one whose reply the list holds open while it reveals.
+        let hasStopped = isFinished || !isNewest || ending == .endedByReply || replyIsFinal
+            || work.last?.endsTurn == true && !status.wantsAttention
+        // A live turn, and a stopped one the reader expanded, show their
+        // work in two steps: text, and the runs between it behind groups. A
+        // collapsed stopped turn hides all of it. A turn with nothing but
+        // text to fold has nothing to show again.
+        let startedAt = turnStart(openedBy: opener, work: work, isLive: !hasStopped, policy: policy)
+        let steps = if !folded.hidesWork {
+            Steps()
+        } else if hasStopped && !isExpanded {
+            Steps(hiddenBlocks: folded.hiddenBlocks)
+        } else {
+            self.steps(
+                of: work, hiding: folded.hiddenBlocks, turnKey: key, startedAt: startedAt,
+                overrides: policy.groupOverrides[key] ?? [:], expandedByDefault: !policy.collapsesFinishedTurns
+            )
+        }
         for message in work {
             var member = Member(turnKey: key)
-            if !isExpanded, let blocks = hidden[message.id] {
+            member.groups = steps.groups[message.id] ?? [:]
+            if let blocks = steps.hiddenBlocks[message.id] {
                 member.hiddenBlocks = blocks
-                member.isHidden = message.blocks.indices.allSatisfy {
+                member.isHidden = member.groups.isEmpty && message.blocks.indices.allSatisfy {
                     blocks.contains($0) || !ChatBlockSpacing.isRendered(message.blocks[$0])
                 }
             }
             turns.members[message.id] = member
         }
         guard folded.hidesWork else { return }
-        // An earlier turn still streaming its reply has stopped working: the
-        // next turn already follows it. So has one whose reply ended it, though
-        // the tab may not have said so yet, and one whose reply the list holds
-        // open while it reveals.
-        let hasStopped = isFinished || !isNewest || ending == .endedByReply || replyIsFinal
-        let activity = hasStopped ? nil : activity(of: work, status: status)
+        guard hasStopped else {
+            let live = Live(
+                turnKey: key,
+                activity: activity(of: work, status: status, liveGroup: steps.trailing),
+                startedAt: startedAt
+            )
+            turns.live = live
+            turns.liveCalls = calls(in: work, liveGroup: steps.trailing)
+            turns.liveGroupPlace = steps.trailing
+            turns.updateLiveGroup { $0.activity = live.activity }
+            return
+        }
         turns.toggles[messages[run.lowerBound].id] = Toggle(
-            turnKey: key,
-            isExpanded: isExpanded,
-            duration: activity == nil ? duration(from: start, through: work) : nil,
-            activity: activity,
-            startedAt: activity == nil ? nil : start
+            turnKey: key, isExpanded: isExpanded, duration: duration(from: startedAt, through: work)
         )
-        if isNewest, activity == nil, !isFinished || ending == .endedByReply { turns.isEndedByReply = true }
-        if activity != nil { turns.liveCalls = calls(in: work) }
+        if isNewest, !isFinished || ending == .endedByReply { turns.isEndedByReply = true }
         if isFinished { turns.finishedMessageIDs.formUnion(work.map(\.id)) }
     }
 
@@ -367,24 +489,29 @@ enum ChatTurnCollapse {
         status == .working || status.wantsAttention
     }
 
-    /// What the live turn's row names, most pressing first.
-    static func activity(of work: ArraySlice<ChatMessage>, status: TaskStatus) -> Activity {
+    /// What the live group names, most pressing first.
+    static func activity(of work: ArraySlice<ChatMessage>, status: TaskStatus, liveGroup: GroupPlace?) -> Activity {
         if status.wantsAttention { return .waitingForYou }
-        return newestUnansweredCall(in: work).map(activity(of:)) ?? .working
+        return newestUnansweredCall(in: work, from: liveGroup).map(activity(of:)) ?? .working
     }
 
     /// Every call `work` made, in order, for `ChatActivityPacer`.
-    static func calls(in work: ArraySlice<ChatMessage>) -> [Call] {
-        work.flatMap { message in
-            message.role != .assistant ? [] : message.blocks.compactMap { block -> Call? in
-                guard case .toolCall(let call) = block else { return nil }
-                return Call(
+    static func calls(in work: ArraySlice<ChatMessage>, liveGroup: GroupPlace?) -> [Call] {
+        var calls: [Call] = []
+        var isInLiveGroup = false
+        for message in work where message.role == .assistant || message.id == liveGroup?.messageID {
+            for (index, block) in message.blocks.enumerated() {
+                if liveGroup == GroupPlace(messageID: message.id, block: index) { isInLiveGroup = true }
+                guard message.role == .assistant, case .toolCall(let call) = block else { continue }
+                calls.append(Call(
                     id: call.id,
                     activity: activity(of: call),
-                    isAnswered: call.result != nil || !call.resultImages.isEmpty
-                )
+                    isAnswered: call.result != nil || !call.resultImages.isEmpty,
+                    precedesLiveGroup: !isInLiveGroup
+                ))
             }
         }
+        return calls
     }
 
     nonisolated static func activity(of call: ToolCall) -> Activity {
@@ -394,13 +521,19 @@ enum ChatTurnCollapse {
         return .tool(name: call.summary.name, detail: call.summary.shortDetail)
     }
 
-    /// Across the whole turn, since a quick call can answer after a long
-    /// one that is still running beside it.
-    private static func newestUnansweredCall(in work: ArraySlice<ChatMessage>) -> ToolCall? {
-        for message in work.reversed() where message.role == .assistant {
-            for case .toolCall(let call) in message.blocks.reversed() where call.result == nil && call.resultImages.isEmpty {
-                return call
+    /// Across the whole live group, since a quick call can answer while a
+    /// long one before it still runs. A call above the group is not its own.
+    private static func newestUnansweredCall(in work: ArraySlice<ChatMessage>, from group: GroupPlace?) -> ToolCall? {
+        guard let group else { return nil }
+        for message in work.reversed() {
+            let first = message.id == group.messageID ? group.block : 0
+            if message.role == .assistant {
+                for case .toolCall(let call) in message.blocks.dropFirst(first).reversed()
+                    where call.result == nil && call.resultImages.isEmpty {
+                    return call
+                }
             }
+            if message.id == group.messageID { return nil }
         }
         return nil
     }
@@ -412,7 +545,8 @@ enum ChatTurnCollapse {
     /// Any other user-role input opens one only after the agent paused
     /// (`pauses`), or an interruption cut it off. Input that lands before the
     /// pause, which arrives after tool results rather than after text, joins
-    /// the turn under way.
+    /// the turn under way. An agent message that asks a question or proposes
+    /// a plan (`isAsk`) ends the turn it is in and opens the next.
     static func openerIndices(in messages: [ChatMessage]) -> [Int] {
         let sentRowOpens = sentRowOpens(in: messages)
         var openers: [Int] = []
@@ -427,6 +561,7 @@ enum ChatTurnCollapse {
             }
             switch message.role {
             case .assistant:
+                if isAsk(message) { openers.append(index) }
                 isPaused = pauses(message)
             case .user where isPaused:
                 openers.append(index)
@@ -481,13 +616,107 @@ enum ChatTurnCollapse {
 
     /// The turn a message's work belongs to, for a caller that must expand
     /// it before showing the message. Nil for a message that opens a turn,
-    /// and for a slash command's expansion after it, which no turn hides.
+    /// and for a slash command's expansion after it, which no turn hides. A
+    /// question or plan belongs to the turn it ends.
     static func turnKey(containing messageID: String, in messages: [ChatMessage]) -> String? {
-        guard let index = messages.firstIndex(where: { $0.id == messageID }) else { return nil }
+        guard let index = messages.firstIndex(where: { $0.id == messageID }),
+              let opener = openerIndex(ofWorkAt: index, in: messages) else { return nil }
+        return turnKey(openedBy: messages[opener])
+    }
+
+    /// The index of the message opening the turn whose work holds the one
+    /// at `index`.
+    private static func openerIndex(ofWorkAt index: Int, in messages: [ChatMessage]) -> Int? {
         let openers = openerIndices(in: messages)
-        guard !openers.contains(index), let opener = openers.last(where: { $0 < index }),
+        guard isAsk(messages[index]) || !openers.contains(index), let opener = openers.last(where: { $0 < index }),
               index >= workStart(openedAt: opener, in: messages) else { return nil }
-        return messages[opener].id
+        return opener
+    }
+
+    /// The id of the question or plan call that ends a turn, which keys the
+    /// turn after it. The same calls earn a bookmark in the minimap.
+    static func askID(of message: ChatMessage) -> String? {
+        askCall(of: message)?.id
+    }
+
+    nonisolated static func askCall(of message: ChatMessage) -> ToolCall? {
+        guard message.role == .assistant else { return nil }
+        for case .toolCall(let call) in message.blocks.reversed() where ChatOutlineBuilder.userInputKind(of: call) != nil {
+            return call
+        }
+        return nil
+    }
+
+    static func isAsk(_ message: ChatMessage) -> Bool { askID(of: message) != nil }
+
+    /// The group that hides a piece in a turn shown in two steps: the
+    /// group opening at the first block of the piece's run, which nothing
+    /// the turn shows breaks and which starts no earlier than the turn's
+    /// work. Nil for a piece the turn shows. `groupIDs`,
+    /// when given, limits the answer to groups the list draws.
+    ///
+    /// It needs no plan, so find can name the group inside a collapsed turn
+    /// before expanding the turn builds it.
+    static func groupID(
+        hiding pieceID: String,
+        messageID: String,
+        in messages: [ChatMessage],
+        among groupIDs: Set<String>? = nil
+    ) -> String? {
+        guard groupIDs?.isEmpty != true, pieceID.hasPrefix(messageID + "/"),
+              let index = messages.lastIndex(where: { $0.id == messageID }),
+              let block = Int(pieceID.dropFirst(messageID.count + 1).prefix { $0.isNumber }),
+              messages[index].blocks.indices.contains(block),
+              let opener = openerIndex(ofWorkAt: index, in: messages) else { return nil }
+        var runStart: String?
+        func drawn(_ id: String?) -> String? { id.flatMap { groupIDs?.contains($0) != false ? $0 : nil } }
+        for position in (workStart(openedAt: opener, in: messages)...index).reversed() {
+            let message = messages[position]
+            let last = position == index ? block : message.blocks.count - 1
+            for blockIndex in stride(from: last, through: 0, by: -1) {
+                let candidate = message.blocks[blockIndex]
+                guard ChatBlockSpacing.isRendered(candidate) else { continue }
+                if showsWhileLive(candidate, role: message.role) { return drawn(runStart) }
+                runStart = Group.id(messageID: message.id, block: blockIndex)
+            }
+        }
+        return drawn(runStart)
+    }
+
+    /// Whether a collapsed live turn shows the block, which ends a group:
+    /// the agent's text and whatever a finished turn keeps.
+    private static func showsWhileLive(_ block: ChatBlock, role: ChatMessage.Role) -> Bool {
+        switch role {
+        case .assistant:
+            if case .markdown = block { return true }
+            return isKept(block)
+        case .user:
+            guard case .injected(let kind, _) = block else { return true }
+            return !foldsInput(kind)
+        case .notice:
+            return true
+        }
+    }
+
+    /// The id of the message that opened the turn, or of the question or
+    /// plan call that did.
+    static func turnKey(openedBy opener: ChatMessage) -> String {
+        askID(of: opener) ?? opener.id
+    }
+
+    /// The turn after a question or plan counts from the answer, which the
+    /// transcript dates by the call's result. Without that, a live turn has
+    /// no start, which leaves its clock on the tab's working clock, and a
+    /// finished one counts from the agent's first message.
+    private static func turnStart(
+        openedBy opener: ChatMessage,
+        work: ArraySlice<ChatMessage>,
+        isLive: Bool,
+        policy: Policy
+    ) -> Date? {
+        guard let ask = askCall(of: opener) else { return policy.sentAt[opener.id] ?? opener.timestamp }
+        if let answered = ask.answeredAt { return answered }
+        return isLive ? nil : work.first { $0.role == .assistant }?.timestamp
     }
 
     static func toggleID(_ key: String) -> String { "\(key)/turn" }
@@ -524,11 +753,13 @@ enum ChatTurnCollapse {
         work.lazy.filter { $0.role != .user }.compactMap { $0.lastWrittenAt ?? $0.timestamp }.max()
     }
 
-    /// Each turn's work: the messages after its opener and the next.
+    /// Each turn's work: the messages after its opener and the next, the
+    /// next included when it is a question or plan.
     private static func workRuns(between openers: [Int], in messages: [ChatMessage]) -> [(opener: Int, run: Range<Int>)] {
         var runs: [(opener: Int, run: Range<Int>)] = []
         for (position, opener) in openers.enumerated() {
-            let end = position + 1 < openers.count ? openers[position + 1] : messages.count
+            let next = position + 1 < openers.count ? openers[position + 1] : nil
+            let end = next.map { isAsk(messages[$0]) ? $0 + 1 : $0 } ?? messages.count
             let start = workStart(openedAt: opener, in: messages)
             if start < end { runs.append((opener, start..<end)) }
         }
@@ -581,6 +812,7 @@ enum ChatTurnCollapse {
         let replyID = replyMessage(of: work, replyIsFinal: replyIsFinal)?.id
         let candidateID = replyID ?? work.last(where: { $0.role == .assistant })?.id
         var fold = Fold()
+        let askContext = askContext(of: work)
         let pendingMessageID = keepsPendingCall ? work.last.flatMap {
             $0.role == .assistant && $0.replyPhase != .commentary ? $0.id : nil
         } : nil
@@ -590,7 +822,8 @@ enum ChatTurnCollapse {
             let replyStart = isCandidate ? finalReplyStart(of: message.blocks) : message.blocks.count
             var hidden = IndexSet()
             for (index, block) in message.blocks.enumerated()
-            where ChatBlockSpacing.isRendered(block) && !isKept(block) && index != pendingIndex {
+            where ChatBlockSpacing.isRendered(block) && !isKept(block) && index != pendingIndex
+                && askContext[message.id]?.contains(index) != true {
                 if index < replyStart {
                     hidden.insert(index)
                     fold.hidesWork = true
@@ -610,6 +843,106 @@ enum ChatTurnCollapse {
             fold.hidesWork = true
         }
         return fold
+    }
+
+    /// What a turn shown in two steps hides, and the groups its runs of
+    /// work fold behind, keyed by message.
+    struct Steps: Equatable {
+        var hiddenBlocks: [String: IndexSet] = [:]
+        var groups: [String: [Int: Group]] = [:]
+        /// The newest group, when nothing shown follows it.
+        var trailing: GroupPlace?
+    }
+
+    /// A turn shown in two steps shows the text `hidden` would fold, and
+    /// gathers each run of the rest, which anything shown breaks, behind a
+    /// group row before the run's first block. An expanded group hides
+    /// nothing.
+    static func steps(
+        of work: ArraySlice<ChatMessage>,
+        hiding hidden: [String: IndexSet],
+        turnKey: String,
+        startedAt: Date? = nil,
+        overrides: [String: Bool] = [:],
+        expandedByDefault: Bool = false
+    ) -> Steps {
+        var steps = Steps()
+        var run: [(message: ChatMessage, index: Int)] = []
+        // When what the turn has done so far ended, and when it had as the
+        // run began.
+        var reached = startedAt
+        var reachedBeforeRun: Date?
+        func reach(_ date: Date?) {
+            guard let date else { return }
+            reached = max(reached ?? date, date)
+        }
+        func close() {
+            guard let first = run.first, let last = run.last else { return }
+            let id = Group.id(messageID: first.message.id, block: first.index)
+            let isExpanded = overrides[id] ?? expandedByDefault
+            let span = span(of: run, after: reachedBeforeRun)
+            steps.groups[first.message.id, default: [:]][first.index] = Group(
+                id: id,
+                turnKey: turnKey,
+                isExpanded: isExpanded,
+                first: GroupPlace(messageID: first.message.id, block: first.index),
+                last: GroupPlace(messageID: last.message.id, block: last.index),
+                duration: span.start.flatMap { start in span.end.map { max(0, $0.timeIntervalSince(start)) } },
+                startedAt: span.start
+            )
+            if !isExpanded {
+                for step in run { steps.hiddenBlocks[step.message.id, default: []].insert(step.index) }
+            }
+            run = []
+        }
+        for message in work {
+            let hiddenHere = hidden[message.id] ?? []
+            for (index, block) in message.blocks.enumerated() where ChatBlockSpacing.isRendered(block) {
+                let isText = if case .markdown = block { message.role == .assistant } else { false }
+                if hiddenHere.contains(index), !isText {
+                    if run.isEmpty { reachedBeforeRun = reached }
+                    run.append((message, index))
+                } else {
+                    close()
+                }
+                reach(message.timestamp)
+                if case .toolCall(let call) = block { reach(call.answeredAt ?? call.calledAt) }
+            }
+            reach(message.lastWrittenAt)
+        }
+        if let first = run.first { steps.trailing = GroupPlace(messageID: first.message.id, block: first.index) }
+        close()
+        return steps
+    }
+
+    /// A run's start is its first block's time, a call's own or else its
+    /// message's. A run opening with thinking starts when what came before
+    /// it ended, since the transcript dates thinking by when it stopped, and
+    /// so does one whose first block has no time yet. Its end is the latest
+    /// call or result in it, or the last write of a message of the agent's
+    /// it holds to the end, the way a turn's ends.
+    static func span(of run: [(message: ChatMessage, index: Int)], after previousEnd: Date?) -> (start: Date?, end: Date?) {
+        guard let first = run.first else { return (nil, nil) }
+        let start = switch first.message.blocks[first.index] {
+        case .toolCall(let call): call.calledAt ?? first.message.timestamp ?? previousEnd
+        case .thinking: [previousEnd, first.message.timestamp].compactMap(\.self).min()
+        default: first.message.timestamp ?? previousEnd
+        }
+        var end: Date?
+        func extend(_ date: Date?) {
+            guard let date else { return }
+            end = max(end ?? date, date)
+        }
+        for (position, step) in run.enumerated() {
+            let message = step.message
+            if case .toolCall(let call) = message.blocks[step.index] { extend(call.answeredAt ?? call.calledAt) }
+            let endsMessage = position + 1 == run.count || run[position + 1].message.id != message.id
+            let lastRendered = message.blocks.indices.last { ChatBlockSpacing.isRendered(message.blocks[$0]) }
+            if endsMessage, step.index == lastRendered, message.role != .user {
+                extend(message.lastWrittenAt ?? message.timestamp)
+            }
+        }
+        return (start, end)
     }
 
     /// The agent's own traffic: a skill it ran, messages and notes from other
@@ -632,6 +965,26 @@ enum ChatTurnCollapse {
         guard replyIsFinal, let last = work.last(where: { $0.role == .assistant }),
               last.replyPhase != .commentary else { return nil }
         return last
+    }
+
+    /// A turn that ends at a question or plan keeps the run of text and
+    /// images just before the call as its reply, so the question keeps the
+    /// context it was asked in. The run may start in an earlier message.
+    private static func askContext(of work: ArraySlice<ChatMessage>) -> [String: IndexSet] {
+        guard let last = work.last, let ask = askID(of: last),
+              let callIndex = last.blocks.lastIndex(where: { if case .toolCall(let call) = $0 { call.id == ask } else { false } })
+        else { return [:] }
+        var context: [String: IndexSet] = [:]
+        for message in work.reversed() {
+            guard message.role == .assistant else { return context }
+            for index in stride(from: (message.id == last.id ? callIndex : message.blocks.count) - 1, through: 0, by: -1) {
+                switch message.blocks[index] {
+                case .markdown, .image: context[message.id, default: []].insert(index)
+                default: guard !ChatBlockSpacing.isRendered(message.blocks[index]) else { return context }
+                }
+            }
+        }
+        return context
     }
 
     /// Where the closing run of text and images begins, skipping blocks that

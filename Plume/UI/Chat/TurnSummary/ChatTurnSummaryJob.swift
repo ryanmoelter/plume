@@ -14,8 +14,8 @@ nonisolated enum TurnSummaryDisplay: Equatable, Sendable {
     }
 }
 
-/// One summary, from a turn's messages to the model's cleaned reply, run
-/// off the main actor.
+/// One summary, from a turn's or a group's messages to the model's cleaned
+/// reply, run off the main actor.
 nonisolated enum ChatTurnSummaryJob {
     enum Outcome: Equatable, Sendable {
         /// The digest hashes to `previousHash`, so the summary stands.
@@ -37,11 +37,16 @@ nonisolated enum ChatTurnSummaryJob {
         work: ArraySlice<ChatMessage>,
         isFinished: Bool = true,
         isInterrupted: Bool = false,
+        endsInReply: Bool = true,
+        asked: ChatTurnDigest.Ask? = nil,
         mode: TurnSummaryMode,
         model: any TurnSummaryModel,
         previousHash: Int?
     ) async -> Outcome {
-        let entries = ChatTurnDigest.entries(opener: opener, work: work, isFinished: isFinished, isInterrupted: isInterrupted)
+        let entries = ChatTurnDigest.entries(
+            opener: opener, work: work, isFinished: isFinished, isInterrupted: isInterrupted, endsInReply: endsInReply,
+            asked: asked
+        )
         guard !entries.isEmpty else { return .nothingToSummarize }
         let digestHash = ChatTurnDigest.render(entries).hashValue
         if digestHash == previousHash { return .unchanged }

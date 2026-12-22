@@ -25,8 +25,14 @@ struct ChatLayoutModel {
         var item: ChatLayoutItem
         var targetHeight: CGFloat
         var displayHeight: CGFloat
+        /// How far the gap above the item, as drawn, is from its
+        /// `topInset` while it eases there.
+        var gapOffset: CGFloat = 0
+        var isWithheld = false
         var generation: Int = 0
         var hasMeasurement: Bool = false
+
+        var displayTopInset: CGFloat { item.topInset + gapOffset }
     }
 
     let overscan: CGFloat
@@ -106,7 +112,7 @@ struct ChatLayoutModel {
             guard let index = indexByID[id], !entries[index].hasMeasurement else { continue }
             entries[index].item.estimatedHeight = height
             entries[index].targetHeight = height
-            entries[index].displayHeight = height
+            if !entries[index].isWithheld { entries[index].displayHeight = height }
             changed = true
         }
         if changed { invalidate() }
@@ -130,9 +136,46 @@ struct ChatLayoutModel {
         invalidate()
     }
 
+    /// The gap drawn above the item now, on its way to its `topInset`.
+    func displayTopInset(of id: String) -> CGFloat {
+        guard let index = indexByID[id] else { return 0 }
+        return entries[index].displayTopInset
+    }
+
+    /// Keeps items at no height, and out of the realized window, until they
+    /// take their place.
+    mutating func setWithheld(_ isWithheld: Bool, for ids: [String]) {
+        guard !ids.isEmpty else { return }
+        for index in ids.compactMap({ indexByID[$0] }) {
+            entries[index].isWithheld = isWithheld
+            entries[index].displayHeight = isWithheld ? 0 : entries[index].targetHeight
+            entries[index].gapOffset = isWithheld ? -entries[index].item.topInset : 0
+        }
+        invalidate()
+    }
+
+    func isWithheld(_ id: String) -> Bool {
+        indexByID[id].map { entries[$0].isWithheld } ?? false
+    }
+
+    /// The gap above the item once it settles.
+    func topInset(of id: String) -> CGFloat {
+        guard let index = indexByID[id] else { return 0 }
+        return entries[index].item.topInset
+    }
+
+    var hasGapOffsets: Bool { entries.contains { $0.gapOffset != 0 } }
+
+    mutating func setGapOffset(_ offset: CGFloat, for id: String) {
+        guard let index = indexByID[id] else { return }
+        entries[index].gapOffset = offset
+        invalidate()
+    }
+
     mutating func snapDisplayHeights() {
         for index in entries.indices {
             entries[index].displayHeight = entries[index].targetHeight
+            entries[index].gapOffset = 0
         }
         invalidate()
     }
@@ -180,8 +223,20 @@ struct ChatLayoutModel {
     func frame(of id: String) -> CGRect? {
         guard let index = indexByID[id] else { return nil }
         let entry = entries[index]
-        let top = prefixSums[index] + entry.item.topInset
+        let top = prefixSums[index] + entry.displayTopInset
         return CGRect(x: 0, y: top, width: measurementWidth, height: entry.displayHeight)
+    }
+
+    /// The height the slots from `first` through `last` take once every
+    /// height and gap has eased to its target.
+    func targetSpan(from first: String, through last: String) -> CGFloat {
+        guard let start = indexByID[first], let end = indexByID[last], start <= end else { return 0 }
+        return entries[start...end].reduce(0) { $0 + $1.item.topInset + $1.targetHeight + $1.item.bottomInset }
+    }
+
+    func allMeasured(from first: String, through last: String) -> Bool {
+        guard let start = indexByID[first], let end = indexByID[last], start <= end else { return true }
+        return entries[start...end].allSatisfy(\.hasMeasurement)
     }
 
     var contentHeight: CGFloat { prefixSums[entries.count] }
@@ -241,7 +296,9 @@ struct ChatLayoutModel {
         var lo = start
         var hi = lastInclusive + 1
         var dropFront = true
-        while hi - lo > maxRealized {
+        var realized = entries[lo..<hi].count { !$0.isWithheld }
+        while realized > maxRealized {
+            if !entries[dropFront ? lo : hi - 1].isWithheld { realized -= 1 }
             if dropFront { lo += 1 } else { hi -= 1 }
             dropFront.toggle()
         }
@@ -254,9 +311,9 @@ struct ChatLayoutModel {
         let windowEnd = offset + viewportHeight - trailingInset
         guard windowEnd > windowStart else { return [] }
         var result: [String] = []
-        for index in entries.indices {
+        for index in entries.indices where !entries[index].isWithheld {
             let entry = entries[index]
-            let top = prefixSums[index] + entry.item.topInset
+            let top = prefixSums[index] + entry.displayTopInset
             let bottom = top + entry.displayHeight
             if bottom > windowStart, top < windowEnd {
                 result.append(entry.item.id)
@@ -301,7 +358,7 @@ struct ChatLayoutModel {
         sums.reserveCapacity(entries.count + 1)
         var running: CGFloat = 0
         for entry in entries {
-            running += entry.item.topInset + entry.displayHeight + entry.item.bottomInset
+            running += entry.displayTopInset + entry.displayHeight + entry.item.bottomInset
             sums.append(running)
         }
         prefixSums = sums

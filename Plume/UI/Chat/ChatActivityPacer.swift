@@ -12,11 +12,14 @@ import Foundation
 /// the label never falls further behind than that. Once a turn has shown a
 /// call, the label keeps it between calls until the next one arrives, so
 /// the working verb shows only before the turn's first call. Waiting for
-/// the user, waiting on subagents and the turn finishing show at once.
+/// the user, waiting on subagents and the turn finishing show at once, and
+/// the calls left unanswered through a wait arrive once it ends.
 /// A new turn's first call reads as the working verb for `leadIn` first.
 /// A turn met partway through, as when a running task opens after launch,
 /// shows only its newest call (`isMetPartway`), and a turn that stops and wakes again picks
-/// up after the calls it already showed.
+/// up after the calls it already showed. A new live group, past text the
+/// turn showed, starts afresh like a new turn: the calls before that text
+/// belong to the group above it, so the new group never names them.
 ///
 /// A value, so the row reads what to show at any moment with
 /// `displayed(at:)` and never writes state from its body. The per-tab
@@ -44,6 +47,10 @@ struct ChatActivityPacer: Equatable {
     }
 
     private(set) var turnKey: String?
+    /// The live group the label draws on, within `turnKey`. A build with no
+    /// live group, as while a permission prompt shows the call it is parked
+    /// on, keeps it, so the group coming back is not a new one.
+    private(set) var groupID: String?
     private(set) var shown: Activity?
     private(set) var shownAt: Date = .distantPast
     private(set) var queue: [Arrival] = []
@@ -61,15 +68,26 @@ struct ChatActivityPacer: Equatable {
     var latest: Activity? { queue.last?.activity ?? shown }
 
     /// `activity` is what the turn is doing now, `calls` every call it has
-    /// made so far, in order, and `startedAt` when the turn began.
+    /// made so far, in order, `group` the live group that draws the label,
+    /// and `startedAt` when the turn began.
     mutating func receive(
         _ activity: Activity?,
         calls: [Call] = [],
         turn key: String?,
+        group: String? = nil,
         startedAt: Date? = nil,
         at now: Date
     ) {
         advance(to: now)
+        defer { if let group { groupID = group } }
+        if key == turnKey, let group, group != groupID {
+            queue = []
+            shown = nil
+            shownAt = .distantPast
+            leadInUntil = activity.map { $0 != .working && !Self.bypassesQueue($0) } == true
+                ? now.addingTimeInterval(Self.leadIn)
+                : nil
+        }
         if key != turnKey {
             let isNewTurn = key != nil && key != seenCallsTurn
             let isMetPartway = isNewTurn && Self.isMetPartway(calls: calls, startedAt: startedAt, at: now)
@@ -85,12 +103,18 @@ struct ChatActivityPacer: Equatable {
                 ? now.addingTimeInterval(Self.leadIn)
                 : nil
         }
-        if activity.map(Self.bypassesQueue) ?? true || shown.map(Self.bypassesQueue) ?? false {
-            seenCalls.formUnion(calls.map(\.id))
+        if activity.map(Self.bypassesQueue) ?? true {
+            // A call waiting on the user arrives once it is let through, so
+            // a call approved and answered at once still names itself.
+            seenCalls.formUnion(calls.filter { activity == nil || $0.isAnswered }.map(\.id))
             show(activity, at: now)
             return
         }
-        for call in calls where seenCalls.insert(call.id).inserted {
+        if shown.map(Self.bypassesQueue) == true {
+            shown = nil
+            shownAt = .distantPast
+        }
+        for call in calls where seenCalls.insert(call.id).inserted && !call.precedesLiveGroup {
             enqueue(call.activity, at: now)
         }
         if let activity, activity != .working {
@@ -128,7 +152,13 @@ struct ChatActivityPacer: Equatable {
     }
 
     private var nextDue: Date? {
-        guard let front = queue.first else { return nil }
+        queue.first.map(due)
+    }
+
+    /// The working verb holds nothing back: a call waiting behind it shows
+    /// as soon as it arrives.
+    private func due(_ front: Arrival) -> Date {
+        guard let shown, shown != .working else { return front.at }
         return min(shownAt.addingTimeInterval(holdForBacklog), front.at.addingTimeInterval(Self.maximumLag))
     }
 
@@ -148,7 +178,7 @@ struct ChatActivityPacer: Equatable {
                 queue.removeFirst()
                 continue
             }
-            let due = min(shownAt.addingTimeInterval(holdForBacklog), front.at.addingTimeInterval(Self.maximumLag))
+            let due = due(front)
             guard now >= due else { return }
             queue.removeFirst()
             shown = front.activity
@@ -207,21 +237,23 @@ final class ChatActivityPacing {
     var subagentPacers: [String: (work: SubagentLiveWork, pacer: ChatActivityPacer)] = [:]
 
     /// Feeds the newest turn's activity and calls into a copy of the pacer,
-    /// and puts that copy on the live toggle to draw. Nothing is kept until
-    /// `commit`, so a plan the list paces and then throws away, as it does
-    /// while a reply reveals after its turn, never moves the queue.
+    /// and puts that copy on the live turn's newest group to draw. Nothing
+    /// is kept until `commit`, so a plan the list paces and then throws
+    /// away, as it does while a reply reveals after its turn, never moves
+    /// the queue.
     func pace(_ plan: inout ChatTurnCollapse.Plan, at now: Date = Date()) {
-        let live = plan.newest.toggles.first { $0.value.activity != nil }
+        let live = plan.newest.live
         var next = pacer
         next.receive(
-            live?.value.activity,
+            live?.activity,
             calls: live == nil ? [] : plan.newest.liveCalls,
-            turn: live?.value.turnKey,
-            startedAt: live?.value.startedAt,
+            turn: live?.turnKey,
+            group: plan.newest.liveGroup?.id,
+            startedAt: live?.startedAt,
             at: now
         )
         proposed = next
-        if let live { plan.newest.toggles[live.key]?.pacer = next }
+        if live != nil { plan.newest.updateLiveGroup { $0.pacer = next } }
     }
 
     /// Keeps the pacer the last `pace` proposed, once the list knows which

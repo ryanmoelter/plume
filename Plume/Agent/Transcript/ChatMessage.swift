@@ -134,6 +134,11 @@ nonisolated struct ToolCall: Identifiable, Equatable {
     var directoryMove: DirectoryMove?
     /// Set with the result, from `AutoModeDenial`.
     var isBlockedByAutoMode = false
+    /// When the transcript wrote the call.
+    var calledAt: Date?
+    /// When the transcript wrote the result. For a question or plan, that is
+    /// when the user answered.
+    var answeredAt: Date?
 
     /// A send that went through. Until its result arrives, or when it
     /// failed, the call draws as a plain tool row.

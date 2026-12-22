@@ -187,6 +187,14 @@ struct ChatPieceSplitterTests {
         #expect(result.map(\.wash) == [.none, .bubble, .attention])
     }
 
+    @Test func onlyTheCallAQuestionWaitsOnWearsTheAttentionWash() {
+        let result = pieces(
+            [message("c", .assistant, [.markdown("Two ways to go."), toolCall("q")])],
+            status: .questionAsked
+        )
+        #expect(result.map(\.wash) == [.none, .attention])
+    }
+
     /// Another agent's message is somebody speaking, so it takes a bubble —
     /// on the leading edge, titled, with its body split as markdown.
     @Test func anAgentMessageTakesItsOwnBubble() {
@@ -566,14 +574,17 @@ struct ChatPieceSplitterTests {
         #expect(result[2].topInset == dimensions.blockSpacing)
     }
 
-    /// Well below prose, so it never reads as more of the reply, and close
-    /// under a call, as the next step of the run.
-    @Test func theWorkingIndicatorSitsWellBelowProseAndCloseUnderACall() {
+    /// Where the next step of the run will sit, under prose or a call, so
+    /// the row that replaces it takes its place. Waiting on subagents sits
+    /// well below prose, so it never reads as more of the reply.
+    @Test func theWorkingIndicatorSitsWhereTheNextStepWill() {
         let following = pieces(
             [message("m", .assistant, [.markdown("hi")])],
             status: .working
         )
-        #expect(following.last?.topInset == dimensions.workingIndicatorSpacing)
+        #expect(following.last?.topInset == dimensions.messageBlockSpacing)
+        let waiting = pieces([message("m", .assistant, [.markdown("hi")])], status: .waitingOnSubagents)
+        #expect(waiting.last?.topInset == dimensions.workingIndicatorSpacing)
         #expect(dimensions.workingIndicatorSpacing >= dimensions.messageSpacing)
 
         let afterCall = pieces([message("m", .assistant, [toolCall("t1")])], status: .working)
@@ -633,7 +644,7 @@ struct ChatPieceSplitterTests {
         )
         #expect(result.map(\.id) == ["m/0/0", "\(ChatStreamHandoff.unidentifiedLiveID)/0/0", "working"])
         #expect(result.map(\.segment) == [.single, .first, .last])
-        #expect(result[2].topInset == dimensions.workingIndicatorSpacing)
+        #expect(result[2].topInset == dimensions.messageBlockSpacing)
     }
 
     // MARK: - Reveal

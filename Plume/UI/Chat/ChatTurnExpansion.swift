@@ -4,9 +4,9 @@ import Foundation
 /// `ChatTurnCollapse`'s default. Kept per tab in memory, like the reading
 /// position, so a turn opened before a task switch is still open after it;
 /// never persisted. Observable, so a change made from outside the list
-/// rebuilds it. `ChatListCommands.reveal(pieceID:turnKey:)` makes one: it
-/// expands the turn holding a piece and scrolls to the piece once the
-/// rebuild brings it.
+/// rebuilds it. `ChatListCommands.reveal(pieceID:turnKey:group:)` makes one:
+/// it expands the turn or group holding a piece and scrolls to the piece
+/// once the rebuild brings it.
 ///
 /// A turn find opens (`expandForFind`) remembers the override it replaced,
 /// and folding puts exactly that back. Any other change to the turn hands it
@@ -15,20 +15,37 @@ import Foundation
 @Observable
 final class ChatTurnExpansion {
     private(set) var overrides: [String: Bool] = [:]
+    /// `ChatTurnCollapse.Policy.groupOverrides`. They outlast the turn
+    /// going from live to finished, since a group's id stays the same.
+    private(set) var groupOverrides: [String: [String: Bool]] = [:]
     /// `ChatTurnCollapse.Policy.sentAt`: when the user sent each turn whose
     /// optimistic row a transcript copy replaced, keyed by the copy.
     @ObservationIgnored private(set) var sentAt: [String: Date] = [:]
     /// The turns find opened, each with the override it replaced.
     @ObservationIgnored private var openedByFind: [String: ReplacedOverride] = [:]
+    /// The groups find opened, each with the override it replaced, by turn.
+    @ObservationIgnored private var groupsOpenedByFind: [String: [String: ReplacedOverride]] = [:]
 
     private struct ReplacedOverride {
         var value: Bool?
     }
 
-    func setExpanded(_ isExpanded: Bool, turn key: String) {
+    /// Returns whether the override changed.
+    @discardableResult
+    func setExpanded(_ isExpanded: Bool, turn key: String) -> Bool {
         openedByFind[key] = nil
-        guard overrides[key] != isExpanded else { return }
+        guard overrides[key] != isExpanded else { return false }
         overrides[key] = isExpanded
+        return true
+    }
+
+    /// Returns whether the override changed.
+    @discardableResult
+    func setExpanded(_ isExpanded: Bool, group id: String, turn key: String) -> Bool {
+        groupsOpenedByFind[key]?[id] = nil
+        guard groupOverrides[key]?[id] != isExpanded else { return false }
+        groupOverrides[key, default: [:]][id] = isExpanded
+        return true
     }
 
     /// Moves the turn an optimistic row opened to the key of the transcript
@@ -55,7 +72,9 @@ final class ChatTurnExpansion {
         let sentTimes = Dictionary(departed.map { ($0.id, $0.timestamp) }) { first, _ in first }
         for (old, new) in ChatListMotion.pairs(departed: ordered, arrived: arrived) {
             if let value = overrides.removeValue(forKey: old) { overrides[new] = value }
+            if let groups = groupOverrides.removeValue(forKey: old) { groupOverrides[new] = groups }
             if let replaced = openedByFind.removeValue(forKey: old) { openedByFind[new] = replaced }
+            if let groups = groupsOpenedByFind.removeValue(forKey: old) { groupsOpenedByFind[new] = groups }
             if let sent = sentTimes[old] ?? nil { sentAt[new] = sent }
             moved[old] = new
         }
@@ -72,10 +91,26 @@ final class ChatTurnExpansion {
         return true
     }
 
-    /// Puts back the override find replaced. Returns false, changing
-    /// nothing, once the turn has passed to the reader.
+    /// Opens one group for find, which folds it again with the turn.
+    /// Returns false when an override already holds it open.
+    func expandForFind(group id: String, turn key: String) -> Bool {
+        guard groupOverrides[key]?[id] != true else { return false }
+        groupsOpenedByFind[key, default: [:]][id] = ReplacedOverride(value: groupOverrides[key]?[id])
+        groupOverrides[key, default: [:]][id] = true
+        return true
+    }
+
+    /// Puts back the override find replaced, and folds the groups it
+    /// opened. Returns false, changing nothing, once the turn has passed to
+    /// the reader.
     func foldForFind(turn key: String) -> Bool {
-        guard let replaced = openedByFind.removeValue(forKey: key) else { return false }
+        let groups = groupsOpenedByFind.removeValue(forKey: key) ?? [:]
+        if !groups.isEmpty {
+            var remaining = groupOverrides[key] ?? [:]
+            for (id, replaced) in groups { remaining[id] = replaced.value }
+            groupOverrides[key] = remaining.isEmpty ? nil : remaining
+        }
+        guard let replaced = openedByFind.removeValue(forKey: key) else { return !groups.isEmpty }
         if overrides[key] != replaced.value { overrides[key] = replaced.value }
         return true
     }
@@ -83,10 +118,11 @@ final class ChatTurnExpansion {
     /// Hands a turn find opened to the reader, as it stands.
     func releaseFromFind(turn key: String) {
         openedByFind[key] = nil
+        groupsOpenedByFind[key] = nil
     }
 
     func isOpenedByFind(turn key: String) -> Bool {
-        openedByFind[key] != nil
+        openedByFind[key] != nil || groupsOpenedByFind[key]?.isEmpty == false
     }
 
     private static var byTab: [UUID: ChatTurnExpansion] = [:]

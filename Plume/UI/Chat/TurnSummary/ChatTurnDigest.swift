@@ -8,6 +8,20 @@ import Foundation
 /// not done, a call still running, or the agent's "Now I'll …", the model
 /// lists steps the agent has yet to take as done.
 nonisolated enum ChatTurnDigest {
+    /// How a turn handed over to the user, rather than stopping short.
+    enum Ask: Equatable, Hashable, Sendable {
+        case question
+        case plan
+
+        init?(_ message: ChatMessage) {
+            guard let call = ChatTurnCollapse.askCall(of: message) else { return nil }
+            switch call.interactive {
+            case .plan: self = .plan
+            case .questions, nil: self = .question
+            }
+        }
+    }
+
     struct Entry: Equatable, Sendable {
         enum Kind: Equatable, Sendable {
             case request
@@ -19,6 +33,8 @@ nonisolated enum ChatTurnDigest {
             case reply
             /// A finished turn that was cut off before its closing prose.
             case noReply
+            /// A finished turn that ended by asking the user something.
+            case asked(Ask)
         }
 
         var kind: Kind
@@ -35,6 +51,8 @@ nonisolated enum ChatTurnDigest {
             case .input: "Input: \(text)"
             case .reply: "Final reply: \(text)"
             case .noReply: "Final reply: none, the turn stopped first"
+            case .asked(.question): "Ended: asked the user a question"
+            case .asked(.plan): "Ended: presented a plan for the user to approve"
             }
         }
     }
@@ -46,18 +64,21 @@ nonisolated enum ChatTurnDigest {
 
     /// Nil-free and in order. Empty when the turn did nothing a summary
     /// could name, such as a Codex turn with no items yet, or a live turn
-    /// with no call answered.
+    /// with no call answered. Without `endsInReply`, as for a group's run of
+    /// work, nothing in `work` is a reply and its end is no stop.
     static func entries(
         opener: ChatMessage,
         work: some BidirectionalCollection<ChatMessage>,
         isFinished: Bool = true,
-        isInterrupted: Bool = false
+        isInterrupted: Bool = false,
+        endsInReply: Bool = true,
+        asked: Ask? = nil
     ) -> [Entry] {
         var result: [Entry] = []
         if isFinished, let request = prose(of: opener) {
             result.append(Entry(kind: .request, text: trimmed(request, to: requestLimit)))
         }
-        let replyID = isFinished ? ChatTurnCollapse.replyMessage(of: work, replyIsFinal: true)?.id : nil
+        let replyID = isFinished && endsInReply ? ChatTurnCollapse.replyMessage(of: work, replyIsFinal: true)?.id : nil
         var workEntries = 0
         for message in work {
             switch message.role {
@@ -105,7 +126,9 @@ nonisolated enum ChatTurnDigest {
             }
         }
         guard workEntries > 0 else { return [] }
-        if isFinished, !result.contains(where: { $0.kind == .reply }), stoppedEarly(work, isInterrupted: isInterrupted) {
+        if isFinished, endsInReply, let asked {
+            result.append(Entry(kind: .asked(asked), text: ""))
+        } else if isFinished, endsInReply, !result.contains(where: { $0.kind == .reply }), stoppedEarly(work, isInterrupted: isInterrupted) {
             result.append(Entry(kind: .noReply, text: ""))
         }
         return result

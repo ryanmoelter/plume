@@ -248,6 +248,17 @@ struct ChatRevealModelTests {
         #expect(reveal.isSettled)
     }
 
+    @Test func aSettledMessageFoldedWhileSettlingKeepsWhatItShowed() throws {
+        guard AppSettings.shared.animateCharacterReveal else { return }
+        let model = makeAwakeModel()
+        model.update(targets: [(messageID: "a", length: 60)])
+        model.update(targets: [(messageID: "a", length: 0)], settling: ["a"], rebasing: ["a": 0])
+        let reveal = try #require(model.reveal(for: "a"))
+        #expect(reveal.position == 60)
+        #expect(reveal.isSettled)
+        #expect(reveal.state(across: 10, 20).isShown)
+    }
+
     @Test func aSettledMessageGrowingOtherwiseRevealsTheDifference() throws {
         guard AppSettings.shared.animateCharacterReveal else { return }
         let model = makeAwakeModel()

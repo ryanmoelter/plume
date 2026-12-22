@@ -204,6 +204,8 @@ enum AccessibilityID {
     static let debugUpdatesCheckBackgroundButton = "debug-updates-check-background-button"
     static let debugUpdatesResetStateButton = "debug-updates-reset-state-button"
     static let debugSwitchSlowMotionPicker = "debug-switch-slow-motion-picker"
+    static let debugFoldSpeedPicker = "debug-fold-speed-picker"
+    static let debugFoldReplayButton = "debug-fold-replay-button"
     static let debugThemeOverridePicker = "debug-theme-override-picker"
     static let debugGreetingOverridePicker = "debug-greeting-override-picker"
 
@@ -763,7 +765,11 @@ enum AccessibilityID {
     /// Any other transcript notice; `value` is its title.
     static let chatNotice = "chat-notice"
     static let chatTurnToggle = "chat-turn-toggle"
-    /// A collapsed turn's bulleted summary, labelled with its turn key.
+    /// A run of a turn's work between its text, labelled with its piece id.
+    /// Its `value` reads as `chatTurnToggle`'s does.
+    static let chatTurnGroup = "chat-turn-group"
+    /// A collapsed turn's or group's bulleted summary, labelled with its
+    /// turn key or group id.
     /// `value` is the bullets, one per line.
     static let chatTurnSummary = "chat-turn-summary"
     /// Always registered; `value` reads `shown` or `hidden`.

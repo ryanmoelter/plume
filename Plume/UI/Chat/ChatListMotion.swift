@@ -6,6 +6,29 @@ import Foundation
 /// A piece that has just arrived starts at zero height, and that growth is
 /// what pushes the conversation up.
 enum ChatListMotion {
+    /// How long the working indicator waits to grow in under a live group
+    /// that just settled: about as long as the group's wipe takes to clear
+    /// its live caption (`FadeWipeText.wipe`).
+    static let indicatorHandoffDelay: TimeInterval = 0.3
+
+    /// The arrivals that wait `indicatorHandoffDelay` before growing in:
+    /// the working indicator, when the live group above it settled in the
+    /// same build because text followed it. The group's caption is still
+    /// wiping from the activity to "Worked for", so an indicator growing in
+    /// at once would read live beside it.
+    static func delayedArrivals(previous: [ChatPiece], current: [ChatPiece], arrivals: Set<String>) -> Set<String> {
+        guard arrivals.contains(ChatPieceSplitter.workingID) else { return [] }
+        let wasLive = Set(previous.compactMap { piece -> String? in
+            guard case .turnGroup(let group) = piece.content, group.activity != nil, !group.isExpanded else { return nil }
+            return group.id
+        })
+        let settled = current.contains { piece in
+            guard case .turnGroup(let group) = piece.content else { return false }
+            return wasLive.contains(group.id) && group.activity == nil
+        }
+        return settled ? [ChatPieceSplitter.workingID] : []
+    }
+
     /// The ids in `current` that `previous` did not have.
     ///
     /// Empty on the first build, which has no previous ids: a tab opening
@@ -30,9 +53,12 @@ enum ChatListMotion {
     /// opened hands off to the new row's, since the turn's key is the id of
     /// the message that opened it.
     ///
-    /// The working indicator also hands off to the collapsed live turn's
-    /// row when the row replaces it, so the line stays put rather than
-    /// fading out while the row grows in beside it.
+    /// The working indicator also hands off to the live group
+    /// when the group replaces it, so the line stays put rather than
+    /// fading out while the row grows in beside it. And a turn's last group
+    /// row hands off to the turn's row when the turn folds at its end: the
+    /// group sits where the turn's row lands, right above the reply, so one
+    /// row stays while the work above it closes up.
     static func handoffs(
         previous: [ChatPiece],
         current: [ChatPiece],
@@ -41,6 +67,7 @@ enum ChatListMotion {
         let currentIDs = Set(current.map(\.id))
         let previousIDs = Set(previous.map(\.id))
         var handoffs = indicatorHandoff(previous: previous, current: current, previousIDs: previousIDs, currentIDs: currentIDs)
+            .merging(foldHandoffs(previous: previous, current: current, previousIDs: previousIDs, currentIDs: currentIDs)) { $1 }
         let currentMessageIDs = Set(current.map(\.messageID))
         let departed = orderedMessageIDs(of: previous) {
             $0.role == .user && OptimisticRow.isOptimistic(messageID: $0.messageID)
@@ -83,10 +110,30 @@ enum ChatListMotion {
             return [:]
         }
         let row = current.first { piece in
-            guard !previousIDs.contains(piece.id), case .turnToggle(let toggle) = piece.content else { return false }
-            return toggle.activity != nil && !toggle.isExpanded
+            guard !previousIDs.contains(piece.id), case .turnGroup(let group) = piece.content else { return false }
+            return group.activity != nil && !group.isExpanded
         }
         return row.map { [$0.id: indicator.id] } ?? [:]
+    }
+
+    private static func foldHandoffs(
+        previous: [ChatPiece],
+        current: [ChatPiece],
+        previousIDs: Set<String>,
+        currentIDs: Set<String>
+    ) -> [String: String] {
+        var lastGroup: [String: String] = [:]
+        for piece in previous where !currentIDs.contains(piece.id) {
+            guard case .turnGroup(let group) = piece.content else { continue }
+            lastGroup[group.turnKey] = piece.id
+        }
+        guard !lastGroup.isEmpty else { return [:] }
+        var handoffs: [String: String] = [:]
+        for piece in current where !previousIDs.contains(piece.id) {
+            guard case .turnToggle(let toggle) = piece.content, let group = lastGroup[toggle.turnKey] else { continue }
+            handoffs[piece.id] = group
+        }
+        return handoffs
     }
 
     /// Each departed optimistic row paired with the arrived row that is its
@@ -119,11 +166,16 @@ enum ChatListMotion {
     ///
     /// The working indicator's pair is never carried: its id comes back
     /// every turn, so a carried pair would hand a later turn's indicator,
-    /// and any anchor on it, to an old turn's row.
+    /// and any anchor on it, to an old turn's row. Nor is a group's: the
+    /// group comes back when the reader expands the turn, and a pair would
+    /// keep it from folding away again.
     static func handoffs(_ new: [String: String], carrying carried: [String: String], current: [String]) -> [String: String] {
         guard !carried.isEmpty else { return new }
         let currentIDs = Set(current)
-        let kept = carried.filter { currentIDs.contains($0.key) && $0.value != ChatPieceSplitter.workingID }
+        let kept = carried.filter { pair in
+            currentIDs.contains(pair.key) && pair.value != ChatPieceSplitter.workingID
+                && !ChatTurnCollapse.Group.isID(pair.value)
+        }
         return new.merging(kept) { new, _ in new }
     }
 

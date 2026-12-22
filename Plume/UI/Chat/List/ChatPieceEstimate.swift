@@ -15,7 +15,7 @@ enum ChatPieceEstimate {
             CGFloat(segment.items.count) * 24
         case .thinking, .toolCall, .injected, .slashCommandPrompt, .working, .waitingOnSubagents, .agentMessageToggle:
             27
-        case .turnToggle:
+        case .turnToggle, .turnGroup:
             27
         case let .turnSummary(bullets):
             CGFloat(bullets.count) * 18
