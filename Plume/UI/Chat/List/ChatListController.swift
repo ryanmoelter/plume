@@ -326,6 +326,9 @@ final class ChatListController: NSObject {
     private var pendingRestore: ChatReadingPosition?
     private var consumedArrivals: Set<String> = []
     private var arriving: Set<String> = []
+    /// Rows arriving in, or leaving, a bubble whose other rows stay. Only
+    /// their content fades, so the bubble's fill stays solid around them.
+    private var fadesInsideBubble: Set<String> = []
     /// Pieces that fade and collapse in place of vanishing — a working
     /// indicator, or the rows a collapsing agent message hides — each keyed
     /// to the nearest piece above it that stays.
@@ -579,7 +582,11 @@ final class ChatListController: NSObject {
                 }
                 model.snapDisplayHeights()
                 model.trailingInset = new.trailingInset
-                for host in hosts.values { host.state.containerHeight = nil; host.view.alphaValue = 1 }
+                for host in hosts.values {
+                    host.state.containerHeight = nil
+                    resetOpacity(of: host)
+                }
+                fadesInsideBubble.removeAll()
                 arriving.removeAll()
             } else {
                 for (id, host) in hosts { host.state.containerHeight = model.displayHeight(of: id) }
@@ -620,14 +627,15 @@ final class ChatListController: NSObject {
             if departure.isFold, foldsMove, let host = hosts[id] {
                 returnedFolds[id] = .init(
                     height: model.displayHeight(of: id), contentTop: host.state.foldContentTop ?? 0,
-                    opacity: host.view.alphaValue
+                    opacity: shownOpacity(of: host)
                 )
             } else {
                 model.setGapOffset(0, for: id)
             }
             departing[id] = nil
             animator.cancelEase(id)
-            hosts[id]?.view.alphaValue = 1
+            fadesInsideBubble.remove(id)
+            hosts[id].map(resetOpacity)
             returned.insert(id)
         }
         let openings = allowsDepartures && foldsMove
@@ -1278,10 +1286,10 @@ final class ChatListController: NSObject {
                 model.setDisplayHeight(value, for: key)
                 host.state.containerHeight = value
                 if arriving.contains(key) {
-                    host.view.alphaValue = ease.progress(at: now)
+                    setOpacity(ease.progress(at: now), of: key, host)
                 } else if let departure = departing[key] {
                     let progress = ease.progress(at: now)
-                    host.view.alphaValue = departure.hidesAtOnce ? 0 : 1 - progress
+                    setOpacity(departure.hidesAtOnce ? 0 : 1 - progress, of: key, host)
                 }
             } else {
                 model.setDisplayHeight(value, for: key)
@@ -1330,7 +1338,9 @@ final class ChatListController: NSObject {
     }
 
     var realizedIDs: Set<String> { Set(hosts.keys) }
-    func opacity(of id: String) -> CGFloat? { hosts[id]?.view.alphaValue }
+    func opacity(of id: String) -> CGFloat? { hosts[id].map(shownOpacity) }
+    /// The opacity of the row's host, wash and all.
+    func hostOpacity(of id: String) -> CGFloat? { hosts[id]?.view.alphaValue }
     func hostFrame(of id: String) -> CGRect? { hosts[id]?.view.frame }
     /// Where the layout puts a row, which a pass skipped over its budget
     /// has yet to move its host to.
@@ -1371,6 +1381,10 @@ final class ChatListController: NSObject {
         let handedOver = Set(inputs.handoffs.values)
         let shownTurns = Set(inputs.pieces.lazy.compactMap(\.turnKey))
         var survivor: String?
+        lazy var keptBubbles = Set(next.values.compactMap { item -> String? in
+            guard case .piece(let piece) = item, piece.wash.isBubble else { return nil }
+            return Self.bubbleKey(of: piece)
+        })
         for (index, piece) in previous.enumerated() {
             if next[piece.id] != nil {
                 survivor = piece.id
@@ -1392,10 +1406,45 @@ final class ChatListController: NSObject {
             departure.drawn = .init(
                 height: gap + model.displayHeight(of: piece.id),
                 contentTop: gap + (hosts[piece.id]?.state.foldContentTop ?? 0),
-                opacity: hosts[piece.id]?.view.alphaValue ?? 1
+                opacity: hosts[piece.id].map(shownOpacity) ?? 1
             )
             departing[piece.id] = departure
+            if isFold, piece.wash.isBubble, keptBubbles.contains(Self.bubbleKey(of: piece)) {
+                fadesInsideBubble.insert(piece.id)
+            }
         }
+    }
+
+    /// Which bubble a piece belongs to: another agent's message inside a
+    /// user message is a bubble of its own.
+    private static func bubbleKey(of piece: ChatPiece) -> String { piece.agentMessageKey ?? piece.messageID }
+
+    /// Whether `piece` arrives in a bubble already on screen, beside a row
+    /// of it that is neither arriving nor leaving.
+    private func arrivesInShownBubble(_ piece: ChatPiece) -> Bool {
+        guard piece.wash.isBubble else { return false }
+        let key = Self.bubbleKey(of: piece)
+        return hosts.keys.contains { id in
+            guard id != piece.id, !arriving.contains(id), departing[id] == nil,
+                  case .piece(let other)? = items[id] else { return false }
+            return other.wash.isBubble && Self.bubbleKey(of: other) == key
+        }
+    }
+
+    private func setOpacity(_ opacity: CGFloat, of id: String, _ host: Host) {
+        if fadesInsideBubble.contains(id) {
+            if host.view.alphaValue != 1 { host.view.alphaValue = 1 }
+            if host.state.contentOpacity != opacity { host.state.contentOpacity = opacity }
+        } else {
+            host.view.alphaValue = opacity
+        }
+    }
+
+    private func shownOpacity(of host: Host) -> CGFloat { host.state.contentOpacity ?? host.view.alphaValue }
+
+    private func resetOpacity(of host: Host) {
+        host.view.alphaValue = 1
+        if host.state.contentOpacity != nil { host.state.contentOpacity = nil }
     }
 
     /// Where a fold's row goes, from the pieces the list now holds: the
@@ -1528,7 +1577,7 @@ final class ChatListController: NSObject {
                 consumedArrivals.insert(row.id)
             } else {
                 departing[row.id]?.isCollapsing = true
-                if arriving.contains(row.id), hosts[row.id]?.view.alphaValue == 0 { departing[row.id]?.hidesAtOnce = true }
+                if arriving.contains(row.id), hosts[row.id].map(shownOpacity) == 0 { departing[row.id]?.hidesAtOnce = true }
             }
             arriving.remove(row.id)
             guard let host = hosts[row.id], let item = items[row.id] else { continue }
@@ -1577,7 +1626,7 @@ final class ChatListController: NSObject {
                 guard let host = hosts[row.id] else { continue }
                 drawn[row.id] = .init(
                     height: model.displayHeight(of: row.id), contentTop: host.state.foldContentTop ?? 0,
-                    opacity: host.view.alphaValue
+                    opacity: shownOpacity(of: host)
                 )
             }
             finishFold(key, at: lastFrame ?? CACurrentMediaTime())
@@ -1585,7 +1634,8 @@ final class ChatListController: NSObject {
                 ended.insert(row.id)
                 guard drawn[row.id] == nil else { continue }
                 model.setGapOffset(0, for: row.id)
-                hosts[row.id]?.view.alphaValue = 1
+                fadesInsideBubble.remove(row.id)
+                hosts[row.id].map(resetOpacity)
             }
         }
         return (ended, drawn)
@@ -1599,7 +1649,7 @@ final class ChatListController: NSObject {
             guard let host = hosts[row.id] else { continue }
             if host.state.containerHeight != frame.height { host.state.containerHeight = frame.height }
             if host.state.foldContentTop != frame.contentTop { host.state.foldContentTop = frame.contentTop }
-            host.view.alphaValue = departing[row.id]?.hidesAtOnce == true ? 0 : frame.opacity
+            setOpacity(departing[row.id]?.hidesAtOnce == true ? 0 : frame.opacity, of: row.id, host)
         }
         guard let summary = run.summary, let first = run.rows.first else { return }
         // The gap above the summary row opens on the far side of the run, so
@@ -1652,7 +1702,8 @@ final class ChatListController: NSObject {
         guard let host = hosts[id] else { return }
         host.state.foldContentTop = nil
         host.state.containerHeight = inputs.animate ? model.targetHeight(of: id) : nil
-        host.view.alphaValue = 1
+        fadesInsideBubble.remove(id)
+        resetOpacity(of: host)
         if let item = items[id] { applyClipping(for: item, view: host.view, state: host.state) }
     }
 
@@ -1777,9 +1828,9 @@ final class ChatListController: NSObject {
         // Its height carries the gap from here on.
         animator.cancelEase(Self.gapEasePrefix + id)
         model.setGapOffset(0, for: id)
-        if arriving.contains(id), host.view.alphaValue == 0 { departing[id]?.hidesAtOnce = true }
+        if arriving.contains(id), shownOpacity(of: host) == 0 { departing[id]?.hidesAtOnce = true }
         finishArrival(id)
-        if departing[id]?.hidesAtOnce == true { host.view.alphaValue = 0 }
+        if departing[id]?.hidesAtOnce == true { setOpacity(0, of: id, host) }
         model.setDisplayHeight(departure.drawn.height, for: id)
         host.state.containerHeight = departure.drawn.height
         animator.ease(id, from: departure.drawn.height, to: 0, duration: 0.2)
@@ -1787,7 +1838,8 @@ final class ChatListController: NSObject {
 
     private func finishArrival(_ id: String) {
         guard arriving.remove(id) != nil else { return }
-        hosts[id]?.view.alphaValue = 1
+        if departing[id] == nil { fadesInsideBubble.remove(id) }
+        hosts[id].map(resetOpacity)
     }
 
     /// The offset the current policy asks for, before clamping.
@@ -2076,9 +2128,10 @@ final class ChatListController: NSObject {
         let arrives = inputs.arrivals.contains(id) && !consumedArrivals.contains(id)
         if arrives { consumedArrivals.insert(id) }
         if arrives, inputs.animate, model.viewportHeight > 0, documentView.window != nil {
+            if case .piece(let piece) = item, arrivesInShownBubble(piece) { fadesInsideBubble.insert(id) }
             arriving.insert(id)
             model.setDisplayHeight(0, for: id)
-            view.alphaValue = 0
+            setOpacity(0, of: id, host)
             state.containerHeight = 0
             let delay = inputs.delayedArrivals.contains(id) ? ChatListMotion.indicatorHandoffDelay : 0
             animator.ease(id, from: 0, to: measured, duration: 0.2, delay: delay)
@@ -2155,6 +2208,7 @@ final class ChatListController: NSObject {
         hosts[id] = nil
         selection.release(id)
         finishArrival(id)
+        fadesInsideBubble.remove(id)
         animator.cancelEase(id)
         // Dropped rather than kept: a pooled root that came back for the
         // same id would keep its `@State`, and it holds its own graph.
