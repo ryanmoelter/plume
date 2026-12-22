@@ -150,7 +150,13 @@ Plume only from outside the sandbox. `CodexAgentTools.gate` decides:
 
 Plan mode changes nothing here, because it doesn't change the sandbox. The card
 names the recipient, and the message goes to that agent even if its name changes
-before the user answers.
+before the user answers. If no single open agent matches, the card says so, and
+the approved call returns the refusal decided when the card appeared. It never
+looks the name up again.
+
+A denied call returns what the user declined, such as "The user declined to send
+this message." If the user typed a reason, "The user's reason: <reason>" follows.
+The child-session tools do the same.
 
 A Plume subagent gets only the list and message tools. Both act as the agent that
 started it, as its `plume` commands do.

@@ -295,6 +295,14 @@ final class CodexSession: AgentSession, SideQuestionSession {
         let declinedText: String
         /// Passed whether the user approved the call.
         let run: (Bool) async -> PlumeMCPServer.ToolResult
+
+        /// What the agent reads when the user denies the call.
+        func declinedText(denial: String) -> String {
+            let reason = PlanResolution.isRejection(denial)
+                ? PlanResolution.rejectionReason(from: denial)
+                : denial.trimmedNonEmpty
+            return reason.map { "\(declinedText) The user's reason: \($0)" } ?? declinedText
+        }
     }
 
     var childSessionCollaborationMode: CodexCollaborationMode {
@@ -1194,7 +1202,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         if childToolApprovals[permission.id] != nil {
             switch decision {
             case .allow: _ = resolveChildToolApproval(permission.id, requestID: id, approved: true)
-            case .deny: _ = resolveChildToolApproval(permission.id, requestID: id, approved: false)
+            case .deny(let message): _ = resolveChildToolApproval(permission.id, requestID: id, approved: false, denial: message)
             }
             return
         }
@@ -1940,7 +1948,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         }
     }
 
-    private func resolveChildToolApproval(_ key: String, requestID: CodexRPC.RequestID, approved: Bool) -> Bool {
+    private func resolveChildToolApproval(_ key: String, requestID: CodexRPC.RequestID, approved: Bool, denial: String = "") -> Bool {
         guard let tool = childToolApprovals.removeValue(forKey: key) else { return false }
         permissionKinds.removeValue(forKey: key)
         pendingPermissions.removeAll { $0.id == key }
@@ -1948,7 +1956,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         if approved {
             runChildTool(tool, id: requestID, approved: true)
         } else {
-            client.respond(to: requestID, result: CodexPresenceTool.result(tool.declinedText, success: false))
+            client.respond(to: requestID, result: CodexPresenceTool.result(tool.declinedText(denial: denial), success: false))
         }
         return true
     }

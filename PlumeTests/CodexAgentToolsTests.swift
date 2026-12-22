@@ -342,8 +342,10 @@ struct CodexAgentToolsTests {
         let declined = try #require(session.pendingPermissions.first)
         #expect(declined.displayName == "Message another agent")
         #expect(declined.toolUseID == "turn#call-1")
-        session.resolve(declined, with: .deny(message: "No"))
-        #expect(server.reply(1)?["result"]?["success"] == .bool(false))
+        session.resolve(declined, with: .deny(message: PlanResolution.denialMessage(reason: " Ask Dan instead ")))
+        #expect(server.reply(1)?["result"] == CodexPresenceTool.result(
+            "The user declined to send this message. The user's reason: Ask Dan instead", success: false
+        ))
 
         server.call(2, "plume_message_agent", #"{"to":"Ben","text":"Allowed text"}"#)
         #expect(server.reply(2) == nil)
@@ -356,6 +358,26 @@ struct CodexAgentToolsTests {
         server.call(3, "plume_message_agent", #"{"to":"Ben","text":"From a native subagent"}"#, thread: "other")
         #expect(server.reply(3)?["result"] == nil)
         #expect(session.pendingPermissions.isEmpty)
+    }
+
+    @Test(arguments: [
+        ("plume_list_agents", "{}", "The user declined to list the agents."),
+        ("plume_message_agent", #"{"to":"Ben","text":"Hi"}"#, "The user declined to send this message."),
+        ("plume_watch_quota", "{}", "The user declined to watch the quota."),
+        ("plume_unwatch_quota", "{}", "The user declined to stop watching the quota."),
+    ])
+    func aDeniedCallTellsTheAgentWhy(tool: String, arguments: String, declined: String) async throws {
+        let cody = try agent("Cody", provider: .codex)
+        let server = Server(approvalPolicy: "on-request")
+        let session = try await start(cody, on: server, profile: .codexWorkspace)
+        defer { session.stop(); forget(cody) }
+        for (id, reason, expected) in [(1, "", declined), (2, "Not now", "\(declined) The user's reason: Not now")] {
+            server.call(id, tool, arguments)
+            session.resolve(
+                try #require(session.pendingPermissions.first), with: .deny(message: PlanResolution.denialMessage(reason: reason))
+            )
+            #expect(server.reply(id)?["result"] == CodexPresenceTool.result(expected, success: false))
+        }
     }
 
     @Test func fullAccessSendsAtOnceUntilTheUserLeavesIt() async throws {
