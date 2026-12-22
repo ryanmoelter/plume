@@ -121,9 +121,9 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
         held = notes.filter(isNotSuperseded) + held
     }
 
-    /// Notes taken for a message of the user's that never reached the
-    /// parent go back where they were, so a waking one can still wake it.
-    mutating func userMessageWithdrawn(_ taken: Taken, _ activity: Activity) -> [Note]? {
+    /// Notes taken for a turn that never carried them go back where they
+    /// were, so a waking one can still wake the parent.
+    mutating func notesPutBack(_ taken: Taken, _ activity: Activity) -> [Note]? {
         held = taken.held.filter(isNotSuperseded) + held
         waking = taken.waking.filter(isNotSuperseded) + waking
         if messageWaitingSince == nil, waking.contains(where: { $0.kind != .turnReport }) {

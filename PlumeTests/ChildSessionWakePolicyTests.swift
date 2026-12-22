@@ -148,7 +148,7 @@ struct ChildSessionWakePolicyTests {
         let taken = policy.userWillSend()
         #expect(policy.isEmpty)
 
-        #expect(policy.userMessageWithdrawn(taken, parentWorking) == nil)
+        #expect(policy.notesPutBack(taken, parentWorking) == nil)
         #expect(policy.parentTurnFinished(interrupted: false, idle) == [note(childA, "held"), message(childB, "wake")])
     }
 
@@ -158,7 +158,7 @@ struct ChildSessionWakePolicyTests {
         let taken = policy.userWillSend()
         _ = policy.noteArrived(note(childA, "new"), wakes: true, parentWorking)
 
-        _ = policy.userMessageWithdrawn(taken, parentWorking)
+        _ = policy.notesPutBack(taken, parentWorking)
 
         #expect(policy.parentTurnFinished(interrupted: false, idle) == [note(childA, "new")])
     }
@@ -292,7 +292,7 @@ struct ChildSessionWakePolicyTests {
         var policy = ChildSessionWakePolicy()
         _ = policy.noteArrived(message(childA, "ready"), wakes: true, .init(parentIsWorking: true, now: start))
         let taken = policy.userWillSend()
-        #expect(policy.userMessageWithdrawn(taken, working(after: 60)) == nil)
+        #expect(policy.notesPutBack(taken, working(after: 60)) == nil)
         #expect(policy.childrenChanged(working(after: 61)) == nil)
         #expect(policy.childrenChanged(working(after: 62)) == [message(childA, "ready")])
     }

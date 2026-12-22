@@ -91,6 +91,10 @@ final class ChildSessionCoordinator {
             guard let self, let tab, tab.isSessionOpen else { return }
             self.hostMessagesReturned(messages, by: tab)
         }
+        session.onHostMessagesMissedTurn = { [weak self, weak tab] messages in
+            guard let self, let tab, tab.isSessionOpen else { return }
+            self.hostMessagesMissedTurn(messages, in: tab)
+        }
         session.onHostMessagesWritten = { [weak self, weak tab] messages in
             guard let self, let tab else { return }
             self.recordReplies(in: messages, sent: true, toParent: tab)
@@ -917,7 +921,7 @@ final class ChildSessionCoordinator {
         quotaAlertsBeingDelivered[tabID]?.removeAll { $0.isQuotaAlert(on: windows) }
         let session = AgentSessionManager.shared.existingSession(for: tabID) as? HeadlessSession
         session?.discardUnreadHostMessages { message in
-            guard case .outsideNotes(let notes) = message.origin else { return false }
+            guard case .outsideNotes(let notes, _) = message.origin else { return false }
             return notes.allSatisfy { $0.isQuotaAlert(on: windows) }
         }
     }
@@ -1037,13 +1041,10 @@ final class ChildSessionCoordinator {
         recordReplies(in: messages, sent: false, toParent: tab)
         for message in messages {
             switch message.origin {
-            case .notes(let notes), .outsideNotes(let notes):
+            case .notes(let notes), .outsideNotes(let notes, _):
                 hold(notes, for: tab)
             case .preamble(let taken):
-                var policy = policies[tab.id] ?? ChildSessionWakePolicy()
-                let due = policy.userMessageWithdrawn(taken, activity(of: tab))
-                policies[tab.id] = policy
-                settle(tab, due)
+                putBack(taken, for: tab)
             case .fromParent(let text):
                 guard let parent = parent(of: tab) else { continue }
                 let note = ChildSessionFormats.messageRemovedNote(child: participant(tab), text: text)
@@ -1052,6 +1053,25 @@ final class ChildSessionCoordinator {
                 break
             }
         }
+    }
+
+    /// Notes `tab`'s turn ended without taking wait again as they were, so a
+    /// waking one wakes the tab once that turn has reported.
+    private func hostMessagesMissedTurn(_ messages: [HostMessage], in tab: TaskTab) {
+        for message in messages {
+            guard case .outsideNotes(let notes, let wakes) = message.origin else {
+                hostMessagesReturned([message], by: tab)
+                continue
+            }
+            putBack(wakes ? .init(waking: notes) : .init(held: notes), for: tab)
+        }
+    }
+
+    private func putBack(_ taken: ChildSessionWakePolicy.Taken, for tab: TaskTab) {
+        var policy = policies[tab.id] ?? ChildSessionWakePolicy()
+        let due = policy.notesPutBack(taken, activity(of: tab))
+        policies[tab.id] = policy
+        settle(tab, due)
     }
 
     private func takePreamble(forParent tabID: UUID) -> HostMessage? {

@@ -57,8 +57,10 @@ struct QuotaWatchCoordinatorTests {
         return tab
     }
 
-    private func agent() throws -> Agent {
-        let tab = try tab()
+    private func agent(startedBy parent: Agent? = nil) throws -> Agent {
+        let tab = try parent.map {
+            TaskStore.addChildTab(to: try #require($0.tab.task), parent: $0.tab, in: context)
+        } ?? tab()
         let task = try #require(tab.task)
         let session = try #require(AgentSessionManager.shared.session(for: tab.id, taskID: task.id) as? HeadlessSession)
         let lines = Lines()
@@ -162,17 +164,39 @@ struct QuotaWatchCoordinatorTests {
     }
 
     /// Written with no tool call open, it could become a turn of its own.
-    @Test func aQuietAlertWaitsForAToolCall() async throws {
+    @Test(arguments: [false, true])
+    func anAlertWaitsForAToolCall(quiet: Bool) async throws {
         let agent = try agent()
         defer { forget(agent) }
         await use(0.5)
-        watches.watch(agent.tab, isQuiet: true)
+        watches.watch(agent.tab, isQuiet: quiet)
         agent.session.submit(text: "busy")
 
         await use(0.71)
         #expect(agent.lines.alerts.isEmpty)
         try openToolCall(in: agent.session)
         #expect(agent.lines.alerts.count == 1)
+    }
+
+    @Test func anAlertTheTurnNeverTookWakesTheAgentAfterItReports() async throws {
+        let parent = try agent()
+        let child = try agent(startedBy: parent)
+        defer {
+            forget(child)
+            forget(parent)
+        }
+        await use(0.5)
+        watches.watch(child.tab)
+        child.session.submit(QueuedMessage(parts: [
+            .host(HostMessage(display: [.text("Go")], wire: [.text("Go")], origin: .fromParent(text: "Go")))
+        ]))
+        await use(0.71)
+        #expect(child.lines.alerts.isEmpty)
+
+        try finishTurn(child.session)
+        #expect(child.lines.alerts.count == 1)
+        #expect(child.session.isWorking)
+        #expect(parent.lines.all.contains { $0.contains("DONE") })
     }
 
     @Test func aQuietAlertTheTurnNeverTookRidesTheNextOne() async throws {

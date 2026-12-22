@@ -31,12 +31,12 @@ extension ChildSessionCoordinator {
             let message = HostMessage(
                 display: [.text(ChildSessionFormats.summary(ofNotes: note.text))],
                 wire: [.text(note.text)],
-                origin: .outsideNotes([note])
+                origin: .outsideNotes([note], wakes: !isQuiet)
             )
             let session = AgentSessionManager.shared.existingSession(for: tab.id)
             // Antigravity takes nothing into a running prompt.
             if let claude = session as? HeadlessSession {
-                if claude.steer(message, startsNoTurn: isQuiet) { return }
+                if claude.steer(message) { return }
             } else if let codex = session as? CodexSession {
                 if await codex.steer(message) { return }
             }
