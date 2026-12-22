@@ -225,11 +225,17 @@ nonisolated enum TerminalHistoryTrimmer {
     static let maxLines = 2000
     static let maxBytes = 256 * 1024
 
-    /// Nil when nothing visible is left, which means the checkpoint should go.
-    /// Otherwise bracketed and ending in a newline.
-    static func prepare(_ screen: String, maxLines: Int = maxLines, maxBytes: Int = maxBytes) -> String? {
+    /// Nil when nothing visible is left. Otherwise bracketed and ending in a
+    /// newline, without the line an earlier restore printed as `marker`.
+    static func prepare(
+        _ screen: String,
+        droppingMarker marker: String? = nil,
+        maxLines: Int = maxLines,
+        maxBytes: Int = maxBytes
+    ) -> String? {
         let sanitized = TerminalHistorySanitizer.sanitize(String(newestLines(of: screen, count: maxLines)))
         var lines = sanitized.split(separator: "\n", omittingEmptySubsequences: false).map(trimmingTrailingSpaces)
+        if let marker { lines.removeAll { $0 == marker } }
         while let last = lines.last, !hasVisibleText(last) { lines.removeLast() }
         lines = Array(lines.suffix(maxLines))
 

@@ -1,5 +1,26 @@
 import Foundation
+import SwiftData
 import os
+
+/// Saved output on its way into a new shell.
+nonisolated struct TerminalReplay: Equatable {
+    /// The file the shell prints, then deletes.
+    let copy: URL
+    /// The line that ends it.
+    let marker: String
+
+    /// Whether `screen` can replace the checkpoint. Until the marker shows up
+    /// it may hold only part of the saved output. A user can clear the marker
+    /// away, so a shell that has been up for a while counts too.
+    func isPrinted(on screen: String, sinceStart elapsed: Duration) -> Bool {
+        if screen.split(separator: "\n").contains(where: { $0 == marker }) { return true }
+        return elapsed > .seconds(10) && !FileManager.default.fileExists(atPath: copy.path)
+    }
+
+    func discard() {
+        try? FileManager.default.removeItem(at: copy)
+    }
+}
 
 /// The checkpoint files behind terminal history: one sanitized text file per
 /// tab, and the replay copies a restoring shell prints and deletes.
@@ -30,18 +51,22 @@ nonisolated final class TerminalHistoryDisk: @unchecked Sendable {
     }
 
     /// Trims `screen` off the main thread and rewrites the checkpoint only
-    /// when the result changed. Nothing visible left deletes it.
-    func write(screen: String, tabID: UUID) {
+    /// when the result changed. A capture of the same text still moves the
+    /// file's date, which the marker shows and the sweep reads.
+    ///
+    /// A blank screen keeps the checkpoint: a shell that has not printed yet
+    /// looks the same as one with nothing to save.
+    func write(screen: String, tabID: UUID, droppingMarker marker: String? = nil) {
         queue.async { [self] in
-            guard let text = TerminalHistoryTrimmer.prepare(screen) else {
-                removeCheckpoint(tabID)
+            guard let text = TerminalHistoryTrimmer.prepare(screen, droppingMarker: marker) else { return }
+            let hash = text.hashValue
+            let url = file(for: tabID)
+            if writtenHashes[tabID] == hash,
+               (try? FileManager.default.setAttributes([.modificationDate: now()], ofItemAtPath: url.path)) != nil {
                 return
             }
-            let hash = text.hashValue
-            guard writtenHashes[tabID] != hash else { return }
             do {
                 try createPrivateDirectory(directory)
-                let url = file(for: tabID)
                 try Data(text.utf8).write(to: url, options: .atomic)
                 try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
                 writtenHashes[tabID] = hash
@@ -68,36 +93,43 @@ nonisolated final class TerminalHistoryDisk: @unchecked Sendable {
     ///
     /// Runs on the queue, after every capture, delete and sweep queued before
     /// it, so a tab never replays a checkpoint that is about to change.
-    func makeReplayCopy(tabID: UUID) async -> URL? {
+    func makeReplay(tabID: UUID) async -> TerminalReplay? {
         await withCheckedContinuation { continuation in
             queue.async { [self] in continuation.resume(returning: copyForReplay(tabID: tabID)) }
         }
     }
 
-    private func copyForReplay(tabID: UUID) -> URL? {
+    private func copyForReplay(tabID: UUID) -> TerminalReplay? {
         let source = file(for: tabID)
         guard let data = try? Data(contentsOf: source), !data.isEmpty,
               let captured = (try? FileManager.default.attributesOfItem(atPath: source.path))?[.modificationDate] as? Date
         else { return nil }
         let copy = replayDirectory.appending(path: "\(tabID.uuidString)-\(UUID().uuidString).txt")
+        let marker = Self.replayMarker(capturedAt: captured)
         do {
             try createPrivateDirectory(directory)
             try createPrivateDirectory(replayDirectory)
             guard FileManager.default.createFile(
                 atPath: copy.path,
-                contents: data + Data(Self.replayFooter(capturedAt: captured).utf8),
+                contents: data + Data(Self.replayFooter(marker: marker).utf8),
                 attributes: [.posixPermissions: 0o600]
             ) else { return nil }
-            return copy
+            return TerminalReplay(copy: copy, marker: marker)
         } catch {
             Log.ghostty.error("Could not prepare terminal history for tab \(tabID, privacy: .public): \(error, privacy: .public)")
             return nil
         }
     }
 
-    static func replayFooter(capturedAt date: Date) -> String {
-        let marker = "Restored · \(date.formatted(date: .abbreviated, time: .shortened))"
-        return TerminalHistorySanitizer.reset + TerminalHistorySanitizer.hyperlinkClose
+    /// Plain spaces only, so the line reads back from the screen exactly as it
+    /// was printed. Formatted times hold a narrow no-break space.
+    static func replayMarker(capturedAt date: Date) -> String {
+        let formatted = date.formatted(date: .abbreviated, time: .shortened)
+        return "Restored · " + String(formatted.map { $0.isWhitespace ? " " : $0 })
+    }
+
+    static func replayFooter(marker: String) -> String {
+        TerminalHistorySanitizer.reset + TerminalHistorySanitizer.hyperlinkClose
             + "\u{1B}[2m\(marker)\(TerminalHistorySanitizer.reset)\n"
     }
 
@@ -130,9 +162,15 @@ nonisolated final class TerminalHistoryDisk: @unchecked Sendable {
         return done.wait(timeout: .now() + timeout) == .success
     }
 
+    /// Takes the tab's replay copies too, which a shell that never started
+    /// leaves behind.
     private func removeCheckpoint(_ tabID: UUID) {
         writtenHashes.removeValue(forKey: tabID)
         try? FileManager.default.removeItem(at: file(for: tabID))
+        let copies = (try? FileManager.default.contentsOfDirectory(at: replayDirectory, includingPropertiesForKeys: nil)) ?? []
+        for copy in copies where copy.lastPathComponent.hasPrefix(tabID.uuidString) {
+            try? FileManager.default.removeItem(at: copy)
+        }
     }
 
     private func createPrivateDirectory(_ url: URL) throws {
@@ -157,6 +195,7 @@ final class TerminalHistoryStore {
 
     static let captureInterval: Duration = .seconds(60)
     static let sessionsPerPass = 3
+    static let commandCaptureInterval: Duration = .seconds(1)
     static let passBudget: Duration = .milliseconds(50)
     static let slowReadBackoff: Duration = .seconds(600)
     static let terminationBudget: Duration = .milliseconds(300)
@@ -165,7 +204,9 @@ final class TerminalHistoryStore {
     private let disk: TerminalHistoryDisk?
     var isEnabled: () -> Bool = { AppSettings.shared.restoresTerminalOutput }
     private let clock = ContinuousClock()
-    private var lastCaptured: [UUID: ContinuousClock.Instant] = [:]
+    /// Counts a try that saved nothing, so a session that never can doesn't
+    /// hold a place in every pass.
+    private var lastTried: [UUID: ContinuousClock.Instant] = [:]
     private var skippedUntil: [UUID: ContinuousClock.Instant] = [:]
     private var periodicCapture: Task<Void, Never>?
 
@@ -173,12 +214,18 @@ final class TerminalHistoryStore {
         self.disk = disk
     }
 
-    /// Only a shell the tab's own view started records: a session that
-    /// already exists when the view mounts was started to run a command, by
-    /// `AgentLauncher` or `RemoteDeviceCatalog`, and an agent tab redraws its
-    /// own conversation on resume.
-    static func recordsHistory(kind: TabKind, hasExistingSession: Bool) -> Bool {
-        kind == .terminal && !hasExistingSession
+    /// Whether a shell the tab's own view starts records. A terminal that
+    /// `AgentLauncher` or `RemoteDeviceCatalog` started to run a command never
+    /// does, and an agent tab redraws its own conversation on resume.
+    static func recordsHistory(kind: TabKind) -> Bool {
+        kind == .terminal
+    }
+
+    /// False once `tab` is deleted or its task is archived, when nothing would
+    /// ever close the shell.
+    static func canStartShell(in tab: TaskTab) -> Bool {
+        guard !tab.isDeleted, tab.modelContext != nil, let task = tab.task else { return false }
+        return !task.isArchived
     }
 
     /// `tabIDs` is every tab in the store, archived ones included, or nil when
@@ -199,9 +246,9 @@ final class TerminalHistoryStore {
         }
     }
 
-    func replayCopy(for tabID: UUID) async -> URL? {
+    func makeReplay(for tabID: UUID) async -> TerminalReplay? {
         guard isEnabled(), let disk else { return nil }
-        return await disk.makeReplayCopy(tabID: tabID)
+        return await disk.makeReplay(tabID: tabID)
     }
 
     /// For a tab about to lose its terminal for any reason. Closing for good
@@ -209,7 +256,8 @@ final class TerminalHistoryStore {
     func captureBeforeClosing(_ session: TerminalSession?) {
         guard let session else { return }
         capture(session)
-        lastCaptured.removeValue(forKey: session.id)
+        session.replay?.discard()
+        lastTried.removeValue(forKey: session.id)
         skippedUntil.removeValue(forKey: session.id)
     }
 
@@ -239,28 +287,51 @@ final class TerminalHistoryStore {
     /// pass reads, and the disk's hash decides whether anything is written.
     func capturePeriodically(_ sessions: [TerminalSession]) {
         let start = clock.now
-        let due = oldestCaptureFirst(sessions).filter { skippedUntil[$0.id].map { $0 <= start } ?? true }
-        for session in due.prefix(Self.sessionsPerPass) {
+        for session in oldestCaptureFirst(sessions).filter({ !isBackingOff($0) }).prefix(Self.sessionsPerPass) {
             guard clock.now - start < Self.passBudget else { break }
-            let read = clock.measure { capture(session) }
-            if read > Self.passBudget {
-                skippedUntil[session.id] = clock.now + Self.slowReadBackoff
-                Log.ghostty.info("Terminal history read for tab \(session.id, privacy: .public) took \(read, privacy: .public); skipping it for a while")
-            }
+            captureTimed(session)
         }
     }
 
+    /// Saves what a command is about to cover, since a full-screen program
+    /// hides it from every later capture until it exits.
+    func commandBoundaryReached(in session: TerminalSession) {
+        guard session.recordsHistory, !isBackingOff(session) else { return }
+        if let last = lastTried[session.id], clock.now - last < Self.commandCaptureInterval { return }
+        captureTimed(session)
+    }
+
+    private func isBackingOff(_ session: TerminalSession) -> Bool {
+        skippedUntil[session.id].map { $0 > clock.now } ?? false
+    }
+
+    private func captureTimed(_ session: TerminalSession) {
+        let read = clock.measure { capture(session) }
+        Log.ghostty.debug("Terminal history read for tab \(session.id, privacy: .public) took \(read, privacy: .public)")
+        guard read > Self.passBudget else { return }
+        skippedUntil[session.id] = clock.now + Self.slowReadBackoff
+        Log.ghostty.info("Skipping terminal history for tab \(session.id, privacy: .public) for a while: its read took \(read, privacy: .public)")
+    }
+
     private func capture(_ session: TerminalSession) {
-        guard session.recordsHistory, isEnabled(), let disk, let screen = session.screenText() else { return }
-        lastCaptured[session.id] = clock.now
-        disk.write(screen: screen, tabID: session.id)
+        guard session.recordsHistory, isEnabled(), let disk else { return }
+        lastTried[session.id] = clock.now
+        guard let screen = session.newestOutput(
+            lines: TerminalHistoryTrimmer.maxLines,
+            maxBytes: TerminalHistoryTrimmer.maxBytes
+        ) else { return }
+        if let replay = session.replay, !session.hasPrintedReplay {
+            guard replay.isPrinted(on: screen, sinceStart: clock.now - session.createdAt) else { return }
+            session.hasPrintedReplay = true
+        }
+        disk.write(screen: screen, tabID: session.id, droppingMarker: session.replay?.marker)
     }
 
     private func oldestCaptureFirst(_ sessions: [TerminalSession]) -> [TerminalSession] {
         sessions
             .filter(\.recordsHistory)
             .sorted { first, second in
-                switch (lastCaptured[first.id], lastCaptured[second.id]) {
+                switch (lastTried[first.id], lastTried[second.id]) {
                 case (nil, .some): true
                 case let (first?, second?): first < second
                 default: false

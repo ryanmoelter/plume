@@ -487,30 +487,33 @@ private struct TerminalTabHost: View {
                 session = existing
                 return
             }
-            guard TerminalHistoryStore.recordsHistory(kind: tab.kind, hasExistingSession: false) else {
+            guard TerminalHistoryStore.recordsHistory(kind: tab.kind) else {
                 session = SurfaceManager.shared.session(for: tab.id, options: shellOptions(replaying: nil))
                 return
             }
-            let replayCopy = await TerminalHistoryStore.shared.replayCopy(for: tab.id)
-            // The wait lets a closed tab, or another mount of this one, get
-            // here first.
+            let closeCount = SurfaceManager.shared.closeCount(for: tab.id)
+            let replay = await TerminalHistoryStore.shared.makeReplay(for: tab.id)
+            // The wait lets another mount of this tab get here first, or the
+            // tab close or its task archive.
             if let existing = SurfaceManager.shared.existingSession(for: tab.id) {
                 session = existing
-            } else if !Task.isCancelled, !tab.isDeleted {
-                let created = SurfaceManager.shared.session(for: tab.id, options: shellOptions(replaying: replayCopy))
+            } else if !Task.isCancelled, SurfaceManager.shared.closeCount(for: tab.id) == closeCount,
+                      TerminalHistoryStore.canStartShell(in: tab) {
+                let created = SurfaceManager.shared.session(for: tab.id, options: shellOptions(replaying: replay))
                 created.recordsHistory = true
+                created.replay = replay
                 session = created
                 return
             }
-            if let replayCopy { try? FileManager.default.removeItem(at: replayCopy) }
+            replay?.discard()
         }
     }
 
-    private func shellOptions(replaying replayCopy: URL?) -> TerminalSurfaceOptions {
+    private func shellOptions(replaying replay: TerminalReplay?) -> TerminalSurfaceOptions {
         var environment = LoginShellCommand.plumeEnvironment(taskID: task.id, tabID: tab.id)
         var command = LoginShellCommand.loginShell()
-        if let replayCopy {
-            environment[LoginShellCommand.restoreHistoryEnvironmentKey] = replayCopy.path
+        if let replay {
+            environment[LoginShellCommand.restoreHistoryEnvironmentKey] = replay.copy.path
             command = LoginShellCommand.replayingLoginShell(injectsIntegration: GhosttyRuntime.shared.detectsShellIntegration)
         }
         return TerminalSurfaceOptions(

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import Testing
 @testable import Plume
 
@@ -32,32 +33,47 @@ struct TerminalHistoryDiskTests {
         #expect(permissions(directory) == 0o700)
     }
 
-    @Test func rewritesOnlyWhenTheTextChanges() throws {
+    @Test func theSameTextOnlyMovesTheDate() throws {
         defer { try? FileManager.default.removeItem(at: directory) }
-        let disk = disk()
+        let now = Date(timeIntervalSince1970: 2_000)
+        let disk = disk(now: now)
         let file = disk.file(for: tab)
         disk.write(screen: "a", tabID: tab)
         disk.waitForWrites(timeout: 5)
-        let old = Date(timeIntervalSince1970: 1_000)
-        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: file.path)
+        let inode = try FileManager.default.attributesOfItem(atPath: file.path)[.systemFileNumber] as? Int
 
         disk.write(screen: "a\n\n", tabID: tab)
         disk.waitForWrites(timeout: 5)
-        #expect((try FileManager.default.attributesOfItem(atPath: file.path))[.modificationDate] as? Date == old)
+        let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+        #expect(attributes[.modificationDate] as? Date == now)
+        #expect(attributes[.systemFileNumber] as? Int == inode)
 
         disk.write(screen: "b", tabID: tab)
         disk.waitForWrites(timeout: 5)
         #expect(contents(file) == "\u{1B}[0mb\u{1B}[0m\n")
     }
 
-    @Test func aBlankScreenDeletesTheCheckpoint() {
+    @Test func theSameTextIsWrittenAgainWhenTheFileIsGone() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let disk = disk()
+        disk.write(screen: "a", tabID: tab)
+        disk.waitForWrites(timeout: 5)
+        try FileManager.default.removeItem(at: disk.file(for: tab))
+
+        disk.write(screen: "a", tabID: tab)
+        disk.waitForWrites(timeout: 5)
+
+        #expect(FileManager.default.fileExists(atPath: disk.file(for: tab).path))
+    }
+
+    @Test func aBlankScreenKeepsTheCheckpoint() {
         defer { try? FileManager.default.removeItem(at: directory) }
         let disk = disk()
         disk.write(screen: "a", tabID: tab)
         disk.write(screen: "\n\n", tabID: tab)
         disk.waitForWrites(timeout: 5)
 
-        #expect(!FileManager.default.fileExists(atPath: disk.file(for: tab).path))
+        #expect(contents(disk.file(for: tab)) == "\u{1B}[0ma\u{1B}[0m\n")
     }
 
     @Test func aWriteQueuedBeforeADeleteDoesNotRecreateTheFile() {
@@ -89,25 +105,60 @@ struct TerminalHistoryDiskTests {
         let captured = Date(timeIntervalSince1970: 1_800_000_000)
         try FileManager.default.setAttributes([.modificationDate: captured], ofItemAtPath: disk.file(for: tab).path)
 
-        let copy = try #require(await disk.makeReplayCopy(tabID: tab))
+        let replay = try #require(await disk.makeReplay(tabID: tab))
+        let copy = replay.copy
 
+        #expect(replay.marker == TerminalHistoryDisk.replayMarker(capturedAt: captured))
         #expect(copy.deletingLastPathComponent().standardizedFileURL == disk.replayDirectory.standardizedFileURL)
-        #expect(contents(copy) == "\u{1B}[0mhello\u{1B}[0m\n" + TerminalHistoryDisk.replayFooter(capturedAt: captured))
+        #expect(contents(copy) == "\u{1B}[0mhello\u{1B}[0m\n" + TerminalHistoryDisk.replayFooter(marker: replay.marker))
         #expect(permissions(copy) == 0o600)
         #expect(permissions(disk.replayDirectory) == 0o700)
         #expect(FileManager.default.fileExists(atPath: disk.file(for: tab).path))
-        #expect(await disk.makeReplayCopy(tabID: tab) != copy)
+        #expect(await disk.makeReplay(tabID: tab)?.copy != copy)
+    }
+
+    @Test func eachRestoreShowsOneMarker() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let disk = disk()
+        disk.write(screen: "hello", tabID: tab)
+        let first = try #require(await disk.makeReplay(tabID: tab))
+
+        disk.write(screen: "hello\n\(first.marker)   \n$ ", tabID: tab, droppingMarker: first.marker)
+        let second = try #require(await disk.makeReplay(tabID: tab))
+
+        #expect(contents(second.copy)?.components(separatedBy: "Restored · ").count == 2)
+        #expect(contents(second.copy)?.hasPrefix("\u{1B}[0mhello\n$") == true)
+    }
+
+    @Test func theMarkerHoldsNoSpaceThatReadsBackDifferently() {
+        let marker = TerminalHistoryDisk.replayMarker(capturedAt: Date(timeIntervalSince1970: 0))
+        #expect(marker.allSatisfy { !$0.isWhitespace || $0 == " " })
+    }
+
+    @Test func aDeleteTakesTheReplayCopiesOfThatTabOnly() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let disk = disk()
+        let other = UUID()
+        for id in [tab, other] { disk.write(screen: "x", tabID: id) }
+        let mine = try #require(await disk.makeReplay(tabID: tab))
+        let theirs = try #require(await disk.makeReplay(tabID: other))
+
+        disk.delete(tabID: tab)
+        disk.waitForWrites(timeout: 5)
+
+        #expect(!FileManager.default.fileExists(atPath: mine.copy.path))
+        #expect(FileManager.default.fileExists(atPath: theirs.copy.path))
     }
 
     @Test func theMarkerIsDimAndClosesStyleAndLinks() {
-        let footer = TerminalHistoryDisk.replayFooter(capturedAt: Date(timeIntervalSince1970: 0))
-        #expect(footer.hasPrefix("\u{1B}[0m\u{1B}]8;;\u{1B}\\\u{1B}[2mRestored · "))
+        let footer = TerminalHistoryDisk.replayFooter(marker: "Restored · now")
+        #expect(footer.hasPrefix("\u{1B}[0m\u{1B}]8;;\u{1B}\\\u{1B}[2mRestored · now"))
         #expect(footer.hasSuffix("\u{1B}[0m\n"))
     }
 
     @Test func noCheckpointMeansNoReplayCopy() async {
         defer { try? FileManager.default.removeItem(at: directory) }
-        #expect(await disk().makeReplayCopy(tabID: tab) == nil)
+        #expect(await disk().makeReplay(tabID: tab) == nil)
     }
 
     @Test func theSweepEmptiesReplayAndDropsOrphansAndOldFiles() async throws {
@@ -121,7 +172,7 @@ struct TerminalHistoryDiskTests {
             [.modificationDate: now.addingTimeInterval(-31 * 24 * 60 * 60)],
             ofItemAtPath: disk.file(for: stale).path
         )
-        let copy = try #require(await disk.makeReplayCopy(tabID: kept))
+        let copy = try #require(await disk.makeReplay(tabID: kept)).copy
 
         disk.sweep(keeping: [kept, stale])
         disk.waitForWrites(timeout: 5)
@@ -141,10 +192,10 @@ struct TerminalHistoryDiskTests {
         disk.write(screen: "gone", tabID: other)
         disk.delete(tabID: other)
 
-        let copy = try #require(await disk.makeReplayCopy(tabID: tab))
+        let copy = try #require(await disk.makeReplay(tabID: tab)).copy
 
         #expect(contents(copy)?.hasPrefix("\u{1B}[0mnew\u{1B}[0m\n") == true)
-        #expect(await disk.makeReplayCopy(tabID: other) == nil)
+        #expect(await disk.makeReplay(tabID: other) == nil)
     }
 
     @Test func aSweepWithoutKnownTabsKeepsOrphans() {
@@ -164,7 +215,7 @@ struct TerminalHistoryDiskTests {
         let disk = disk()
         disk.write(screen: "x", tabID: tab)
         disk.waitForWrites(timeout: 5)
-        _ = await disk.makeReplayCopy(tabID: tab)
+        _ = await disk.makeReplay(tabID: tab)
 
         disk.deleteAll()
         disk.waitForWrites(timeout: 5)
@@ -176,10 +227,32 @@ struct TerminalHistoryDiskTests {
 @MainActor
 struct TerminalHistoryStoreTests {
     @Test func onlyAShellTheTabsViewStartedRecords() {
-        #expect(TerminalHistoryStore.recordsHistory(kind: .terminal, hasExistingSession: false))
-        #expect(!TerminalHistoryStore.recordsHistory(kind: .terminal, hasExistingSession: true))
-        #expect(!TerminalHistoryStore.recordsHistory(kind: .agent, hasExistingSession: false))
-        #expect(!TerminalHistoryStore.recordsHistory(kind: .agent, hasExistingSession: true))
+        #expect(TerminalHistoryStore.recordsHistory(kind: .terminal))
+        #expect(!TerminalHistoryStore.recordsHistory(kind: .agent))
+    }
+
+    @Test func anArchivedOrDeletedTabStartsNoShell() throws {
+        let container = try ModelContainer(
+            for: WorkTask.self, TaskGroup.self, TaskTab.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        let context = container.mainContext
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let tab = TaskStore.addTab(to: task, kind: .terminal, in: context)
+        #expect(TerminalHistoryStore.canStartShell(in: tab))
+
+        task.isArchived = true
+        #expect(!TerminalHistoryStore.canStartShell(in: tab))
+        task.isArchived = false
+        TaskStore.closeTab(tab, in: context)
+        #expect(!TerminalHistoryStore.canStartShell(in: tab))
+    }
+
+    @Test func aCloseCountsWithNoSessionRunning() {
+        let tab = UUID()
+        let before = SurfaceManager.shared.closeCount(for: tab)
+        SurfaceManager.shared.closeSession(for: tab)
+        #expect(SurfaceManager.shared.closeCount(for: tab) != before)
     }
 
     @Test func turnedOffMakesNoReplayCopy() async throws {
@@ -192,8 +265,104 @@ struct TerminalHistoryStoreTests {
         let store = TerminalHistoryStore(disk: disk)
 
         store.isEnabled = { false }
-        #expect(await store.replayCopy(for: tab) == nil)
+        #expect(await store.makeReplay(for: tab) == nil)
         store.isEnabled = { true }
-        #expect(await store.replayCopy(for: tab) != nil)
+        #expect(await store.makeReplay(for: tab) != nil)
+    }
+}
+
+/// A capture may replace the checkpoint only once the whole replay is on
+/// screen, which its marker shows.
+struct TerminalReplayTests {
+    @Test func theMarkerOnScreenMeansPrinted() {
+        let replay = TerminalReplay(copy: URL(filePath: "/nonexistent"), marker: "Restored · now")
+        #expect(!replay.isPrinted(on: "old outp", sinceStart: .seconds(1)))
+        #expect(!replay.isPrinted(on: "say Restored · now", sinceStart: .seconds(1)))
+        #expect(replay.isPrinted(on: "old output\nRestored · now\n$ ", sinceStart: .seconds(1)))
+    }
+
+    @Test func aClearedMarkerCountsOnceTheShellTookTheCopy() throws {
+        let copy = FileManager.default.temporaryDirectory.appending(path: "replay-\(UUID().uuidString)")
+        try Data().write(to: copy)
+        let replay = TerminalReplay(copy: copy, marker: "Restored · now")
+        #expect(!replay.isPrinted(on: "$ ", sinceStart: .seconds(60)))
+        replay.discard()
+        #expect(replay.isPrinted(on: "$ ", sinceStart: .seconds(60)))
+    }
+}
+
+/// The read covers the newest lines whatever the row count it is given.
+struct TerminalScreenTailTests {
+    /// Ghostty clamps a row past the end to the last one.
+    private func reader(_ rows: [String], starts: @escaping (Int) -> Void = { _ in }) -> (Int) -> String? {
+        { start in
+            starts(start)
+            return rows[min(start, rows.count - 1)...].joined(separator: "\n")
+        }
+    }
+
+    private let rows = (0..<10_000).map { "line \($0)" }
+
+    @Test func aLongScrollbackIsReadOnceNearItsEnd() throws {
+        var starts: [Int] = []
+        let tail = try #require(TerminalScreenTail.read(
+            lines: 2000, maxBytes: .max, totalRows: 10_000, gridRows: 50, readFrom: reader(rows) { starts.append($0) }
+        ))
+        #expect(starts == [7900])
+        #expect(!tail.isWholeScreen)
+        #expect(tail.text.hasSuffix("line 9999"))
+    }
+
+    @Test func aRowCountFromBeforeAClearStillReadsEverything() throws {
+        let tail = try #require(TerminalScreenTail.read(
+            lines: 2000, maxBytes: .max, totalRows: 50_000, gridRows: 50, readFrom: reader(Array(rows.prefix(100)))
+        ))
+        #expect(tail.isWholeScreen)
+        #expect(tail.lineCount == 100)
+    }
+
+    @Test func aRowCountThatTrailsKeepsTheNewestLines() throws {
+        let tail = try #require(TerminalScreenTail.read(
+            lines: 2000, maxBytes: .max, totalRows: 0, gridRows: 50, readFrom: reader(rows)
+        ))
+        #expect(tail.text.hasSuffix("line 9999"))
+    }
+
+    @Test func enoughBytesEndTheSearchForMoreLines() throws {
+        var reads = 0
+        let wide = Array(repeating: String(repeating: "x", count: 400), count: 10_000)
+        _ = TerminalScreenTail.read(lines: 2000, maxBytes: 1000, totalRows: 10_000, gridRows: 50) { start in
+            reads += 1
+            return wide[start...].joined()
+        }
+        #expect(reads == 1)
+    }
+
+    @Test func noSurfaceReadsNothing() {
+        #expect(TerminalScreenTail.read(lines: 1, maxBytes: 1, totalRows: 1, gridRows: 1) { _ in nil } == nil)
+    }
+}
+
+/// A program that reads keys itself puts its tty in raw mode. The tab's own
+/// shell does too, and is told apart by its place under the session leader.
+struct TerminalForegroundTests {
+    @Test func readsATtysMode() throws {
+        var main: Int32 = 0, replica: Int32 = 0
+        var name = [CChar](repeating: 0, count: 128)
+        try #require(openpty(&main, &replica, &name, nil, nil) == 0)
+        defer { close(main); close(replica) }
+        let tty = String(cString: name)
+        #expect(!TerminalForeground.isRaw(tty: tty))
+
+        var settings = termios()
+        tcgetattr(replica, &settings)
+        cfmakeraw(&settings)
+        tcsetattr(replica, TCSANOW, &settings)
+        #expect(TerminalForeground.isRaw(tty: tty))
+        #expect(!TerminalForeground.isRaw(tty: "/dev/no-such-tty"))
+    }
+
+    @Test func findsAProcessesParent() {
+        #expect(TerminalForeground.parent(of: getpid()) == getppid())
     }
 }

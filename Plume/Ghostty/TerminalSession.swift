@@ -56,9 +56,19 @@ final class TerminalSession {
     @ObservationIgnored var onBell: (() -> Void)?
     @ObservationIgnored var onDesktopNotification: ((DesktopNotification) -> Void)?
 
+    /// Fires on every title the program sets, a repeat of the same one
+    /// included. Ghostty's shell integration sets one as each command starts
+    /// and ends.
+    @ObservationIgnored var onTitleReport: (() -> Void)?
+
     /// Set once, by the view that started this session's shell.
     /// `TerminalHistoryStore.recordsHistory` decides it.
     @ObservationIgnored var recordsHistory = false
+
+    /// The saved output this session's shell prints first, if any.
+    @ObservationIgnored var replay: TerminalReplay?
+    @ObservationIgnored var hasPrintedReplay = false
+    @ObservationIgnored let createdAt = ContinuousClock.now
 
     /// The platform view presenting this session, held strongly.
     ///
@@ -86,7 +96,10 @@ final class TerminalSession {
         }
 
         state.$title
-            .sink { [weak self] in self?.title = $0 }
+            .sink { [weak self] in
+                self?.title = $0
+                self?.onTitleReport?()
+            }
             .store(in: &cancellables)
         state.$workingDirectory
             .sink { [weak self] in self?.workingDirectory = $0 }
@@ -157,15 +170,43 @@ final class TerminalSession {
     /// alternate screen while a full-screen program shows one. Nil before the
     /// surface has a size.
     func screenText() -> String? {
-        guard let surface = state.surface, let grid = state.surfaceSize, grid.columns > 0, grid.rows > 0 else {
-            return nil
-        }
-        let columns = Int(grid.columns)
-        // The published scrollbar trails new output by a main-queue turn. A
-        // range past the grid reads as empty, so overshooting keeps the
-        // newest lines at no cost.
-        let rows = Int(state.scrollbar?.total ?? 0) + max(Int(grid.rows), 1000)
-        return surface.readCells(0 ... rows * columns - 1, columns: columns)?.text
+        guard let grid else { return nil }
+        return screenText(fromRow: 0, columns: grid.columns)
+    }
+
+    /// The end of the normal screen, holding at least `lines` lines or
+    /// `maxBytes` bytes when it has them. Nil before the surface has a size,
+    /// and while a full-screen program hides the normal screen.
+    func newestOutput(lines: Int, maxBytes: Int) -> String? {
+        guard let grid else { return nil }
+        let tail = TerminalScreenTail.read(
+            lines: lines,
+            maxBytes: maxBytes,
+            totalRows: Int(state.scrollbar?.total ?? 0),
+            gridRows: grid.rows
+        ) { screenText(fromRow: $0, columns: grid.columns) }
+        guard let tail else { return nil }
+        // The alternate screen has no scrollback, so more than a screenful
+        // is the normal one.
+        if tail.isWholeScreen, tail.lineCount <= grid.rows, isRunningRawProgram { return nil }
+        return tail.text
+    }
+
+    private var isRunningRawProgram: Bool {
+        guard let foregroundPid, let tty = state.attachedPlatformView?.ttyName else { return false }
+        return TerminalForeground.isRawProgram(pid: foregroundPid, tty: tty)
+    }
+
+    private var grid: (columns: Int, rows: Int)? {
+        guard let size = state.surfaceSize, size.columns > 0, size.rows > 0 else { return nil }
+        return (Int(size.columns), Int(size.rows))
+    }
+
+    /// The published scrollbar trails new output, and Ghostty clamps a row
+    /// past the end to the last one, so this reads far past the known end.
+    private func screenText(fromRow row: Int, columns: Int) -> String? {
+        let end = row + Int(state.scrollbar?.total ?? 0) + 1_000_000
+        return state.surface?.readCells(row * columns ... end * columns - 1, columns: columns)?.text
     }
 
     /// Sends text and then presses Enter, for a composer outside the
