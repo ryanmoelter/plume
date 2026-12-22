@@ -52,7 +52,8 @@ Plume/
   Resources/  Fonts, Themes, Mermaid, Skills (flat `<name>.skill.md` files plus the formatting rule; docs/agent-skills.md)
   Search/     Conversation search: the SQLite FTS5 index, the indexer and the sidebar's model (docs/search.md); views in UI/Sidebar/Search/
   UI/         Sidebar/, Task/, Settings/, Device/, Review/ (the diff review and pull request tabs, behind the Review lab)
-  UI/Markdown/  MarkdownTextView and its coordinator (shared with the composer), the markdown tab's editor and MarkdownDocumentStore
+  UI/Markdown/  MarkdownTextView and its coordinator (shared with the composer), the markdown editor and MarkdownDocumentStore
+  UI/File/    A file tab's image and video view, and FileMediaStore
 PlumeCLI/     The `plume` tool's entry point and command dispatch (target PlumeCLI)
 Shared/CLI/   Compiled into both the app and PlumeCLI: wire types, socket path, Presence, argument parsing
   Devices/    `plume devices`: the lease registry, DevicePool, and the command
@@ -139,9 +140,9 @@ Stable PIDs across many switches is the real proof that hide/show doesn't kill p
 
 Always walk down from Plume's own PID. A global `pgrep`/`grep` for `claude` matches the Claude desktop app's helper processes and will convince you an agent launched when none did.
 
-## Markdown tabs
+## File tabs
 
-A markdown tab (`TabKind.markdown`) edits one file, `TaskTab.markdownPath`, with the composer's WYSIWYM editing. **`docs/markdown-editor.md` is the reference.** Its text lives only in the editor's text storage, and `MarkdownDocumentStore` keeps the editor's views per tab ID across remounts, the way `SurfaceManager` keeps terminals. Closing, archiving and quitting ask about unsaved changes through `MarkdownUnsavedChanges`, never inside `TaskStore`.
+A file tab (`TabKind.file`, stored as `markdown`) shows one file, `TaskTab.markdownPath`. **`docs/markdown-editor.md` is the reference.** `FileTabContent` picks what it shows from the extension: markdown in an editor with the composer's WYSIWYM editing, an image or video in `FileMediaTabView`, whose decoded media `FileMediaStore` keeps per tab ID. Only markdown is ever unsaved. The editor's text lives only in the editor's text storage, and `MarkdownDocumentStore` keeps the editor's views per tab ID across remounts, the way `SurfaceManager` keeps terminals. Closing, archiving and quitting ask about unsaved changes through `MarkdownUnsavedChanges`, never inside `TaskStore`.
 
 ## Web tabs
 
