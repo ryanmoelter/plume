@@ -148,6 +148,13 @@ nonisolated struct ChildSessionProposalsParams: Decodable, Equatable {
     var parent: String?
 }
 
+nonisolated struct AgentMessageWaitParams: Decodable, Equatable {
+    var from: String?
+    var to: String?
+    var text: String?
+    var quiet: Bool?
+}
+
 nonisolated struct ChildSessionResult: Encodable, Equatable {
     let parentTabID: UUID
     let childTabID: UUID?
@@ -278,6 +285,18 @@ enum ControlChildSessionCommands {
         let parent = try tab(params.parent, in: context)
         let taken = ChildSessionCoordinator.shared.simulateUserMessage(in: parent)
         return ChildSessionResult(parentTabID: parent.id, childTabID: nil, message: taken ?? "")
+    }
+
+    /// Leaves a `plume agent message` waiting for `to`, which needs no
+    /// running turn. The result's parent is the recipient.
+    static func waitAgentMessage(_ params: AgentMessageWaitParams, in context: ModelContext) throws -> ChildSessionResult {
+        guard let text = params.text else { throw ControlError.badParams("agent-message.wait needs text") }
+        let (sender, recipient) = (try tab(params.from, in: context), try tab(params.to, in: context))
+        let isQuiet = params.quiet ?? false
+        ChildSessionCoordinator.shared.simulateWaiting(
+            AgentMessaging.note(text, from: sender, to: recipient), for: recipient, isQuiet: isQuiet
+        )
+        return ChildSessionResult(parentTabID: recipient.id, childTabID: sender.id, message: isQuiet ? "held" : "queued")
     }
 
     static func propose(_ params: ChildSessionProposeParams, in context: ModelContext) throws -> ChildSessionResult {
