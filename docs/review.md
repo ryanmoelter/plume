@@ -160,6 +160,18 @@ A `ReviewSource` names a folder and a range: `.workingTree` or `.commits(base:he
 
 A wrapped line breaks at spaces and after `.,;:([{` (`ReviewTokenBreaks`, which inserts zero-width spaces and maps span offsets past them). `AppSettings.reviewShowsFileList` shows or hides the file list beside the document, and `ReviewFileListToggle` (`review-file-list-toggle`, value `shown` or `hidden`) is its control. Both settings persist, so a driver sets them with launch arguments (`-reviewDiffLayoutRaw split -reviewShowsFileList NO`) rather than clicking.
 
+### Images
+
+A changed image shows its before and after in place of the diff, in either layout. `GitDiffEngine.imageContent` loads both sides into a `DiffImagePair`, and `ReviewImageLayout` places them. The row's height and the cell's frames both come from that layout.
+
+- An image is any file `FileTabContent` calls one, except SVG, which keeps its text diff. The name decides, not git's binary flag, because a Git LFS image diffs as pointer text.
+- An added image shows only its after, and a deleted one only its before. A rename that kept every byte shows the image once, as "Unchanged".
+- The halves stack when each would be narrower than 240 pt. Both images take one scale, so a change in size shows. The scale fits the halves and a 480 pt height, and never enlarges.
+- The new side of a working tree comes from disk, and only from a regular file. Everything else comes from `git cat-file`.
+- A side over 32 MB, or over `RemoteMediaLimits.maxImagePixels`, shows its size instead. A side that is a Git LFS pointer or doesn't decode shows a note. When neither side is an image, the file loads as any other does.
+- Bitmaps are downsampled as they decode, and a GIF shows its first frame. Past 256 MB, `ReviewModel` drops the bitmaps the reader scrolled past, keeps their sizes, and loads them again when they come near.
+- Its control is `review-image-diff`, labelled with the path. Its value is each side's pixel size or state, such as `before 1200x800, after 1200x900`, `after too-large` or `unchanged 64x64`.
+
 ### Context
 
 `DiffContextExpander` finds the unchanged runs between hunks, above the first and below the last. An expander row stands for each run still hidden. It shows 20 more lines from either end, or all of a run of 20 or fewer. A run shown in full joins the hunks beside it.

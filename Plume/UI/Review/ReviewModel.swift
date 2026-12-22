@@ -93,6 +93,10 @@ final class ReviewModel {
     /// their reload lands.
     @ObservationIgnored private var staleContents: Set<String> = []
     @ObservationIgnored private var nextContentVersion = 0
+    /// Files whose bitmaps are loaded, least recently wanted first.
+    @ObservationIgnored private var imagePaths: [String] = []
+    /// The most decoded bytes kept for images the reader has scrolled past.
+    @ObservationIgnored var imageMemoryLimit = 256 << 20
     @ObservationIgnored private var revealSerial = 0
     @ObservationIgnored private let untrackedCounts = UntrackedCountCache()
     @ObservationIgnored private var ignoredDirectories = IgnoredDirectories()
@@ -450,6 +454,7 @@ final class ReviewModel {
         pendingForcesReload = false
         liftedCaps = []
         staleContents = []
+        imagePaths = []
         wantedPaths = []
         untrackedCounts.keepOnly([])
         ignoredDirectories.removeAll()
@@ -510,6 +515,7 @@ final class ReviewModel {
     func want(_ paths: [String]) {
         guard paths != wantedPaths else { return }
         wantedPaths = paths
+        for path in paths.reversed() where imagePaths.contains(path) { noteImageUse(path) }
         loadWanted()
     }
 
@@ -761,6 +767,30 @@ final class ReviewModel {
         }
     }
 
+    private func noteImageUse(_ path: String) {
+        imagePaths.removeAll { $0 == path }
+        imagePaths.append(path)
+    }
+
+    /// Frees bitmaps far from the viewport once they pass the limit. Their
+    /// rows keep their sizes, and marking them stale loads them again when
+    /// they come near.
+    private func dropDistantImages() {
+        func pair(_ path: String) -> DiffImagePair? {
+            if case .loaded(.images(let pair), _) = contents[path] { pair } else { nil }
+        }
+        imagePaths.removeAll { pair($0) == nil }
+        var total = imagePaths.reduce(0) { $0 + (pair($1)?.decodedBytes ?? 0) }
+        for path in imagePaths where total > imageMemoryLimit && !wantedPaths.contains(path) {
+            guard let pair = pair(path) else { continue }
+            total -= pair.decodedBytes
+            nextContentVersion += 1
+            contents[path] = .loaded(.images(pair.withoutPixels), version: nextContentVersion)
+            staleContents.insert(path)
+            imagePaths.removeAll { $0 == path }
+        }
+    }
+
     func loadContent(for path: String, liftingCap: Bool = false, reloading: Bool = false) {
         if liftingCap {
             // Every load after the lift is uncapped, so one in flight already
@@ -812,6 +842,10 @@ final class ReviewModel {
                 Log.review.info("Loaded \(path, privacy: .public) in \(String(describing: elapsed), privacy: .public)")
                 nextContentVersion += 1
                 contents[path] = .loaded(body, version: nextContentVersion)
+                if case .images = body {
+                    noteImageUse(path)
+                    dropDistantImages()
+                }
                 loadNewSideIfNeeded(path)
             case .failure(let error):
                 contents[path] = .failed(error.localizedDescription)

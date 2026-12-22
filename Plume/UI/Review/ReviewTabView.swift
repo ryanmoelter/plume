@@ -343,8 +343,8 @@ struct ReviewLineCounts: View, ThemedView {
     let file: DiffFileSummary
 
     var body: some View {
-        if file.isBinary || file.isUncounted {
-            Text(file.isBinary ? "bin" : "large")
+        if let label = file.uncountedLabel {
+            Text(label)
                 .font(typography.caption.mono)
                 .emphasis(.subtle)
         } else {

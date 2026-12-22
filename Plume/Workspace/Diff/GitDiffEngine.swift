@@ -206,6 +206,7 @@ nonisolated enum GitDiffEngine {
         in range: ResolvedDiffRange,
         lineCap: Int? = defaultLineCap
     ) throws -> DiffFileContent {
+        if let images = imageContent(for: file, in: range) { return images }
         if file.isBinary { return .binary }
         if let lineCap {
             if file.isUncounted { return .tooLarge(changedLines: nil) }

@@ -741,8 +741,8 @@ final class ReviewFileHeaderCell: ReviewDocumentCell {
     }
 
     private func counts(of file: DiffFileSummary, appearance: ReviewDocumentAppearance) -> CTLine {
-        if file.isBinary || file.isUncounted {
-            return line(file.isBinary ? "bin" : "large", color: appearance.subtle, appearance: appearance)
+        if let label = file.uncountedLabel {
+            return line(label, color: appearance.subtle, appearance: appearance)
         }
         let font = appearance.font
         let string = NSMutableAttributedString(string: "+\(file.addedLines)", attributes: [.font: font, .foregroundColor: appearance.success])
@@ -826,6 +826,150 @@ final class ReviewPlaceholderCell: ReviewDocumentCell {
         label.frame = NSRect(x: x, y: 10, width: width, height: labelHeight)
         let buttonSize = loadButton.intrinsicContentSize
         loadButton.frame = NSRect(x: x, y: 14 + labelHeight, width: buttonSize.width, height: buttonSize.height)
+    }
+}
+
+// MARK: - Images
+
+/// A changed image, before and after, laid out by `ReviewImageLayout`. The
+/// canvas draws the captions and notes, and each image is a view of its own,
+/// so a resize scales it without redrawing.
+final class ReviewImageCell: ReviewDocumentCell {
+    static let reuseIdentifier = NSUserInterfaceItemIdentifier("review-image")
+
+    private var pair = DiffImagePair()
+    private let tiles = [ReviewImageTile(), ReviewImageTile()]
+    private lazy var registration = AppKitControlRegistration(view: self)
+
+    init() {
+        super.init(identifier: Self.reuseIdentifier, draws: true)
+        tiles.forEach(addSubview)
+    }
+
+    func configure(path: String, pair: DiffImagePair, controller: ReviewDocumentController) {
+        self.controller = controller
+        self.pair = pair
+        registration.set(id: AccessibilityID.reviewImageDiff, label: path, value: pair.summary, invoke: nil)
+        needsLayout = true
+        redraw()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        registration.sync()
+    }
+
+    private var imageLayout: ReviewImageLayout? {
+        metrics.map { ReviewImageLayout(pair, width: pinWidth, captionHeight: $0.lineHeight) }
+    }
+
+    override func layout() {
+        super.layout()
+        let slots = imageLayout?.slots ?? []
+        for (index, tile) in tiles.enumerated() {
+            let slot = index < slots.count ? slots[index] : nil
+            tile.isHidden = slot?.side.pixelSize == nil
+            guard let slot, !tile.isHidden, let appearance = appearanceValues else {
+                tile.image = nil
+                continue
+            }
+            tile.frame = slot.content.offsetBy(dx: pinX, dy: 0)
+            tile.show(slot.side.image, appearance: appearance)
+        }
+    }
+
+    override func drawContent(_ rect: CGRect, in context: CGContext) {
+        guard let appearance = appearanceValues, let metrics, let imageLayout else { return }
+        for slot in imageLayout.slots {
+            let color: NSColor = switch slot.role {
+            case .before, .deleted: appearance.danger
+            case .after, .added: appearance.success
+            case .unchanged: appearance.subtle
+            }
+            draw(slot.role.title, detail: slot.side.detail, color: color, in: slot.caption.offsetBy(dx: pinX, dy: 0), context: context)
+            guard let note = slot.side.note else { continue }
+            let box = slot.content.offsetBy(dx: pinX, dy: 0)
+            appearance.emptySideTint.setFill()
+            NSBezierPath(roundedRect: box, xRadius: ReviewImageTile.cornerRadius, yRadius: ReviewImageTile.cornerRadius).fill()
+            let text = CTLineCreateWithAttributedString(NSAttributedString(string: note, attributes: [
+                .font: appearance.font, .foregroundColor: appearance.subtle,
+            ]))
+            let fitted = ReviewDocumentText.fitted(text, width: box.width - 24, truncation: .end, appearance: appearance)
+            let width = CGFloat(CTLineGetTypographicBounds(fitted, nil, nil, nil))
+            ReviewDocumentText.draw(
+                fitted, at: CGPoint(x: box.midX - width / 2, y: box.midY - metrics.lineHeight / 2),
+                baseline: metrics.baseline, in: context
+            )
+        }
+    }
+
+    private func draw(_ title: String, detail: String, color: NSColor, in rect: CGRect, context: CGContext) {
+        guard let appearance = appearanceValues, let metrics else { return }
+        let string = NSMutableAttributedString(string: title, attributes: [.font: appearance.font, .foregroundColor: color])
+        if !detail.isEmpty {
+            string.append(NSAttributedString(string: "  \(detail)", attributes: [.font: appearance.font, .foregroundColor: appearance.subtle]))
+        }
+        let line = CTLineCreateWithAttributedString(string)
+        ReviewDocumentText.draw(
+            ReviewDocumentText.fitted(line, width: rect.width, truncation: .end, appearance: appearance),
+            at: rect.origin, baseline: metrics.baseline, in: context
+        )
+    }
+}
+
+/// One image over a checkerboard, so transparent pixels and white edges show.
+final class ReviewImageTile: NSView {
+    static let cornerRadius: CGFloat = 6
+    private static let checkSize: CGFloat = 8
+
+    var image: CGImage? {
+        didSet { if image !== oldValue { needsDisplay = true } }
+    }
+
+    private var appearanceValues: ReviewDocumentAppearance?
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func show(_ image: CGImage?, appearance: ReviewDocumentAppearance) {
+        self.image = image
+        guard appearance != appearanceValues else { return }
+        appearanceValues = appearance
+        needsDisplay = true
+    }
+
+    override func updateLayer() {
+        guard let layer, let appearanceValues else { return }
+        layer.contents = image
+        layer.contentsGravity = .resize
+        layer.minificationFilter = .trilinear
+        layer.backgroundColor = Self.checkerboard(appearanceValues).cgColor
+        layer.borderColor = appearanceValues.divider.cgColor
+        layer.borderWidth = 1
+        layer.cornerRadius = Self.cornerRadius
+        layer.masksToBounds = true
+    }
+
+    private static func checkerboard(_ appearance: ReviewDocumentAppearance) -> NSColor {
+        let side = checkSize * 2
+        return NSColor(patternImage: NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            appearance.background.setFill()
+            rect.fill()
+            appearance.emptySideTint.setFill()
+            NSRect(x: 0, y: 0, width: checkSize, height: checkSize).fill(using: .sourceOver)
+            NSRect(x: checkSize, y: checkSize, width: checkSize, height: checkSize).fill(using: .sourceOver)
+            return true
+        })
     }
 }
 

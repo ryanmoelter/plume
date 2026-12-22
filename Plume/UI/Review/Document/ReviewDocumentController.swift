@@ -30,8 +30,9 @@ enum ReviewLineHighlight: Equatable {
 ///
 /// Rows have fixed heights from the font, except wrapping lines — prose, and
 /// every split line — whose heights are measured off the main actor, drafts
-/// and threads, which report their own, and a file not loaded yet, which
-/// reserves its estimate. Any change in height keeps the line at the top of
+/// and threads, which report their own, images, whose heights follow from
+/// their pixels and the width, and a file not loaded yet, which reserves its
+/// estimate. Any change in height keeps the line at the top of
 /// the viewport where it was.
 @MainActor
 final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
@@ -50,6 +51,7 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
     private var draftedRows = IndexSet()
     private var threadMarks: [Int: Set<DiffSide>] = [:]
     private var uncommentableRows = IndexSet()
+    private var imageRows = IndexSet()
     private(set) var selectingRows: ClosedRange<Int>?
     private(set) var selectingSide: DiffSide?
     /// The line row under the pointer, and in a split row, its half.
@@ -319,12 +321,15 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         var drafted = IndexSet()
         var marks: [Int: Set<DiffSide>] = [:]
         var uncommentable = IndexSet()
+        var images = IndexSet()
         var columns = 0
         for segment in new {
             starts[segment.path] = rows.count
             for offset in segment.draftedRows { drafted.insert(rows.count + offset) }
             for offset in segment.uncommentableRows { uncommentable.insert(rows.count + offset) }
             for (offset, sides) in segment.threadMarks { marks[rows.count + offset] = sides }
+            // A file's image is its only row after the header.
+            if case .images = segment.rows.last?.kind { images.insert(rows.count + segment.rows.count - 1) }
             rows.append(contentsOf: segment.rows)
             columns = max(columns, segment.columns)
         }
@@ -333,6 +338,7 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         draftedRows = drafted
         threadMarks = marks
         uncommentableRows = uncommentable
+        imageRows = images
         hover = nil
         if columns != maxColumns {
             maxColumns = columns
@@ -395,7 +401,7 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
             switch rows[index].kind {
             case .fileHeader(_, collapsed: true, _): return false
             case .placeholder(.pending): return true
-            case .placeholder: return false
+            case .placeholder, .images: return false
             default: break
             }
             index += 1
@@ -537,10 +543,19 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         lastClip = clip
         if widthChanged {
             updateDocumentWidth()
+            resizeImages()
             measureWraps()
         }
         if widthChanged || xChanged { pinVisibleCells() }
         scheduleViewportReport()
+    }
+
+    private func resizeImages() {
+        guard !imageRows.isEmpty else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            preservingAnchor { tableView.noteHeightOfRows(withIndexesChanged: imageRows) }
+        }
     }
 
     private func pinVisibleCells() {
@@ -727,6 +742,8 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
             max(CGFloat(estimatedRows) * metrics.lineHeight, ReviewDocumentMetrics.messageHeight)
         case .placeholder(.tooLarge): ReviewPlaceholderCell.tooLargeHeight
         case .placeholder: ReviewDocumentMetrics.messageHeight
+        case .images(let pair):
+            ReviewImageLayout(pair, width: scrollView.contentView.bounds.width, captionHeight: metrics.lineHeight).height
         case .comment(let id): commentHeights[id] ?? ReviewDocumentMetrics.defaultCommentHeight
         case .thread(let id): threadHeights[id] ?? ReviewDocumentMetrics.defaultCommentHeight
         case .leading: leadingHeight ?? ReviewDocumentMetrics.defaultCommentHeight
@@ -763,6 +780,10 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
             let placeholderCell = reuse(ReviewPlaceholderCell.reuseIdentifier, ReviewPlaceholderCell.init)
             placeholderCell.configure(path: item.path, placeholder: placeholder, controller: self)
             cell = placeholderCell
+        case .images(let pair):
+            let imageCell = reuse(ReviewImageCell.reuseIdentifier, ReviewImageCell.init)
+            imageCell.configure(path: item.path, pair: pair, controller: self)
+            cell = imageCell
         case .comment(let id):
             let commentCell = reuse(ReviewHostingCell.commentIdentifier) { ReviewHostingCell(identifier: ReviewHostingCell.commentIdentifier) }
             if let root = actions.commentRoot(id) {

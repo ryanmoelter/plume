@@ -879,6 +879,9 @@ enum AccessibilityID {
     static let reviewExpandAll = "review-expand-all"
     static let reviewCopyPathButton = "review-copy-path-button"
     static let reviewThread = "review-thread"
+    /// A changed image, labelled with its path; `value` gives each side's
+    /// pixel size or why it has none.
+    static let reviewImageDiff = "review-image-diff"
 
     // MARK: Pull request review
 
