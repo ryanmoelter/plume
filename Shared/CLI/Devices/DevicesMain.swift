@@ -506,7 +506,7 @@ nonisolated enum Devices {
                 for (_, lease) in releasedLeases { closeClaimedTab(for: lease, app: app) }
                 let remote = try pool.remoteLeases(ownedBy: claimant.owner)
                 for (key, lease) in remote { try releaseRemote(key: key, lease: lease, pool: pool, app: app, console: console) }
-                let vms = releaseVMs(ownedBy: claimant.owner, environment: environment, app: app)
+                let vms = releaseVMs(ownedBy: claimant.owner, environment: environment, app: app, console: console)
                 var failures = vms.failures
                 var releasedSimulators: [String] = []
                 do {
@@ -563,7 +563,7 @@ nonisolated enum Devices {
             }
         case .list(let json):
             let rows = try pool.listing()
-            let vms = vmRowsIfAnswering(environment: environment, app: app)
+            let vms = vmRowsIfAnswering(environment: environment, app: app, console: console)
             let simulatorListing = simulatorListingIfAvailable(simulators)
             if json {
                 try console.print(jsonLine(ListResult(devices: rows, vms: vms.isEmpty ? nil : vms, simulators: simulatorListing), pretty: true))
@@ -743,6 +743,8 @@ nonisolated enum Devices {
                 let response = try app.send(.releaseDevice(.init(key: key)), to: socket)
                 if response.ok { return }
                 console.printError("\(programName): Plume didn't release \(key): \(response.error ?? "no reason given"); dropping the lease")
+            } catch let error as CLISocket.ClientError where CLISocket.blockedMessage(for: error) != nil {
+                throw error
             } catch {
                 console.printError(
                     "\(programName): couldn't reach the Plume holding \(key) (\(describe(error))); dropping the lease, "

@@ -60,8 +60,11 @@ enum Notify {
         if let tabID = environment[CLISocket.tabIDEnvironmentKey].flatMap(UUID.init(uuidString:)),
            let path = CLISocket.resolvedPath(environment: environment) {
             let request = CLIRequest.notify(.init(tabID: tabID, title: title, body: body))
-            let response = try? CLISocket.send(request, to: path, timeout: 2, replyTimeout: 30)
-            if response?.ok == true { return }
+            do {
+                if try CLISocket.send(request, to: path, timeout: 2, replyTimeout: 30).ok { return }
+            } catch {
+                if let blocked = CLISocket.blockedMessage(for: error) { printError("plume: \(blocked)") }
+            }
         }
         writeToTerminal(CLICommandLine.osc777(title: title, body: body))
     }

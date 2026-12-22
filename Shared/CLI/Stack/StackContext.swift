@@ -88,7 +88,7 @@ nonisolated final class StackContext {
             forge: forge,
             forgeKind: kind,
             nerdFontMode: nerdFontMode,
-            app: SocketPlumeAppClient(socketPath: CLISocket.resolvedPath(environment: environment)),
+            app: SocketPlumeAppClient(socketPath: CLISocket.resolvedPath(environment: environment), console: console),
             fzfPath: CLIProcess.which("fzf", environment: environment)
         )
     }

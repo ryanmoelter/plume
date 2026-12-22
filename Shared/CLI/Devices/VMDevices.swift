@@ -35,6 +35,8 @@ nonisolated extension Devices {
         let response: CLIResponse
         do {
             response = try app.send(request, to: socket)
+        } catch let error as CLISocket.ClientError where CLISocket.blockedMessage(for: error) != nil {
+            throw error
         } catch {
             throw CLIFailure("VMs need a running Plume, and none answered at \(socket): \(describe(error))")
         }
@@ -193,10 +195,10 @@ nonisolated extension Devices {
     /// Releases every VM `owner` holds, trying each even after one fails. None when no app
     /// answers, so `release --mine` still releases the devices.
     static func releaseVMs(
-        ownedBy owner: DeviceLeaseOwner, environment: [String: String], app: any DeviceAppClient
+        ownedBy owner: DeviceLeaseOwner, environment: [String: String], app: any DeviceAppClient, console: any CLIConsole
     ) -> (released: [String], failures: [String]) {
         guard let socket = CLISocket.resolvedPath(environment: environment) else { return ([], []) }
-        let held = vmRowsIfAnswering(environment: environment, app: app).filter { $0.owner == owner }
+        let held = vmRowsIfAnswering(environment: environment, app: app, console: console).filter { $0.owner == owner }
         return releaseVMs(held, owner: owner, socket: socket, app: app)
     }
 
@@ -217,11 +219,17 @@ nonisolated extension Devices {
     }
 
     /// The app's VM rows, or none when no app answers: a plain `list` still shows the devices.
-    static func vmRowsIfAnswering(environment: [String: String], app: any DeviceAppClient) -> [VMLeaseInfo] {
-        guard let socket = CLISocket.resolvedPath(environment: environment),
-              let response = try? app.send(.listVMs, to: socket), response.ok
-        else { return [] }
-        return response.vms ?? []
+    static func vmRowsIfAnswering(
+        environment: [String: String], app: any DeviceAppClient, console: any CLIConsole
+    ) -> [VMLeaseInfo] {
+        guard let socket = CLISocket.resolvedPath(environment: environment) else { return [] }
+        do {
+            let response = try app.send(.listVMs, to: socket)
+            return response.ok ? response.vms ?? [] : []
+        } catch {
+            if let blocked = CLISocket.blockedMessage(for: error) { console.printError("\(programName): \(blocked)") }
+            return []
+        }
     }
 
     static func vmListLine(_ slot: VMLeaseInfo, now: Date, color: Bool) -> String {
