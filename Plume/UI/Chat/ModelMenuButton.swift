@@ -50,6 +50,7 @@ final class ModelPopupButton: NSButton {
     private var openObserver: NSObjectProtocol?
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if let openObserver { NotificationCenter.default.removeObserver(openObserver) }
         openObserver = window == nil ? nil : NotificationCenter.default.addObserver(forName: Self.openNotification, object: nil, queue: .main) { [weak self] note in
             let target = note.object as? UUID
             MainActor.assumeIsolated {
