@@ -1570,7 +1570,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
             text: reply, isError: status == "failed", interrupted: status == "interrupted",
             replyID: status == "failed" ? nil : finalReplyID
         )
-        outcome.userTurnFollows = queue.contains { $0.parts.userBlocks != nil } && sendsQueueAsOneTurn
+        outcome.askedTurnFollows = queue.contains(where: \.parts.areAskedFor) && sendsQueueAsOneTurn
         switch status {
         case "failed":
             queuePaused = true

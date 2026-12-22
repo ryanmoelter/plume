@@ -633,9 +633,9 @@ final class AntigravitySession: AgentSession {
 
         let stopReason = response.stopReason ?? "end_turn"
         let reply = lastAssistantReplySinceTurnStart()
-        let userTurnFollows = stopReason == "cancelled"
+        let askedTurnFollows = stopReason == "cancelled"
             && (sendsQueueAsOneTurn || hasPendingPlanFeedback)
-            && queue.contains { $0.parts.userBlocks != nil }
+            && queue.contains(where: \.parts.areAskedFor)
         let outcome: AgentTurnOutcome
         switch stopReason {
         case "end_turn":
@@ -643,7 +643,7 @@ final class AntigravitySession: AgentSession {
                 text: reply.text,
                 isError: false,
                 wasInterrupted: false,
-                userTurnFollows: false,
+                askedTurnFollows: false,
                 replyID: reply.id
             )
             StatusEngine.shared.setStatus(.awaitingReply, taskID: taskID, tabID: tabID)
@@ -655,7 +655,7 @@ final class AntigravitySession: AgentSession {
                 text: reply.text,
                 isError: false,
                 wasInterrupted: true,
-                userTurnFollows: userTurnFollows,
+                askedTurnFollows: askedTurnFollows,
                 replyID: reply.id
             )
             StatusEngine.shared.setStatus(.interrupted, taskID: taskID, tabID: tabID)
@@ -673,7 +673,7 @@ final class AntigravitySession: AgentSession {
                 text: errorText,
                 isError: true,
                 wasInterrupted: false,
-                userTurnFollows: false,
+                askedTurnFollows: false,
                 replyID: nil
             )
             queuePaused = true
@@ -684,7 +684,7 @@ final class AntigravitySession: AgentSession {
                 text: reply.text,
                 isError: false,
                 wasInterrupted: false,
-                userTurnFollows: false,
+                askedTurnFollows: false,
                 replyID: reply.id
             )
             queuePaused = true
@@ -732,7 +732,7 @@ final class AntigravitySession: AgentSession {
                 isHostDriven: false,
                 isParentDriven: false,
                 exitedMidTurn: false,
-                userTurnFollows: false,
+                askedTurnFollows: false,
                 replyID: isCancellation ? reply.id : nil
             ))
             return
@@ -742,7 +742,7 @@ final class AntigravitySession: AgentSession {
             text: text,
             isError: !isCancellation,
             wasInterrupted: isCancellation,
-            userTurnFollows: false,
+            askedTurnFollows: false,
             replyID: isCancellation ? reply.id : nil
         )
         onTurnFinished?(outcome)
@@ -1501,7 +1501,7 @@ final class AntigravitySession: AgentSession {
                 isHostDriven: true,
                 isParentDriven: activeHosts.contains(where: \.isFromParent),
                 exitedMidTurn: true,
-                userTurnFollows: false,
+                askedTurnFollows: false,
                 replyID: nil
             )
             activeHosts = []
@@ -1547,7 +1547,7 @@ final class AntigravitySession: AgentSession {
         text: String?,
         isError: Bool,
         wasInterrupted: Bool,
-        userTurnFollows: Bool,
+        askedTurnFollows: Bool,
         replyID: String?
     ) -> AgentTurnOutcome {
         let hasText = text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
@@ -1558,7 +1558,7 @@ final class AntigravitySession: AgentSession {
             isHostDriven: !activeHosts.isEmpty,
             isParentDriven: activeHosts.contains(where: \.isFromParent),
             exitedMidTurn: false,
-            userTurnFollows: userTurnFollows,
+            askedTurnFollows: askedTurnFollows,
             replyID: (!isError && hasText) ? replyID : nil
         )
         activeHosts = []

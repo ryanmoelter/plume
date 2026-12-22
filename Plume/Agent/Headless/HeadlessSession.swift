@@ -407,6 +407,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// The continue's turn finishes their work, so its end reports to whoever
     /// sent them.
     @ObservationIgnored private var hostMessagesToContinue = HostMessageTally()
+    /// Delivering messages whose withdrawal drops them for good.
+    @ObservationIgnored private var discardedMessageIDs: Set<String> = []
     /// Steered with `startsNoTurn` while no tool call was open.
     @ObservationIgnored private(set) var hostMessagesAwaitingToolCall: [HostMessage] = []
 
@@ -928,8 +930,18 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         returnToHost(messages.filter { !steer($0, startsNoTurn: true) })
     }
 
-    func removeMessagesAwaitingToolCall(where shouldRemove: (HostMessage) -> Bool) {
-        hostMessagesAwaitingToolCall.removeAll(where: shouldRemove)
+    /// Drops the matching host messages the model hasn't read, without giving
+    /// them back to the host. One the CLI has already taken in stays read.
+    func discardUnreadHostMessages(where shouldDiscard: (HostMessage) -> Bool) {
+        hostMessagesAwaitingToolCall.removeAll(where: shouldDiscard)
+        queue.removeAll { message in
+            message.parts.userBlocks == nil && message.parts.hosts.allSatisfy(shouldDiscard)
+        }
+        for message in deliveringMessages
+        where message.state != .absorbed && message.isHostOnly && message.turn.hosts.allSatisfy(shouldDiscard) {
+            discardedMessageIDs.insert(message.id)
+            withdrawDeliveringMessage(id: message.id)
+        }
     }
 
     private func takeMessagesAwaitingToolCall() -> [HostMessage] {
@@ -1000,10 +1012,22 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     }
 
     private func requeue(delivering messages: [DeliveringMessage]) {
-        for message in messages.reversed() {
-            requeue(message.turn, atFront: true, wasAbsorbed: message.state == .absorbed)
+        var stopped: [HostMessage] = []
+        for message in messages.reversed() where !discardedMessageIDs.contains(message.id) {
+            if message.isStopped {
+                stopped = message.turn.hosts + stopped
+            } else {
+                requeue(message.turn, atFront: true, wasAbsorbed: message.state == .absorbed)
+            }
+        }
+        // Already dealt with here, so a late reply must not return them again.
+        let settled = discardedMessageIDs.union(messages.filter(\.isStopped).map(\.id))
+        pendingControlRequests = pendingControlRequests.filter {
+            if case .withdraw(let message, _) = $0.value { !settled.contains(message.id) } else { true }
         }
         deliveringMessages = []
+        discardedMessageIDs = []
+        returnToHost(stopped)
     }
 
     /// Asks the CLI to drop a delivering message before the model sees it.
@@ -1048,13 +1072,14 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             return
         }
         if let index { deliveringMessages.remove(at: index) }
+        let isDiscarded = discardedMessageIDs.remove(message.id) != nil
         // A request may have recorded it as sent before the reply arrived.
         sentMessages.removeAll { $0.transcriptID == message.id }
         let withdrawn = HostMessageTally(message.turn.hosts)
         let awaiting = HostMessageTally.min(withdrawn, hostMessagesAwaitingTurn)
         hostMessagesAwaitingTurn -= awaiting
         turnHostMessages -= withdrawn - awaiting
-        returnToHost(message.turn.preamble + message.turn.hosts)
+        if !isDiscarded { returnToHost(message.turn.preamble + message.turn.hosts) }
         completion(message.turn.userBlocks)
         // Nothing is left for the CLI to run after the `result` it already sent.
         if deliveringMessages.isEmpty, let held = heldResult {
@@ -1070,15 +1095,50 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     func interrupt() {
         if isWorking {
             wasInterrupted = true
-            send(StreamJSONEncoder.interrupt(requestID: nextRequestID()))
+            stopDeliveringHostMessages()
+            sendInterrupt()
             return
         }
-        guard hasWorkingSubagents,
-              send(StreamJSONEncoder.interrupt(requestID: nextRequestID())) else { return }
+        guard hasWorkingSubagents else { return }
+        stopDeliveringHostMessages()
+        guard sendInterrupt() else { return }
         // The user stopped the work in progress, so the subagents settling
         // afterwards is no turn ending worth announcing.
         reportStatus(.interrupted)
         turnRecovery.cancelAutoContinue()
+    }
+
+    /// Withdraws what no one asked for, so the CLI doesn't run it as a turn
+    /// after the interrupt. The CLI reads its input in order, so this goes
+    /// out first. What the user or the parent session sent still runs.
+    private func stopDeliveringHostMessages() {
+        for index in deliveringMessages.indices
+        where deliveringMessages[index].isHostOnly && !deliveringMessages[index].turn.hosts.contains(where: \.isFromParent) {
+            deliveringMessages[index].isStopped = true
+            withdrawDeliveringMessage(id: deliveringMessages[index].id)
+        }
+    }
+
+    @discardableResult
+    private func sendInterrupt() -> Bool {
+        let requestID = nextRequestID()
+        pendingControlRequests[requestID] = .interrupt
+        guard send(StreamJSONEncoder.interrupt(requestID: requestID)) else {
+            pendingControlRequests[requestID] = nil
+            return false
+        }
+        return true
+    }
+
+    private var hasUnansweredInterrupt: Bool {
+        pendingControlRequests.values.contains { if case .interrupt = $0 { true } else { false } }
+    }
+
+    /// Ends a turn the CLI started on messages the user's interrupt was too
+    /// late to withdraw. An interrupt still unanswered ends it by itself.
+    private func stopTurnOnStoppedMessages() {
+        wasInterrupted = true
+        if !hasUnansweredInterrupt { sendInterrupt() }
     }
 
     var hasWorkingSubagents: Bool {
@@ -1624,13 +1684,17 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             // A request carries everything queued before it, so whatever
             // `sendNow` wrote is in front of the model from here, and its
             // chip becomes a row until the transcript writes the line.
-            if !deliveringMessages.isEmpty {
-                for message in deliveringMessages {
+            let taken = deliveringMessages
+            if !taken.isEmpty {
+                for message in taken {
                     recordSent(message.turn, uuid: message.id, liveMessageID: streamingMessageID)
                 }
                 deliveringMessages = []
             }
-            if !isWorking || heldResult != nil { beginUnpromptedTurn() }
+            if !isWorking || heldResult != nil {
+                beginUnpromptedTurn()
+                if !taken.isEmpty, taken.allSatisfy(\.isStopped) { stopTurnOnStoppedMessages() }
+            }
 
         case .bridgeState(let bridge):
             let new = remoteControl.applying(bridge)
@@ -1858,6 +1922,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             applyRewind(in: response, targetID: targetID)
         case .withdraw(let message, let completion):
             applyWithdrawal(response, of: message, completion: completion)
+        case .interrupt:
+            break
         case .setWorkingDirectory(let completion):
             completion(ChangeDirectoryOutcome(response: response))
         case .contextUsage:
@@ -2138,7 +2204,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         if firePendingRestartIfIdle() { return }
         restartedAtTurnEnd = false
         requestTitleIfDue()
-        outcome.userTurnFollows = sendNextQueuedMessage()
+        outcome.askedTurnFollows = sendNextQueuedMessage()
     }
 
     /// Called when the opening message is sent, and again at the end of
@@ -2183,12 +2249,12 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         return PlanSummary.title(of: contents)
     }
 
-    /// Whether the turn it began carries a message the user wrote.
+    /// Whether the turn it began carries a message someone asked for.
     @discardableResult
     private func sendNextQueuedMessage() -> Bool {
         guard !queue.isEmpty else { return false }
         let next = queue.removeFirst()
-        return startTurn(carrying: [next]) && next.parts.userBlocks != nil
+        return startTurn(carrying: [next]) && next.parts.areAskedFor
     }
 
     private func handleExit(status: Int32, errorLine: String?) {
@@ -2312,6 +2378,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         case sideQuestion(id: String)
         case rewind(targetID: String)
         case contextUsage
+        case interrupt
         case withdraw(DeliveringMessage, completion: ([UserContentBlock]?) -> Void)
         case setWorkingDirectory(completion: (ChangeDirectoryOutcome) -> Void)
     }
@@ -2331,6 +2398,8 @@ struct DeliveringMessage: Identifiable, Equatable {
     let id: String
     let turn: OutgoingTurn
     var state = State.delivering
+    /// The user interrupted before the CLI took it in.
+    var isStopped = false
 
     init(id: String, turn: OutgoingTurn) {
         self.id = id
@@ -2342,6 +2411,8 @@ struct DeliveringMessage: Identifiable, Equatable {
 
     /// Only what the user wrote can be edited.
     var isEditable: Bool { turn.userBlocks != nil }
+
+    var isHostOnly: Bool { turn.userBlocks == nil }
 }
 
 /// A message `submitFromHost` queued: what the queue shows, and what is sent.
@@ -2443,6 +2514,10 @@ extension [QueuedMessage.Part] {
         let written = compactMap { if case .user(let blocks) = $0 { blocks } else { nil } }
         return written.isEmpty ? nil : written.mergedIntoOneTurn
     }
+
+    /// Whether the user or the parent session sent any of them, rather than
+    /// only another agent or Plume.
+    var areAskedFor: Bool { userBlocks != nil || hosts.contains(where: \.isFromParent) }
 }
 
 /// One user turn as the queue shows it and as the CLI gets it.
@@ -2489,9 +2564,9 @@ struct AgentTurnOutcome: Equatable {
     var isParentDriven = false
     /// The process exited with the turn still running; `text` is why.
     var exitedMidTurn = false
-    /// A queued message the user wrote began the next turn before this
-    /// outcome was reported.
-    var userTurnFollows = false
+    /// A queued message from the user or the parent session began the next
+    /// turn before this outcome was reported.
+    var askedTurnFollows = false
     /// The chat message that holds `text`, whenever `text` is a reply rather
     /// than an error, interrupted turns included, since the report quotes it.
     var replyID: String?

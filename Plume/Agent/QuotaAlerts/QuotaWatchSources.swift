@@ -14,7 +14,8 @@ struct QuotaWatchSources {
     }
 
     /// Every window the tab's provider reports, or with `date` only those
-    /// recorded then.
+    /// recorded then. Codex's buckets and Antigravity's model groups name no
+    /// model, so every one of them counts.
     func readings(for tab: TaskTab, recordedAt date: Date? = nil) -> [QuotaWatch.Reading] {
         switch tab.provider {
         case .claudeCode: claudeReadings(includesFable: Self.runsFable(tab), recordedAt: date)
@@ -54,7 +55,8 @@ struct QuotaWatchSources {
                 // By length, because the server moves a window between slots.
                 id: "\(window.bucketID ?? ""):\(window.durationMinutes.map(String.init) ?? slot)",
                 label: window.timeframe ?? slot.capitalized,
-                percent: window.usedPercent, resetsAt: window.resetsAt, length: window.windowLength
+                percent: window.usedPercent, resetsAt: window.resetsAt, length: window.windowLength,
+                group: window.bucketID ?? ""
             )
         }
     }
@@ -64,7 +66,8 @@ struct QuotaWatchSources {
         return antigravity.windows.map { window in
             .init(
                 id: window.id, label: window.timeframe ?? window.id,
-                percent: window.usedPercent, resetsAt: window.resetsAt, length: window.windowLength
+                percent: window.usedPercent, resetsAt: window.resetsAt, length: window.windowLength,
+                group: window.groupName
             )
         }
     }

@@ -13,7 +13,7 @@ import Foundation
 ///   next turn. A turn report replaces the same child's held report; a
 ///   message is never dropped or replaced.
 /// - After the user interrupts the parent, nothing wakes it: every note waits
-///   for the user's next message.
+///   for the user's next message, or for one from the session that started it.
 nonisolated struct ChildSessionWakePolicy: Equatable {
     struct Note: Equatable {
         enum Kind: Equatable {
@@ -160,6 +160,13 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
         isInterrupted = false
         return takeAll()
     }
+
+    /// The session that started this one gave it work again, so notes wake it
+    /// as before.
+    mutating func parentPutToWork() { isInterrupted = false }
+
+    /// The work never arrived, so the interrupt still stands.
+    mutating func parentCouldNotReach() { isInterrupted = true }
 
     /// The held notes no child sent, for a turn someone other than the user
     /// starts. None while the tab is interrupted.

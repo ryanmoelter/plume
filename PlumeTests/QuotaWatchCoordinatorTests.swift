@@ -126,6 +126,7 @@ struct QuotaWatchCoordinatorTests {
         try finishTurn(agent.session)
         await use(1)
         #expect(agent.lines.alerts.count == 2)
+        #expect(!agent.session.isWorking)
         await use(1, overage: true)
         #expect(agent.lines.alerts.count == 3)
         #expect(agent.lines.alerts.last?.contains("usage credits") == true)
@@ -213,6 +214,107 @@ struct QuotaWatchCoordinatorTests {
         StatusEngine.shared.restore(tabID: agent.tab.id, taskID: agent.session.taskID, lastStatus: .interrupted)
 
         await use(0.71)
+        #expect(agent.lines.alerts.isEmpty)
+        #expect(!agent.session.isWorking)
+    }
+
+    /// The provider refuses every turn at 100% without credits.
+    @Test(arguments: [false, true])
+    func aJumpToFullWakesOnlyWithCredits(credits: Bool) async throws {
+        let agent = try agent()
+        defer { forget(agent) }
+        await use(0.5)
+        watches.watch(agent.tab)
+
+        await use(1, overage: credits)
+        #expect(agent.session.isWorking == credits)
+        #expect(agent.lines.alerts.count == (credits ? 1 : 0))
+        if !credits {
+            agent.session.submit(text: "Go on")
+            #expect(agent.lines.alerts.first?.contains("5h quota at 100%") == true)
+        }
+    }
+
+    // MARK: - An alert the CLI holds unread
+
+    /// A working agent whose alert at 71% is written and not yet read.
+    private func agentWithAWrittenAlert() async throws -> Agent {
+        let agent = try agent()
+        await use(0.5)
+        watches.watch(agent.tab)
+        agent.session.submit(text: "busy")
+        try openToolCall(in: agent.session)
+        await use(0.71)
+        #expect(agent.session.deliveringMessages.count == 1)
+        return agent
+    }
+
+    /// Answers the newest withdrawal.
+    private func answerWithdrawal(_ agent: Agent, cancelled: Bool) throws {
+        let line = try #require(agent.lines.all.last { $0.contains("cancel_async_message") })
+        let request = try JSONDecoder().decode(JSONValue.self, from: Data(line.utf8))
+        let id = try #require(request["request_id"]?.stringValue)
+        try handle(
+            #"{"type":"control_response","response":{"subtype":"success","request_id":"\#(id)","response":{"cancelled":\#(cancelled)}}}"#,
+            in: agent.session
+        )
+    }
+
+    @Test func anInterruptHoldsAWrittenAlertForTheUser() async throws {
+        let agent = try await agentWithAWrittenAlert()
+        defer { forget(agent) }
+
+        agent.session.interrupt()
+        try answerWithdrawal(agent, cancelled: true)
+        try finishTurn(agent.session)
+        #expect(!agent.session.isWorking)
+        #expect(agent.lines.alerts.count == 1)
+
+        agent.session.submit(text: "Go on")
+        #expect(agent.lines.alerts.count == 2)
+        #expect(agent.lines.alerts.last?.contains("Go on") == true)
+    }
+
+    @Test func unwatchingDropsAWrittenAlertForGood() async throws {
+        let agent = try await agentWithAWrittenAlert()
+        defer { forget(agent) }
+
+        #expect(watches.unwatch(agent.tab))
+        try answerWithdrawal(agent, cancelled: true)
+        #expect(agent.session.deliveringMessages.isEmpty)
+        try finishTurn(agent.session)
+        agent.session.submit(text: "Go on")
+        #expect(agent.lines.alerts.count == 1)
+    }
+
+    @Test func aWatchThatEndsDropsAWrittenAlert() async throws {
+        let agent = try await agentWithAWrittenAlert()
+        defer { forget(agent) }
+        await use(0.01, resetsIn: 5 * 3600 + 1)
+        #expect(!watches.isWatching(agent.tab))
+        try answerWithdrawal(agent, cancelled: true)
+        #expect(agent.session.deliveringMessages.isEmpty)
+    }
+
+    @Test func aNewerAlertReplacesAWrittenOne() async throws {
+        let agent = try await agentWithAWrittenAlert()
+        defer { forget(agent) }
+        await use(0.91)
+        try answerWithdrawal(agent, cancelled: true)
+        #expect(agent.session.deliveringMessages.count == 1)
+        #expect(agent.session.deliveringMessages.first?.turn.wire.plainText.contains("at 91%") == true)
+    }
+
+    /// The watch ends before the alert's delivery gets to run.
+    @Test func anAlertWhoseWatchHasEndedIsNotDelivered() async throws {
+        let agent = try agent()
+        defer { forget(agent) }
+        await use(0.5)
+        watches.watch(agent.tab)
+        clock.now += 1
+        sources.claude.record(rateLimit(0.71, 0.1, resetsIn: 7200, overage: false), at: clock.now)
+        watches.unwatch(agent.tab)
+        await watches.delivering?.value
         #expect(agent.lines.alerts.isEmpty)
         #expect(!agent.session.isWorking)
     }
@@ -371,6 +473,24 @@ struct QuotaWatchCoordinatorTests {
             QuotaAlertToggle.caption(watch: watch, creditsAreOn: false)
                 == "At 80% used, without waking it, until the 5h window resets."
         )
+        watches.unwatch(tab)
+    }
+
+    @Test func theCaptionNamesOnlyTheLevelsAhead() async throws {
+        let tab = try tab()
+        await use(0.5)
+        watches.watch(tab)
+        func caption(credits: Bool = false) -> String {
+            QuotaAlertToggle.caption(watch: watches.watches[tab.id], creditsAreOn: credits)
+        }
+        await use(0.75, sevenDay: 0.75)
+        #expect(caption() == "At 90 and 95% used, until the 5h window resets.")
+        await use(0.96, sevenDay: 0.75)
+        #expect(caption() == "At 90 and 95% of 7d, until the 5h window resets.")
+        #expect(caption(credits: true) == "At 100% of 5h or 90, 95, and 100% of 7d, until the 5h window resets.")
+        await use(0.96, sevenDay: 0.96)
+        #expect(caption(credits: true) == "At 100% used, until the 5h window resets.")
+        #expect(caption() == "No levels left before the 5h window resets.")
     }
 
     // MARK: - Injected readings

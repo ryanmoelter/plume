@@ -103,7 +103,6 @@ final class QuotaWatchCoordinator {
 
     func report(on watch: QuotaWatch, for tab: TaskTab) -> QuotaWatchReport {
         let date = now()
-        let end = watch.endWindow?.window
         return QuotaWatchReport(
             provider: tab.provider.quotaName,
             windows: sources.readings(for: tab).map { reading in
@@ -115,8 +114,9 @@ final class QuotaWatchCoordinator {
                     ahead: watch.ahead(in: reading.id)
                 )
             },
-            endWindow: end?.label,
-            endsAt: end?.resetsAt,
+            endWindow: watch.endWindow?.window.label,
+            endsAt: watch.endsAt,
+            groupsEndApart: watch.groups.count > 1,
             isQuiet: watch.isQuiet,
             fullUsage: watch.thresholds.contains(100) ? (tab.provider.reportsQuotaCredits ? .onlyWithCredits : .never) : nil
         )
@@ -147,13 +147,26 @@ final class QuotaWatchCoordinator {
         var next = watch
         let outcome = next.record(readings, creditsAreOn: sources.creditsAreOn(for: tab.provider), now: now())
         switch outcome {
-        case .ended:
-            end(tab.id, withdrawing: watch.endWindow.map { [$0.id] } ?? [])
+        case .ended(let endedWindows):
+            end(tab.id, withdrawing: endedWindows)
             clear(tab)
-        case .watching(let alerts):
+        case .watching(let alerts, let endedWindows):
             // Saved first, so a crash can't repeat an alert.
             if next != watch { store(next, on: tab) }
-            if !alerts.isEmpty { send(alerts, to: tab, isQuiet: next.isQuiet) }
+            if !endedWindows.isEmpty { delivery.withdrawQuotaAlerts(from: tab.id, on: endedWindows) }
+            if !alerts.isEmpty { send(alerts, to: tab, isQuiet: next.isQuiet || isUsedUp(alerts, for: tab)) }
+        }
+    }
+
+    /// Whether the provider would refuse a turn that one of `alerts` starts.
+    private func isUsedUp(_ alerts: [QuotaWatch.Alert], for tab: TaskTab) -> Bool {
+        guard !sources.creditsAreOn(for: tab.provider) else { return false }
+        let readings = sources.readings(for: tab)
+        let alerting = Set(alerts.map(\.windowID))
+        let groups = Set(readings.filter { alerting.contains($0.id) }.map(\.group))
+        let date = now()
+        return readings.contains { reading in
+            groups.contains(reading.group) && reading.percent >= 100 && (reading.resetsAt.map { $0 > date } ?? true)
         }
     }
 
@@ -177,7 +190,7 @@ final class QuotaWatchCoordinator {
             kind: .fromOutside,
             quotaWindows: windows
         )
-        delivering = Task { [delivery] in await delivery.deliverQuotaAlert(note, to: tab, isQuiet: isQuiet) }
+        delivering = delivery.deliverQuotaAlert(note, to: tab, isQuiet: isQuiet)
     }
 
     // MARK: - Ending
@@ -193,9 +206,18 @@ final class QuotaWatchCoordinator {
 
     private func endPassedWatches() {
         let date = now()
-        for (tabID, watch) in watches where watch.hasEnded(at: date) {
-            end(tabID, withdrawing: watch.endWindow.map { [$0.id] } ?? [])
-            if let tab = storedTab(tabID) { clear(tab) }
+        for (tabID, watch) in watches {
+            var next = watch
+            let endedWindows = next.endPassedGroups(at: date)
+            guard !endedWindows.isEmpty else { continue }
+            let tab = storedTab(tabID)
+            if next.hasEnded {
+                end(tabID, withdrawing: endedWindows)
+                if let tab { clear(tab) }
+            } else {
+                delivery.withdrawQuotaAlerts(from: tabID, on: endedWindows)
+                if let tab { store(next, on: tab) }
+            }
         }
         scheduleEndCheck()
     }
@@ -204,7 +226,7 @@ final class QuotaWatchCoordinator {
     private func scheduleEndCheck() {
         cancelEndCheck?()
         cancelEndCheck = nil
-        guard let next = watches.values.compactMap(\.endsAt).min() else { return }
+        guard let next = watches.values.compactMap(\.nextGroupEnd).min() else { return }
         cancelEndCheck = scheduleCheck(next) { [weak self] in
             self?.cancelEndCheck = nil
             self?.endPassedWatches()

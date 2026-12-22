@@ -3,15 +3,16 @@ import Testing
 @testable import Plume
 
 /// Each threshold fires once per window, a jump fires only the highest it
-/// passed, and the watch ends when its shortest window resets.
+/// passed, and the watch ends when its shortest window resets. Model groups
+/// counted apart each end on their own shortest window.
 struct QuotaWatchTests {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
     private static let hour: TimeInterval = 3600
 
     private func reading(
-        _ percent: Int, id: String = "5h", resetsIn: TimeInterval? = 2 * hour, length: TimeInterval? = 5 * hour
+        _ percent: Int, id: String = "5h", resetsIn: TimeInterval? = 2 * hour, length: TimeInterval? = 5 * hour, group: String = ""
     ) -> QuotaWatch.Reading {
-        .init(id: id, label: id, percent: percent, resetsAt: resetsIn.map { now.addingTimeInterval($0) }, length: length)
+        .init(id: id, label: id, percent: percent, resetsAt: resetsIn.map { now.addingTimeInterval($0) }, length: length, group: group)
     }
 
     private func week(_ percent: Int, resetsIn: TimeInterval? = 50 * hour) -> QuotaWatch.Reading {
@@ -28,7 +29,7 @@ struct QuotaWatchTests {
     ) -> [Int]? {
         switch watch.record(readings, creditsAreOn: credits, now: now.addingTimeInterval(seconds)) {
         case .ended: nil
-        case .watching(let alerts): alerts.map(\.threshold)
+        case .watching(let alerts, _): alerts.map(\.threshold)
         }
     }
 
@@ -87,8 +88,8 @@ struct QuotaWatchTests {
     @Test func theShortestWindowEndsIt() {
         var watch = watch(week(10), reading(10))
         #expect(watch.endWindow?.id == "5h")
-        #expect(watch.hasEnded(at: now.addingTimeInterval(2 * Self.hour)))
-        #expect(!watch.hasEnded(at: now.addingTimeInterval(2 * Self.hour - 1)))
+        #expect(watch.endsAt == now.addingTimeInterval(2 * Self.hour))
+        #expect(fired(&watch, reading(11), after: 2 * Self.hour - 1) == [])
         #expect(fired(&watch, reading(99), after: 2 * Self.hour) == nil)
     }
 
@@ -121,6 +122,54 @@ struct QuotaWatchTests {
         var watch = watch(reading(0, resetsIn: 1 * Self.hour))
         #expect(fired(&watch, reading(0, resetsIn: 5 * Self.hour)) == [])
         #expect(fired(&watch, reading(70, resetsIn: 5 * Self.hour)) == [70])
+    }
+
+    /// Its reset time passing says nothing until the window has begun.
+    @Test func anUnusedWindowNeverEndsTheWatch() {
+        var watch = watch(reading(0, resetsIn: Self.hour), week(20))
+        #expect(watch.endWindow?.id == "5h")
+        #expect(watch.endsAt == nil)
+        #expect(watch.nextGroupEnd == nil)
+        #expect(watch.endPassedGroups(at: now.addingTimeInterval(2 * Self.hour)).isEmpty)
+        #expect(fired(&watch, reading(70, resetsIn: 6 * Self.hour), after: 2 * Self.hour) == [70])
+        #expect(watch.endsAt == now.addingTimeInterval(6 * Self.hour))
+    }
+
+    // MARK: - Model groups
+
+    private func gemini(_ percent: Int, resetsIn: TimeInterval = 2 * hour) -> QuotaWatch.Reading {
+        reading(percent, id: "gemini-5h", resetsIn: resetsIn, group: "Gemini")
+    }
+
+    private func other(_ percent: Int, resetsIn: TimeInterval = 4 * hour) -> QuotaWatch.Reading {
+        reading(percent, id: "other-5h", resetsIn: resetsIn, group: "Other")
+    }
+
+    @Test func oneGroupsResetLeavesTheOtherWatched() {
+        var watch = watch(gemini(80), other(40))
+        #expect(watch.nextGroupEnd == gemini(0).resetsAt)
+        #expect(watch.endsAt == other(0).resetsAt)
+
+        #expect(fired(&watch, gemini(75, resetsIn: 7 * Self.hour), other(70), after: 2 * Self.hour) == [70])
+        #expect(watch.endedGroups == ["Gemini"])
+        #expect(!watch.hasEnded)
+        #expect(fired(&watch, other(75), after: 4 * Self.hour) == nil)
+    }
+
+    @Test func aGroupThatIsNotInUseDoesNotKeepTheWatch() {
+        var watch = watch(gemini(80), other(0))
+        #expect(watch.endWindow?.id == "gemini-5h")
+        #expect(fired(&watch, other(0), after: 2 * Self.hour) == nil)
+    }
+
+    @Test func watchingAgainTakesUpAGroupThatEnded() {
+        var watch = watch(gemini(80), other(40))
+        #expect(fired(&watch, other(41), after: 2 * Self.hour) == [])
+        watch.update(
+            thresholds: QuotaWatch.defaultThresholds, isQuiet: false,
+            readings: [gemini(5, resetsIn: 7 * Self.hour), other(41)], now: now.addingTimeInterval(2 * Self.hour)
+        )
+        #expect(fired(&watch, gemini(70, resetsIn: 7 * Self.hour), after: 2 * Self.hour + 1) == [70])
     }
 
     @Test func aLongerWindowsResetOnlyRearmsIt() {

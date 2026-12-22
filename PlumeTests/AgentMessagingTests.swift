@@ -204,6 +204,55 @@ struct AgentMessagingTests {
         #expect(lead.lines.holding("turn_finished").count == 1)
     }
 
+    /// The user stopped the child, and its parent put it back to work.
+    @Test func theParentsMessageEndsAChildsInterrupt() async throws {
+        let (ana, lead) = (try agent("Ana"), try agent("Lead"))
+        let child = try agent("Child", childOf: lead.tab)
+        defer { forget(ana, lead, child) }
+        coordinator.simulateTurnFinished(in: child.tab, text: "", wakes: false)
+        #expect(try send("First", from: ana, to: "Child").get().delivery == .held)
+
+        _ = try await coordinator.simulateMessage(
+            SendMessageRequest(to: child.tab.id.uuidString, message: "Start again"), from: lead.tab
+        ).get()
+        #expect(child.lines.holding("First").isEmpty)
+        finishTurn(child.session)
+        #expect(child.lines.holding("First").count == 1)
+        finishTurn(child.session)
+
+        #expect(try send("Second", from: ana, to: "Child").get().delivery == .sent)
+        #expect(child.session.isWorking)
+    }
+
+    /// The parent's queued message starts the next turn as the interrupted
+    /// one ends.
+    @Test func theParentsQueuedMessageAnswersTheInterrupt() async throws {
+        let (ana, lead) = (try agent("Ana"), try agent("Lead"))
+        let child = try agent("Child", childOf: lead.tab)
+        defer { forget(ana, lead, child) }
+        child.session.queuedMessageDelivery = { .endOfTurn }
+        child.session.submit(text: "busy")
+        _ = try await coordinator.simulateMessage(
+            SendMessageRequest(to: child.tab.id.uuidString, message: "Then this"), from: lead.tab
+        ).get()
+
+        child.session.interrupt()
+        finishTurn(child.session)
+        #expect(child.lines.holding("Then this").count == 1)
+        finishTurn(child.session)
+        #expect(try send("Hi", from: ana, to: "Child").get().delivery == .sent)
+    }
+
+    @Test func aPeersQueuedMessageDoesNotAnswerTheInterrupt() throws {
+        let (ana, ben) = (try agent("Ana"), try agent("Ben"))
+        defer { forget(ana, ben) }
+        coordinator.simulateTurnFinished(in: ben.tab, text: "", wakes: false)
+        for text in ["One", "Two"] {
+            #expect(try send(text, from: ana, to: "Ben").get().delivery == .held)
+        }
+        #expect(!ben.session.isWorking)
+    }
+
     @Test func aMessageTakenOffTheQueueIsHeldForTheNextTurn() throws {
         let ben = try agent("Ben")
         defer { forget(ben) }

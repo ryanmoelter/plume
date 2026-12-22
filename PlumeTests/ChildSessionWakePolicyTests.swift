@@ -173,6 +173,21 @@ struct ChildSessionWakePolicyTests {
         #expect(policy.noteArrived(note(childB, "b"), wakes: true, idle) == [note(childB, "b")])
     }
 
+    @Test func onlyTheUserOrTheParentEndsAnInterrupt() {
+        var policy = ChildSessionWakePolicy()
+        _ = policy.parentTurnFinished(interrupted: true, idle)
+        let outside = ChildSessionWakePolicy.Note(childID: nil, text: "alert", kind: .fromOutside, quotaWindows: ["5h"])
+        #expect(policy.noteArrived(outside, wakes: true, idle) == nil)
+        #expect(policy.isInterrupted)
+        #expect(policy.takeHeldFromOutside().isEmpty)
+
+        policy.parentPutToWork()
+        #expect(!policy.isInterrupted)
+        #expect(policy.parentTurnFinished(interrupted: false, idle) == [outside])
+        policy.parentCouldNotReach()
+        #expect(policy.noteArrived(outside, wakes: true, idle) == nil)
+    }
+
     @Test func thereIsNoCapOnWakes() {
         var policy = ChildSessionWakePolicy()
         for index in 0..<50 {

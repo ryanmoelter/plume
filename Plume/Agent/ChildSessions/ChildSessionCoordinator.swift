@@ -46,6 +46,8 @@ final class ChildSessionCoordinator {
     /// Turns each tab has finished, so a forced close can tell its
     /// interrupted turn ended even when a queued message starts the next one.
     private var finishedTurns: [UUID: Int] = [:]
+    /// Quota alerts `deliverQuotaAlert` has yet to place, by tab.
+    var quotaAlertsBeingDelivered: [UUID: [ChildSessionWakePolicy.Note]] = [:]
     /// Per parent, what cancels the wake check due when a waking message's
     /// debounce ends or a working child reaches
     /// `ChildSessionWakePolicy.workingLimit`.
@@ -171,6 +173,7 @@ final class ChildSessionCoordinator {
         childNames.removeValue(forKey: tabID)
         silentChildren.remove(tabID)
         finishedTurns.removeValue(forKey: tabID)
+        quotaAlertsBeingDelivered.removeValue(forKey: tabID)
         wakeChecks.removeValue(forKey: tabID)?()
         ChildSessionProposalActivity.shared.forget(tabID)
         ChildSessionProposalStoreCache.shared.forget(tabID)
@@ -787,6 +790,7 @@ final class ChildSessionCoordinator {
         var sentNow = false
         if working, request.sendNow, let codex = AgentSessionManager.shared.existingSession(for: target.id) as? CodexSession {
             sentNow = await codex.steer(HostMessage(display: [.text(message)], wire: [.text(note)], origin: origin))
+            if sentNow { policies[target.id]?.parentPutToWork() }
             guard sentNow || target.isSessionOpen else { return .failure(.unknownSession(to)) }
         }
         if !sentNow {
@@ -882,8 +886,8 @@ final class ChildSessionCoordinator {
                 recheckWake(of: parent)
             }
         }
-        // The user's queued message already answered the interrupt.
-        let interrupted = outcome.wasInterrupted && !outcome.userTurnFollows
+        // A queued message from the user or the parent already answered the interrupt.
+        let interrupted = outcome.wasInterrupted && !outcome.askedTurnFollows
         guard !tab.isPlumeSubagent, interrupted || policies[tab.id] != nil else { return }
         var policy = policies[tab.id] ?? ChildSessionWakePolicy()
         let due = policy.parentTurnFinished(interrupted: interrupted, activity(of: tab))
@@ -910,8 +914,9 @@ final class ChildSessionCoordinator {
     /// `ChildSessionWakePolicy.withdrawQuotaAlerts`.
     func withdrawQuotaAlerts(from tabID: UUID, on windows: Set<String>?) {
         policies[tabID]?.withdrawQuotaAlerts(on: windows)
+        quotaAlertsBeingDelivered[tabID]?.removeAll { $0.isQuotaAlert(on: windows) }
         let session = AgentSessionManager.shared.existingSession(for: tabID) as? HeadlessSession
-        session?.removeMessagesAwaitingToolCall { message in
+        session?.discardUnreadHostMessages { message in
             guard case .outsideNotes(let notes) = message.origin else { return false }
             return notes.allSatisfy { $0.isQuotaAlert(on: windows) }
         }
@@ -1001,6 +1006,8 @@ final class ChildSessionCoordinator {
     private func submit(
         _ text: String, display: String, origin: HostMessageOrigin, toChild child: TaskTab, in task: WorkTask
     ) -> Bool {
+        let wasInterrupted = policies[child.id]?.isInterrupted == true
+        policies[child.id]?.parentPutToWork()
         let waiting = policies[child.id]?.takeHeldFromOutside() ?? []
         let carried = waiting.isEmpty ? nil : HostMessage(
             display: [.text(ChildSessionFormats.summary(ofNotes: Self.joined(waiting)))],
@@ -1011,6 +1018,7 @@ final class ChildSessionCoordinator {
             return true
         }
         if !waiting.isEmpty { hold(waiting, for: child) }
+        if wasInterrupted { policies[child.id]?.parentCouldNotReach() }
         return false
     }
 

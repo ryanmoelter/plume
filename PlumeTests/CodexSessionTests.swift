@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import Testing
 
 @testable import Plume
@@ -853,6 +854,52 @@ struct CodexSessionTests {
 
         #expect(!(await steered.value))
         #expect(session.sentMessages.map(\.text) == ["start"])
+    }
+
+    /// The watch ends while Codex decides whether to take the alert.
+    @Test(arguments: [false, true])
+    func anAlertCodexRefusesIsDroppedOnceItsWatchEnds(ended: Bool) async throws {
+        let context = ModelContext(try ModelContainer(
+            for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),
+            configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
+        ))
+        let task = TaskStore.createTask(in: context, title: "Task", siblings: [])
+        let tab = try #require(task.tabs.first)
+        tab.providerID = AgentProviderKind.codex.rawValue
+        tab.transport = .headless
+        let sentLines = Box()
+        let client = CodexAppServerClient { line in
+            sentLines.lines.append(line)
+            return true
+        }
+        let session = CodexSession(tabID: tab.id, taskID: task.id, client: client)
+        let sent = { sentLines.lines }
+        AgentSessionManager.shared.debugHold(session)
+        let coordinator = ChildSessionCoordinator(scheduleCheck: { _, _ in {} })
+        coordinator.attach(to: session, tab: tab)
+        defer {
+            _ = AgentSessionManager.shared.detachSession(for: tab.id)
+            coordinator.tabForgotten(tab.id)
+            session.stop()
+            session.itemStore.forget(tabID: session.tabID)
+        }
+        _ = try await startedTurn(session, client: client, sent: sent)
+
+        let note = ChildSessionWakePolicy.Note(childID: nil, text: "alert", kind: .fromOutside, quotaWindows: ["5h"])
+        let delivery = coordinator.deliverQuotaAlert(note, to: tab, isQuiet: false)
+        try await waitUntil { sent().contains { requestMethod(in: $0) == "turn/steer" } }
+        if ended { coordinator.withdrawQuotaAlerts(from: tab.id, on: nil) }
+        let request = try #require(sent().last { requestMethod(in: $0) == "turn/steer" })
+        let error = try JSONEncoder().encode(JSONValue.object([
+            "id": try #require(decodedObject(request)?["id"]),
+            "error": .object(["code": .number(-32000), "message": .string("turn cannot be steered")])
+        ]))
+        client.receive(String(decoding: error, as: UTF8.self))
+        await delivery.value
+
+        client.receive(#"{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}}"#)
+        try await waitUntil { ended ? !session.isWorking : sent().filter { requestMethod(in: $0) == "turn/start" }.count == 2 }
+        #expect(sent().filter { requestMethod(in: $0) == "turn/start" && $0.contains("alert") }.count == (ended ? 0 : 1))
     }
 
     @Test func aSteerWithoutAnAddressableTurnIsRetainedByTheCaller() async {
