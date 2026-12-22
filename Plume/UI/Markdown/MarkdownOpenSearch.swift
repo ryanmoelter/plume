@@ -37,8 +37,8 @@ nonisolated struct MarkdownOpenScope: Equatable, Sendable {
 /// What the open palette finds and creates, relative to a scope's root.
 nonisolated enum MarkdownOpenSearch {
     static let resultLimit = 30
-    /// Above this many files an empty query lists them by path instead of
-    /// stating each one for its modification date.
+    /// Above this many files of one kind an empty query lists that kind by
+    /// path, last, instead of stating each one for its modification date.
     static let recencyStatLimit = 5_000
 
     static func openableFiles(in entries: [MentionCandidate.FileEntry]) -> [MentionCandidate.FileEntry] {
@@ -46,15 +46,29 @@ nonisolated enum MarkdownOpenSearch {
     }
 
     /// Most recently modified first.
-    static func byRecency(_ files: [MentionCandidate.FileEntry], root: String) -> [MentionCandidate.FileEntry] {
-        guard files.count <= recencyStatLimit else { return files }
+    static func byRecency(_ files: [MentionCandidate.FileEntry], root: String, statLimit: Int = recencyStatLimit) -> [MentionCandidate.FileEntry] {
+        let kinds = Dictionary(grouping: files) { FileTabContent(path: $0.path) }
+        let isDated = { (file: MentionCandidate.FileEntry) in kinds[FileTabContent(path: file.path), default: []].count <= statLimit }
         let rootURL = URL(fileURLWithPath: root, isDirectory: true)
-        let dated = files.map { file in
+        let dated = files.filter(isDated).map { file in
             let date = try? rootURL.appending(path: file.path).resourceValues(forKeys: [.contentModificationDateKey])
                 .contentModificationDate
             return (file, date ?? .distantPast)
         }
         return dated.sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.path < $1.0.path }.map(\.0)
+            + files.filter { !isDated($0) }
+    }
+
+    /// The image or video `query` names exactly, when it is on disk and
+    /// `listed` lacks it, as a build folder git ignores does. Relative to
+    /// `root`, under the rules a new file's path follows. Touches the disk.
+    static func unlistedMedia(_ query: String, listed: Set<String>, root: String) -> String? {
+        guard let content = FileTabContent(path: query.trimmingCharacters(in: .whitespaces)), content != .markdown,
+              case .success(let path) = MarkdownNewFilePath.relativePath(query),
+              !listed.contains(where: { $0.caseInsensitiveCompare(path) == .orderedSame }),
+              FileTabContent.isRegularFile(path: (root as NSString).appendingPathComponent(path))
+        else { return nil }
+        return path
     }
 
     static func matches(
@@ -140,6 +154,14 @@ nonisolated enum MarkdownNewFilePath {
     /// `notes` becomes `notes.md` and `docs/plan` becomes `docs/plan.md`;
     /// a name that already has a markdown extension keeps it.
     static func resolve(_ query: String) -> Result<String, Problem> {
+        relativePath(query).map { path in
+            let name = (path as NSString).lastPathComponent
+            return MarkdownFileKind.isMarkdown(path: name) && !name.hasPrefix(".") ? path : path + ".md"
+        }
+    }
+
+    /// `query` as a path inside the searched folder, its extension untouched.
+    static func relativePath(_ query: String) -> Result<String, Problem> {
         let text = query.trimmingCharacters(in: .whitespaces)
         if text.hasPrefix("/") || text.hasPrefix("~") { return .failure(.absolute) }
         if text.isEmpty || text.hasSuffix("/") { return .failure(.noName) }
@@ -151,8 +173,7 @@ nonisolated enum MarkdownNewFilePath {
         guard let name = components.last, !name.isEmpty, !components.contains(where: \.isEmpty) else {
             return .failure(.noName)
         }
-        let path = components.joined(separator: "/")
-        return .success(MarkdownFileKind.isMarkdown(path: name) && !name.hasPrefix(".") ? path : path + ".md")
+        return .success(components.joined(separator: "/"))
     }
 
     enum CreateError: LocalizedError {

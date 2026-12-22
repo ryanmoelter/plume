@@ -12,6 +12,10 @@ nonisolated enum ShellIntegration {
         var completion: String
     }
 
+    /// Any letter case, as a camera's `IMG_0001.HEIC` has.
+    private static let openableGlob =
+        "(#i)*.(\(FileTabContent.allCases.flatMap { $0.extensions.sorted() }.joined(separator: "|")))"
+
     static let commands: [Command] = [
         Command(name: "notify", summary: "Send a desktop notification for this tab", completion: """
             _arguments \\
@@ -39,11 +43,11 @@ nonisolated enum ShellIntegration {
                 '--select[Select the new tab]'
             fi
             """),
-        Command(name: "open", summary: "Open a markdown file or a web page in a tab", completion: """
+        Command(name: "open", summary: "Open a markdown, image or video file, or a web page, in a tab", completion: """
             _arguments \\
               '--task[Task ID]:task ID:' \\
               '--select[Select the new tab]' \\
-              '1:markdown file:_files -g "*.(md|markdown|mdown|mkd)"'
+              '1:file:_files -g "\(openableGlob)"'
             """),
         Command(name: "issue", summary: "Link a Linear issue to this task", completion: """
             if (( CURRENT == 2 )); then

@@ -165,12 +165,31 @@ enum ChatLinkOpener {
     /// Opens an image the chat shows as a tab of the task on screen, or in the
     /// default image viewer when no tab can show it.
     static func openImage(_ file: URL) {
+        openAsTab(file, commandHeld: false, otherwise: RemoteMediaOpener.openImage)
+    }
+
+    /// Opens a file `SendUserFile` handed the user as a tab when one can show
+    /// it. Otherwise, or with ⌘, an image goes to the default image viewer
+    /// and anything else to its default app.
+    static func openSentFile(_ file: URL, commandHeld: Bool) {
+        openAsTab(file, commandHeld: commandHeld) { file in
+            guard FileManager.default.fileExists(atPath: file.path) else { return }
+            if FileTabContent(path: file.path) == .image {
+                RemoteMediaOpener.openImage(file)
+            } else {
+                NSWorkspace.shared.open(file)
+            }
+        }
+    }
+
+    /// `otherwise` runs off the main actor.
+    private static func openAsTab(_ file: URL, commandHeld: Bool, otherwise: @escaping @Sendable (URL) -> Void) {
         Task.detached(priority: .userInitiated) {
-            if opensInFileTab(file, routesToPlume: true),
+            if opensInFileTab(file, routesToPlume: !commandHeld),
                await MainActor.run(body: { FileTabOpening.shared.open(path: file.path) }) {
                 return
             }
-            RemoteMediaOpener.openImage(file)
+            otherwise(file)
         }
     }
 

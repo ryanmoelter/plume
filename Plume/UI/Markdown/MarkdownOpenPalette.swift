@@ -53,7 +53,7 @@ final class MarkdownOpenPaletteModel {
         directory.map { MarkdownOpenScope(query: query, directory: $0, homeDirectory: homeDirectory) }
     }
 
-    private struct Listing {
+    private struct Listing: Sendable {
         let files: [FileMentionMatcher.Prepared]
         let recent: [String]
         let existing: Set<String>
@@ -181,9 +181,9 @@ final class MarkdownOpenPaletteModel {
             if scope.text.trimmingCharacters(in: .whitespaces).isEmpty {
                 results = listing.recent
             } else {
-                let files = listing.files
                 results = await Task.detached(priority: .userInitiated) {
-                    MarkdownOpenSearch.matches(scope.text, in: files)
+                    let unlisted = MarkdownOpenSearch.unlistedMedia(scope.text, listed: listing.existing, root: scope.root)
+                    return (unlisted.map { [$0] } ?? []) + MarkdownOpenSearch.matches(scope.text, in: listing.files)
                 }.value
             }
             guard generation == self.generation else { return }

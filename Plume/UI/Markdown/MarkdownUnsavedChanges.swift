@@ -283,11 +283,28 @@ enum FileTabActions {
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = FileTabContent.allCases
             .flatMap(\.extensions).compactMap { UTType(filenameExtension: $0) } + [.plainText]
+        let filter = FileTabPanelFilter()
+        panel.delegate = filter
         if let directory {
             panel.directoryURL = URL(fileURLWithPath: directory, isDirectory: true)
         }
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        // The panel holds its delegate weakly.
+        let response = withExtendedLifetime(filter) { panel.runModal() }
+        guard response == .OK, let url = panel.url else { return }
         TaskStore.openFileTab(path: url.path, in: task, pane: pane, context: context)
+    }
+}
+
+/// A type the panel allows covers every extension of that type, and no tab
+/// shows some of them, such as `.svgz` and `.mpg4`.
+final class FileTabPanelFilter: NSObject, NSOpenSavePanelDelegate {
+    func panel(_ sender: Any, shouldEnable url: URL) -> Bool {
+        !Self.refuses(url.path, type: try? url.resourceValues(forKeys: [.contentTypeKey]).contentType)
+    }
+
+    nonisolated static func refuses(_ path: String, type: UTType?) -> Bool {
+        guard FileTabContent(path: path) == nil, let type else { return false }
+        return type.conforms(to: .image) || type.conforms(to: .movie)
     }
 }
 

@@ -56,8 +56,9 @@ nonisolated enum CLICommandLine {
           tab new [--cwd DIR] [--task ID] [--select]
                                     Open a terminal tab in this task, print its ID
           open <file|URL> [--task ID] [--select]
-                                    Open a markdown file in an editor tab, or a web
-                                    page in a web tab beside this one, print its ID
+                                    Open a markdown, image or video file in a tab, or
+                                    a web page in a web tab beside this one, print
+                                    its ID
           issue link|unlink <ID|URL> [--task ID]
                                     Link a Linear issue to this task, or unlink it
           wt <command>              Manage worktrees (`plume wt help`)

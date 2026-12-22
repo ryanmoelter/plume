@@ -1,6 +1,7 @@
 import Foundation
 import SwiftData
 import Testing
+import UniformTypeIdentifiers
 
 @testable import Plume
 
@@ -41,6 +42,7 @@ struct FileTabTests {
     @Test(arguments: [
         ("/a/README.md", FileTabContent.markdown), ("/a/notes.MKD", .markdown),
         ("/a/shot.png", .image), ("/a/Shot.JPEG", .image), ("/a/loop.gif", .image), ("/a/logo.svg", .image), ("/a/p.avif", .image),
+        ("/a/p.jpe", .image), ("/a/p.jfif", .image), ("/a/p.hif", .image), ("/a/p.dib", .image), ("/a/demo.qt", .video),
         ("/a/demo.mp4", .video), ("/a/demo.MOV", .video), ("/a/demo.m4v", .video),
     ])
     func theExtensionPicksTheContent(path: String, content: FileTabContent) {
@@ -48,10 +50,26 @@ struct FileTabTests {
         #expect(FileTabContent.shown(for: path) == content)
     }
 
-    @Test(arguments: ["/a/demo.webm", "/a/notes.txt", "/a/png", "/a/.png", "/a/main.swift"])
+    @Test(arguments: ["/a/demo.webm", "/a/notes.txt", "/a/png", "/a/.png", "/a/main.swift", "/a/logo.svgz", "/a/demo.mpg4"])
     func otherFilesOpenNoTabButAnOpenOneKeepsTheEditor(path: String) {
         #expect(FileTabContent(path: path) == nil)
         #expect(FileTabContent.shown(for: path) == .markdown)
+    }
+
+    /// Each shares its type with an extension the panel allows.
+    @Test func theOpenPanelRefusesMediaNoTabShows() {
+        func refuses(_ name: String) -> Bool {
+            FileTabPanelFilter.refuses("/a/\(name)", type: UTType(filenameExtension: (name as NSString).pathExtension))
+        }
+        #expect(["logo.svgz", "demo.mpg4"].allSatisfy(refuses))
+        #expect(!["shot.JPE", "demo.qt", "notes.md", "notes.txt", "main.swift", "folder"].contains(where: refuses))
+        #expect(!FileTabPanelFilter.refuses("/a/folder.png", type: .folder))
+    }
+
+    @Test func shellCompletionOffersEveryFileATabOpens() throws {
+        let completion = try #require(ShellIntegration.commands.first { $0.name == "open" }).completion
+        let alternatives = try #require(completion.firstMatch(of: /\*\.\(([^)]*)\)/)).1.split(separator: "|").map(String.init)
+        #expect(Set(alternatives) == Set(FileTabContent.allCases.flatMap(\.extensions)))
     }
 
     @Test func noExtensionHasTwoContents() {

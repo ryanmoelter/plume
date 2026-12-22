@@ -9,10 +9,10 @@ nonisolated enum FileTabContent: String, CaseIterable, Sendable {
 
     /// What ImageIO decodes, plus SVG, which AppKit draws.
     static let imageExtensions: Set<String> = [
-        "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tiff", "tif", "bmp", "avif", "svg",
+        "png", "jpg", "jpeg", "jpe", "jfif", "gif", "webp", "heic", "heif", "hif", "tiff", "tif", "bmp", "dib", "avif", "svg",
     ]
-    /// What AVFoundation plays.
-    static let videoExtensions: Set<String> = ["mp4", "mov", "m4v"]
+    /// What AVFoundation plays. It refuses an MPEG-4 file named `.mpg4`.
+    static let videoExtensions: Set<String> = ["mp4", "mov", "qt", "m4v"]
 
     /// Nil for a file no tab opens.
     init?(path: String) {
