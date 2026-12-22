@@ -162,6 +162,33 @@ struct QuotaWatchTests {
         #expect(fired(&watch, other(0), after: 2 * Self.hour) == nil)
     }
 
+    private func weekly(_ percent: Int, group: String) -> QuotaWatch.Reading {
+        reading(percent, id: "\(group)-7d", resetsIn: 50 * Self.hour, length: 168 * Self.hour, group: group)
+    }
+
+    /// Usage from earlier in the week isn't use now, and only the 5h window
+    /// could end the group.
+    @Test(arguments: [true, false])
+    func weeklyUsageAloneDoesNotKeepTheWatch(byClock: Bool) {
+        var watch = watch(gemini(80), weekly(30, group: "Gemini"), other(0), weekly(40, group: "Other"))
+        #expect(watch.nextGroupEnd == gemini(0).resetsAt)
+        if byClock {
+            #expect(watch.endPassedGroups(at: now.addingTimeInterval(2 * Self.hour)) == ["gemini-5h"])
+            #expect(watch.hasEnded)
+        } else {
+            #expect(fired(&watch, gemini(1, resetsIn: 7 * Self.hour), other(0), weekly(40, group: "Other")) == nil)
+        }
+    }
+
+    @Test func aGroupWithBothWindowsInUseKeepsTheWatch() {
+        var watch = watch(gemini(80), weekly(30, group: "Gemini"), other(5), weekly(40, group: "Other"))
+        #expect(watch.endPassedGroups(at: now.addingTimeInterval(2 * Self.hour)) == ["gemini-5h"])
+        #expect(!watch.hasEnded)
+        #expect(watch.nextGroupEnd == other(0).resetsAt)
+        #expect(fired(&watch, weekly(91, group: "Other"), after: 2 * Self.hour) == [90])
+        #expect(fired(&watch, weekly(92, group: "Other"), after: 4 * Self.hour) == nil)
+    }
+
     @Test func watchingAgainTakesUpAGroupThatEnded() {
         var watch = watch(gemini(80), other(40))
         #expect(fired(&watch, other(41), after: 2 * Self.hour) == [])

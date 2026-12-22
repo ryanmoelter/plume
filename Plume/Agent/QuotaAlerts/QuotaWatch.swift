@@ -6,7 +6,8 @@ import Foundation
 /// apart, and nothing says which group serves the tab, so each group is
 /// watched until its own shortest window resets, by a reading of the next
 /// window or by its reset time passing. The watch ends once no group in use
-/// is left. `docs/cli.md` ("Quota alerts") is the reference.
+/// is left: one is in use while that shortest window has usage. `docs/cli.md`
+/// ("Quota alerts") is the reference.
 nonisolated struct QuotaWatch: Codable, Equatable {
     /// 100 fires only while usage credits are on.
     static let defaultThresholds = [70, 90, 95, 100]
@@ -110,7 +111,7 @@ nonisolated struct QuotaWatch: Codable, Equatable {
     /// When the clock next ends a group.
     var nextGroupEnd: Date? { endWindows.compactMap { Self.resetTime(of: $0.window) }.min() }
 
-    var hasEnded: Bool { !endedGroups.isEmpty && !windows.values.contains(where: \.hasUsage) }
+    var hasEnded: Bool { !endedGroups.isEmpty && !endWindows.contains(where: \.window.hasUsage) }
 
     /// Ends the groups whose reset time has passed, and returns the windows
     /// that ended them.
