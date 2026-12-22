@@ -31,7 +31,12 @@ extension HostMessage {
     /// Without the quota alerts on `windows`, or any for nil. Nil when it
     /// held nothing else.
     func withoutQuotaAlerts(on windows: Set<String>?) -> HostMessage? {
-        func isKept(_ note: ChildSessionWakePolicy.Note) -> Bool { !note.isQuotaAlert(on: windows) }
+        without { $0.isQuotaAlert(on: windows) }
+    }
+
+    /// Without the notes `isDropped` matches. Nil when it held nothing else.
+    func without(_ isDropped: (ChildSessionWakePolicy.Note) -> Bool) -> HostMessage? {
+        func isKept(_ note: ChildSessionWakePolicy.Note) -> Bool { !isDropped(note) }
         switch origin {
         case .notes(let notes), .outsideNotes(let notes, _):
             let kept = notes.filter(isKept)

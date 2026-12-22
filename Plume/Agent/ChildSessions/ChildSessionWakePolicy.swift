@@ -34,6 +34,9 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
         var replyID: String?
         /// The quota windows an alert reports on. Empty for any other note.
         var quotaWindows: Set<String> = []
+        /// Set on a note the chat shows while it waits, for the user to
+        /// remove. Nil for a child session's.
+        var waitingID: UUID?
 
         /// Whether it is an alert on none but `windows`, or any alert for nil.
         func isQuotaAlert(on windows: Set<String>?) -> Bool {
@@ -102,8 +105,17 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
     /// Drops the waiting quota alerts on `windows` alone, or all of them for
     /// nil: a newer alert replaces them, or nothing watches any more.
     mutating func withdrawQuotaAlerts(on windows: Set<String>?) {
-        held.removeAll { $0.isQuotaAlert(on: windows) }
-        waking.removeAll { $0.isQuotaAlert(on: windows) }
+        drop { $0.isQuotaAlert(on: windows) }
+    }
+
+    /// Drops the waiting notes `ids` name.
+    mutating func removeWaiting(_ ids: Set<UUID>) {
+        drop { $0.waitingID.map(ids.contains) ?? false }
+    }
+
+    private mutating func drop(where isDropped: (Note) -> Bool) {
+        held.removeAll(where: isDropped)
+        waking.removeAll(where: isDropped)
         if !waking.contains(where: { $0.kind != .turnReport }) { messageWaitingSince = nil }
     }
 

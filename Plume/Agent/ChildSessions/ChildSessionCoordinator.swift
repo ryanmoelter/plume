@@ -40,7 +40,10 @@ final class ChildSessionCoordinator {
         return { task.cancel() }
     }
 
-    private var policies: [UUID: ChildSessionWakePolicy] = [:]
+    private var policies: [UUID: ChildSessionWakePolicy] = [:] {
+        didSet { waitingMessages.update(from: policies) }
+    }
+    let waitingMessages = WaitingAgentMessages()
     private var childNames: [UUID: String] = [:]
     private var silentChildren: Set<UUID> = []
     /// Turns each tab has finished, so a forced close can tell its
@@ -940,6 +943,13 @@ final class ChildSessionCoordinator {
         rewriteUnreadHostMessages(for: tabID) { $0.holdingQuotaAlerts(onAnyOf: windows) }
     }
 
+    /// Drops messages the user removed, wherever they still wait.
+    func removeWaitingMessages(_ ids: Set<UUID>, from tabID: UUID) {
+        guard !ids.isEmpty else { return }
+        policies[tabID]?.removeWaiting(ids)
+        rewriteUnreadHostMessages(for: tabID) { $0.without { $0.waitingID.map(ids.contains) ?? false } }
+    }
+
     private func rewriteUnreadHostMessages(for tabID: UUID, _ rewrite: (HostMessage) -> HostMessage?) {
         let session = AgentSessionManager.shared.existingSession(for: tabID)
         if let session = session as? HeadlessSession {
@@ -1221,6 +1231,14 @@ final class ChildSessionCoordinator {
         guard let preamble = takePreamble(forParent: parent.id) else { return nil }
         recordReplies(in: [preamble], sent: true, toParent: parent)
         return preamble.wire.plainText
+    }
+
+    /// Leaves `note` waiting as if `tab` were working, until its next turn
+    /// ends or its user sends a message, for the control server.
+    func simulateWaiting(_ note: ChildSessionWakePolicy.Note, for tab: TaskTab, isQuiet: Bool) {
+        var policy = policies[tab.id] ?? ChildSessionWakePolicy()
+        _ = policy.noteArrived(note, wakes: !isQuiet, .init(parentIsWorking: true))
+        policies[tab.id] = policy
     }
 
     /// Sends `request` from `parent` as if its agent had called

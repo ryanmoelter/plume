@@ -212,7 +212,8 @@ A session whose process has exited is resumed to take a note through `AgentLaunc
 - **A working agent reads it when its turn ends.**
 - **`--quiet` never wakes.** The note is held and rides in front of the next message the user sends. A parent's brief or `send_message` to the recipient carries it too (`takeHeldFromOutside`), since the user may never type in a child. Another waking note takes it along as well.
 - **An agent the user interrupted stays asleep, and the note waits for the user's next message**, or, in a child, until its parent puts it back to work. The policy forgets an interrupt when Plume quits, so `AgentMessaging` also reads the tab's status.
-- **A message taken off the recipient's queue is held** for its next turn, as a wake note is (`HostMessageOrigin.outsideNotes`). The sender is not told.
+- **A message that leaves the recipient's queue unsent is held** for its next turn, as a wake note is (`HostMessageOrigin.outsideNotes`): after an interrupt, say, or when the user edits their own text in the same queued message. One the user removes is gone for good, wherever it waits (`ChildSessionCoordinator.removeWaitingMessages`). The sender is not told.
+- **The chat shows it while it waits**, as a chip above the composer (`waiting-agent-message`) with a Remove button and no Send Now. `Note.waitingID` marks such a note, quota alerts included, and `WaitingAgentMessages` publishes the marked ones from the coordinator's policies. A held one has an envelope and says "Sent with your next message", or "Sent with your answer to the plan". The chip goes as soon as delivery starts. A child session's notes have no `waitingID` and stay hidden until they reach the session's queue.
 - **A quota alert is such a note with no sender.** `ChildSessionCoordinator.deliverQuotaAlert` first tries the running turn, then follows these rules. It names its quota windows (`Note.quotaWindows`), so a newer alert or the end of the watch can withdraw it unread, even after Plume wrote it to the CLI. Its footer event is `quota_alert`, which the chat draws as one line without a sender's row. `docs/cli.md` (Quota alerts) covers when one is sent.
 
 Four things differ from a child's note:
@@ -259,7 +260,7 @@ Held notes live in memory, so quitting Plume loses them.
 
 The debug control server has `child-session.list`, `child-session.start`, `child-session.report`, `child-session.propose`, `child-session.proposals`, `child-session.proposal.start`, `child-session.proposal.dismiss`, `child-session.offer`, `child-session.offers`, `child-session.offer.answer`, `child-session.close`, `child-session.message` and `child-session.take-held`; `docs/control-server.md` has the parameters. `child-session.start`, `child-session.proposal.start` and an offer answered `new_session` launch the chosen provider. Pass `presentation: "subagent"` to `child-session.start`, `.propose` or `.offer` to exercise a subagent. Use `child-session.list` to check its ID and activity. `child-session.report` exercises the wake policy without a model, the proposal commands exercise the store, the offer commands exercise the board, and `child-session.close` closes a child as `close_session` does.
 
-Messages between any agents need no command of their own: run the built `plume` against the debug build's CLI socket, as one of its tabs. `PLUME_TAB_ID` picks the sender.
+`agent-message.wait` shows a message as waiting or held in the recipient's chat with no turn running. For a real delivery, messages between any agents need no command of their own: run the built `plume` against the debug build's CLI socket, as one of its tabs. `PLUME_TAB_ID` picks the sender.
 
 ```
 PLUME_SOCKET=<app support>/run/cli.sock PLUME_TAB_ID=<sender tab id> \

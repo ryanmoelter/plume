@@ -196,7 +196,8 @@ final class QuotaWatchCoordinator {
             childID: nil,
             text: ChildSessionFormats.quotaAlertNote(alerts, provider: tab.provider.quotaName, now: now()),
             kind: .fromOutside,
-            quotaWindows: windows
+            quotaWindows: windows,
+            waitingID: UUID()
         )
         delivering = delivery.deliverQuotaAlert(note, to: tab, isQuiet: isQuiet)
     }

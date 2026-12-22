@@ -934,6 +934,9 @@ struct ChatTabView: View, ThemedView {
             if let headlessSession, !queuedProse(headlessSession).isEmpty {
                 queuedMessagesView(headlessSession)
             }
+            if let waiting = ChildSessionCoordinator.shared.waitingMessages.byTab[tab.id] {
+                waitingAgentMessagesView(waiting)
+            }
             composerPanel(transcript: transcript)
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: claudeSession?.turnRecovery.reason)
@@ -964,8 +967,31 @@ struct ChatTabView: View, ThemedView {
                     imageCount: message.count { if case .image = $0 { true } else { false } },
                     onSendNow: { sendNowRequested = true },
                     onEdit: session.canEditQueuedMessage(at: index) ? { editQueuedMessageIndex = index } : nil,
-                    onRemove: { session.removeQueuedMessage(at: index) }
+                    onRemove: {
+                        ChildSessionCoordinator.shared.removeQueuedMessage(at: index, from: session, tabID: tab.id)
+                    }
                 )
+            }
+        }
+        .listItemPadding(vertical: false)
+    }
+
+    /// What other agents sent, which Plume keeps until this agent can read it.
+    private func waitingAgentMessagesView(_ messages: [WaitingAgentMessage]) -> some View {
+        let awaitsPlanAnswer = (headlessSession as? CodexSession).map { $0.planProposal != nil && !$0.isWorking } ?? false
+        return VStack(spacing: 6) {
+            ForEach(messages) { message in
+                let state: QueuedMessageChip.State = if message.isHeld {
+                    .held
+                } else {
+                    awaitsPlanAnswer ? .heldForPlan : .waiting
+                }
+                QueuedMessageChip(
+                    text: message.text,
+                    state: state,
+                    onRemove: { ChildSessionCoordinator.shared.removeWaitingMessages([message.id], from: tab.id) }
+                )
+                .plumeID(AccessibilityID.waitingAgentMessage, label: message.text, value: state.controlValue)
             }
         }
         .listItemPadding(vertical: false)
@@ -993,7 +1019,9 @@ struct ChatTabView: View, ThemedView {
                             if let blocks { withdrawnMessageToEdit = blocks }
                         }
                     } : nil,
-                    onRemove: { session.withdrawDeliveringMessage(id: message.id) }
+                    onRemove: {
+                        ChildSessionCoordinator.shared.removeDeliveringMessage(message, from: session, tabID: tab.id)
+                    }
                 )
                 .plumeID(AccessibilityID.deliveringMessage, label: "\(index)", value: message.blocks.plainText)
             }
@@ -2068,12 +2096,43 @@ private struct QueuedMessageChip: View, ThemedView {
 
     enum State {
         case queued
+        /// Another agent's, which goes out when the turn ends.
+        case waiting
+        /// Another agent's, which only the user's next message sends.
+        case held
+        case heldForPlan
         /// Sent into the running turn. Edit and remove withdraw it, which
         /// only works until the model reads it.
         case delivering
         case withdrawing
         /// The model read it before a withdrawal landed.
         case absorbed
+
+        var symbol: String {
+            switch self {
+            case .queued, .waiting: "clock"
+            case .held, .heldForPlan: "envelope"
+            case .delivering, .withdrawing, .absorbed: "arrow.up.circle"
+            }
+        }
+
+        /// Shown under the text.
+        var note: String? {
+            switch self {
+            case .held: "Sent with your next message"
+            case .heldForPlan: "Sent with your answer to the plan"
+            case .queued, .waiting, .delivering, .withdrawing, .absorbed: nil
+            }
+        }
+
+        var controlValue: String {
+            switch self {
+            case .held: "held"
+            case .heldForPlan: "held for plan"
+            case .queued, .waiting: "queued"
+            case .delivering, .withdrawing, .absorbed: "sent"
+            }
+        }
     }
 
     let text: String
@@ -2091,16 +2150,23 @@ private struct QueuedMessageChip: View, ThemedView {
         // the text's first line. Baseline alignment tracks that first line
         // instead, which also reads right once the text wraps to several.
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: state == .queued ? "clock" : "arrow.up.circle")
+            Image(systemName: state.symbol)
                 .font(typography.caption.font)
                 .emphasis(.secondary)
                 .help(statusHelp)
             if !text.isEmpty {
-                Text(text)
-                    .font(typography.body.font)
-                    .lineSpacing(typography.body.lineSpacing)
-                    .lineLimit(1 ... 4)
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(text)
+                        .font(typography.body.font)
+                        .lineSpacing(typography.body.lineSpacing)
+                        .lineLimit(1 ... 4)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let note = state.note {
+                        Text(note)
+                            .font(typography.caption.font)
+                            .emphasis(.secondary)
+                    }
+                }
             }
             if imageCount > 0 {
                 Label(
@@ -2112,6 +2178,7 @@ private struct QueuedMessageChip: View, ThemedView {
             }
             switch state {
             case .queued: controls
+            case .waiting, .held, .heldForPlan: editAndRemove(removeHelp: "Remove from queue")
             case .delivering: editAndRemove(removeHelp: "Withdraw")
             case .withdrawing: ProgressView().controlSize(.mini)
             case .absorbed: EmptyView()
@@ -2126,6 +2193,8 @@ private struct QueuedMessageChip: View, ThemedView {
     private var statusHelp: String {
         switch state {
         case .queued: "Queued — not sent yet"
+        case .waiting: "Queued — sent when the agent is free"
+        case .held, .heldForPlan: "Waiting for you — it doesn't start a turn"
         case .delivering: "Sent — Claude reads it after its current step"
         case .withdrawing: "Withdrawing…"
         case .absorbed: "Too late to withdraw — Claude already has it"

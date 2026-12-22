@@ -845,6 +845,9 @@ enum AccessibilityID {
     static let queuedMessageEditButton = "queued-message-edit-button"
     static let queuedMessageRemoveButton = "queued-message-remove-button"
     static let deliveringMessage = "delivering-message"
+    /// Another agent's message, or a quota alert, waiting in Plume, labelled
+    /// with its text. Its value is `queued`, `held` or `held for plan`.
+    static let waitingAgentMessage = "waiting-agent-message"
     /// A sent message the transcript does not carry yet, labelled with its
     /// row's message id.
     static let optimisticMessage = "optimistic-message"

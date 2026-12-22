@@ -93,13 +93,26 @@ struct AgentMessaging {
         let name = TitleStore.shared.chipTitle(for: recipient)
         if let obstacle = Obstacle(of: recipient) { return .failure(.cannotReceive(name: name, obstacle)) }
 
+        // The policy forgets an interrupt when Plume quits; the status does not.
+        let isInterrupted = StatusEngine.shared.ownStatus(forTab: recipient.id) == .interrupted
+        let delivery = coordinator.deliver(
+            Self.note(request.text, from: sender, to: recipient), to: recipient, wakes: !request.quiet && !isInterrupted
+        )
+        let isHeld = delivery == .heldForUser
+        return .success(AgentMessageReceipt(
+            id: recipient.id, name: name, delivery: .init(delivery),
+            holdReason: isHeld ? holdReason(for: recipient, isInterrupted: isInterrupted, isQuiet: request.quiet) : nil
+        ))
+    }
+
+    static func note(_ text: String, from sender: TaskTab, to recipient: TaskTab) -> ChildSessionWakePolicy.Note {
         let isChild = sender.parentTabID == recipient.id
         let relation: ChildSessionFormats.SenderRelation = if recipient.parentTabID == sender.id {
             .parent
         } else {
             isChild ? .child : .unrelated
         }
-        let text = ChildSessionFormats.messageFromAgentNote(
+        let note = ChildSessionFormats.messageFromAgentNote(
             sender: .init(
                 sessionID: ChildSessionCoordinator.sessionID(of: sender),
                 title: TitleStore.shared.chipTitle(for: sender),
@@ -107,20 +120,9 @@ struct AgentMessaging {
             ),
             relation: relation,
             canReply: Obstacle(of: sender) == nil,
-            text: request.text
+            text: text
         )
-        // The policy forgets an interrupt when Plume quits; the status does not.
-        let isInterrupted = StatusEngine.shared.ownStatus(forTab: recipient.id) == .interrupted
-        let delivery = coordinator.deliver(
-            .init(childID: sender.id, text: text, kind: isChild ? .message : .fromOutside),
-            to: recipient,
-            wakes: !request.quiet && !isInterrupted
-        )
-        let isHeld = delivery == .heldForUser
-        return .success(AgentMessageReceipt(
-            id: recipient.id, name: name, delivery: .init(delivery),
-            holdReason: isHeld ? holdReason(for: recipient, isInterrupted: isInterrupted, isQuiet: request.quiet) : nil
-        ))
+        return .init(childID: sender.id, text: note, kind: isChild ? .message : .fromOutside, waitingID: UUID())
     }
 
     /// What the sender can't see comes before the `--quiet` it chose. Nil when

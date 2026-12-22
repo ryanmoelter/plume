@@ -273,6 +273,144 @@ struct AgentMessagingTests {
         #expect(ben.lines.holding("Schema is final").count == 1)
     }
 
+    // MARK: - Shown while it waits
+
+    private func waiting(for agent: Agent) -> [WaitingAgentMessage] {
+        coordinator.waitingMessages.byTab[agent.tab.id] ?? []
+    }
+
+    @Test func aWaitingMessageShowsUntilItGoesOut() throws {
+        let (ana, ben) = (try agent("Ana"), try agent("Ben"))
+        defer { forget(ana, ben) }
+        ben.session.submit(text: "busy")
+
+        _ = try send("Schema is final", from: ana, to: "Ben").get()
+        _ = try send("Read later", from: ana, to: "Ben", quiet: true).get()
+        #expect(waiting(for: ben).map(\.isHeld) == [false, true])
+        #expect(waiting(for: ben).first?.text.contains("Ana sent a message: Schema is final") == true)
+        #expect(ben.session.queue.isEmpty)
+
+        finishTurn(ben.session)
+        #expect(ben.lines.holding("Schema is final").count == 1)
+        #expect(waiting(for: ben).isEmpty)
+    }
+
+    @Test func anInterruptHoldsAWaitingMessage() throws {
+        let (ana, ben) = (try agent("Ana"), try agent("Ben"))
+        defer { forget(ana, ben) }
+        ben.session.submit(text: "busy")
+        _ = try send("Schema is final", from: ana, to: "Ben").get()
+
+        coordinator.simulateTurnFinished(in: ben.tab, text: "", wakes: false)
+        #expect(waiting(for: ben).map(\.isHeld) == [true])
+    }
+
+    @Test func aChildSessionsNotesAreNotShown() async throws {
+        let ben = try agent("Ben")
+        let child = try agent("Child", childOf: ben.tab)
+        defer { forget(child, ben) }
+        ben.session.submit(text: "busy")
+        _ = await coordinator.simulateMessageToParent(from: child.tab, text: "Ready")
+        #expect(waiting(for: ben).isEmpty)
+
+        _ = try send("From the command", from: child, to: "Ben").get()
+        #expect(waiting(for: ben).count == 1)
+    }
+
+    enum Wait: CaseIterable { case forTheTurn, quiet, interrupted }
+
+    @Test(arguments: Wait.allCases)
+    func aRemovedMessageIsNeverDelivered(wait: Wait) throws {
+        let (ana, ben) = (try agent("Ana"), try agent("Ben"))
+        defer { forget(ana, ben) }
+        if wait == .interrupted {
+            coordinator.simulateTurnFinished(in: ben.tab, text: "", wakes: false)
+        } else {
+            ben.session.submit(text: "busy")
+        }
+        _ = try send("Same", from: ana, to: "Ben", quiet: wait == .quiet).get()
+        _ = try send("Same", from: ana, to: "Ben", quiet: wait == .quiet).get()
+        let shown = waiting(for: ben)
+        #expect(shown.count == 2)
+
+        coordinator.removeWaitingMessages([try #require(shown.first).id], from: ben.tab.id)
+        #expect(waiting(for: ben) == [shown[1]])
+        coordinator.removeWaitingMessages([shown[1].id], from: ben.tab.id)
+        #expect(waiting(for: ben).isEmpty)
+
+        if ben.session.isWorking { finishTurn(ben.session) }
+        #expect(!ben.session.isWorking)
+        ben.session.submit(text: "What next?")
+        #expect(ben.lines.holding("What next?").count == 1)
+        #expect(ben.lines.holding("Same").isEmpty)
+    }
+
+    /// A child's note in the same message is only put off.
+    @Test(arguments: AgentProviderKind.allCases)
+    func removingAQueuedMessageDropsOnlyWhatOtherAgentsSent(provider: AgentProviderKind) throws {
+        let ben = try agent("Ben")
+        defer { forget(ben) }
+        let task = try #require(ben.tab.task)
+        let session: any AgentSession
+        let submit: (QueuedMessage) -> Void
+        let preamble: () -> HostMessage?
+        _ = AgentSessionManager.shared.detachSession(for: ben.tab.id)
+        switch provider {
+        case .claudeCode:
+            let claude = HeadlessSession(tabID: ben.tab.id, taskID: task.id)
+            claude.debugLineSink = { _ in }
+            coordinator.attach(to: claude, task: task, tab: ben.tab)
+            claude.submit(text: "busy")
+            (session, submit, preamble) = (claude, { claude.submit($0) }, { claude.userMessagePreamble?() })
+        case .codex:
+            let codex = CodexSession(tabID: ben.tab.id, taskID: task.id)
+            coordinator.attach(to: codex, tab: ben.tab)
+            (session, submit, preamble) = (codex, { codex.submit($0) }, { codex.userMessagePreamble?() })
+        case .antigravity:
+            let antigravity = AntigravitySession(tabID: ben.tab.id, taskID: task.id)
+            coordinator.attach(to: antigravity, tab: ben.tab)
+            (session, submit, preamble) = (antigravity, { antigravity.submit($0) }, { antigravity.userMessagePreamble?() })
+        }
+        AgentSessionManager.shared.debugHold(session)
+        submit(.init(parts: [.host(HostMessage(notes: [
+            .init(childID: UUID(), text: "from a child", kind: .message),
+            .init(childID: UUID(), text: "from another agent", kind: .fromOutside, waitingID: UUID())
+        ]))]))
+        #expect(session.queuedMessages.count == 1)
+
+        coordinator.removeQueuedMessage(at: 0, from: session, tabID: ben.tab.id)
+        #expect(session.queuedMessages.isEmpty)
+        #expect(waiting(for: ben).isEmpty)
+        #expect(preamble()?.wire.plainText == "from a child")
+    }
+
+    @Test(arguments: [false, true])
+    func removingAMessageTheCLIHoldsUnreadDropsIt(cliExits: Bool) throws {
+        let ben = try agent("Ben")
+        defer { forget(ben) }
+        ben.session.submit(text: "busy")
+        ben.session.submit(.init(parts: [.host(HostMessage(notes: [
+            .init(childID: UUID(), text: "Schema is final", kind: .fromOutside, waitingID: UUID())
+        ]))]))
+        ben.session.sendNow(appending: [])
+        let message = try #require(ben.session.deliveringMessages.first)
+
+        coordinator.removeDeliveringMessage(message, from: ben.session, tabID: ben.tab.id)
+        let request = try #require(ben.lines.holding("cancel_async_message").last)
+        #expect(ben.lines.holding("cancel_async_message").count == 1)
+        if cliExits {
+            ben.session.debugExit(status: 1, errorLine: nil)
+        } else {
+            let id = try #require(JSONDecoder().decode(JSONValue.self, from: Data(request.utf8))["request_id"]?.stringValue)
+            ben.session.handle(StreamJSONDecoder.decode(
+                line: #"{"type":"control_response","response":{"subtype":"success","request_id":"\#(id)","response":{"cancelled":true}}}"#
+            )!)
+        }
+        #expect(ben.session.deliveringMessages.isEmpty && ben.session.queue.isEmpty)
+        #expect(waiting(for: ben).isEmpty)
+        #expect(ben.session.userMessagePreamble?() == nil)
+    }
+
     /// A caller with no agent behind it needs no sender.
     @Test func aNoteWithNoSenderIsDelivered() throws {
         let ben = try agent("Ben")

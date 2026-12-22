@@ -244,7 +244,7 @@ enum AgentLauncher {
         return .restarting
     }
 
-    private static func queue(of session: (any AgentSession)?) -> [QueuedMessage] {
+    static func queue(of session: (any AgentSession)?) -> [QueuedMessage] {
         if let headless = session as? HeadlessSession { return headless.queue }
         if let codex = session as? CodexSession { return codex.queue }
         if let antigravity = session as? AntigravitySession { return antigravity.queue }
