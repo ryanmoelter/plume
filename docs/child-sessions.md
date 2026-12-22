@@ -212,6 +212,7 @@ A session whose process has exited is resumed to take a note through `AgentLaunc
 - **`--quiet` never wakes.** The note is held and rides in front of the next message the user sends. A parent's brief or `send_message` to the recipient carries it too (`takeHeldFromOutside`), since the user may never type in a child. Another waking note takes it along as well.
 - **An agent the user interrupted stays asleep, and the note waits for the user's next message.** The policy forgets an interrupt when Plume quits, so `AgentMessaging` also reads the tab's status.
 - **A message taken off the recipient's queue is held** for its next turn, as a wake note is (`HostMessageOrigin.outsideNotes`). The sender is not told.
+- **A quota alert is such a note with no sender.** `ChildSessionCoordinator.deliverQuotaAlert` first tries the running turn, then follows these rules. It names its quota windows (`Note.quotaWindows`), so a newer alert or the end of the watch can withdraw it unread. Its footer event is `quota_alert`, which the chat draws as one line without a sender's row. `docs/cli.md` (Quota alerts) covers when one is sent.
 
 Four things differ from a child's note:
 
