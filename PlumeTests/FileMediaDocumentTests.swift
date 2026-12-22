@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import AVKit
 import Foundation
 import ImageIO
 import Testing
@@ -57,7 +58,6 @@ struct FileMediaDocumentTests {
         }
     }
 
-    @Test func aRetinaScreenshotDrawsAtHalfItsPixels() async throws {
     @Test(arguments: [(72.0, 400.0), (36, 400), (96, 300), (144, 200), (300, 200)])
     func theFilesResolutionSetsItsSizeUpToRetina(dpi: Double, width: Double) {
         let scale = ImageNaturalSize.pointsPerPixel([kCGImagePropertyDPIWidth: dpi])
@@ -65,6 +65,7 @@ struct FileMediaDocumentTests {
         #expect(ImageNaturalSize.pointsPerPixel([:]) == 1)
     }
 
+    @Test func aRetinaScreenshotDrawsAtHalfItsPixels() async throws {
         try await Self.withFolder { folder in
             let url = folder.appending(path: "shot.png")
             try Self.writePNG(400, 200, dpi: 144, to: url)
@@ -180,6 +181,47 @@ struct FileMediaDocumentTests {
             await waitForObservedCondition { document.loadCount == 2 }
 
             #expect(Self.pixelWidth(document) == 40)
+        }
+    }
+
+    /// The tab is hidden before its image has decoded.
+    @Test func anImageThatLoadsHiddenCountsTowardTheLimit() async throws {
+        try await Self.withFolder { folder in
+            // Room for one of them.
+            let store = FileMediaStore(hiddenLimit: 50_000)
+            var documents: [FileMediaDocument] = []
+            for name in ["a", "b"] {
+                let url = folder.appending(path: "\(name).png")
+                try Self.writePNG(100, 100, to: url)
+                let id = UUID()
+                let document = store.show(tabID: id, path: url.path)
+                store.hide(tabID: id, document)
+                await document.checkDisk()
+                documents.append(document)
+            }
+            #expect(documents.map(\.phase.word) == ["loading", "image"])
+            #expect(documents.allSatisfy { $0.loadCount > 0 })
+        }
+    }
+
+    /// Another window may still play the tab's own player.
+    @Test func dismantlingAVideoPausesOnlyAPlayerItsViewMade() async throws {
+        try await Self.withFolder { folder in
+            let url = folder.appending(path: "demo.mp4")
+            try await FakeRemoteMediaFetcher.writeVideo(to: url, width: 64, height: 32, seed: "x")
+            for owned in [true, false] {
+                let player = AVPlayer(url: url)
+                player.isMuted = true
+                player.play()
+                let view = AVPlayerView()
+                view.player = player
+                let coordinator = InlineVideoPlayer.Coordinator()
+                coordinator.ownsPlayer = owned
+                InlineVideoPlayer.dismantleNSView(view, coordinator: coordinator)
+                #expect(player.rate == (owned ? 0 : 1))
+                #expect(view.player == nil)
+                player.pause()
+            }
         }
     }
 

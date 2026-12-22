@@ -19,11 +19,12 @@ struct FileMediaTabView: View {
 
     @Environment(\.paneAnchor) private var paneAnchor
     @State private var document: FileMediaDocument?
+    @State private var zoom: FileImageZoom?
 
     var body: some View {
         ZStack {
-            if let document {
-                FileMediaView(document: document, isFocused: isVisible && isFocused)
+            if let document, let zoom {
+                FileMediaView(document: document, zoom: zoom, isFocused: isVisible && isFocused)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -31,7 +32,7 @@ struct FileMediaTabView: View {
         // so it only has to leave the tab before it.
         .claimsPaneFocus(isVisible: isVisible, isFocused: isFocused) {
             guard let window = paneAnchor?.window else { return }
-            if let image = document?.zoom.scrollView, image.window === window {
+            if let image = zoom?.scrollView, image.window === window {
                 image.takeKeyboard()
             } else {
                 window.makeFirstResponder(nil)
@@ -39,18 +40,22 @@ struct FileMediaTabView: View {
         }
         .onAppear {
             guard document == nil, let path = tab.markdownPath else { return }
-            document = FileMediaStore.shared.show(tabID: tab.id, path: path)
+            let document = FileMediaStore.shared.show(tabID: tab.id, path: path)
+            zoom = FileImageZoom(saved: document.savedZoom)
+            self.document = document
         }
         .onDisappear {
             guard let document else { return }
             FileMediaStore.shared.hide(tabID: tab.id, document)
             self.document = nil
+            zoom = nil
         }
     }
 }
 
 private struct FileMediaView: View {
     let document: FileMediaDocument
+    let zoom: FileImageZoom
     let isFocused: Bool
 
     var body: some View {
@@ -62,7 +67,7 @@ private struct FileMediaView: View {
                     .transition(.opacity)
             case .image(let image, let isAnimated):
                 FileImageCanvas(
-                    image: image, isAnimated: isAnimated, zoom: document.zoom, fileName: document.fileName, isFocused: isFocused
+                    image: image, isAnimated: isAnimated, zoom: zoom, fileName: document.fileName, isFocused: isFocused
                 )
                     .transition(.opacity)
             case .video(let player, let naturalSize):

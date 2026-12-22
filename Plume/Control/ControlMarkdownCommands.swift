@@ -215,7 +215,7 @@ enum ControlMarkdownCommands {
     /// the zoom before an animated change has run.
     static func zoom(_ params: FileZoomParams) throws -> MarkdownStateResult {
         let tab = try fileTab(MarkdownTabParams(tabID: params.tabID, label: params.label))
-        guard let view = FileMediaStore.shared.existingDocument(for: tab.id)?.zoom.scrollView, view.window != nil else {
+        guard let view = FileMediaStore.shared.existingDocument(for: tab.id)?.savedZoom.onScreen?.scrollView else {
             throw ControlError.notFound("an image on screen in tab \(tab.id)")
         }
         let animated = params.animated ?? false
@@ -254,6 +254,7 @@ enum ControlMarkdownCommands {
         let document = FileMediaStore.shared.existingDocument(for: tab.id)
         let size = document?.phase.naturalSize
         let isImage = if case .image = document?.phase { true } else { false }
+        let zoom = isImage ? document?.savedZoom.onScreen : nil
         let player: AVPlayer? = if case .video(let player, _) = document?.phase { player } else { nil }
         return MarkdownStateResult(
             tabID: tab.id,
@@ -273,8 +274,8 @@ enum ControlMarkdownCommands {
                     loadCount: $0.loadCount,
                     position: player?.currentTime().seconds,
                     isPlaying: player.map { $0.timeControlStatus != .paused },
-                    zoomPercent: isImage ? $0.zoom.percent : nil,
-                    isFitted: isImage ? $0.zoom.isFitted : nil
+                    zoomPercent: zoom?.percent,
+                    isFitted: zoom?.isFitted
                 )
             }
         )

@@ -29,6 +29,7 @@ final class FileMediaStore {
         if let existing = documents[tabID], existing.path == path { return existing }
         documents[tabID]?.close()
         let document = FileMediaDocument(path: path)
+        document.didLoadHidden = { [weak self] in self?.trimHidden() }
         documents[tabID] = document
         return document
     }
@@ -110,7 +111,6 @@ final class FileMediaDocument {
 
     let path: String
     let content: FileTabContent
-    let zoom = FileImageZoom()
     private(set) var phase: Phase = .loading
     /// How many versions of the file have been shown, so a driver can tell a
     /// reload from the version before it.
@@ -119,6 +119,9 @@ final class FileMediaDocument {
     /// Decoded bytes held by an image.
     @ObservationIgnored private(set) var imageBytes = 0
     @ObservationIgnored private var stamp: LocalFileStamp?
+    /// Runs when a load finishes after the last view went.
+    @ObservationIgnored var didLoadHidden: (() -> Void)?
+    @ObservationIgnored let savedZoom = FileImageSavedZoom()
     /// Views showing it: a tab can be on screen in two windows.
     @ObservationIgnored private var viewCount = 0
     @ObservationIgnored private var watcher: FileWatcher?
@@ -193,6 +196,7 @@ final class FileMediaDocument {
         guard !isClosed, check > appliedCheck else { return }
         appliedCheck = check
         apply(read)
+        if !isShown { didLoadHidden?() }
     }
 
     private func scheduleCheck() {

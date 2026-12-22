@@ -159,7 +159,7 @@ final class FileImageScrollView: NSScrollView {
         }
         // Layout can run inside a SwiftUI update, which must not write
         // observable state.
-        record(publishing: false)
+        record(byUser: false)
         DispatchQueue.main.async { [weak self] in self?.publish() }
     }
 
@@ -229,17 +229,17 @@ final class FileImageScrollView: NSScrollView {
     }
 
     /// Notes where the image is now, so a remount or a reload can go back.
-    private func record(publishing: Bool = true) {
+    private func record(byUser: Bool = true) {
         guard hasLayout else { return }
         isFitted = FileImageZoomMath.isFitted(magnification, fit: fit)
-        zoom.position = isFitted ? nil : .init(
+        zoom.move(to: isFitted ? nil : .init(
             magnification: magnification,
             center: CGPoint(x: contentView.bounds.midX, y: contentView.bounds.midY),
             pixelSize: picture.pixelSize,
             naturalSize: picture.frame.size
-        )
+        ), byUser: byUser)
         window?.invalidateCursorRects(for: self)
-        if publishing { publish() }
+        if byUser { publish() }
     }
 
     private func publish() {

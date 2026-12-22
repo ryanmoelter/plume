@@ -1,8 +1,25 @@
-import CoreGraphics
+import AppKit
 import Observation
 
-/// How far a file tab's image is zoomed, kept by its `FileMediaDocument` so it
-/// outlives the view. A zoom of 1 draws the image at its natural size.
+/// The zoom a file tab's image opens at, kept by its `FileMediaDocument` so it
+/// outlives the views. Two windows can show one tab, each zoomed its own way.
+@MainActor
+final class FileImageSavedZoom {
+    /// Where the user last left the image in any window. Nil while fitted.
+    fileprivate(set) var position: FileImageZoom.Position?
+    private let views = NSHashTable<FileImageZoom>.weakObjects()
+
+    /// The zoom of a view on screen, the key window's first.
+    var onScreen: FileImageZoom? {
+        let shown = views.allObjects.filter { $0.scrollView?.window != nil }
+        return shown.first { $0.scrollView?.window?.isKeyWindow == true } ?? shown.first
+    }
+
+    fileprivate func add(_ zoom: FileImageZoom) { views.add(zoom) }
+}
+
+/// How far one view of an image is zoomed. A zoom of 1 draws the image at its
+/// natural size.
 @MainActor
 @Observable
 final class FileImageZoom {
@@ -19,8 +36,22 @@ final class FileImageZoom {
     private(set) var isFitted = true
 
     /// Nil while fitted.
-    @ObservationIgnored var position: Position?
+    @ObservationIgnored private(set) var position: Position?
     @ObservationIgnored weak var scrollView: FileImageScrollView?
+    @ObservationIgnored private let saved: FileImageSavedZoom
+
+    init(saved: FileImageSavedZoom = FileImageSavedZoom()) {
+        self.saved = saved
+        position = saved.position
+        saved.add(self)
+    }
+
+    /// `byUser` false for a move that a resize or a reload made, which another
+    /// window's zoom should outlive.
+    func move(to position: Position?, byUser: Bool) {
+        self.position = position
+        if byUser { saved.position = position }
+    }
 
     func update(magnification: CGFloat, isFitted: Bool) {
         let percent = Int((magnification * 100).rounded())

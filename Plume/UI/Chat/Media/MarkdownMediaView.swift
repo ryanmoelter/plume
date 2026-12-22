@@ -575,22 +575,31 @@ struct MediaFlowLayout: Layout {
 }
 
 /// AVKit's player with inline controls. Nothing plays until the user presses
-/// play, and the player stops when SwiftUI dismantles the view.
+/// play, and a player the view made stops when SwiftUI dismantles the view.
 struct InlineVideoPlayer: NSViewRepresentable {
     let file: URL
     /// One the caller keeps across mounts, already holding `file`. Without
-    /// it, the view makes its own.
+    /// it, the view makes its own. The caller stops it, since another window
+    /// may still show it.
     var player: AVPlayer?
+
+    final class Coordinator {
+        var ownsPlayer = false
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> AVPlayerView {
         let view = AVPlayerView()
         view.controlsStyle = .inline
         view.showsFullScreenToggleButton = true
         view.player = player ?? AVPlayer(url: file)
+        context.coordinator.ownsPlayer = player == nil
         return view
     }
 
     func updateNSView(_ view: AVPlayerView, context: Context) {
+        context.coordinator.ownsPlayer = player == nil
         if let player {
             if view.player !== player { view.player = player }
         } else if (view.player?.currentItem?.asset as? AVURLAsset)?.url != file {
@@ -598,8 +607,8 @@ struct InlineVideoPlayer: NSViewRepresentable {
         }
     }
 
-    static func dismantleNSView(_ view: AVPlayerView, coordinator: ()) {
-        view.player?.pause()
+    static func dismantleNSView(_ view: AVPlayerView, coordinator: Coordinator) {
+        if coordinator.ownsPlayer { view.player?.pause() }
         view.player = nil
     }
 }

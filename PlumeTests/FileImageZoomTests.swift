@@ -90,13 +90,13 @@ struct FileImageZoomTests {
     }
 
     @Test func aZoomSurvivesARemountAndAReloadOfTheSameSize() throws {
-        let zoom = FileImageZoom()
-        let first = try scrollView(zoom)
+        let saved = FileImageSavedZoom()
+        let first = try scrollView(FileImageZoom(saved: saved))
         first.zoom(to: 2, keeping: CGPoint(x: 800, y: 300), animated: false)
-        let center = try #require(zoom.position?.center)
+        let center = try #require(saved.position?.center)
         #expect(isClose(center.x, 725))
 
-        let second = try scrollView(zoom)
+        let second = try scrollView(FileImageZoom(saved: saved))
         #expect(isClose(second.magnification, 2))
         #expect(isClose(second.contentView.bounds.midX, center.x))
         #expect(isClose(second.contentView.bounds.midY, center.y))
@@ -108,6 +108,37 @@ struct FileImageZoomTests {
         second.show(try image(CGSize(width: 500, height: 500)), isAnimated: false)
         #expect(second.isFitted)
         #expect(isClose(second.contentView.bounds.midX, 250))
+    }
+
+    @Test func twoWindowsZoomOneTabSeparately() throws {
+        let saved = FileImageSavedZoom()
+        let first = try scrollView(FileImageZoom(saved: saved)), second = try scrollView(FileImageZoom(saved: saved))
+
+        first.zoom(to: 2, animated: false)
+        #expect((first.zoom.percent, second.zoom.percent) == (200, 100))
+        #expect(second.zoom.isFitted && second.isFitted)
+
+        second.setFrameSize(CGSize(width: 348, height: 448))
+        #expect(second.isFitted)
+        #expect(saved.position?.magnification == 2)
+
+        second.zoom(to: 4, animated: false)
+        first.setFrameSize(CGSize(width: 648, height: 448))
+        #expect(isClose(first.magnification, 2))
+        #expect(saved.position?.magnification == 4)
+    }
+
+    @Test func aDriverFindsTheZoomOnScreen() throws {
+        let saved = FileImageSavedZoom()
+        let hidden = try scrollView(FileImageZoom(saved: saved)), shown = try scrollView(FileImageZoom(saved: saved))
+        #expect(saved.onScreen == nil)
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 548, height: 448), styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView?.addSubview(shown)
+        #expect(saved.onScreen === shown.zoom)
+        shown.removeFromSuperview()
+        #expect(saved.onScreen == nil)
+        withExtendedLifetime(hidden) {}
     }
 
     /// A Retina image's layer keeps every pixel though it draws at half size.
