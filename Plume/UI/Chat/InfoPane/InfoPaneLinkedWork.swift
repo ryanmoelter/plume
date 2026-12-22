@@ -112,6 +112,17 @@ struct InfoPaneLinkedWork: Equatable {
         mentionedIssues.flatMap { Self.rows(for: $0) } + mentionedPullRequests.map { .pullRequest($0, isNested: false) }
     }
 
+    /// Where each row sits, without what it says, so a status change alone
+    /// moves nothing.
+    var placement: [String] {
+        func place(_ row: Row) -> String {
+            if case .pullRequest(_, isNested: true) = row { "nested \(row.id)" } else { row.id }
+        }
+        return rows(showsAll: false).map(place)
+            + (stack == nil ? [] : ["stack"])
+            + mentionedRows.map { "mentioned \(place($0))" }
+    }
+
     private static func rows(for issue: Issue, isLingering: Bool = false) -> [Row] {
         [.issue(issue, isLingering: isLingering)] + issue.pullRequests.map { .pullRequest($0, isNested: true) }
     }

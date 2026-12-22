@@ -138,6 +138,14 @@ struct InfoPaneLinkedWorkTests {
         #expect(outline(work([issue("P-2"), issue("P-1")], items)) == ["P-2", "P-1", "#10>"])
     }
 
+    @Test func placementTellsAMentionedRowFromAWorkingOne() {
+        let mentioned = work([issue("P-1")], mentioned: [issue("P-2", .mentioned)])
+        let pinned = work([issue("P-1"), issue("P-2")])
+        #expect(mentioned.placement != pinned.placement)
+        #expect(work([issue("P-1")], [item(1)]).placement != work([issue("P-1")], [item(1, branch: "p-1")]).placement)
+        #expect(work([issue("P-1")], [item(1)]).placement == work([issue("P-1")], [item(1, title: "Other")]).placement)
+    }
+
     @Test func aStackStaysWholeAndItsIssueNamesThePullRequest() throws {
         let stack = try stack([("p-1-base", 20), ("top", 21)])
         let work = work([issue("P-1")], [item(20, .branch, branch: "p-1-base")], stack: stack)

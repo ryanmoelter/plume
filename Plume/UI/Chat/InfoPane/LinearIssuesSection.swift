@@ -260,7 +260,7 @@ struct IssueRow: View, ThemedView {
                         Text($0)
                             .lineLimit(1)
                             .truncationMode(.tail)
-                            .emphasis(showsBubble ? .secondary : .primary)
+                            .emphasis(showsBubble || issue.role == .mentioned ? .secondary : .primary)
                     }
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { titleHeight = $0 }
                     detailLine

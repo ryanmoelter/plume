@@ -46,7 +46,6 @@ struct LinksSection: View, ThemedView {
                 if work.mentionedCount > 0 { mentioned }
             }
         }
-        .animation(InfoPaneLayout.sectionAnimation, value: Placement(rows + work.mentionedRows, hasStack: work.stack != nil))
         .preference(key: InfoPaneHoldsOpenKey.self, value: showsPinPopover || checksPopoverItemID != nil)
         .onChange(of: isPaneOpen) { _, isOpen in
             if !isOpen {
@@ -59,22 +58,13 @@ struct LinksSection: View, ThemedView {
         }
     }
 
-    /// Where each row sits, without what it says, so a status change alone
-    /// moves nothing.
-    private struct Placement: Equatable {
-        let rows: [String]
-        let hasStack: Bool
-
-        init(_ rows: [InfoPaneLinkedWork.Row], hasStack: Bool) {
-            self.hasStack = hasStack
-            self.rows = rows.map { row in
-                if case .pullRequest(_, isNested: true) = row { "nested \(row.id)" } else { row.id }
-            }
-        }
+    /// A group, so a row that changes places moves as one piece.
+    private func row(_ row: InfoPaneLinkedWork.Row) -> some View {
+        rowContent(row).geometryGroup()
     }
 
     @ViewBuilder
-    private func row(_ row: InfoPaneLinkedWork.Row) -> some View {
+    private func rowContent(_ row: InfoPaneLinkedWork.Row) -> some View {
         switch row {
         case .issue(let linked, let isLingering):
             IssueRow(
@@ -86,9 +76,13 @@ struct LinksSection: View, ThemedView {
             )
         case .pullRequest(let item, let isNested):
             VStack(alignment: .leading, spacing: 0) {
-                PullRequestItemRows(item: item, actions: pullRequestActions, checksPopoverItemID: $checksPopoverItemID)
+                PullRequestItemRows(
+                    item: item,
+                    indent: isNested ? Self.nestedIndent : 0,
+                    actions: pullRequestActions,
+                    checksPopoverItemID: $checksPopoverItemID
+                )
             }
-            .padding(.leading, isNested ? Self.nestedIndent : 0)
         case .capToggle(let cap):
             capToggle(cap)
         }
@@ -126,7 +120,7 @@ struct LinksSection: View, ThemedView {
             .buttonStyle(.plain)
             .foregroundStyle(colors.selection)
             .plumeHover { isHoveringAdd = $0 }
-            .help(canPinPullRequests ? "Pin a Linear issue or pull request" : "Pin a Linear issue to this conversation")
+            .help(canPinPullRequests ? "Pin a Linear issue, or a pull or merge request" : "Pin a Linear issue to this conversation")
             .plumeID(AccessibilityID.infoPaneLinksAddButton)
             .padding(-OverlaidControlWash.inset)
             .popover(isPresented: $showsPinPopover, arrowEdge: .bottom) {
@@ -181,15 +175,24 @@ struct LinksSection: View, ThemedView {
 struct ForgeMarkBehind: ViewModifier {
     let forge: ForgeKind?
 
-    private static let offset = CGSize(width: 6, height: -3)
-    private static let gap: CGFloat = 1.5
+    private static let offset = CGSize(width: 6, height: -6)
+    /// As large as fits before the title at that offset.
+    private static let markSize: CGFloat = 13
+    private static let gap: CGFloat = 1
 
     func body(content: Content) -> some View {
         content.background {
             ZStack {
-                if let forge, forge.markImageName != nil {
+                if let markImageName = forge?.markImageName {
                     Color.clear
-                        .overlay { ForgeMarkCell(forge: forge).offset(Self.offset) }
+                        .overlay {
+                            Image(markImageName)
+                                .renderingMode(.template)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: Self.markSize, height: Self.markSize)
+                                .offset(Self.offset)
+                        }
                         .overlay {
                             Circle()
                                 .fill(.black)
@@ -197,7 +200,8 @@ struct ForgeMarkBehind: ViewModifier {
                                 .blendMode(.destinationOut)
                         }
                         .compositingGroup()
-                        .emphasis(.subtle)
+                        .emphasis(.secondary)
+                        .accessibilityHidden(true)
                         .transition(.opacity)
                 }
             }
@@ -221,7 +225,7 @@ private struct PinLinkPopover: View, ThemedView {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                TextField(acceptsPullRequests ? "PLUME-123, issue or PR URL" : "PLUME-123 or issue URL", text: $text)
+                TextField(acceptsPullRequests ? "PLUME-123, issue or request URL" : "PLUME-123 or issue URL", text: $text)
                     .textFieldStyle(.roundedBorder)
                     .focused($fieldFocused)
                     .onSubmit(submit)

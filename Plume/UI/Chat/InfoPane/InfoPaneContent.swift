@@ -41,6 +41,7 @@ struct InfoPaneContent: View, ThemedView {
     @State private var isFolderDropTargeted = false
 
     var body: some View {
+        let linkedWork = linkedWork
         VStack(alignment: .leading, spacing: 0) {
             InfoPaneHeader(button: headerButton) {
                 Text("Info")
@@ -49,7 +50,7 @@ struct InfoPaneContent: View, ThemedView {
             }
             .padding(.bottom, InfoPaneLayout.rowVerticalPadding)
             ForEach(facts.sections, id: \.self) { section in
-                self.section(section)
+                self.section(section, linkedWork: linkedWork)
             }
             #if DEBUG
             if let headless = remoteControlSession as? HeadlessSession, !headless.toolNames.isEmpty {
@@ -60,6 +61,9 @@ struct InfoPaneContent: View, ThemedView {
         // A subagent that stops working drops its activity line, so the rows
         // below move with that row as it closes up.
         .animation(InfoPaneLayout.sectionAnimation, value: facts.workingSubagentIDs)
+        // Here rather than on the Links section, so the sections below move
+        // with its rows.
+        .animation(InfoPaneLayout.sectionAnimation, value: linkedWork?.placement)
         .animation(reduceMotion ? nil : InfoPaneLayout.sectionAnimation, value: facts.turnProgress)
         .font(typography.caption.font)
         .environment(\.infoPaneRowWash, .paneWidth)
@@ -80,8 +84,18 @@ struct InfoPaneContent: View, ThemedView {
         )
     }
 
+    /// Nil unless the Links section shows.
+    private var linkedWork: InfoPaneLinkedWork? {
+        guard facts.sections.contains(.links), let linear = facts.linear else { return nil }
+        return InfoPaneLinkedWork(
+            linear: linear,
+            items: InfoPanePullRequestItem.items(branch: facts.pullRequest, linked: facts.linkedPullRequests),
+            stack: facts.stack
+        )
+    }
+
     @ViewBuilder
-    private func section(_ section: InfoPaneSection) -> some View {
+    private func section(_ section: InfoPaneSection, linkedWork: InfoPaneLinkedWork?) -> some View {
         switch section {
         case .parentSession: parentSession
         case .childSessions: childSessions
@@ -126,16 +140,9 @@ struct InfoPaneContent: View, ThemedView {
                 showsMentioned: $showsMentionedLinearIssues
             )
         case .links:
-            if let linear = facts.linear {
+            if let linkedWork {
                 LinksSection(
-                    work: InfoPaneLinkedWork(
-                        linear: linear,
-                        items: InfoPanePullRequestItem.items(
-                            branch: facts.pullRequest,
-                            linked: facts.linkedPullRequests
-                        ),
-                        stack: facts.stack
-                    ),
+                    work: linkedWork,
                     references: facts.linkedPullRequests.map(\.reference),
                     canPinPullRequests: facts.canPinPullRequests,
                     linearActions: linearActions,
@@ -663,6 +670,7 @@ struct InfoPaneCollapsedIcons: View, ThemedView {
             Text("\(facts.linear?.workingCount ?? 0)")
         }
         .emphasis(.secondary)
+        .help(facts.linear?.workingCount == 1 ? "1 Linear issue" : "\(facts.linear?.workingCount ?? 0) Linear issues")
     }
 }
 

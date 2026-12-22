@@ -348,17 +348,19 @@ struct PullRequestsSection: View, ThemedView {
 struct PullRequestItemRows: View {
     let item: InfoPanePullRequestItem
     var isLone = false
+    var indent: CGFloat = 0
     let actions: InfoPanePullRequestActions
     var pinAnother: (() -> Void)?
     /// The item whose check list popover is showing.
     @Binding var checksPopoverItemID: String?
 
     var body: some View {
-        PullRequestRow(item: item, isLone: isLone, actions: actions, pinAnother: pinAnother)
+        PullRequestRow(item: item, isLone: isLone, indent: indent, actions: actions, pinAnother: pinAnother)
         if let summary = item.summary, summary.state == .open, !summary.checkContexts.isEmpty {
             PullRequestChecksRow(
                 item: item,
                 summary: summary,
+                indent: indent,
                 showsPopover: Binding(
                     get: { checksPopoverItemID == item.id },
                     set: { shows in
@@ -434,6 +436,7 @@ private struct PullRequestRow: View, ThemedView {
     /// A row with no header above it, which names its forge in the icon
     /// column and moves its status beside the title.
     let isLone: Bool
+    let indent: CGFloat
     let actions: InfoPanePullRequestActions
     /// Set on a lone row, which has no header to carry the pin button.
     var pinAnother: (() -> Void)?
@@ -472,6 +475,7 @@ private struct PullRequestRow: View, ThemedView {
                     .frame(width: InfoPaneLayout.iconColumnWidth)
                     .opacity(opensPullRequest ? 1 : 0)
             }
+            .padding(.leading, indent)
         }
         .buttonStyle(InfoPaneRowButtonStyle(suppressesWash: isHoveringMenu))
         .contextMenu { menuItems }
@@ -590,6 +594,7 @@ struct PullRequestChecksRow: View, ThemedView {
 
     let item: InfoPanePullRequestItem
     let summary: PullRequestSummary
+    var indent: CGFloat = 0
     @Binding var showsPopover: Bool
 
     private var label: String { item.numberLabel }
@@ -612,6 +617,7 @@ struct PullRequestChecksRow: View, ThemedView {
                     .frame(width: InfoPaneLayout.iconColumnWidth)
             }
             .emphasis(.secondary)
+            .padding(.leading, indent)
         }
         .buttonStyle(InfoPaneRowButtonStyle())
         .help("Show every check")
