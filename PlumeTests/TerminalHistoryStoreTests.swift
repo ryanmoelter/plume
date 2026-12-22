@@ -117,6 +117,18 @@ struct TerminalHistoryDiskTests {
         #expect(await disk.makeReplay(tabID: tab)?.copy != copy)
     }
 
+    @Test func aCheckpointChangedOnDiskReplaysNoQuery() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let disk = disk()
+        disk.write(screen: "hello", tabID: tab)
+        disk.waitForWrites(timeout: 5)
+        try Data("a\u{1B}[c\u{1B}[6n\u{1B}]11;?\u{07}b\n".utf8).write(to: disk.file(for: tab))
+
+        let replay = try #require(await disk.makeReplay(tabID: tab))
+
+        #expect(contents(replay.copy) == "ab\n" + TerminalHistoryDisk.replayFooter(marker: replay.marker))
+    }
+
     @Test func eachRestoreShowsOneMarker() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let disk = disk()

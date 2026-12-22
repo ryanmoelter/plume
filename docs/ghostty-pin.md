@@ -18,7 +18,7 @@ The package version and the Ghostty version are **different numbers**. Dated pac
 
 The package's manifest name is `GhosttyKit`, so its resource bundle is `GhosttyKit_GhosttyTerminal.bundle`. Its identity in `Package.resolved` is still `libghostty-spm`, taken from the URL. The bundle ships `shell-integration/` (bash and zsh only) and a compiled `terminfo/`, which gives shells `TERM=xterm-ghostty`.
 
-`TerminalSurface.readCells(_:columns:viewport:)` is public from this version on. It reads any cell range as plain text, scrollback included, without touching the selection; `TerminalSession.screenText()` builds on it.
+`TerminalSurface.readCells(_:columns:viewport:)` is public from this version on. It reads any cell range as plain text, scrollback included, without touching the selection; `TerminalSession.screenText()` and `newestOutput(lines:maxBytes:)` build on it. Terminal history also relies on three behaviors of this pin, so check them after a bump: a row past the end of the screen clamps to the last row, `TerminalView` exposes `foregroundPid` and `ttyName`, and shell integration sets the title when a command starts and ends.
 
 **The test-bundle link failure that kept Plume on `1.5.2` does not reproduce on this pin.** `1.6.20260922` failed to link `GhosttyKit.framework` when building for testing, with `Undefined symbol` for `CVDisplayLink*`, `IOSurface*`, `MTLCopyAllDevices` and `kCAGravityTopLeft`. This pin's `GhosttyKit` target still declares only `c++` and `Carbon` in `linkerSettings`, but the full `PlumeTests` run builds and links. If it comes back after a later bump, that missing `linkerSettings` entry is the first suspect.
 

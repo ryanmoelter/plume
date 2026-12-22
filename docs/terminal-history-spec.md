@@ -8,9 +8,19 @@ This spec covers storing a terminal tab's output and showing it again when the t
 2. Plain text only. The sanitizer still keeps SGR and OSC 8, so colors can follow without changing the store.
 3. The prelude sets the package's documented injection variables itself (the gate result below). `GhosttyShellIntegrationContractTests` guards them. A `shell-integration` other than `detect` in the user's ghostty config turns this off.
 4. Agent tabs are excluded.
-5. A dim "Restored · <date>" line follows the restored output. The date is the checkpoint's capture time.
+5. A dim "Restored · <date>" line follows the restored output. The date is the checkpoint's capture time. A capture drops the line its own restore printed, so relaunching twice shows one marker, not two.
 6. Settings ▸ General ▸ Terminals has the toggle, on by default. Turning it off deletes every checkpoint.
-7. Busy-shell skipping and prompt trimming are a follow-up. Capture runs anyway, so each relaunch adds one old prompt line.
+7. A capture is skipped while a full-screen program is in front (see "Full-screen programs"). Prompt trimming is a follow-up, so each relaunch adds one old prompt line.
+
+Where the design below differs from the code, these rules hold:
+
+- **A blank screen never replaces or deletes a checkpoint.** A shell that has not printed yet looks the same as one with nothing to save.
+- **A restored tab keeps its checkpoint until its replay is on screen.** `TerminalReplay.isPrinted` looks for the marker. After 10 seconds a deleted replay copy also counts, because the user can clear the marker away.
+- **Command boundaries capture too.** Ghostty's shell integration sets the title when a command starts and ends, and each title report captures the tab, at most once a second. This is what saves the output from just before `vim` opens. A shell without the integration relies on the 60 second pass.
+- **A capture reads only the end of the scrollback** (`TerminalScreenTail`), enough for the line and byte limits. The read runs on the main actor, because the surface lives there.
+- **A capture of unchanged text still moves the file's date**, which the marker shows and the launch sweep reads.
+- **The replay copy is sanitized again**, so a checkpoint changed on disk can't make the terminal answer a query into the shell.
+- **A tab closed, deleted or archived while its replay copy is being made starts no shell.** `SurfaceManager.closeCount(for:)` and `TerminalHistoryStore.canStartShell(in:)` check this after the wait.
 
 The terminal unread mark persists on `TaskTab.terminalUnread`, through `UnreadStore.onMarkChanged`.
 
@@ -156,7 +166,15 @@ The source is `TerminalSurface.readScreenText()` (wrapper change 1), which gives
    - Deletion goes through the same serial queue as writes, so an earlier queued write can't recreate a deleted file.
 3. **Periodically,** for crash resilience. A main-actor timer runs every 60 s. Each pass takes at most three eligible sessions, oldest capture first, and stops after about 50 ms of main-actor time. A file is rewritten only when the hash of the trimmed text changed. The wrapper gives the host no "output arrived" signal for an exec surface, so the hash is the change detector. **[likely]** A session whose single read exceeds the budget is skipped for 10 minutes.
 
-**Busy shells.** If wrapper change 3 lands, skip a session whose `needsConfirmQuit` is true, and keep its previous file. Without it, capture anyway. Ghostty's text read covers the active screen, so a capture taken while a full-screen program runs holds that program's last screen. This is an acceptable first cut. Say so in the PR.
+#### Full-screen programs
+
+The wrapper has no public alternate-screen flag, so `TerminalSession.newestOutput` infers one. It returns nothing, and the checkpoint stays, when all of these hold:
+
+- the whole screen fits in the grid, because the alternate screen has no scrollback;
+- the foreground process is not the tab's own shell;
+- that process has turned off the terminal's line mode (`ICANON`).
+
+A short session in a REPL, `ssh` or a nested shell matches too. Its output is saved once it returns to the tab's shell or scrolls past one screen.
 
 **Trimming:**
 
@@ -166,7 +184,7 @@ The source is `TerminalSurface.readScreenText()` (wrapper change 1), which gives
   - Otherwise keep everything. Dropping the last line blindly can delete real output, and a prompt can span several lines.
   - Without that evidence, each relaunch adds one old prompt above the new one. That is accepted for the first version.
 - Keep the newest 2,000 lines, capped at 256 KiB, cutting at a line boundary. The cap counts stored bytes and excludes the prelude's framing.
-- If the text is blank after trimming, delete the checkpoint.
+- If the text is blank after trimming, keep the checkpoint.
 
 ### Sanitizer
 
@@ -239,7 +257,7 @@ Every `ghostty_*` call stays in the wrapper or in `Plume/Ghostty/`, under the ru
 
 - **Theme change between quit and relaunch.** Restored default-colored text uses the new theme, and explicit SGR colors stay.
 - **Wide characters, emoji and combining marks.** Trimming happens on token boundaries, so no character is split.
-- **Very long scrollback.** Read cost grows with the user's `scrollback-limit`. Log the time each read takes. If one read exceeds about 100 ms, read only the newest rows. **[guess]** This depends on the endpoint work in wrapper change 1.
+- **Very long scrollback.** A capture reads only the newest rows, so its cost doesn't grow with `scrollback-limit`. In a Debug build, a read after `seq 1 60000` took about 20 ms, and one of 200-column lines took 86 ms. A periodic or command-boundary read over 50 ms pauses both for that tab for 10 minutes; quitting and closing still capture it.
 - **A shell that prints at startup** (MOTD, `.zshrc` warnings) prints after the replay, which is the right order.
 - **Crash mid-write.** Atomic writes mean a torn file never replays.
 - **Debug next to release.** Separate application-support directories mean no shared files.

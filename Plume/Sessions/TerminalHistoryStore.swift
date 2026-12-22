@@ -104,6 +104,8 @@ nonisolated final class TerminalHistoryDisk: @unchecked Sendable {
         guard let data = try? Data(contentsOf: source), !data.isEmpty,
               let captured = (try? FileManager.default.attributesOfItem(atPath: source.path))?[.modificationDate] as? Date
         else { return nil }
+        // The shell prints this as is, so a file changed on disk must not reach it.
+        let output = TerminalHistorySanitizer.sanitize(String(decoding: data, as: UTF8.self))
         let copy = replayDirectory.appending(path: "\(tabID.uuidString)-\(UUID().uuidString).txt")
         let marker = Self.replayMarker(capturedAt: captured)
         do {
@@ -111,7 +113,7 @@ nonisolated final class TerminalHistoryDisk: @unchecked Sendable {
             try createPrivateDirectory(replayDirectory)
             guard FileManager.default.createFile(
                 atPath: copy.path,
-                contents: data + Data(Self.replayFooter(marker: marker).utf8),
+                contents: Data((output + Self.replayFooter(marker: marker)).utf8),
                 attributes: [.posixPermissions: 0o600]
             ) else { return nil }
             return TerminalReplay(copy: copy, marker: marker)
