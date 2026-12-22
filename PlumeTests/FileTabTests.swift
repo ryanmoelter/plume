@@ -96,6 +96,20 @@ struct FileTabTests {
         #expect(!ChatLinkOpener.opensInFileTab(directory.appending(path: "missing.png"), routesToPlume: true))
     }
 
+    @Test func aChatImageFromALocalFileOpensATab() {
+        func click(_ source: String, link: String? = nil, trust: MarkdownSourceTrust = .local, command: Bool = false) -> MarkdownImageClick {
+            var media = MarkdownMedia(source: source, kind: .image)
+            media.link = link
+            return MarkdownImageClick(media, trust: trust, commandHeld: command)
+        }
+        #expect(click("/tmp/shot.png") == .openTab)
+        #expect(click("file:///tmp/shot.png") == .openTab)
+        #expect(click("/tmp/shot.png", command: true) == .openViewer)
+        #expect(click("/tmp/shot.png", trust: .forge) == .openViewer)
+        #expect(click("https://example.com/shot.png") == .openViewer)
+        #expect(click("/tmp/shot.png", link: "https://example.com", command: true) == .followLink("https://example.com"))
+    }
+
     @Test(arguments: ["png", "mp4"])
     func theCommandLineOpensMedia(fileExtension: String) async throws {
         let url = FileManager.default.temporaryDirectory.appending(path: "FileTabTests-\(UUID().uuidString).\(fileExtension)")

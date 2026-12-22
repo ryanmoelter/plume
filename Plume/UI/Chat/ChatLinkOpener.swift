@@ -162,6 +162,18 @@ enum ChatLinkOpener {
         }
     }
 
+    /// Opens an image the chat shows as a tab of the task on screen, or in the
+    /// default image viewer when no tab can show it.
+    static func openImage(_ file: URL) {
+        Task.detached(priority: .userInitiated) {
+            if opensInFileTab(file, routesToPlume: true),
+               await MainActor.run(body: { FileTabOpening.shared.open(path: file.path) }) {
+                return
+            }
+            RemoteMediaOpener.openImage(file)
+        }
+    }
+
     /// Checks the disk, so call it off the main actor.
     nonisolated static func opensInFileTab(_ url: URL, routesToPlume: Bool) -> Bool {
         routesToPlume && FileTabContent.opensAsTab(path: url.path)

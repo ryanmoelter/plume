@@ -239,7 +239,7 @@ struct MarkdownMediaView: View, ThemedView {
             }
             .contentShape(.rect)
             .onTapGesture { openImage(file) }
-            .help(media.link ?? (media.alt.isEmpty ? "Open at full size" : media.alt))
+            .help(imageHelp)
             .accessibilityLabel(media.alt)
             .transition(.opacity)
         case let .loaded(.video(file, naturalSize)):
@@ -377,14 +377,43 @@ struct MarkdownMediaView: View, ThemedView {
     /// A linked image follows its link, as it does on GitHub, through the
     /// same handler as a link in the markdown's text.
     private func openImage(_ file: URL) {
-        if let link = media.link {
-            URL(string: link).map { openURL($0) }
-        } else {
-            RemoteMediaOpener.openImage(file)
+        switch MarkdownImageClick(media, trust: trust, commandHeld: NSEvent.modifierFlags.contains(.command)) {
+        case let .followLink(link): URL(string: link).map { openURL($0) }
+        case .openTab: ChatLinkOpener.openImage(file)
+        case .openViewer: RemoteMediaOpener.openImage(file)
         }
     }
 
+    private var imageHelp: String {
+        if let link = media.link { return link }
+        guard case .openTab = MarkdownImageClick(media, trust: trust, commandHeld: false) else {
+            return media.alt.isEmpty ? "Open at full size" : media.alt
+        }
+        let action = "Open in a tab, or ⌘-click to open in the image viewer"
+        return media.alt.isEmpty ? action : "\(media.alt)\n\(action)"
+    }
+
     private var radius: CGFloat { 6 }
+}
+
+/// What clicking a loaded image does.
+nonisolated enum MarkdownImageClick: Equatable {
+    case followLink(String)
+    /// A tab of the task on screen, or the viewer when none can take one.
+    case openTab
+    case openViewer
+
+    /// Only a local file opens as a tab: a remote image's file is in the
+    /// cache, which may evict it while the tab is open.
+    init(_ media: MarkdownMedia, trust: MarkdownSourceTrust, commandHeld: Bool) {
+        if let link = media.link {
+            self = .followLink(link)
+        } else if case .file = RemoteMediaLocation(media.source), trust == .local, !commandHeld {
+            self = .openTab
+        } else {
+            self = .openViewer
+        }
+    }
 }
 
 /// An animated GIF or PNG. `Image` draws only the first frame.
