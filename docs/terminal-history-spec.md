@@ -16,7 +16,7 @@ Where the design below differs from the code, these rules hold:
 
 - **A blank screen never replaces or deletes a checkpoint.** A shell that has not printed yet looks the same as one with nothing to save.
 - **A restored tab keeps its checkpoint until its replay is on screen.** `TerminalReplay.isPrinted` looks for the marker. After 10 seconds a deleted replay copy also counts, because the user can clear the marker away.
-- **Command boundaries capture too.** Ghostty's shell integration sets the title when a command starts and ends, and each title report captures the tab, at most once a second. This is what saves the output from just before `vim` opens. A shell without the integration relies on the 60 second pass.
+- **Command boundaries capture too.** Ghostty's shell integration sets the title when a command starts and ends, and each title report captures the tab, at most once a second. This is what saves the output from just before `vim` opens. It can miss output that prints less than a second before, or on the same command line as `vim` (`make; vim`), because the capture can run first. A shell without the integration relies on the 60 second pass.
 - **A capture reads only the end of the scrollback** (`TerminalScreenTail`), enough for the line and byte limits. The read runs on the main actor, because the surface lives there.
 - **A capture of unchanged text still moves the file's date**, which the marker shows and the launch sweep reads.
 - **The replay copy is sanitized again**, so a checkpoint changed on disk can't make the terminal answer a query into the shell.
