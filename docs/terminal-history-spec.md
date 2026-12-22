@@ -8,7 +8,7 @@ This spec covers storing a terminal tab's output and showing it again when the t
 2. Plain text only. The sanitizer still keeps SGR and OSC 8, so colors can follow without changing the store.
 3. The prelude sets the package's documented injection variables itself (the gate result below). `GhosttyShellIntegrationContractTests` guards them. It injects when the user's `shell-integration` is `detect` or names the shell that runs. `none`, or the name of another shell, turns it off.
 4. Agent tabs are excluded.
-5. A dim "Restored · <date>" line follows the restored output. The date is the checkpoint's capture time. A capture drops the line its own restore printed, so relaunching twice shows one marker, not two.
+5. A dim "Restored from <date>" line follows the restored output. The date is the checkpoint's capture time. A capture drops the line its own restore printed, so relaunching twice shows one marker, not two.
 6. Settings ▸ General ▸ Terminals has the toggle, on by default. Turning it off deletes every checkpoint.
 7. A capture is skipped while a full-screen program is in front (see "Full-screen programs"). Prompt trimming is a follow-up, so each relaunch adds one old prompt line.
 
@@ -155,7 +155,7 @@ Reasons and rules:
 
 The prelude's support for shells follows the shell it `exec`s. It must be tested with zsh, the default, and with bash. fish and nushell are untested and best-effort.
 
-**Open decision:** whether to print a dim one-line marker after the history, such as "Restored · <date>". `docs/ux-guidelines.md` governs the choice, and a human owns that file.
+**Open decision:** whether to print a dim one-line marker after the history, such as "Restored from <date>". `docs/ux-guidelines.md` governs the choice, and a human owns that file.
 
 ### Capture
 

@@ -135,7 +135,7 @@ nonisolated final class TerminalHistoryDisk: @unchecked Sendable {
     /// was printed. Formatted times hold a narrow no-break space.
     static func replayMarker(capturedAt date: Date) -> String {
         let formatted = date.formatted(date: .abbreviated, time: .shortened)
-        return "Restored · " + String(formatted.map { $0.isWhitespace ? " " : $0 })
+        return "Restored from " + String(formatted.map { $0.isWhitespace ? " " : $0 })
     }
 
     static func replayFooter(marker: String) -> String {

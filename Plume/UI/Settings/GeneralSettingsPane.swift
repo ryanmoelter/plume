@@ -7,7 +7,7 @@ struct GeneralSettingsPane: View {
     @State private var appleIntelligenceTurnedOff = TaskTitleSummarizer.shared.isModelTurnedOff
 
     private static let taskTitlesCaption = "Uses Apple Intelligence securely on this Mac"
-    private static let terminalOutputCaption = "Saved only on this Mac. Turning this off deletes saved output."
+    private static let terminalOutputCaption = "Saved only on this Mac, without colors, for up to 30 days. Turn this off to delete saved output."
 
     var body: some View {
         Form {

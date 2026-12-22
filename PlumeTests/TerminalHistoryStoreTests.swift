@@ -163,7 +163,7 @@ struct TerminalHistoryDiskTests {
         disk.write(screen: "hello\n\(first.marker)   \n$ ", tabID: tab, droppingMarker: first.marker)
         let second = try #require(try await disk.makeReplay(tabID: tab))
 
-        #expect(contents(second.copy)?.components(separatedBy: "Restored · ").count == 2)
+        #expect(contents(second.copy)?.components(separatedBy: "Restored from ").count == 2)
         #expect(contents(second.copy)?.hasPrefix("\u{1B}[0mhello\n$") == true)
     }
 
@@ -206,8 +206,8 @@ struct TerminalHistoryDiskTests {
     }
 
     @Test func theMarkerIsDimAndClosesStyleAndLinks() {
-        let footer = TerminalHistoryDisk.replayFooter(marker: "Restored · now")
-        #expect(footer.hasPrefix("\u{1B}[0m\u{1B}]8;;\u{1B}\\\u{1B}[2mRestored · now"))
+        let footer = TerminalHistoryDisk.replayFooter(marker: "Restored from now")
+        #expect(footer.hasPrefix("\u{1B}[0m\u{1B}]8;;\u{1B}\\\u{1B}[2mRestored from now"))
         #expect(footer.hasSuffix("\u{1B}[0m\n"))
     }
 
@@ -341,16 +341,16 @@ struct TerminalHistoryStoreTests {
 /// screen, which its marker shows.
 struct TerminalReplayTests {
     @Test func theMarkerOnScreenMeansPrinted() {
-        let replay = TerminalReplay(copy: URL(filePath: "/nonexistent"), marker: "Restored · now")
+        let replay = TerminalReplay(copy: URL(filePath: "/nonexistent"), marker: "Restored from now")
         #expect(!replay.isPrinted(on: "old outp", sinceStart: .seconds(1)))
-        #expect(!replay.isPrinted(on: "say Restored · now", sinceStart: .seconds(1)))
-        #expect(replay.isPrinted(on: "old output\nRestored · now\n$ ", sinceStart: .seconds(1)))
+        #expect(!replay.isPrinted(on: "say Restored from now", sinceStart: .seconds(1)))
+        #expect(replay.isPrinted(on: "old output\nRestored from now\n$ ", sinceStart: .seconds(1)))
     }
 
     @Test func aClearedMarkerCountsOnceTheShellTookTheCopy() throws {
         let copy = FileManager.default.temporaryDirectory.appending(path: "replay-\(UUID().uuidString)")
         try Data().write(to: copy)
-        let replay = TerminalReplay(copy: copy, marker: "Restored · now")
+        let replay = TerminalReplay(copy: copy, marker: "Restored from now")
         #expect(!replay.isPrinted(on: "$ ", sinceStart: .seconds(60)))
         replay.discard()
         #expect(replay.isPrinted(on: "$ ", sinceStart: .seconds(60)))
