@@ -16,13 +16,15 @@ struct InfoPaneLinkedWork: Equatable {
         var otherRequests: [String] = []
         /// The forge of its first pull request, wherever that one shows.
         var forge: ForgeKind?
+        /// The stack's current branch names this issue.
+        fileprivate var isCurrentInStack = false
 
         var id: String { issue.id }
 
         /// Which issues keep their place when the cap folds the rest: lowest
         /// first, and `alwaysShown` whatever the limit.
         fileprivate var capRank: Int {
-            if issue.sources.contains(.branch) || pullRequests.contains(where: { $0.role != .mentioned }) { return Self.alwaysShown }
+            if isCurrentInStack || issue.sources.contains(.branch) || pullRequests.contains(where: { $0.role != .mentioned }) { return Self.alwaysShown }
             return issue.sources.isDisjoint(with: [.manual, .promoted]) ? 2 : 1
         }
 
@@ -120,7 +122,15 @@ struct InfoPaneLinkedWork: Equatable {
         among identifiers: Set<String>,
         in list: WritableKeyPath<InfoPaneLinkedWork, [Issue]>
     ) -> Bool {
-        let named = LinearPullRequestMatcher.issues(branch: item.headBranch, title: item.summary?.title, among: identifiers)
+        // The stack may know a pin whose own lookup hasn't answered.
+        let stackRow = item.reference.flatMap { reference in
+            stack?.rows.first { reference.matches(url: $0.pullRequest?.url) }
+        }
+        let named = LinearPullRequestMatcher.issues(
+            branch: item.headBranch ?? stackRow?.name,
+            title: item.summary?.title ?? stackRow?.pullRequest?.title,
+            among: identifiers
+        )
         for (offset, identifier) in named.enumerated() {
             guard let index = self[keyPath: list].firstIndex(where: { $0.id == identifier }) else { continue }
             if offset == 0 {
@@ -147,6 +157,7 @@ struct InfoPaneLinkedWork: Equatable {
             for index in working.indices where named.contains(working[index].id) {
                 working[index].otherRequests.append(stack.forge.requestNumberLabel(pullRequest.number))
                 if working[index].forge == nil { working[index].forge = stack.forge }
+                if row.isCurrent { working[index].isCurrentInStack = true }
             }
         }
         return unaccounted

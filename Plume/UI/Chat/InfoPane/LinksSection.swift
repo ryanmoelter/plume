@@ -46,7 +46,7 @@ struct LinksSection: View, ThemedView {
                 if work.mentionedCount > 0 { mentioned }
             }
         }
-        .animation(InfoPaneLayout.sectionAnimation, value: Placement(rows + work.mentionedRows))
+        .animation(InfoPaneLayout.sectionAnimation, value: Placement(rows + work.mentionedRows, hasStack: work.stack != nil))
         .preference(key: InfoPaneHoldsOpenKey.self, value: showsPinPopover || checksPopoverItemID != nil)
         .onChange(of: isPaneOpen) { _, isOpen in
             if !isOpen {
@@ -63,8 +63,10 @@ struct LinksSection: View, ThemedView {
     /// moves nothing.
     private struct Placement: Equatable {
         let rows: [String]
+        let hasStack: Bool
 
-        init(_ rows: [InfoPaneLinkedWork.Row]) {
+        init(_ rows: [InfoPaneLinkedWork.Row], hasStack: Bool) {
+            self.hasStack = hasStack
             self.rows = rows.map { row in
                 if case .pullRequest(_, isNested: true) = row { "nested \(row.id)" } else { row.id }
             }
@@ -134,7 +136,11 @@ struct LinksSection: View, ThemedView {
     }
 
     private func pin(_ input: String) -> Bool {
-        linearActions.link(input) || (canPinPullRequests && pullRequestActions.pinInput(input))
+        // Requests first, since a request URL can hold text that reads as an
+        // issue identifier.
+        guard (canPinPullRequests && pullRequestActions.pinInput(input)) || linearActions.link(input) else { return false }
+        withAnimation(InfoPaneLayout.sectionAnimation) { settings.infoPaneLinksExpanded = true }
+        return true
     }
 
     private func capToggle(_ cap: LinearIssueCap.Layout) -> some View {

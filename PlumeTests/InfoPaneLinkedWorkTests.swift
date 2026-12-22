@@ -148,6 +148,24 @@ struct InfoPaneLinkedWorkTests {
         #expect(work.headerCount == 2)
     }
 
+    @Test func aPinStillLoadingTakesItsIssueFromTheStack() throws {
+        let stack = try stack([("p-1-base", 20), ("top", 21)])
+        var pin = item(20)
+        pin = InfoPanePullRequestItem(
+            id: pin.id, role: .pinned, number: 20, summary: nil, url: pin.url, reference: pin.reference,
+            forge: .github, placeholderTitle: "a/b", headBranch: nil
+        )
+        let work = work([issue("P-1")], [pin], stack: stack)
+        #expect(outline(work) == ["P-1", "#20>"])
+        #expect(work.headerCount == 2)
+    }
+
+    @Test func theCapKeepsTheStacksCurrentIssueInView() throws {
+        let stack = try stack([("p-9-base", 20), ("p-8-top", 21)])
+        let rows = outline(work((1...9).map { issue("P-\($0)") }, stack: stack))
+        #expect(rows == ["P-1", "P-2", "P-3", "P-4", "P-5", "P-9", "Show 3 more"])
+    }
+
     @Test func aPinInTheStackCountsOnce() throws {
         let stack = try stack([("base", 20), ("top", 21)])
         let work = work([issue("P-1")], [item(21)], stack: stack)
