@@ -44,15 +44,17 @@ struct ClaudeCodeSettingsResolverTests {
         #expect(ClaudeCodeSettingsResolver.resolvedDefaultPermissionMode(settingsPath: path) == nil)
     }
 
-    private func resolvedModel(shared: String?, local: String? = nil) -> AgentModel? {
-        ClaudeCodeSettingsResolver.resolvedDefaultModel(
-            settingsPath: writeFixture(shared),
-            localSettingsPath: writeFixture(local)
-        )
+    private func resolvedModel(shared: String?) -> AgentModel? {
+        ClaudeCodeSettingsResolver.resolvedDefaultModel(settingsPath: writeFixture(shared))
+    }
+
+    @Test func configuredModelIDStaysAsWritten() {
+        let path = writeFixture(#"{ "model": "opus[1m]" }"#)
+        #expect(ClaudeCodeSettingsResolver.configuredModelID(settingsPath: path) == "opus[1m]")
     }
 
     @Test func resolvesTheConfiguredModelAlias() {
-        #expect(resolvedModel(shared: #"{ "model": "sonnet" }"#)?.id == "claude-sonnet-5")
+        #expect(resolvedModel(shared: #"{ "model": "sonnet" }"#)?.id == "claude-sonnet-5-6")
     }
 
     /// `opus[1m]` is exactly the top-level alias Plume's own picker sends, so
@@ -63,29 +65,16 @@ struct ClaudeCodeSettingsResolverTests {
         #expect(AgentModel.opus.label == "Opus")
     }
 
-    /// A bare `opus` runs Opus 5.5 at 1M, so the Default item must not name
+    /// A bare `opus` runs Opus 5.6 at 1M, so the Default item must not name
     /// a 200K variant.
     @Test func aBareAliasResolvesToTheOneMillionModel() throws {
         let model = try #require(resolvedModel(shared: #"{ "model": "opus" }"#))
-        #expect(model.label == "Opus 5.5")
+        #expect(model.label == "Opus 5.6")
         #expect(model.nominalContextWindow == 1_000_000)
     }
 
     @Test func resolvesAFullModelID() {
         #expect(resolvedModel(shared: #"{ "model": "claude-opus-5" }"#)?.id == "claude-opus-5")
-    }
-
-    @Test func theLocalFileOverridesTheSharedOne() {
-        let model = resolvedModel(
-            shared: #"{ "model": "sonnet" }"#,
-            local: #"{ "model": "opus" }"#
-        )
-        #expect(model?.id == "claude-opus-5-5")
-    }
-
-    /// A local file that configures no model leaves the shared one standing.
-    @Test func theSharedFileStandsWhenTheLocalOneOmitsTheKey() {
-        #expect(resolvedModel(shared: #"{ "model": "sonnet" }"#, local: "{}")?.id == "claude-sonnet-5")
     }
 
     @Test func missingModelKeyResolvesToNil() {

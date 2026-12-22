@@ -306,6 +306,10 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// `init` resolved it to, which loses the alias plan mode keys off.
     private(set) var requestedModelID: String?
 
+    /// True once Default was chosen on this running conversation, until a
+    /// model is picked.
+    private(set) var followsDefaultModel = false
+
     /// The model the latest plan-mode reply came from.
     private(set) var observedPlanModel: PlanModeModel.Observation?
 
@@ -514,6 +518,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         permissionModeRequests.confirm(HeadlessCommand.launchPermissionMode(permissionMode))
         if let model { self.model = model }
         requestedModelID = model?.id
+        followsDefaultModel = false
         if let launchEffort { effort = launchEffort }
         let arguments = HeadlessCommand.arguments(
             resumeSessionID: resumeSessionID,
@@ -1189,13 +1194,17 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     func setModel(_ newModel: AgentModel) {
         model = newModel
         requestedModelID = newModel.id
+        followsDefaultModel = false
         send(StreamJSONEncoder.setModel(newModel.token, requestID: nextRequestID()))
     }
 
-    func setDefaultModel() {
+    /// Moves to the default `token` names. `model` follows once the reply
+    /// says what it resolved to.
+    func setDefaultModel(token: String) {
         let requestID = nextRequestID()
-        guard send(StreamJSONEncoder.setModel("default", requestID: requestID)) else { return }
-        requestedModelID = "default"
+        guard send(StreamJSONEncoder.setModel(token, requestID: requestID)) else { return }
+        requestedModelID = token
+        followsDefaultModel = true
         pendingControlRequests[requestID] = .setDefaultModel
     }
 
@@ -1536,7 +1545,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             recordTools(info.tools)
             adoptReportedDirectories(info.additionalDirectories)
             if let reported = info.model, let recognized = AgentModel.recognizing(reported) {
-                model = recognized
+                // A `model` setting of "default" is reported back unresolved.
+                model = reported == "default" ? modelCatalog?.defaultModel ?? recognized : recognized
             }
             if let reported = info.permissionMode { recordReportedMode(reported) }
 
@@ -1753,7 +1763,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             modelCatalog = ClaudeModelCatalog(payload: response.payload)
             applyClaudeRemoteControlDefault(in: response)
         case .setDefaultModel:
-            if requestedModelID == "default", !response.isError,
+            if followsDefaultModel, !response.isError,
                let id = response.payload["model"]?.stringValue,
                let reported = AgentModel.recognizing(id) {
                 model = reported

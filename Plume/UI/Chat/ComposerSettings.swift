@@ -22,11 +22,15 @@ struct ComposerSettings {
         var effort: AgentEffort
         var model: AgentModel?
         var followsClaudeCode = false
+        /// The user's own `model` setting for Claude Code, as written.
+        var claudeConfiguredModelID: String?
 
         /// Reads the app's settings and, through them, the CLI's own.
         @MainActor
         static func resolved(task: WorkTask?) -> Defaults {
             let settings = AppSettings.shared
+            let pinned = settings.defaultClaudeModel.pinnedModel
+            let configuredID = pinned == nil ? ClaudeCodeSettingsResolver.configuredModelID() : nil
             return Defaults(
                 permissionMode: AgentLauncher.resolvedPermissionMode(
                     tab: nil,
@@ -34,8 +38,9 @@ struct ComposerSettings {
                     appDefault: settings.resolvedDefaultPermissionMode
                 ),
                 effort: settings.defaultEffort,
-                model: settings.resolvedDefaultModel,
-                followsClaudeCode: settings.defaultClaudeModel == .followClaudeCode
+                model: pinned ?? configuredID.flatMap(AgentModel.recognizing),
+                followsClaudeCode: pinned == nil,
+                claudeConfiguredModelID: configuredID
             )
         }
     }
@@ -44,17 +49,20 @@ struct ComposerSettings {
     private let tab: TaskTab
     private let defaults: Defaults
     private let antigravityCatalogs: AntigravityCatalogStore
+    private let claudeCatalogs: ClaudeModelCatalogStore
 
     init(
         session: (any AgentSession)?,
         tab: TaskTab,
         defaults: Defaults,
-        antigravityCatalogs: AntigravityCatalogStore = .shared
+        antigravityCatalogs: AntigravityCatalogStore = .shared,
+        claudeCatalogs: ClaudeModelCatalogStore = .shared
     ) {
         self.session = session
         self.tab = tab
         self.defaults = defaults
         self.antigravityCatalogs = antigravityCatalogs
+        self.claudeCatalogs = claudeCatalogs
     }
 
     /// True while the displayed values are the tab's stored guess rather than
@@ -127,6 +135,12 @@ struct ComposerSettings {
         }
     }
 
+    /// The models the menu lists before "More", which the cycle covers too.
+    func topLevelModels(for provider: AgentProviderKind) -> [AgentModel] {
+        if provider == .claudeCode, let claudeCatalog { return claudeCatalog.currentModels }
+        return ModelCycle.topLevel(models(for: provider))
+    }
+
     private var workingDirectory: String? { TabDirectoryStore.shared.directory(for: tab) }
     private var antigravityWorkingDirectory: String {
         workingDirectory
@@ -135,7 +149,16 @@ struct ComposerSettings {
     }
     private var claudeCatalog: ClaudeModelCatalog? {
         (session as? HeadlessSession)?.modelCatalog
-            ?? ClaudeModelCatalogStore.shared.catalog(in: workingDirectory)
+            ?? claudeCatalogs.catalogOrUserLevel(in: workingDirectory)
+    }
+
+    /// Read from the directory's catalog even while a session runs: a
+    /// session's own settings reply names the model it is on, not the default.
+    private var claudeStartingModel: ClaudeStartingModel? {
+        ClaudeStartingModel.resolve(
+            catalog: claudeCatalogs.catalogOrUserLevel(in: workingDirectory) ?? claudeCatalog,
+            configuredID: defaults.claudeConfiguredModelID
+        )
     }
 
     func refreshModels(installed: Set<AgentProviderKind>) async {
@@ -148,9 +171,14 @@ struct ComposerSettings {
     }
 
     private func refreshClaudeModels(ifInstalled installed: Bool) async {
-        guard installed, (session as? HeadlessSession)?.modelCatalog == nil,
-              let workingDirectory else { return }
-        await ClaudeModelCatalogStore.shared.refresh(in: workingDirectory)
+        guard installed else { return }
+        if let workingDirectory {
+            let listsOwnModels = (session as? HeadlessSession)?.modelCatalog != nil
+            await claudeCatalogs.refresh(in: workingDirectory, maximumAge: listsOwnModels ? .seconds(60) : .zero)
+        }
+        if claudeCatalogs.catalog(in: workingDirectory) == nil {
+            await claudeCatalogs.refreshUserLevel(maximumAge: .seconds(60))
+        }
     }
 
     private func refreshCodexModels(ifInstalled installed: Bool) async {
@@ -223,9 +251,13 @@ struct ComposerSettings {
         let headless = session as? HeadlessSession
         return PlanModeModel.differing(
             runs: model,
-            requestedID: headless?.requestedModelID ?? tab.model?.id ?? defaultModel?.id,
+            requestedID: headless?.requestedModelID ?? tab.model?.id ?? defaultRequestedID,
             observed: headless?.observedPlanModel
         )
+    }
+
+    private var defaultRequestedID: String? {
+        defaults.followsClaudeCode ? claudeStartingModel?.token : defaultModel?.id
     }
 
     /// True when the displayed value is a resolved default rather than a
@@ -240,8 +272,8 @@ struct ComposerSettings {
     func defaultModel(for provider: AgentProviderKind) -> AgentModel? {
         switch provider {
         case .claudeCode:
-            if defaults.followsClaudeCode, let model = claudeCatalog?.defaultModel { return model }
-            return defaults.model
+            if defaults.followsClaudeCode, let model = claudeStartingModel?.model { return model }
+            return defaults.model.map { claudeCatalog?.labeled($0) ?? $0 }
         case .codex:
             return CodexCatalogStore.shared.defaultModel(for: tab.id)
         case .antigravity:
@@ -287,7 +319,7 @@ struct ComposerSettings {
     @discardableResult
     func cycleModel() -> Bool {
         let resolvedIDs = provider == .codex ? [:] : claudeCatalog?.resolvedIDs ?? [:]
-        guard let next = ModelCycle.nextModel(in: ModelCycle.topLevel(models), after: model, resolvedIDs: resolvedIDs)
+        guard let next = ModelCycle.nextModel(in: topLevelModels(for: provider), after: model, resolvedIDs: resolvedIDs)
         else { return false }
         setModel(next)
         return true
@@ -362,7 +394,7 @@ struct ComposerSettings {
         tab.model = nil
         tab.isModelUserChosen = false
         if defaults.followsClaudeCode, let headless = session as? HeadlessSession {
-            headless.setDefaultModel()
+            headless.setDefaultModel(token: claudeStartingModel?.token ?? "default")
         } else if let session, let fallback = defaultModel {
             session.setModel(fallback)
         }

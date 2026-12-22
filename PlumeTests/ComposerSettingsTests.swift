@@ -173,7 +173,7 @@ struct ComposerSettingsTests {
         let tab = makeTab()
         tab.modelRaw = "opus"
 
-        #expect(try #require(tab.model).id == "claude-opus-5-5")
+        #expect(try #require(tab.model).id == "claude-opus-5-6")
     }
 
     /// Round-tripping a pick through the store must not change which model it

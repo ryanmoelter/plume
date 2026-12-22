@@ -4,7 +4,8 @@ import Foundation
 /// neither includes the menu's "Default" row: a default that resolves to the
 /// first model would leave the chip unchanged on a press.
 nonisolated enum ModelCycle {
-    /// How many models the model menu lists before "More"; the cycle stops there too.
+    /// How many models the menu lists before "More" when the provider's list
+    /// doesn't say which are current.
     static let topLevelCount = 4
 
     static func topLevel(_ models: [AgentModel]) -> [AgentModel] {
@@ -30,12 +31,10 @@ nonisolated enum ModelCycle {
 
     private static func index(of current: AgentModel, in models: [AgentModel], resolvedIDs: [String: String]) -> Int? {
         if let exact = models.firstIndex(where: { $0.id == current.id }) { return exact }
-        let running = withoutContextSuffix(current.id)
-        return models.firstIndex { resolvedIDs[$0.id].map(withoutContextSuffix) == running }
-    }
-
-    private static func withoutContextSuffix(_ id: String) -> String {
-        (id.hasSuffix("[1m]") ? String(id.dropLast(4)) : id).lowercased()
+        let running = ClaudeModelCatalog.withoutContextSuffix(current.id)
+        return models.firstIndex { model in
+            [model.id, resolvedIDs[model.id]].contains { $0.map(ClaudeModelCatalog.withoutContextSuffix) == running }
+        }
     }
 
     /// The provider after `current` in `providers`. Nil when no other provider
