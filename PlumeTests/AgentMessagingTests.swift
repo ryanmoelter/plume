@@ -546,5 +546,11 @@ struct AgentMessagingTests {
 
         let oneWay = ChildSessionFormats.messageFromAgentNote(sender: sender, relation: .unrelated, canReply: false, text: "Hi")
         #expect(!oneWay.contains("plume agent message"))
+
+        let toCodex = ChildSessionFormats.messageFromAgentNote(
+            sender: sender, relation: .unrelated, canReply: true, recipient: .codex, text: "Hi"
+        )
+        #expect(toCodex.contains("call plume_message_agent with `to: \"6F1C\"`"))
+        #expect(toCodex.contains("plume agent message 6F1C"))
     }
 }

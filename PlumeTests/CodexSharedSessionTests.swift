@@ -183,7 +183,8 @@ struct CodexSharedSessionTests {
         }
         try #require(childSession.sessionID == "child")
         #expect(h.newThreadParameters.first?["dynamicTools"]?.arrayValue?.compactMap { $0["name"]?.stringValue } == [
-            "plume_presence", "plume_start_session", "plume_send_message", "plume_dismiss_task", "plume_close_session"
+            "plume_presence", "plume_start_session", "plume_send_message", "plume_dismiss_task", "plume_close_session",
+            "plume_list_agents", "plume_message_agent", "plume_watch_quota", "plume_unwatch_quota"
         ])
         h.client.receive(#"{"method":"turn/started","params":{"threadId":"child","turn":{"id":"user-turn"}}}"#)
 

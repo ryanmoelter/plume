@@ -22,12 +22,14 @@ struct AgentMessaging {
             let task: String
         }
 
-        var message: String {
+        var message: String { message(for: .commandLine) }
+
+        func message(for surface: AgentCommandSurface) -> String {
             switch self {
             case .noCallingAgent:
                 return "not called from an open Plume agent tab, so there is no agent to send this from"
             case .unknownAgent(let reference):
-                return "no open agent is called \"\(reference)\"; run 'plume agent list'"
+                return "no open agent is called \"\(reference)\"; \(surface.listAgents)"
             case .ambiguous(let name, let matches):
                 let lines = matches.map { "\n  \($0.id.uuidString)  task: \($0.task)" }.joined()
                 return "\(matches.count) agents are called \"\(name)\"; use an id:\(lines)"
@@ -105,6 +107,10 @@ struct AgentMessaging {
         ))
     }
 
+    func recipient(_ reference: String) -> TaskTab? {
+        try? resolve(reference, among: agents().map(\.tab)).get()
+    }
+
     static func note(_ text: String, from sender: TaskTab, to recipient: TaskTab) -> ChildSessionWakePolicy.Note {
         let isChild = sender.parentTabID == recipient.id
         let relation: ChildSessionFormats.SenderRelation = if recipient.parentTabID == sender.id {
@@ -120,6 +126,7 @@ struct AgentMessaging {
             ),
             relation: relation,
             canReply: Obstacle(of: sender) == nil,
+            recipient: recipient.provider,
             text: text
         )
         return .init(childID: sender.id, text: note, kind: isChild ? .message : .fromOutside, waitingID: UUID())
@@ -179,7 +186,7 @@ extension CLICommandHandler {
         return response
     }
 
-    func messageAgent(_ params: CLIRequest.MessageAgent) -> CLIResponse {
+    func messageAgent(_ params: CLIRequest.MessageAgent, surface: AgentCommandSurface = .commandLine) -> CLIResponse {
         guard let messaging = agentMessaging else { return .failure("Plume has no open window") }
         switch messaging.send(params) {
         case .success(let receipt):
@@ -187,8 +194,13 @@ extension CLICommandHandler {
             response.agentReceipt = receipt
             return response
         case .failure(let refusal):
-            return .failure(refusal.message)
+            return .failure(refusal.message(for: surface))
         }
+    }
+
+    /// The open agent a message to `reference` would reach.
+    func messageRecipient(_ reference: String) -> TaskTab? {
+        agentMessaging?.recipient(reference)
     }
 
     private var agentMessaging: AgentMessaging? {

@@ -280,11 +280,22 @@ final class CodexSession: AgentSession, SideQuestionSession {
     private(set) var isLoadingHistory = false
     private var allowsPlumeTools = false
     @ObservationIgnored var childSessionTools: CodexChildSessionTools?
+    @ObservationIgnored var agentTools: CodexAgentTools?
     @ObservationIgnored var userMessagePreamble: (() -> HostMessage?)?
     @ObservationIgnored private var runningChildTools: [String: Task<Void, Never>] = [:]
-    @ObservationIgnored private var childToolApprovals: [String: PlumeMCPServer.ToolCall] = [:]
+    @ObservationIgnored private var childToolApprovals: [String: PlumeToolRun] = [:]
     @ObservationIgnored private var pendingOffers: Set<String> = []
     private var activeCollaborationMode: CodexCollaborationMode?
+    /// The running turn's, or nil when Plume didn't start it.
+    private var activePermissionProfile: String?
+    private var approvalPolicy: JSONValue?
+
+    /// A Plume tool call that waits for the user, or is about to run.
+    private struct PlumeToolRun {
+        let declinedText: String
+        /// Passed whether the user approved the call.
+        let run: (Bool) async -> PlumeMCPServer.ToolResult
+    }
 
     var childSessionCollaborationMode: CodexCollaborationMode {
         activeCollaborationMode == .plan ? .plan : collaborationMode
@@ -489,7 +500,9 @@ final class CodexSession: AgentSession, SideQuestionSession {
                 params["threadId"] = .string(resumeThreadID)
             } else {
                 method = "thread/start"
-                params["dynamicTools"] = .array([CodexPresenceTool.definition] + (childSessionTools?.definitions ?? []))
+                params["dynamicTools"] = .array(
+                    [CodexPresenceTool.definition] + (childSessionTools?.definitions ?? []) + (agentTools?.definitions ?? [])
+                )
             }
             let result = try await client.send(method, .object(params))
             supportsWorkspaceRoots = result["runtimeWorkspaceRoots"]?.arrayValue != nil
@@ -579,6 +592,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         guard let id = result["thread"]?["id"]?.stringValue, !id.isEmpty else { return false }
         itemStore.bind(tabID: tabID, threadID: id)
         sessionID = id
+        approvalPolicy = result["approvalPolicy"]
         onThreadAdopted?(id)
         restoreRuntimeState(from: result["thread"] ?? .null)
         serverTitle = CodexThreadTitle.name(result["thread"]?["name"]?.stringValue)
@@ -909,6 +923,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         if let effort { params["effort"] = .string(effort.rawValue) }
         if let model { params["model"] = .string(model.id) }
         activeCollaborationMode = collaborationMode
+        activePermissionProfile = selectedPermissionProfile
         if let collaborationMode = collaborationModeValue() {
             params["collaborationMode"] = collaborationMode
         }
@@ -1014,6 +1029,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         guard pendingTurnStartSequence == sequence else { return }
         pendingTurnStartSequence = nil
         activeCollaborationMode = nil
+        activePermissionProfile = nil
         if let failure = error as? CodexAppServerClient.Failure, failure == .notRunning {
             queue.insert(QueuedMessage(parts: turn.parts), at: 0)
             if !turn.preamble.isEmpty { onHostMessagesReturned?(turn.preamble) }
@@ -1651,6 +1667,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         workingSince = nil
         currentTurnID = nil
         activeCollaborationMode = nil
+        activePermissionProfile = nil
         interruptRequested = false
         cancelChildSessionTools()
         pendingPermissions.removeAll { permission in
@@ -1815,6 +1832,8 @@ final class CodexSession: AgentSession, SideQuestionSession {
             }
             if params["tool"]?.stringValue == CodexPresenceTool.name {
                 client.respond(to: id, result: CodexPresenceTool.call(params))
+            } else if let agentTools, let tool = agentTools.tool(params) {
+                handleAgentTool(tool, tools: agentTools, id: id, params: params)
             } else {
                 handleChildTool(id, params: params)
             }
@@ -1859,16 +1878,48 @@ final class CodexSession: AgentSession, SideQuestionSession {
         }
     }
 
-    private func handleChildTool(_ id: CodexRPC.RequestID, params: JSONValue) {
-        let useID = params["callId"]?.stringValue.flatMap { callID in
+    private func handleAgentTool(_ tool: CodexAgentTool, tools: CodexAgentTools, id: CodexRPC.RequestID, params: JSONValue) {
+        let key = permissionKey(id)
+        guard runningChildTools[key] == nil, childToolApprovals[key] == nil else { return }
+        let call: CodexAgentTools.Call
+        switch tools.parse(tool, params["arguments"]) {
+        case .success(let parsed): call = parsed
+        case .failure(let refusal):
+            client.respond(to: id, result: CodexPresenceTool.result(refusal.message, success: false))
+            return
+        }
+        switch CodexAgentTools.gate(
+            activeProfile: activePermissionProfile, selectedProfile: selectedPermissionProfile, approvalPolicy: approvalPolicy
+        ) {
+        case .refuse(let reason):
+            client.respond(to: id, result: CodexPresenceTool.result(reason, success: false))
+        case .allow:
+            runChildTool(.init(declinedText: "") { _ in tools.run(call) }, id: id, approved: false)
+        case .ask:
+            let request = tools.approval(for: call)
+            childToolApprovals[key] = .init(declinedText: request.declinedText) { _ in tools.run(request.call) }
+            enqueue(permission: PendingPermission(
+                id: key, toolName: tool.rawValue, displayName: request.title,
+                input: params["arguments"]?.objectValue ?? [:], description: request.description, decisionReason: nil,
+                toolUseID: plumeToolUseID(params), agentID: nil, interactive: nil
+            ), id: id)
+        }
+    }
+
+    private func plumeToolUseID(_ params: JSONValue) -> String? {
+        params["callId"]?.stringValue.flatMap { callID in
             currentTurnID.map { "\($0)#\(callID)" }
         } ?? toolUseID(in: params)
-        guard let call = childSessionTools?.call(params, toolUseID: useID) else {
+    }
+
+    private func handleChildTool(_ id: CodexRPC.RequestID, params: JSONValue) {
+        guard let tools = childSessionTools, let call = tools.call(params, toolUseID: plumeToolUseID(params)) else {
             client.respond(to: id, result: CodexPresenceTool.result("Unknown or invalid Plume tool.", success: false))
             return
         }
         let key = permissionKey(id)
         guard runningChildTools[key] == nil, childToolApprovals[key] == nil else { return }
+        let approvable = PlumeToolRun(declinedText: "The user declined to start this session.") { await tools.run(call, $0) }
         switch PlumeMCPServer.decision(
             toolName: call.tool.qualifiedName,
             input: call.arguments,
@@ -1878,9 +1929,9 @@ final class CodexSession: AgentSession, SideQuestionSession {
         case .deny(let message):
             client.respond(to: id, result: CodexPresenceTool.result(message, success: false))
         case .allow:
-            runChildTool(call, id: id, approved: false)
+            runChildTool(approvable, id: id, approved: false)
         case nil:
-            childToolApprovals[key] = call
+            childToolApprovals[key] = approvable
             enqueue(permission: PendingPermission(
                 id: key, toolName: call.tool.codexName, displayName: "Start child session",
                 input: call.arguments, description: nil, decisionReason: nil,
@@ -1890,24 +1941,23 @@ final class CodexSession: AgentSession, SideQuestionSession {
     }
 
     private func resolveChildToolApproval(_ key: String, requestID: CodexRPC.RequestID, approved: Bool) -> Bool {
-        guard let call = childToolApprovals.removeValue(forKey: key) else { return false }
+        guard let tool = childToolApprovals.removeValue(forKey: key) else { return false }
         permissionKinds.removeValue(forKey: key)
         pendingPermissions.removeAll { $0.id == key }
         reportPendingPermissions()
         if approved {
-            runChildTool(call, id: requestID, approved: true)
+            runChildTool(tool, id: requestID, approved: true)
         } else {
-            client.respond(to: requestID, result: CodexPresenceTool.result("The user declined to start this session.", success: false))
+            client.respond(to: requestID, result: CodexPresenceTool.result(tool.declinedText, success: false))
         }
         return true
     }
 
-    private func runChildTool(_ call: PlumeMCPServer.ToolCall, id: CodexRPC.RequestID, approved: Bool) {
-        guard let tools = childSessionTools else { return }
+    private func runChildTool(_ tool: PlumeToolRun, id: CodexRPC.RequestID, approved: Bool) {
         let key = permissionKey(id)
         runningChildTools[key] = Task { [weak self] in
             guard !Task.isCancelled else { return }
-            let result = await tools.run(call, approved)
+            let result = await tool.run(approved)
             guard let self, !Task.isCancelled else { return }
             self.runningChildTools[key] = nil
             self.client.respond(to: id, result: CodexPresenceTool.result(result.text, success: !result.isError))

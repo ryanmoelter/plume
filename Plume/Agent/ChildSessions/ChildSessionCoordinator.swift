@@ -115,6 +115,7 @@ final class ChildSessionCoordinator {
             guard let self, tab.isSessionOpen else { return .failure("This session's tab is closed.") }
             return await self.handle(call, from: tab, forkCut: nil, approvedByUser: approvedByUser)
         }
+        session.agentTools = CodexAgentTools(tab: tab)
         session.userMessagePreamble = { [weak self] in self?.takePreamble(forParent: tabID) }
         session.onHostMessagesWritten = { [weak self, weak tab] messages in
             guard let self, let tab else { return }
