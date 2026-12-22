@@ -118,7 +118,7 @@ struct SubagentCaptionTests {
 
         #expect(caption.modelLabel == "Sonnet 5.6")
         #expect(caption.agentType == "Explore")
-        #expect(caption.text == "Sonnet 5 · Explore")
+        #expect(caption.text == "Sonnet 5.6 · Explore")
     }
 
     @Test func aTranscriptWithNothingInItSaysNothing() {
