@@ -184,7 +184,7 @@ final class AntigravitySession: AgentSession {
         do {
             try client.start(
                 workingDirectory: workingDirectory,
-                environment: ACPCommand.environment(taskID: taskID, tabID: cliTabID ?? tabID)
+                environment: ACPCommand.environment(taskID: taskID, tabID: cliTabID ?? tabID, isSubagent: cliTabID.map { $0 != tabID } ?? false)
             )
         } catch {
             Log.agent.error("Antigravity launch failed: \(error.localizedDescription, privacy: .public)")

@@ -44,12 +44,13 @@ nonisolated enum LoginShellCommand {
 
     /// Everything `plume` needs inside one tab: the shared environment, and
     /// which tab and task it runs in.
-    @MainActor static func plumeEnvironment(taskID: UUID?, tabID: UUID) -> [String: String] {
+    @MainActor static func plumeEnvironment(taskID: UUID?, tabID: UUID, isSubagent: Bool = false) -> [String: String] {
         plumeEnvironment(
             taskID: taskID,
             tabID: tabID,
             socketPath: CLIServer.shared.socketPath,
-            bundleID: Bundle.main.bundleIdentifier
+            bundleID: Bundle.main.bundleIdentifier,
+            isSubagent: isSubagent
         )
     }
 
@@ -57,11 +58,13 @@ nonisolated enum LoginShellCommand {
         taskID: UUID?,
         tabID: UUID,
         socketPath: String?,
-        bundleID: String?
+        bundleID: String?,
+        isSubagent: Bool = false
     ) -> [String: String] {
         var environment = sharedPlumeEnvironment(socketPath: socketPath, bundleID: bundleID)
         environment[CLISocket.tabIDEnvironmentKey] = tabID.uuidString
         environment[CLISocket.taskIDEnvironmentKey] = taskID?.uuidString
+        if isSubagent { environment[CLISocket.subagentEnvironmentKey] = "1" }
         return environment
     }
 
@@ -72,6 +75,7 @@ nonisolated enum LoginShellCommand {
         CLISocket.pathEnvironmentKey,
         CLISocket.tabIDEnvironmentKey,
         CLISocket.taskIDEnvironmentKey,
+        CLISocket.subagentEnvironmentKey,
         UserDefaultsProjectSettingsSource.bundleIDEnvironmentKey,
         "PLUME_EVENTS_DIR",
         cliEnvironmentKey,

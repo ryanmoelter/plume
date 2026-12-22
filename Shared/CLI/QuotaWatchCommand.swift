@@ -24,6 +24,8 @@ nonisolated struct QuotaWatchReport: Codable, Equatable, Sendable {
     /// The label of the window whose reset ends the watch.
     var endWindow: String?
     var endsAt: Date?
+    /// Whether the provider counts groups of models apart.
+    var groupsEndApart = false
     var isQuiet: Bool
     /// Nil when 100 is not among the thresholds.
     var fullUsage: FullUsageRule?
@@ -45,10 +47,20 @@ nonisolated struct QuotaWatchReport: Codable, Equatable, Sendable {
         }
         let end = "The watch ends when the \(endWindow ?? "shortest") window resets"
         lines.append(endsAt == nil ? "\(end); its reset time isn't known yet." : "\(end).")
+        if groupsEndApart { lines.append("Each model group's alerts stop when its own shortest window resets.") }
         lines.append(isQuiet
             ? "Quiet: an alert never starts a turn; if you are idle it comes with your next one."
             : "An alert starts a turn if you are idle.")
         return lines.joined(separator: "\n")
+    }
+}
+
+nonisolated enum QuotaWatchCommand {
+    /// Why this process can't change the watch of the tab it names, or nil.
+    /// A subagent's tab belongs to the agent that started it.
+    static func refusal(environment: [String: String]) -> String? {
+        guard environment[CLISocket.subagentEnvironmentKey] != nil else { return nil }
+        return "a subagent can't watch the quota, because the watch belongs to the tab of the agent that started it"
     }
 }
 

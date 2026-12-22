@@ -471,7 +471,7 @@ enum AgentLauncher {
             isModelExplicitlyChosen: tab.isModelUserChosen,
             effort: effort,
             environment: HeadlessCommand.environment
-                .merging(LoginShellCommand.plumeEnvironment(taskID: task.id, tabID: tab.cliTabID)) { current, _ in current },
+                .merging(LoginShellCommand.plumeEnvironment(taskID: task.id, tabID: tab.cliTabID, isSubagent: tab.isPlumeSubagent)) { current, _ in current },
             fork: fork,
             sessionID: sessionID,
             addDirectories: AdditionalDirectories.list(
@@ -659,7 +659,7 @@ enum AgentLauncher {
             // One app-server runs every headless Codex tab, so the tab's own
             // IDs ride on its thread rather than on the process.
             environment: LoginShellCommand.sharedPlumeEnvironment(),
-            threadEnvironment: LoginShellCommand.plumeEnvironment(taskID: task.id, tabID: tab.cliTabID),
+            threadEnvironment: LoginShellCommand.plumeEnvironment(taskID: task.id, tabID: tab.cliTabID, isSubagent: tab.isPlumeSubagent),
             additionalDirectories: tab.additionalDirectories,
             replaceAdditionalDirectories: !tab.removedAdditionalDirectories.isEmpty
         )

@@ -24,6 +24,19 @@ struct QuotaWatchCommandTests {
         #expect(throws: CLIUsageError.self) { try CLICommandLine.parse(["quota"] + arguments, executableName: "plume") }
     }
 
+    /// A subagent's `PLUME_TAB_ID` names the tab of the agent that started it.
+    @Test func aSubagentIsRefused() {
+        let tab = LoginShellCommand.plumeEnvironment(taskID: UUID(), tabID: UUID(), socketPath: nil, bundleID: nil)
+        #expect(QuotaWatchCommand.refusal(environment: tab) == nil)
+        let subagent = LoginShellCommand.plumeEnvironment(
+            taskID: UUID(), tabID: UUID(), socketPath: nil, bundleID: nil, isSubagent: true
+        )
+        #expect(QuotaWatchCommand.refusal(environment: subagent)?.contains("subagent can't watch the quota") == true)
+        #expect(LoginShellCommand.instanceKeys.contains("PLUME_SUBAGENT"))
+        let antigravity = ACPCommand.environment(taskID: UUID(), tabID: UUID(), isSubagent: true, socketPath: nil, bundleID: nil)
+        #expect(antigravity["PLUME_SUBAGENT"] == "1")
+    }
+
     @Test(arguments: [
         (CLIRequest.watchQuota(.init(tabID: UUID(), thresholds: [70], quiet: true)), "quota.watch"),
         (.watchQuota(.init(tabID: UUID(), quiet: false)), "quota.watch"),
@@ -55,6 +68,9 @@ struct QuotaWatchCommandTests {
             The watch ends when the 5h window resets.
             An alert starts a turn if you are idle.
             """)
+
+        report.groupsEndApart = true
+        #expect(report.text(now: now).contains("Each model group's alerts stop when its own shortest window resets."))
 
         report.windows = []
         report.endWindow = nil

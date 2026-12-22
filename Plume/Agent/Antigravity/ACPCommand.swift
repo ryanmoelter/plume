@@ -31,11 +31,13 @@ nonisolated enum ACPCommand {
     static func environment(
         taskID: UUID?,
         tabID: UUID,
+        isSubagent: Bool = false,
         autoCompactOverride: String? = nil
     ) -> [String: String] {
         environment(
             taskID: taskID,
             tabID: tabID,
+            isSubagent: isSubagent,
             socketPath: CLIServer.shared.socketPath,
             bundleID: Bundle.main.bundleIdentifier,
             autoCompactOverride: autoCompactOverride ?? AppSettings.shared.antigravityAutoCompactOverride
@@ -46,6 +48,7 @@ nonisolated enum ACPCommand {
     static func environment(
         taskID: UUID?,
         tabID: UUID,
+        isSubagent: Bool = false,
         socketPath: String?,
         bundleID: String?,
         autoCompactOverride: String? = nil
@@ -54,7 +57,8 @@ nonisolated enum ACPCommand {
             taskID: taskID,
             tabID: tabID,
             socketPath: socketPath,
-            bundleID: bundleID
+            bundleID: bundleID,
+            isSubagent: isSubagent
         )
         if let autoCompactOverride,
            let validated = validatedAutoCompactOverride(autoCompactOverride) {

@@ -45,6 +45,10 @@ enum AgentCommands {
     }
 
     private static func tabForQuota() -> UUID? {
+        if let refusal = QuotaWatchCommand.refusal(environment: environment) {
+            printError("plume: \(refusal)")
+            return nil
+        }
         if let callingTab { return callingTab }
         printError("plume: not inside a Plume agent tab, so there is no agent to alert")
         return nil
