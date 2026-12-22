@@ -45,6 +45,13 @@ nonisolated struct DiffImageSide: Hashable, Sendable {
     var byteCount: Int?
     /// SHA-256 in hex, which is also how an LFS pointer names its file.
     var hash: String?
+    /// From the file's resolution. See `ImageNaturalSize`.
+    var pointsPerPixel: CGFloat = 1
+
+    /// In points, before the row scales it.
+    var naturalSize: CGSize? {
+        pixelSize.map { ImageNaturalSize.size(pixels: $0, pointsPerPixel: pointsPerPixel) }
+    }
 
     var pixelSize: CGSize? {
         guard case .image(let width, let height, _) = content else { return nil }
@@ -60,7 +67,7 @@ nonisolated struct DiffImageSide: Hashable, Sendable {
 
     var withoutPixels: DiffImageSide {
         guard case .image(let width, let height, _) = content else { return self }
-        return DiffImageSide(content: .image(width: width, height: height, pixels: nil), byteCount: byteCount, hash: hash)
+        return DiffImageSide(content: .image(width: width, height: height, pixels: nil), byteCount: byteCount, hash: hash, pointsPerPixel: pointsPerPixel)
     }
 
     static let unreadable = DiffImageSide(content: .unreadable)
@@ -69,8 +76,9 @@ nonisolated struct DiffImageSide: Hashable, Sendable {
     /// at, on a wide pane.
     static let maxPixels = CGSize(width: 2400, height: 960)
 
-    init(content: Content, byteCount: Int? = nil, hash: String? = nil) {
+    init(content: Content, byteCount: Int? = nil, hash: String? = nil, pointsPerPixel: CGFloat = 1) {
         self.content = content
+        self.pointsPerPixel = pointsPerPixel
         self.byteCount = byteCount
         self.hash = hash
     }
@@ -83,16 +91,17 @@ nonisolated struct DiffImageSide: Hashable, Sendable {
             return
         }
         let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        self.init(content: Self.decode(data), byteCount: data.count, hash: hash)
+        let (content, pointsPerPixel) = Self.decode(data)
+        self.init(content: content, byteCount: data.count, hash: hash, pointsPerPixel: pointsPerPixel)
     }
 
-    private static func decode(_ data: Data) -> Content {
+    private static func decode(_ data: Data) -> (Content, pointsPerPixel: CGFloat) {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let storedWidth = properties[kCGImagePropertyPixelWidth] as? Int,
               let storedHeight = properties[kCGImagePropertyPixelHeight] as? Int
-        else { return .unreadable }
-        guard RemoteMediaLimits.budget(frames: 1, width: storedWidth, height: storedHeight) != .refuse else { return .tooLarge }
+        else { return (.unreadable, 1) }
+        guard RemoteMediaLimits.budget(frames: 1, width: storedWidth, height: storedHeight) != .refuse else { return (.tooLarge, 1) }
         // Orientations 5 to 8 turn the image a quarter.
         let isTurned = (properties[kCGImagePropertyOrientation] as? Int ?? 1) >= 5
         let width = isTurned ? storedHeight : storedWidth
@@ -104,8 +113,8 @@ nonisolated struct DiffImageSide: Hashable, Sendable {
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceThumbnailMaxPixelSize: max(1, Int((CGFloat(max(width, height)) * scale).rounded(.up))),
         ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return .unreadable }
-        return .image(width: width, height: height, pixels: Pixels(image: image))
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return (.unreadable, 1) }
+        return (.image(width: width, height: height, pixels: Pixels(image: image)), ImageNaturalSize.pointsPerPixel(properties))
     }
 }
 

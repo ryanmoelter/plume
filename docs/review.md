@@ -166,7 +166,7 @@ A changed image shows its before and after in place of the diff, in either layou
 
 - An image is any file `FileTabContent` calls one, except SVG, which keeps its text diff. The name decides, not git's binary flag, because a Git LFS image diffs as pointer text.
 - An added image shows only its after, and a deleted one only its before. A rename that kept every byte shows the image once, as "Unchanged".
-- The halves stack when each would be narrower than 240 pt. Both images take one scale, so a change in size shows. The scale fits the halves and a 480 pt height, and never enlarges.
+- The halves stack when each would be narrower than 240 pt. An image's natural size follows its resolution, as in a file tab (`ImageNaturalSize`). Both images take one scale on top of that, so a change in size shows. The scale fits the halves and a 480 pt height, and never enlarges.
 - The new side of a working tree comes from disk, and only from a regular file. Everything else comes from `git cat-file`.
 - A side over 32 MB, or over `RemoteMediaLimits.maxImagePixels`, shows its size instead. A side that is a Git LFS pointer or doesn't decode shows a note. When neither side is an image, the file loads as any other does.
 - Bitmaps are downsampled as they decode, and a GIF shows its first frame. Past 256 MB, `ReviewModel` drops the bitmaps the reader scrolled past, keeps their sizes, and loads them again when they come near.

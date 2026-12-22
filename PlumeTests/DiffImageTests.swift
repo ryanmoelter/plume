@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 @testable import Plume
 
 /// A flat PNG. `gray` changes its bytes without changing its size.
-private func png(_ width: Int, _ height: Int, gray: CGFloat = 0.5) throws -> Data {
+private func png(_ width: Int, _ height: Int, gray: CGFloat = 0.5, dpi: Double = 72) throws -> Data {
     let context = try #require(CGContext(
         data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
         space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
@@ -16,7 +16,7 @@ private func png(_ width: Int, _ height: Int, gray: CGFloat = 0.5) throws -> Dat
     context.fill(CGRect(x: 0, y: 0, width: width, height: height))
     let data = NSMutableData()
     let destination = try #require(CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil))
-    CGImageDestinationAddImage(destination, try #require(context.makeImage()), nil)
+    CGImageDestinationAddImage(destination, try #require(context.makeImage()), [kCGImagePropertyDPIWidth: dpi, kCGImagePropertyDPIHeight: dpi] as CFDictionary)
     #expect(CGImageDestinationFinalize(destination))
     return data as Data
 }
@@ -226,6 +226,14 @@ struct DiffImageLoadingTests {
         #expect(side.withoutPixels != side)
     }
 
+    @Test func aFilesResolutionSetsItsNaturalSize() throws {
+        let sides = try [72.0, 144, 300].map { DiffImageSide(decoding: try png(400, 200, dpi: $0)) }
+        #expect(sides.map(\.naturalSize) == [
+            CGSize(width: 400, height: 200), CGSize(width: 200, height: 100), CGSize(width: 200, height: 100),
+        ])
+        #expect(sides[1].withoutPixels.naturalSize == sides[1].naturalSize)
+    }
+
     @Test func fileListsNameImages() {
         #expect(DiffFileSummary(path: "a.PNG", kind: .modified, isBinary: true).uncountedLabel == "image")
         #expect(DiffFileSummary(path: "a.zip", kind: .modified, isBinary: true).uncountedLabel == "bin")
@@ -251,8 +259,16 @@ struct ReviewImageLayoutTests {
         #expect(layout.height > layout.slots[1].content.maxY)
     }
 
+    /// The after is the same picture redrawn for Retina.
+    @Test func sidesOfTwoResolutionsShareOneScale() {
+        var after = side(1904, 952)
+        after.pointsPerPixel = 0.5
+        let layout = layout(DiffImagePair(before: side(952, 476), after: after))
+        #expect(layout.slots.map(\.content.size) == [CGSize(width: 476, height: 238), CGSize(width: 476, height: 238)])
+    }
+
     @Test func anImageNeverGrowsAndNeverPassesTheHeightCap() {
-        #expect(layout(DiffImagePair(after: side(40, 20))).slots[0].content.size == CGSize(width: 20, height: 10))
+        #expect(layout(DiffImagePair(after: side(40, 20))).slots[0].content.size == CGSize(width: 40, height: 20))
         let tall = layout(DiffImagePair(after: side(400, 4000))).slots[0].content
         #expect(tall.height == ReviewImageLayout.maxImageHeight)
         #expect(tall.width == 48)
@@ -268,7 +284,7 @@ struct ReviewImageLayoutTests {
     @Test func aSideWithoutAnImageGetsANote() {
         let layout = layout(DiffImagePair(before: DiffImageSide(content: .tooLarge, byteCount: 1), after: side(400, 200)))
         #expect(layout.slots[0].content.size == CGSize(width: 476, height: ReviewImageLayout.noteHeight))
-        #expect(layout.slots[1].content.size == CGSize(width: 200, height: 100))
+        #expect(layout.slots[1].content.size == CGSize(width: 400, height: 200))
     }
 
     @Test func oneSidedChangesNameTheirRole() {

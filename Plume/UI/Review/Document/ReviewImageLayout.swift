@@ -45,7 +45,7 @@ nonisolated struct ReviewImageLayout: Equatable, Sendable {
         let half = floor((available - Self.gap) / 2)
         let isSideBySide = half >= Self.minHalfWidth
         let slotWidth = isSideBySide ? half : available
-        let naturals = sides.map { $0.side.pixelSize.map(Self.naturalSize) }
+        let naturals = sides.map { $0.side.naturalSize }
         let scale = Self.scale(fitting: naturals.compactMap { $0 }, width: slotWidth)
 
         var slots: [Slot] = []
@@ -71,11 +71,6 @@ nonisolated struct ReviewImageLayout: Equatable, Sendable {
         }
         self.slots = slots
         height = ceil(bottom + Self.verticalPadding)
-    }
-
-    /// In points at 2x, as chats and file tabs size an image.
-    static func naturalSize(_ pixels: CGSize) -> CGSize {
-        CGSize(width: pixels.width / 2, height: pixels.height / 2)
     }
 
     /// One scale for every side, so a change in size shows as one.

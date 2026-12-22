@@ -58,6 +58,13 @@ struct FileMediaDocumentTests {
     }
 
     @Test func aRetinaScreenshotDrawsAtHalfItsPixels() async throws {
+    @Test(arguments: [(72.0, 400.0), (36, 400), (96, 300), (144, 200), (300, 200)])
+    func theFilesResolutionSetsItsSizeUpToRetina(dpi: Double, width: Double) {
+        let scale = ImageNaturalSize.pointsPerPixel([kCGImagePropertyDPIWidth: dpi])
+        #expect(ImageNaturalSize.size(pixels: CGSize(width: 400, height: 1), pointsPerPixel: scale) == CGSize(width: width, height: 1))
+        #expect(ImageNaturalSize.pointsPerPixel([:]) == 1)
+    }
+
         try await Self.withFolder { folder in
             let url = folder.appending(path: "shot.png")
             try Self.writePNG(400, 200, dpi: 144, to: url)

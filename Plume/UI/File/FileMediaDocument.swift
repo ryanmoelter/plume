@@ -275,7 +275,7 @@ final class FileMediaDocument {
             guard let resolved = RemoteMediaStore.decodedImage(url, maxPixelSize: nil, svgScale: svgScale),
                   case .image(let image, _, let isAnimated) = resolved.entry
             else { return .failed }
-            if let size = pointSize(ofImageAt: url, decoded: image.size) { image.size = size }
+            if let size = naturalSize(ofImageAt: url, decoded: image.size) { image.size = size }
             return .image(image, isAnimated: isAnimated, bytes: resolved.cost, stamp: stamp)
         case .video:
             guard let size = await RemoteMediaStore.videoSize(url) else { return .failed }
@@ -285,19 +285,15 @@ final class FileMediaDocument {
         }
     }
 
-    /// The size the file asks to be drawn at: one point per pixel, or fewer
-    /// when it records a higher resolution, as a Retina screenshot does. Nil
-    /// for an SVG, which has a size in points already. `decoded` counts two
-    /// pixels to the point, the size the chat draws at.
-    private nonisolated static func pointSize(ofImageAt url: URL, decoded: CGSize) -> CGSize? {
+    /// Nil for an SVG, which has a size in points already. `decoded` counts
+    /// two pixels to the point, the size the chat draws at.
+    private nonisolated static func naturalSize(ofImageAt url: URL, decoded: CGSize) -> CGSize? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetType(source) != nil,
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
         else { return nil }
-        let dpi = max((properties[kCGImagePropertyDPIWidth] as? Double) ?? 72, 72)
-        // PNG records pixels per meter, so 144 comes back as 143.99.
-        return CGSize(
-            width: max((decoded.width * 2 * 72 / dpi).rounded(), 1),
-            height: max((decoded.height * 2 * 72 / dpi).rounded(), 1)
+        return ImageNaturalSize.size(
+            pixels: CGSize(width: decoded.width * 2, height: decoded.height * 2),
+            pointsPerPixel: ImageNaturalSize.pointsPerPixel(properties)
         )
     }
 }
