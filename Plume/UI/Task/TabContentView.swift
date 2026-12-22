@@ -492,7 +492,14 @@ private struct TerminalTabHost: View {
                 return
             }
             let closeCount = SurfaceManager.shared.closeCount(for: tab.id)
-            let replay = await TerminalHistoryStore.shared.makeReplay(for: tab.id)
+            var replay: TerminalReplay?
+            // Recording would replace saved output that never reached the screen.
+            var recordsHistory = true
+            do {
+                replay = try await TerminalHistoryStore.shared.makeReplay(for: tab.id)
+            } catch {
+                recordsHistory = false
+            }
             // The wait lets another mount of this tab get here first, or the
             // tab close or its task archive.
             if let existing = SurfaceManager.shared.existingSession(for: tab.id) {
@@ -500,7 +507,7 @@ private struct TerminalTabHost: View {
             } else if !Task.isCancelled, SurfaceManager.shared.closeCount(for: tab.id) == closeCount,
                       TerminalHistoryStore.canStartShell(in: tab) {
                 let created = SurfaceManager.shared.session(for: tab.id, options: shellOptions(replaying: replay))
-                created.recordsHistory = true
+                created.recordsHistory = recordsHistory
                 created.replay = replay
                 session = created
                 return

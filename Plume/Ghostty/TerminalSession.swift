@@ -56,9 +56,9 @@ final class TerminalSession {
     @ObservationIgnored var onBell: (() -> Void)?
     @ObservationIgnored var onDesktopNotification: ((DesktopNotification) -> Void)?
 
-    /// Fires on every title the program sets, a repeat of the same one
-    /// included. Ghostty's shell integration sets one as each command starts
-    /// and ends.
+    /// Fires when the title changes, once per main-queue turn with the newest
+    /// one. Ghostty's shell integration sets one as each command starts and
+    /// ends.
     @ObservationIgnored var onTitleReport: (() -> Void)?
 
     /// Set once, by the view that started this session's shell.
@@ -195,12 +195,12 @@ final class TerminalSession {
 
     /// Whether the title just reported marks a command starting or ending.
     func isAtCommandBoundary() -> Bool {
-        commandBoundaries.isBoundary(program: foregroundPid.flatMap { TerminalForeground.isTabShell($0) ? nil : $0 })
+        commandBoundaries.isBoundary(program: foregroundPid.flatMap(TerminalForeground.program(inFront:)))
     }
 
     private var isRunningRawProgram: Bool {
         guard let foregroundPid, let tty = state.attachedPlatformView?.ttyName else { return false }
-        return TerminalForeground.isRawProgram(pid: foregroundPid, tty: tty)
+        return TerminalForeground.program(inFront: foregroundPid) != nil && TerminalForeground.isRaw(tty: tty)
     }
 
     private var grid: (columns: Int, rows: Int)? {

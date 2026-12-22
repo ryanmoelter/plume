@@ -130,7 +130,7 @@ struct TerminalHistoryDiskTests {
         let captured = Date(timeIntervalSince1970: 1_800_000_000)
         try FileManager.default.setAttributes([.modificationDate: captured], ofItemAtPath: disk.file(for: tab).path)
 
-        let replay = try #require(await disk.makeReplay(tabID: tab))
+        let replay = try #require(try await disk.makeReplay(tabID: tab))
         let copy = replay.copy
 
         #expect(replay.marker == TerminalHistoryDisk.replayMarker(capturedAt: captured))
@@ -139,7 +139,7 @@ struct TerminalHistoryDiskTests {
         #expect(permissions(copy) == 0o600)
         #expect(permissions(disk.replayDirectory) == 0o700)
         #expect(FileManager.default.fileExists(atPath: disk.file(for: tab).path))
-        #expect(await disk.makeReplay(tabID: tab)?.copy != copy)
+        #expect(try await disk.makeReplay(tabID: tab)?.copy != copy)
     }
 
     @Test func aCheckpointChangedOnDiskReplaysNoQuery() async throws {
@@ -149,7 +149,7 @@ struct TerminalHistoryDiskTests {
         disk.waitForWrites(timeout: 5)
         try Data("a\u{1B}[c\u{1B}[6n\u{1B}]11;?\u{07}b\n".utf8).write(to: disk.file(for: tab))
 
-        let replay = try #require(await disk.makeReplay(tabID: tab))
+        let replay = try #require(try await disk.makeReplay(tabID: tab))
 
         #expect(contents(replay.copy) == "ab\n" + TerminalHistoryDisk.replayFooter(marker: replay.marker))
     }
@@ -158,10 +158,10 @@ struct TerminalHistoryDiskTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let disk = disk()
         disk.write(screen: "hello", tabID: tab)
-        let first = try #require(await disk.makeReplay(tabID: tab))
+        let first = try #require(try await disk.makeReplay(tabID: tab))
 
         disk.write(screen: "hello\n\(first.marker)   \n$ ", tabID: tab, droppingMarker: first.marker)
-        let second = try #require(await disk.makeReplay(tabID: tab))
+        let second = try #require(try await disk.makeReplay(tabID: tab))
 
         #expect(contents(second.copy)?.components(separatedBy: "Restored · ").count == 2)
         #expect(contents(second.copy)?.hasPrefix("\u{1B}[0mhello\n$") == true)
@@ -174,7 +174,7 @@ struct TerminalHistoryDiskTests {
         var screen = "Last login: Tue Dec 22 09:37:18 on console\n$ cat log\n\(quoted)"
         for time in ["09:38:50", "09:39:18"] {
             disk.write(screen: screen, tabID: tab)
-            let replay = try #require(await disk.makeReplay(tabID: tab))
+            let replay = try #require(try await disk.makeReplay(tabID: tab))
             #expect(contents(replay.copy) == "\u{1B}[0m$ cat log\n\(quoted)\u{1B}[0m\n" + TerminalHistoryDisk.replayFooter(marker: replay.marker))
             screen = "Last login: Tue Dec  2 \(time) from host.local\n$ cat log\n\(quoted)"
         }
@@ -195,8 +195,8 @@ struct TerminalHistoryDiskTests {
         let disk = disk()
         let other = UUID()
         for id in [tab, other] { disk.write(screen: "x", tabID: id) }
-        let mine = try #require(await disk.makeReplay(tabID: tab))
-        let theirs = try #require(await disk.makeReplay(tabID: other))
+        let mine = try #require(try await disk.makeReplay(tabID: tab))
+        let theirs = try #require(try await disk.makeReplay(tabID: other))
 
         disk.delete(tabID: tab)
         disk.waitForWrites(timeout: 5)
@@ -211,9 +211,20 @@ struct TerminalHistoryDiskTests {
         #expect(footer.hasSuffix("\u{1B}[0m\n"))
     }
 
-    @Test func noCheckpointMeansNoReplayCopy() async {
+    @Test func noCheckpointMeansNoReplayCopy() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
-        #expect(await disk().makeReplay(tabID: tab) == nil)
+        #expect(try await disk().makeReplay(tabID: tab) == nil)
+    }
+
+    @Test func aCopyThatFailsIsNotMistakenForNothingSaved() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let disk = disk()
+        disk.write(screen: "saved", tabID: tab)
+        disk.waitForWrites(timeout: 5)
+        try Data().write(to: disk.replayDirectory)
+
+        await #expect(throws: (any Error).self) { try await disk.makeReplay(tabID: tab) }
+        #expect(contents(disk.file(for: tab))?.contains("saved") == true)
     }
 
     @Test func theSweepEmptiesReplayAndDropsOrphansAndOldFiles() async throws {
@@ -227,7 +238,7 @@ struct TerminalHistoryDiskTests {
             [.modificationDate: now.addingTimeInterval(-31 * 24 * 60 * 60)],
             ofItemAtPath: disk.file(for: stale).path
         )
-        let copy = try #require(await disk.makeReplay(tabID: kept)).copy
+        let copy = try #require(try await disk.makeReplay(tabID: kept)).copy
 
         disk.sweep(keeping: [kept, stale])
         disk.waitForWrites(timeout: 5)
@@ -247,10 +258,10 @@ struct TerminalHistoryDiskTests {
         disk.write(screen: "gone", tabID: other)
         disk.delete(tabID: other)
 
-        let copy = try #require(await disk.makeReplay(tabID: tab)).copy
+        let copy = try #require(try await disk.makeReplay(tabID: tab)).copy
 
         #expect(contents(copy)?.hasPrefix("\u{1B}[0mnew\u{1B}[0m\n") == true)
-        #expect(await disk.makeReplay(tabID: other) == nil)
+        #expect(try await disk.makeReplay(tabID: other) == nil)
     }
 
     @Test func aSweepWithoutKnownTabsKeepsOrphans() {
@@ -265,12 +276,12 @@ struct TerminalHistoryDiskTests {
         #expect(FileManager.default.fileExists(atPath: disk.file(for: tab).path))
     }
 
-    @Test func deleteAllRemovesEverything() async {
+    @Test func deleteAllRemovesEverything() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let disk = disk()
         disk.write(screen: "x", tabID: tab)
         disk.waitForWrites(timeout: 5)
-        _ = await disk.makeReplay(tabID: tab)
+        _ = try await disk.makeReplay(tabID: tab)
 
         disk.deleteAll()
         disk.waitForWrites(timeout: 5)
@@ -320,9 +331,9 @@ struct TerminalHistoryStoreTests {
         let store = TerminalHistoryStore(disk: disk)
 
         store.isEnabled = { false }
-        #expect(await store.makeReplay(for: tab) == nil)
+        #expect(try await store.makeReplay(for: tab) == nil)
         store.isEnabled = { true }
-        #expect(await store.makeReplay(for: tab) != nil)
+        #expect(try await store.makeReplay(for: tab) != nil)
     }
 }
 
@@ -384,6 +395,14 @@ struct TerminalScreenTailTests {
         let tail = try #require(Screen((0..<count).map { "line \($0)" }).tail())
         #expect(tail.isWholeScreen)
         #expect(tail.lineCount == count)
+    }
+
+    @Test func aBlankRunWhereAProbeLandsKeepsTheReadShort() throws {
+        var rows = (0..<60_000).map { "line \($0)" }
+        for row in 32_768...32_775 { rows[row] = "" }
+        let screen = Screen(rows)
+        #expect(try #require(screen.tail()).text.hasSuffix("line 59999"))
+        #expect(screen.longestRead < 2200)
     }
 
     /// The rows a probe lands on may all be blank, or all belong to one line.
@@ -453,6 +472,100 @@ struct TerminalForegroundTests {
         for program in ["vim", "less", "login", "claude"] {
             #expect(!TerminalForeground.isShell(named: program, loginShell: "/bin/zsh"))
         }
+    }
+
+    /// An interactive shell that leads a session on its own pty.
+    private final class PtyShell {
+        let pid: pid_t
+        private let main: Int32
+        /// Held open, or reading the tty's mode before the shell opens it
+        /// would hang it up.
+        private let replica: Int32
+        let tty: String
+
+        init(_ command: [String]) throws {
+            var main: Int32 = 0, replica: Int32 = 0
+            var name = [CChar](repeating: 0, count: 128)
+            var size = winsize(ws_row: 24, ws_col: 80, ws_xpixel: 0, ws_ypixel: 0)
+            try #require(openpty(&main, &replica, &name, nil, &size) == 0)
+            tty = String(cString: name)
+            self.main = main
+            self.replica = replica
+
+            var attributes: posix_spawnattr_t?
+            posix_spawnattr_init(&attributes)
+            posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT))
+            defer { posix_spawnattr_destroy(&attributes) }
+            // A tty controls the session only when its leader opens it.
+            let openingTTY = ["/bin/sh", "-c", "exec \"$@\" <>\(tty) >&0 2>&0", "sh"] + command
+            var arguments = openingTTY.map { strdup($0) } + [nil]
+            defer { arguments.forEach { free($0) } }
+            var environment = [strdup("TERM=xterm"), strdup("PATH=/usr/bin:/bin"), nil]
+            defer { environment.forEach { free($0) } }
+            var pid: pid_t = 0
+            try #require(posix_spawn(&pid, openingTTY[0], nil, &attributes, &arguments, &environment) == 0)
+            self.pid = pid
+            // Nothing else reads the output, and a full pty would block the shell.
+            Thread.detachNewThread {
+                var buffer = [UInt8](repeating: 0, count: 4096)
+                while read(main, &buffer, buffer.count) > 0 {}
+            }
+        }
+
+        /// Waits for the prompt, since a shell scrambles what arrives earlier.
+        func run(_ line: String) async throws {
+            #expect(try await wait(for: { TerminalForeground.isRaw(tty: self.tty) }))
+            _ = Array((line + "\n").utf8).withUnsafeBytes { write(main, $0.baseAddress, $0.count) }
+        }
+
+        func wait(for condition: () -> Bool) async throws -> Bool {
+            for _ in 0..<100 {
+                if condition() { return true }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            return false
+        }
+
+        /// Whether the shell's own process group has a program called `name`.
+        func isRunning(_ name: String) -> Bool {
+            var pids = [pid_t](repeating: 0, count: 64)
+            let bytes = proc_listpids(UInt32(PROC_PGRP_ONLY), UInt32(pid), &pids, Int32(pids.count * 4))
+            return pids.prefix(Int(bytes) / 4).contains { TerminalForeground.executableName(of: $0) == name }
+        }
+
+        deinit {
+            kill(-pid, SIGKILL)
+            close(replica)
+            close(main)
+            var status: Int32 = 0
+            waitpid(pid, &status, 0)
+        }
+    }
+
+    private static let shells = [["/bin/zsh", "-f", "-i"], ["/bin/bash", "--noprofile", "--norc", "-i"]]
+
+    /// The shell itself still leads the foreground group in all of these.
+    @Test(arguments: shells) func aProgramInACommandSubstitutionIsInFront(shell: [String]) async throws {
+        let shell = try PtyShell(shell)
+        try await shell.run("x=$(vim -u NONE -N)")
+        #expect(try await shell.wait(for: { TerminalForeground.isRaw(tty: shell.tty) && shell.isRunning("vim") }))
+        let program = try #require(TerminalForeground.program(inFront: shell.pid))
+        #expect(TerminalForeground.executableName(of: program) == "vim")
+        #expect(getpgid(program) == shell.pid)
+    }
+
+    @Test(arguments: shells) func aPickerFedByAPipeIsInFront(shell: [String]) async throws {
+        let shell = try PtyShell(shell)
+        try await shell.run("x=$(echo a | sh -c 'exec 3</dev/tty; exec sleep 20')")
+        #expect(try await shell.wait(for: { shell.isRunning("sleep") }))
+        #expect(TerminalForeground.program(inFront: shell.pid) != nil)
+    }
+
+    @Test(arguments: shells) func aHelperThatDoesNotReadTheTerminalIsNotInFront(shell: [String]) async throws {
+        let shell = try PtyShell(shell)
+        try await shell.run("x=$(sleep 20 </dev/null)")
+        #expect(try await shell.wait(for: { shell.isRunning("sleep") }))
+        #expect(TerminalForeground.program(inFront: shell.pid) == nil)
     }
 
     @Test func aProgramThatKeepsSettingItsTitleCountsOnce() {

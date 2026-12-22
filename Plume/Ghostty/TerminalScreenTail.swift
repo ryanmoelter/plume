@@ -10,7 +10,8 @@ import Foundation
 nonisolated struct TerminalScreenTail: Equatable {
     /// Past the end of any scrollback.
     static let rowLimit = 1 << 24
-    private static let probeRows = 8
+    /// Enough for most screens, then for a run of blank rows.
+    private static let probeRows = [8, 1024]
 
     let text: String
     /// Whether the read started at the top of the scrollback.
@@ -37,12 +38,15 @@ nonisolated struct TerminalScreenTail: Equatable {
         }
     }
 
-    /// The last row found to have another below it. A probe that lands on
-    /// blank rows can make this too low, which only makes the read longer.
+    /// The last row found to have another below it. This is too low when a
+    /// probe lands on more blank rows than it reads, and the read then runs
+    /// from there to the end, however far that is. It never loses output.
     private static func lastProbedRow(columns: Int, readRows: (ClosedRange<Int>) -> String?) -> Int {
         func hasRowBelow(_ row: Int) -> Bool {
-            guard let text = readRows(row...(row + probeRows - 1)) else { return false }
-            return newlines(in: text) > 0 || text.count > columns
+            probeRows.contains { count in
+                guard let text = readRows(row...(row + count - 1)) else { return false }
+                return newlines(in: text) > 0 || text.count > columns
+            }
         }
         var low = rowLimit / 2
         while low > 0, !hasRowBelow(low) { low /= 2 }

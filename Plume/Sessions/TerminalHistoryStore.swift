@@ -94,35 +94,40 @@ nonisolated final class TerminalHistoryDisk: @unchecked Sendable {
     /// Runs on the queue, after every capture, delete and sweep queued before
     /// it, so a tab never replays a checkpoint that is about to change. The
     /// user is waiting for the shell, so the queue's work speeds up.
-    func makeReplay(tabID: UUID) async -> TerminalReplay? {
-        await withCheckedContinuation { continuation in
+    ///
+    /// Nil when nothing is saved. Throws when something is but can't be
+    /// copied, and then a shell that records would replace it.
+    func makeReplay(tabID: UUID) async throws -> TerminalReplay? {
+        try await withCheckedThrowingContinuation { continuation in
             queue.async(qos: .userInitiated, flags: .enforceQoS) { [self] in
-                continuation.resume(returning: copyForReplay(tabID: tabID))
+                continuation.resume(with: Result { try copyForReplay(tabID: tabID) })
             }
         }
     }
 
-    private func copyForReplay(tabID: UUID) -> TerminalReplay? {
+    private func copyForReplay(tabID: UUID) throws -> TerminalReplay? {
         let source = file(for: tabID)
-        guard let data = try? Data(contentsOf: source), !data.isEmpty,
-              let captured = (try? FileManager.default.attributesOfItem(atPath: source.path))?[.modificationDate] as? Date
-        else { return nil }
-        // The shell prints this as is, so a file changed on disk must not reach it.
-        let output = TerminalHistorySanitizer.sanitize(String(decoding: data, as: UTF8.self))
+        guard FileManager.default.fileExists(atPath: source.path) else { return nil }
         let copy = replayDirectory.appending(path: "\(tabID.uuidString)-\(UUID().uuidString).txt")
-        let marker = Self.replayMarker(capturedAt: captured)
         do {
+            let data = try Data(contentsOf: source)
+            guard !data.isEmpty else { return nil }
+            let captured = try FileManager.default.attributesOfItem(atPath: source.path)[.modificationDate] as? Date
+            // The shell prints this as is, so a file changed on disk must not reach it.
+            let output = TerminalHistorySanitizer.sanitize(String(decoding: data, as: UTF8.self))
+            let marker = Self.replayMarker(capturedAt: captured ?? now())
             try createPrivateDirectory(directory)
             try createPrivateDirectory(replayDirectory)
             guard FileManager.default.createFile(
                 atPath: copy.path,
                 contents: Data((output + Self.replayFooter(marker: marker)).utf8),
                 attributes: [.posixPermissions: 0o600]
-            ) else { return nil }
+            ) else { throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: copy.path]) }
             return TerminalReplay(copy: copy, marker: marker)
         } catch {
             Log.ghostty.error("Could not prepare terminal history for tab \(tabID, privacy: .public): \(error, privacy: .public)")
-            return nil
+            try? FileManager.default.removeItem(at: copy)
+            throw error
         }
     }
 
@@ -257,9 +262,9 @@ final class TerminalHistoryStore {
         }
     }
 
-    func makeReplay(for tabID: UUID) async -> TerminalReplay? {
+    func makeReplay(for tabID: UUID) async throws -> TerminalReplay? {
         guard isEnabled(), let disk else { return nil }
-        return await disk.makeReplay(tabID: tabID)
+        return try await disk.makeReplay(tabID: tabID)
     }
 
     /// For a tab about to lose its terminal for any reason. Closing for good

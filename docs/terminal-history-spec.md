@@ -20,9 +20,10 @@ Where the design below differs from the code, these rules hold:
 - **The tab's own shell is judged by its place under `login` and by its name** (`TerminalForeground.isTabShell`). `exec vim` takes the shell's place in the process tree, so the place alone would let vim's screen replace the saved output.
 - **`login`'s "Last login" lines at the top are dropped from a capture**, because the new shell prints its own. A line that only resembles one stays.
 - **The launch sweep keeps every tab's file for 30 days after a store was moved aside.** The user can still put that store back. The time comes from the name of the `Plume.store.<timestamp>.bak` copy, so deleting the copy resumes the sweep. The age limit applies throughout.
-- **A capture reads only the end of the scrollback** (`TerminalScreenTail`), enough for the line and byte limits. The read runs on the main actor, because the surface lives there. Ghostty publishes its row count only when it draws, so in a hidden tab or window the count is old or missing. The read therefore finds the end itself, by probing for the last row that has another below it.
+- **A capture reads only the end of the scrollback** (`TerminalScreenTail`), enough for the line and byte limits. The read runs on the main actor, because the surface lives there. Ghostty publishes its row count only when it draws, so in a hidden tab or window the count is old or missing. The read therefore finds the end itself, by probing for the last row that has another below it. A probe that lands in more than 1,024 blank rows makes that one read longer.
 - **A capture of unchanged text still moves the file's date**, which the marker shows and the launch sweep reads.
 - **The replay copy is sanitized again**, so a checkpoint changed on disk can't make the terminal answer a query into the shell.
+- **A replay copy that fails, on a full disk say, starts a shell that doesn't record.** Recording would replace saved output the user never saw. The next launch tries again.
 - **A tab closed, deleted or archived while its replay copy is being made starts no shell.** `SurfaceManager.closeCount(for:)` and `TerminalHistoryStore.canStartShell(in:)` check this after the wait.
 
 The terminal unread mark persists on `TaskTab.terminalUnread`, through `UnreadStore.onMarkChanged`.
@@ -174,10 +175,12 @@ The source is `TerminalSurface.readScreenText()` (wrapper change 1), which gives
 The wrapper has no public alternate-screen flag, so `TerminalSession.newestOutput` infers one. It returns nothing, and the checkpoint stays, when all of these hold:
 
 - the whole screen fits in the grid, because the alternate screen has no scrollback;
-- the foreground process is not the tab's own shell;
-- that process has turned off the terminal's line mode (`ICANON`).
+- a program other than the tab's own shell is in front (`TerminalForeground.program(inFront:)`);
+- the terminal's line mode (`ICANON`) is off.
 
-A short session in a REPL, `ssh` or a nested shell matches too. Its output is saved once it returns to the tab's shell or scrolls past one screen.
+The foreground process can be the shell while a picker has the screen: zsh and bash run `vim $(fzf)`'s substitution in their own process group. So another process in that group counts as in front when it holds the terminal open for reading. A prompt helper such as gitstatusd doesn't, so it never stops saving.
+
+A short session in a REPL, `ssh` or a nested shell matches too. Its output is saved once it returns to the tab's shell or scrolls past one screen. A login shell that runs under an interpreter, such as xonsh under Python, is not recognized as a shell, so its output is saved only once it scrolls past one screen.
 
 **Trimming:**
 
@@ -261,7 +264,7 @@ Every `ghostty_*` call stays in the wrapper or in `Plume/Ghostty/`, under the ru
 
 - **Theme change between quit and relaunch.** Restored default-colored text uses the new theme, and explicit SGR colors stay.
 - **Wide characters, emoji and combining marks.** Trimming happens on token boundaries, so no character is split.
-- **Very long scrollback.** A capture reads only the newest rows, so its cost doesn't grow with `scrollback-limit`. In a Debug build, a read after `seq 1 60000` took about 20 ms, and one of 200-column lines took 86 ms. A periodic or command-boundary read over 50 ms pauses both for that tab for 10 minutes; quitting and closing still capture it.
+- **Very long scrollback.** A capture reads only the newest rows, so its cost doesn't grow with `scrollback-limit`. In a Debug build, a read after `seq 1 60000` took about 20 ms, and one of 200-column lines took 86 ms. A read over 50 ms pauses only the 60 second pass for that tab, for 10 minutes. Command boundaries, quitting and closing still capture it.
 - **A shell that prints at startup** (MOTD, `.zshrc` warnings) prints after the replay, which is the right order.
 - **Crash mid-write.** Atomic writes mean a torn file never replays.
 - **Debug next to release.** Separate application-support directories mean no shared files.
