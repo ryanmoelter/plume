@@ -9,6 +9,8 @@ Plume's tabs export `PLUME=1`, plus `PLUME_SOCKET`, `PLUME_TAB_ID` and `PLUME_TA
 
 If `plume` is not on PATH, run `"$PLUME_CLI"` instead.
 
+If `plume` says the system blocked the connection to Plume, your sandbox stopped it; Plume may well be running. This is normal in Codex's Workspace sandbox. Run the same command again with permission to run outside the sandbox, which may ask the user. Don't change the sandbox settings, and don't report that Plume isn't running.
+
 ## Commands
 
 - `plume notify <title> [body]` posts a desktop notification that routes back to this tab. Plume skips it while the user is looking at the tab. It exits 0 once its arguments parse, so it is safe in hooks and scripts. Use it when a long build or test run finishes, or when you are blocked on the user.
@@ -29,8 +31,8 @@ Run `plume quota watch` before long or unattended work: a large implementation, 
 
 - Alerts come at 70, 90 and 95% of each window, and at 100% only while usage credits are on. `--at` picks other levels.
 - An alert reaches you after your current tool call, or when your turn ends in Antigravity. If you are idle it starts a turn, which costs quota. Pass `--quiet` to have it wait for your next turn.
-- **The watch ends when the shortest window resets, normally the 5h one.** It ends without a message. If the work goes on after that, run the command again.
-- An agent in a terminal tab can't watch, and neither can a subagent. The command says so and exits 1.
+- **The watch ends when the shortest window resets, normally the 5h one.** It ends without a message. If the work goes on after that, run the command again. In Codex and Antigravity, which count some models apart, each group's alerts stop at that group's own reset.
+- An agent in a terminal tab can't watch, and neither can a Plume subagent. The command says so and exits 1. A subagent of any other kind shares your watch, so run the command yourself, not from one.
 
 Plume sends the alerts, not the user. Decide what to do from the work you have left:
 
@@ -54,4 +56,4 @@ Send a message when the user asks you to, or when another agent needs a fact to 
 
 ## Exit codes
 
-0 success, 1 failure (for example, Plume isn't running), 2 bad arguments. `plume devices` has its own codes.
+0 success, 1 failure (for example, Plume isn't running or a sandbox blocked the connection), 2 bad arguments. `plume devices` has its own codes.

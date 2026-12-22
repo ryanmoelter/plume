@@ -296,7 +296,7 @@ Measured on **2.1.304** with Plume's flags, in a turn of `sleep 8` then `sleep 1
 
 The reply is the race's answer: `true` means the message is gone, `false` means the model already has it. The binary describes `cancelled: false` as "not in the queue (already dequeued or never enqueued)". A message with a `uuid` also draws `command_lifecycle` events (`queued`, `started`, `completed`, `cancelled`) keyed by `command_uuid`. Plume does not read them yet.
 
-**What Plume does with this.** Every delivering message carries a `uuid`, and its chip keeps Edit and Remove. Both send the request and show the chip as withdrawing. On `true`, Remove drops the message and Edit puts its text in the composer, as editing a queued message does. On `false` the chip says Claude already has it, until the `requesting` that carries it clears the chip. A withdrawal that empties the list while a `result` is held ends that turn at once. Never use `interrupt` with `cancel_queued` for this: it ends the turn and can stop background subagents.
+**What Plume does with this.** Every delivering message carries a `uuid`, and its chip keeps Edit and Remove. Both send the request and show the chip as withdrawing. On `true`, Remove drops the message and Edit puts its text in the composer, as editing a queued message does. On `false` the chip says Claude already has it, until the `requesting` that carries it clears the chip. A withdrawal that empties the list while a `result` is held ends that turn at once. A quota alert whose watch ends, or that a newer one replaces, is withdrawn the same way and dropped (`discardUnreadHostMessages`). Never use `interrupt` with `cancel_queued` for this: it ends the turn and can stop background subagents.
 
 ### Approving a plan with feedback
 
@@ -320,6 +320,8 @@ While a turn runs, the user line goes out at once as a `next` line, whatever "De
 ```
 
 Answered with `{"still_queued":[…]}`, and the in-flight turn stops and emits its `result`. Verified mid-count: output truncated and the process stayed healthy for the next turn. **Prefer this to signals** — it keeps the process alive, where SIGTERM exits 143 and abandons the turn. Add `cancel_queued: true` to also drop queued messages.
+
+**An interrupt does not stop a `next` message that the model has not read.** The CLI runs it as a turn of its own after the interrupted turn's `result`. For a quota alert that would wake an agent the user just stopped, so `HeadlessSession.interrupt` first sends `cancel_async_message` for each delivering message that only another agent or Plume wrote, and then the interrupt. The CLI reads its input in order. A withdrawn message goes back to the coordinator, which holds it for the user's next message. If the reply is `false` and a `requesting` then starts a turn that carries only such messages, Plume interrupts that turn too. Messages from the user or the parent session are left alone and still run. `cancel_queued` would drop those as well, so Plume never sends it.
 
 Only the Stop button sends an interrupt. Send-now writes into the running turn instead — see "A message mid-turn" — because an interrupt can also stop background subagents.
 

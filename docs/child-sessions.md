@@ -10,7 +10,7 @@ For example, a Claude Code parent can ask Codex to review a change with `mcp__pl
 
 A tab can start child tabs down to three generations below the original tab. A great-grandchild can still run a subagent. A subagent can message its parent but cannot start sessions. Any tab can send a follow-up to its direct child by session ID, even after the child finishes. A child addresses its own parent as `"parent"`. This relationship works across providers and tasks. `mcp__plume__send_message` reaches only a parent or a direct child; any other pair of agents uses `plume agent message` (see Messages between any agents).
 
-`PlumeSubagentStore` keeps subagents in memory. A subagent has no tab in the task, and its permission requests appear in the parent's chat. For direct subagent starts, the approval heading names the provider, such as “Start Codex subagent”. Like a native subagent, it uses its parent’s `PLUME_TAB_ID` for CLI commands and device leases. Closing a subagent or its parent releases the subagent. Closing a parent leaves separate child tabs open.
+`PlumeSubagentStore` keeps subagents in memory. A subagent has no tab in the task, and its permission requests appear in the parent's chat. For direct subagent starts, the approval heading names the provider, such as “Start Codex subagent”. Like a native subagent, it uses its parent’s `PLUME_TAB_ID` for CLI commands and device leases. `PLUME_SUBAGENT` marks it, so `plume quota watch` can refuse to change its parent's watch. Closing a subagent or its parent releases the subagent. Closing a parent leaves separate child tabs open.
 
 The code lives in `Plume/Agent/ChildSessions/`. Claude Code uses `mcp_message` and Codex uses app-server dynamic tools. See `docs/headless-protocol.md` and `docs/codex-protocol.md` for their wire shapes.
 
@@ -197,7 +197,7 @@ Each queue entry is a `QueuedMessage` with its own identity. Its parts are eithe
 - **A child working longer than 30 minutes stops holding wakes** (`ChildSessionWakePolicy.workingLimit`), so one that never finishes cannot hold them forever. The coordinator schedules a check for that moment while notes are waiting.
 - **A working parent batches notes** until its turn ends. Then the same checks apply: the notes go in if no child is working, or if a waking message has waited out its 2 s.
 - **The wake turn ends in Desktop's footer** (`ChildSessionFormats.wakeFooter(sessionsStillWorking:)`, picked when the wake goes in): a `<side-sessions-event>` of prose that starts "None of the sessions you started is working now; their notes are above.", or, while some child still works, "Some of the sessions you started are still working; the notes so far are above, and theirs follow when they arrive." It tells the model how to read the notes, to merge a child's branch only as the "Starting other sessions" instructions say, which say nothing of merging, and to start nothing the user did not ask for. A note carried in front of the user's own message gets no footer.
-- **After the user interrupts the parent, nothing wakes it**, a message included. Every note waits for the user's next message, which carries them in front (`userMessagePreamble`). A message the user queued before the interrupt counts as that next message: once it starts, wakes resume.
+- **After the user interrupts the parent, nothing wakes it**, a message included. Every note waits for the user's next message, which carries them in front (`userMessagePreamble`). A message the user queued before the interrupt counts as that next message: once it starts, wakes resume. If the tab is itself a child, a brief or `send_message` from its parent ends the interrupt too, since the user may never type there. Another agent's message or a quota alert never does.
 - **There is no wake cap.**
 - **Closing the parent's tab drops its notes.** Its children stay open and render as top-level tabs.
 
@@ -210,9 +210,9 @@ A session whose process has exited is resumed to take a note through `AgentLaunc
 - **An idle agent wakes at once.** While one of its own children works, the message waits out the 2 s debounce.
 - **A working agent reads it when its turn ends.**
 - **`--quiet` never wakes.** The note is held and rides in front of the next message the user sends. A parent's brief or `send_message` to the recipient carries it too (`takeHeldFromOutside`), since the user may never type in a child. Another waking note takes it along as well.
-- **An agent the user interrupted stays asleep, and the note waits for the user's next message.** The policy forgets an interrupt when Plume quits, so `AgentMessaging` also reads the tab's status.
+- **An agent the user interrupted stays asleep, and the note waits for the user's next message**, or, in a child, until its parent puts it back to work. The policy forgets an interrupt when Plume quits, so `AgentMessaging` also reads the tab's status.
 - **A message taken off the recipient's queue is held** for its next turn, as a wake note is (`HostMessageOrigin.outsideNotes`). The sender is not told.
-- **A quota alert is such a note with no sender.** `ChildSessionCoordinator.deliverQuotaAlert` first tries the running turn, then follows these rules. It names its quota windows (`Note.quotaWindows`), so a newer alert or the end of the watch can withdraw it unread. Its footer event is `quota_alert`, which the chat draws as one line without a sender's row. `docs/cli.md` (Quota alerts) covers when one is sent.
+- **A quota alert is such a note with no sender.** `ChildSessionCoordinator.deliverQuotaAlert` first tries the running turn, then follows these rules. It names its quota windows (`Note.quotaWindows`), so a newer alert or the end of the watch can withdraw it unread, even after Plume wrote it to the CLI. Its footer event is `quota_alert`, which the chat draws as one line without a sender's row. `docs/cli.md` (Quota alerts) covers when one is sent.
 
 Four things differ from a child's note:
 

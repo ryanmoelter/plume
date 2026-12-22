@@ -64,13 +64,14 @@ An argument that starts with a dash and contains a space is text, so a message m
 
 **Quota alerts push what `quota` only answers.** A watch belongs to one headless agent tab and covers every window that tab's own provider reports. For Claude, the Fable window counts only while the tab runs Fable. `QuotaWatch` holds the rules as a pure value, and `QuotaWatchCoordinator` feeds it what the three quota stores record.
 
-- **Levels.** The defaults are 70, 90, 95 and 100. `--at` takes 1 to 100. A 100% alert, asked for or default, is sent only while usage credits are on (an enabled credit reading, or `isUsingOverage`), because otherwise the provider stops the agent anyway. Only Claude reports that, so Codex and Antigravity agents never get one.
+- **Levels.** The defaults are 70, 90, 95 and 100. `--at` takes 1 to 100. A 100% alert, asked for or default, is sent only while usage credits are on (an enabled credit reading, or `isUsingOverage`), because otherwise the provider stops the agent anyway. Only Claude reports that, so Codex and Antigravity agents never get one. The switch's caption names only the levels still ahead in each window.
 - **Once per window.** Each level fires once in each window. A reading that jumps past several sends one alert, for the highest. Levels already passed when the watch starts count as fired. Two windows passing a level in one reading share one alert. A window with no reading at the start fires on its first one. A longer window that resets while the shorter one runs can fire again.
-- **The end.** The watch ends, silently, when its shortest window resets: when the reset time passes, or when a reading shows the next window. A reset time that moves by up to five minutes is the same window. Watching again replaces the settings and keeps what has fired.
-- **Delivery.** An alert wakes an idle agent, which costs a turn. With `--quiet` it waits for the agent's next turn. A working agent reads it after its current tool call, quiet or not, and the user's queued messages stay queued; an Antigravity agent reads it when its turn ends, because `agy` takes nothing into a running prompt. An agent the user interrupted is never woken. A newer alert replaces one the agent has not read.
+- **The end.** The watch ends, silently, when its shortest window resets: when the reset time passes, or when a reading shows the next window. A window with no usage has not begun and its reset time rolls forward, so Plume ignores that time until the window has usage. A reset time that moves by up to five minutes is the same window. Watching again replaces the settings and keeps what has fired.
+- **Model groups.** Codex reports a set of windows per limit bucket, and Antigravity one per model group. Neither says which one serves the tab's model, so the watch covers them all. Each group's alerts stop when that group's own shortest window resets. The watch ends once a group has ended and no group left is in use.
+- **Delivery.** An alert wakes an idle agent, which costs a turn. With `--quiet` it waits for the agent's next turn. So does any alert while its group is at 100% without usage credits, because the provider would refuse the turn. A working agent reads it after its current tool call, quiet or not, and the user's queued messages stay queued; an Antigravity agent reads it when its turn ends, because `agy` takes nothing into a running prompt. An agent the user interrupted is never woken, and an interrupt takes back an alert the CLI has not read yet. A newer alert, the end of the watch, or turning it off drops an unread one. An alert Codex has accepted into its turn can't be taken back.
 - **The user's switch.** "Alert this agent" in the popover of a chat's quota meters starts and ends the same watch, with the default levels and waking. The sidebar's quota popovers don't have it, since they belong to no agent.
 - **Lifetime.** `TaskTab.quotaWatchJSON` keeps the watch across a relaunch. Readings restored at launch fire nothing. The watch ends when the tab closes or changes provider, and a new or forked tab starts without one.
-- **Refusals.** A terminal tab's agent, and a call from outside an open agent tab, exit 1 with the reason. A Plume subagent has no tab, so it is refused too.
+- **Refusals.** A terminal tab's agent, and a call from outside an open agent tab, exit 1 with the reason. A Plume subagent is refused too: its `PLUME_TAB_ID` names the tab of the agent that started it, and `PLUME_SUBAGENT` tells the tool so. A provider's own subagent shares its agent's process and environment, so its command changes that agent's watch.
 
 `docs/control-server.md` (`injectUsage`) covers faking usage for all three providers.
 
@@ -99,8 +100,10 @@ A new subcommand adds its completion to `ShellIntegration.commands`.
 | Code | Meaning |
 |---|---|
 | 0 | Success. `notify` always exits 0 once its arguments parse. |
-| 1 | The command failed: the app is unreachable, the task or directory doesn't exist, or the app refused. |
+| 1 | The command failed: the app is unreachable, a sandbox blocked the connection, the task or directory doesn't exist, or the app refused. |
 | 2 | Bad arguments. The usage goes to stderr. |
+
+**A sandbox that blocks the socket is not an absent app.** Codex's default Workspace sandbox refuses the connection with `EPERM`, whether or not Plume runs. The tool reports `EPERM` and `EACCES` as `CLISocket.ClientError.notPermitted`, and says to run the command again with permission to run outside the sandbox. A best-effort command, such as `notify`, `wt` opening a tab or `devices list`, prints that on stderr and then carries on as if the app were unreachable. `devices release` stops instead, since dropping the lease would leave a billed reservation running.
 
 **`plume devices` keeps `device-pool`'s codes instead:** 0 success, 1 failure or bad arguments, 2 the device is leased by another owner, 3 nothing free matches the filters, the VM pool is full, or a simulator, emulator, VM, or total boot cap is reached.
 
@@ -115,6 +118,7 @@ The app exports these into every tab's process, terminal and agent alike, and in
 | `PLUME_CLI` | The path of this app's bundled tool (`Contents/Helpers/plume`). Omitted when the bundle doesn't carry it. |
 | `PLUME_TAB_ID` | The tab's UUID |
 | `PLUME_TASK_ID` | The task's UUID |
+| `PLUME_SUBAGENT` | `1` for a subagent Plume started, whose `PLUME_TAB_ID` names the tab hosting it. Absent everywhere else. |
 | `PLUME_BUNDLE_ID` | The app's bundle ID, so `wt` reads this build's Projects settings from its defaults domain. Outside Plume the tool falls back to the release ID, `com.ryanmoelter.Plume`. |
 
 Every child Plume launches also has the app's `Contents/Helpers` appended to its `PATH`, after any inherited `*.app/Contents/MacOS` or `*.app/Contents/Helpers` entry is dropped, with or without the Command line tool switch: `TerminalSession.pinningPath` for terminal surfaces, `LoginShellCommand.childEnvironment` for agent and `!` processes that set no `PATH` of their own. It goes last, so a `plume` the user linked into `~/.local/bin` still wins, and `PLUME_CLI` names the tool when a login shell's profile reorders `PATH`.
