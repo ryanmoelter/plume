@@ -912,7 +912,7 @@ final class ChildSessionCoordinator {
         policies[tab.id] = policy
         settle(tab, due)
         guard let waiting = policies[tab.id] else { return .sent }
-        if waiting.waitsForTurnEnd(note), !HostMessageDelivery.isWorking(tab), Self.awaitsPlanAnswer(tab) {
+        if waiting.waitsForTurnEnd(note), awaitsPlanAnswer(tab) {
             return .heldForUser
         }
         if waiting.waitsForTurnEnd(note) {
@@ -953,9 +953,13 @@ final class ChildSessionCoordinator {
 
     /// Codex ends the turn that proposes a plan. The other providers hold
     /// theirs open until the user answers.
-    private static func awaitsPlanAnswer(_ tab: TaskTab) -> Bool {
-        (AgentSessionManager.shared.existingSession(for: tab.id) as? CodexSession)?.planProposal != nil
+    func awaitsPlanAnswer(_ tab: TaskTab) -> Bool {
+        let codex = AgentSessionManager.shared.existingSession(for: tab.id) as? CodexSession
+        return codex?.planProposal != nil && !HostMessageDelivery.isWorking(tab)
     }
+
+    /// Whether the user stopped `tab`, and nothing has put it back to work.
+    func isInterrupted(_ tab: TaskTab) -> Bool { policies[tab.id]?.isInterrupted == true }
 
     private func recheckWake(of parent: TaskTab, excluding childID: UUID? = nil) {
         guard var policy = policies[parent.id] else { return }
@@ -994,7 +998,7 @@ final class ChildSessionCoordinator {
         }
         return .init(
             parentIsWorking: HostMessageDelivery.isWorking(parent), childIsWorking: !working.isEmpty,
-            parentAwaitsPlanAnswer: Self.awaitsPlanAnswer(parent), now: now
+            parentAwaitsPlanAnswer: awaitsPlanAnswer(parent), now: now
         )
     }
 

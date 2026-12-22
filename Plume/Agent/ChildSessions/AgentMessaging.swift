@@ -76,7 +76,7 @@ struct AgentMessaging {
                 statusLabel: status.label,
                 isCaller: tab.id == callerID,
                 canReceive: obstacle == nil && tab.id != callerID,
-                reason: obstacle?.reason ?? (tab.id == callerID ? "it is this agent" : nil)
+                reason: obstacle?.reason ?? (tab.id == callerID ? AgentListing.isCallerReason : nil)
             )
         }
     }
@@ -116,7 +116,19 @@ struct AgentMessaging {
             to: recipient,
             wakes: !request.quiet && !isInterrupted
         )
-        return .success(AgentMessageReceipt(id: recipient.id, name: name, delivery: .init(delivery)))
+        let isHeld = delivery == .heldForUser
+        return .success(AgentMessageReceipt(
+            id: recipient.id, name: name, delivery: .init(delivery),
+            holdReason: isHeld ? holdReason(for: recipient, isInterrupted: isInterrupted, isQuiet: request.quiet) : nil
+        ))
+    }
+
+    /// What the sender can't see comes before the `--quiet` it chose. Nil when
+    /// the message should have woken the recipient and Plume couldn't reach it.
+    private func holdReason(for recipient: TaskTab, isInterrupted: Bool, isQuiet: Bool) -> AgentHoldReason? {
+        if isInterrupted || coordinator.isInterrupted(recipient) { return .stoppedByUser }
+        if coordinator.awaitsPlanAnswer(recipient) { return .planAwaitsAnswer }
+        return isQuiet ? .quiet : nil
     }
 
     /// An ID, else a whole name in any case. Never a prefix, so a message

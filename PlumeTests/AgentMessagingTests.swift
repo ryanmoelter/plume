@@ -111,7 +111,8 @@ struct AgentMessagingTests {
         defer { forget(ana, ben) }
         if whileWorking { ben.session.submit(text: "busy") }
 
-        #expect(try send("Schema is final", from: ana, to: "Ben", quiet: true).get().delivery == .held)
+        let receipt = try send("Schema is final", from: ana, to: "Ben", quiet: true).get()
+        #expect(receipt.delivery == .held && receipt.holdReason == .quiet)
         if whileWorking { finishTurn(ben.session) }
         #expect(ben.lines.holding("Schema is final").isEmpty)
         #expect(!ben.session.isWorking)
@@ -126,7 +127,8 @@ struct AgentMessagingTests {
         defer { forget(ana, ben) }
         coordinator.simulateTurnFinished(in: ben.tab, text: "", wakes: false)
 
-        #expect(try send("Schema is final", from: ana, to: "Ben", quiet: quiet).get().delivery == .held)
+        let receipt = try send("Schema is final", from: ana, to: "Ben", quiet: quiet).get()
+        #expect(receipt.delivery == .held && receipt.holdReason == .stoppedByUser)
         #expect(ben.lines.holding("Schema is final").isEmpty)
 
         ben.session.submit(text: "Carry on")

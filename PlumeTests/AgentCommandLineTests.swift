@@ -63,11 +63,16 @@ struct AgentCommandLineTests {
     }
 
     @Test func theListIsOneLinePerAgent() {
-        let agents = [listing("Ana\nLee", isCaller: true), listing("TUI", reason: "it runs in a terminal")]
+        let agents = [
+            listing("Ana\nLee", isCaller: true, reason: AgentListing.isCallerReason),
+            listing("TUI", reason: "it runs in a terminal"),
+            listing("Me", isCaller: true, reason: "it runs in a terminal")
+        ]
         let lines = AgentListText.text(agents).components(separatedBy: "\n")
         #expect(lines == [
             "* \(agents[0].id.uuidString)  Ana Lee · codex · Working · task: Login · this agent",
             "  \(agents[1].id.uuidString)  TUI · codex · Working · task: Login · can't receive: it runs in a terminal",
+            "* \(agents[2].id.uuidString)  Me · codex · Working · task: Login · this agent · can't receive: it runs in a terminal"
         ])
     }
 
@@ -78,5 +83,18 @@ struct AgentCommandLineTests {
         #expect(text(.sent).hasPrefix("Sent to \"Ben\""))
         #expect(text(.queued).contains("when its current turn ends"))
         #expect(text(.held).contains("with its next turn"))
+    }
+
+    @Test func aHeldReceiptSaysWhyOnlyWhenPlumeKnows() {
+        let id = UUID()
+        func text(_ reason: AgentHoldReason?) -> String {
+            AgentMessageReceipt(id: id, name: "Ben", delivery: .held, holdReason: reason).text
+        }
+        let start = "Held for \"Ben\" (\(id.uuidString))"
+        let end = "; it reads the message with its next turn, and this message doesn't start one."
+        #expect(text(.stoppedByUser) == "\(start), because the user stopped it\(end)")
+        #expect(text(.planAwaitsAnswer) == "\(start), because its plan waits for the user's answer\(end)")
+        #expect(text(.quiet) == "\(start), because you sent it with --quiet\(end)")
+        #expect(text(nil) == start + end)
     }
 }

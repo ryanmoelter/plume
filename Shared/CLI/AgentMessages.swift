@@ -18,6 +18,8 @@ nonisolated struct AgentListing: Codable, Equatable, Sendable {
     var canReceive: Bool
     /// Why it can't, when `canReceive` is false.
     var reason: String?
+
+    static let isCallerReason = "it is this agent"
 }
 
 /// How a message reached its recipient.
@@ -31,10 +33,19 @@ nonisolated enum AgentDeliveryState: String, Codable, Sendable {
     case held
 }
 
+/// Why a held message starts no turn.
+nonisolated enum AgentHoldReason: String, Codable, Sendable {
+    case stoppedByUser
+    case planAwaitsAnswer
+    case quiet
+}
+
 nonisolated struct AgentMessageReceipt: Codable, Equatable, Sendable {
     var id: UUID
     var name: String
     var delivery: AgentDeliveryState
+    /// Nil unless `delivery` is `held`, or when Plume can't tell why it is.
+    var holdReason: AgentHoldReason?
 
     var text: String {
         let recipient = "\"\(name)\" (\(id.uuidString))"
@@ -42,7 +53,16 @@ nonisolated struct AgentMessageReceipt: Codable, Equatable, Sendable {
         case .sent: "Sent to \(recipient)."
         case .soon: "Sent to \(recipient); it reads the message within a few seconds."
         case .queued: "Queued for \(recipient); it reads the message when its current turn ends."
-        case .held: "Held for \(recipient); it reads the message with its next turn, and this message doesn't start one."
+        case .held: "Held for \(recipient)\(because); it reads the message with its next turn, and this message doesn't start one."
+        }
+    }
+
+    private var because: String {
+        switch holdReason {
+        case .stoppedByUser: ", because the user stopped it"
+        case .planAwaitsAnswer: ", because its plan waits for the user's answer"
+        case .quiet: ", because you sent it with --quiet"
+        case nil: ""
         }
     }
 }
@@ -70,9 +90,11 @@ nonisolated enum AgentListText {
     static func text(_ agents: [AgentListing]) -> String {
         guard !agents.isEmpty else { return "No agent tabs are open" }
         return agents.map { agent in
+            // The caller is marked already.
+            let isReachable = agent.canReceive || agent.reason == AgentListing.isCallerReason
             let facts = [agent.name, agent.provider, agent.statusLabel, "task: \(agent.task)"]
                 + (agent.isCaller ? ["this agent"] : [])
-                + (agent.canReceive ? [] : ["can't receive: \(agent.reason ?? "unavailable")"])
+                + (isReachable ? [] : ["can't receive: \(agent.reason ?? "unavailable")"])
             return "\(agent.isCaller ? "*" : " ") \(agent.id.uuidString)  " + facts.map(oneLine).joined(separator: " · ")
         }.joined(separator: "\n")
     }

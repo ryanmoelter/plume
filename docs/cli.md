@@ -56,7 +56,7 @@ The code is split three ways:
 
 - **Sent**: the recipient was idle and starts a turn on it. While that agent's own child sessions work, the message goes in within a few seconds.
 - **Queued**: the recipient is working and reads it when its turn ends.
-- **Held**: it goes in front of the recipient's next turn, and nothing starts that turn. This is what `--quiet` does, and what happens to an agent the user interrupted.
+- **Held**: it goes in front of the recipient's next turn, and nothing starts that turn. The receipt says why: `--quiet`, an agent the user stopped, or a Codex agent whose plan waits for the user's answer. It gives no reason when Plume should have woken the agent and could not.
 
 An argument that starts with a dash and contains a space is text, so a message may be a list. `--` ends the options. `docs/child-sessions.md` covers when a message arrives and what the receiving agent and the user see.
 
