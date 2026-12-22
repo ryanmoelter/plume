@@ -382,6 +382,33 @@ struct RemoteDeviceClaimTests {
         #expect(try store.load().devices.isEmpty)
     }
 
+    /// Dropping the lease would leave the reservation billing, so it stays,
+    /// and everything else still goes.
+    @Test func aBlockedSocketKeepsTheRemoteLeaseAndReleasesTheRest() throws {
+        let run = try Run()
+        let (store, owner) = (run.store, owner)
+        run.env.connect("R5")
+        #expect(run(["claim", "R5"], environment: inTab).code == 0)
+        update(store) {
+            $0.devices["remote:r1"] = remoteLease(owner: owner, at: run.env.clock)
+            $0.devices["remote:r2"] = remoteLease(owner: owner, serial: "localhost:40002", at: run.env.clock)
+        }
+        run.app.reply = { request in
+            if case .releaseDevice(let params) = request, params.key == "remote:r2" { return .success }
+            throw CLISocket.ClientError.notPermitted("Operation not permitted")
+        }
+
+        let (code, console) = run(["release", "--mine"], environment: inTab)
+
+        #expect(code == 1)
+        #expect(console.stdout == "released R5, remote:r2\n")
+        #expect(console.stderr.contains("couldn't release remote:r1: the system blocked the connection to Plume"))
+        let left = try store.load().devices
+        #expect(left["remote:r1"] != nil)
+        #expect(left["R5"] == nil)
+        #expect(run.app.sent.contains { if case .listVMs = $0.request { true } else { false } })
+    }
+
     @Test func anotherOwnersRemoteDeviceNeedsForce() throws {
         let run = try Run()
         let store = run.store
