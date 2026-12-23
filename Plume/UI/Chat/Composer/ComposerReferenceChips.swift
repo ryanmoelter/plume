@@ -28,6 +28,7 @@ struct ComposerReferenceChip: Equatable {
         var fallback: ReferenceChipDetail?
         var title: String?
         var directory: String?
+        var url: URL?
         /// The title the chip draws whole, which the tooltip needn't repeat.
         var shownTitle: String?
 
@@ -55,7 +56,7 @@ struct ComposerReferenceChip: Equatable {
             case .artifact, .file:
                 break
             }
-            return ReferenceChipTooltip.text(for: target, detail: detail, title: title, directory: directory, shownTitle: shownTitle)
+            return ReferenceChipTooltip.text(for: target, detail: detail, title: title, directory: directory, url: url, shownTitle: shownTitle)
         }
     }
 }

@@ -137,6 +137,11 @@ struct ComposerLinkChipTests {
         #expect(chips.map(\.title) == ["Release plan"])
     }
 
+    @Test func anArtifactsTooltipNamesItsURL() {
+        let toolTip = chips("[The plan](\(artifactURL))").first?.toolTip
+        #expect(toolTip?.knownText == "The plan\n\(artifactURL)")
+    }
+
     // MARK: - Lookups
 
     /// What the fake store's lookups answer, and its clock.

@@ -8,6 +8,7 @@ nonisolated struct ComposerLink: Equatable {
     /// The whole link as written.
     var range: NSRange
     var target: ReferenceTarget
+    var url: URL
     /// Nil for a bare link.
     var label: String?
     var destination: String
@@ -55,7 +56,7 @@ nonisolated struct ComposerLink: Equatable {
             guard let url = ReferenceChipText.url(forDestination: destination),
                   let target = ReferenceTarget.classify(url, base: base)
             else { return nil }
-            return ComposerLink(range: range, target: target, label: label, destination: destination)
+            return ComposerLink(range: range, target: target, url: url, label: label, destination: destination)
         }
         let labeled = MarkdownHighlighter.linkRanges(in: line).filter { !$0.isImage }.compactMap {
             link($0.whole, label: ns.substring(with: $0.label), destination: $0.destination)
@@ -101,9 +102,9 @@ extension ComposerReferenceChip {
             guard let shown = named.map(ReferenceChipText.collapsedTitle), !shown.isEmpty else { return nil }
             let icon = icon(link.target) ?? .placeholder(for: link.target)
             let toolTip: ToolTip = if case .file = link.target {
-                ToolTip(target: link.target, directory: directory)
+                ToolTip(target: link.target, directory: directory, url: link.url)
             } else {
-                ToolTip(target: link.target, title: shown)
+                ToolTip(target: link.target, title: shown, url: link.url)
             }
             return ComposerReferenceChip(
                 range: range,
