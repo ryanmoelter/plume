@@ -49,7 +49,7 @@ struct TabContentView: View {
                     } onCancelled: {
                         dividerDrag?.cancel(committed: committedLayout)
                     } onReset: {
-                        dividerDrag?.resetToEven(in: task, live: layout)
+                        dividerDrag?.resetToEven(in: task)
                     }
                     .frame(height: proxy.size.height)
                     .offset(x: dividerX - SplitDivider.hitWidth / 2)

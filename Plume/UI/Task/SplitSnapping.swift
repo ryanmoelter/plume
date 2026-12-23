@@ -13,7 +13,8 @@ nonisolated enum SplitSnapping {
     /// Where a divider dragged to `leading` settles: the snap point whose
     /// region holds it, or `leading` itself. A snap point the pane floors
     /// make unreachable never snaps, and regions shrink so they never
-    /// overlap or cover more than half the range the divider can move in.
+    /// overlap and none covers more than half the range the divider can
+    /// move in.
     static func snappedLeadingWidth(
         _ leading: CGFloat, available: CGFloat, minimumPaneWidth: CGFloat, regionWidth: CGFloat = regionWidth
     ) -> CGFloat {
@@ -69,23 +70,18 @@ final class SplitDividerDrag {
 
     /// Springs back to the committed position.
     func cancel(committed: SplitLayout) {
-        guard let (raw, _) = leadingWidths(in: committed), let committedLeading = committed.dividerX else { return }
+        let widths = leadingWidths(in: committed)
         rawFraction = nil
+        guard let raw = widths?.raw, let committedLeading = committed.dividerX else { return }
         spring.rebase(by: committedLeading - raw)
     }
 
-    /// Commits an even split and springs there from where the divider is drawn.
-    func resetToEven(in task: WorkTask, live: SplitLayout) {
-        taskID = task.id
+    /// Jumps rather than springs: the reset can cross the whole width, and
+    /// every frame of a spring resizes the panes' terminals.
+    func resetToEven(in task: WorkTask) {
         rawFraction = nil
-        TaskStore.setSplitFraction(0.5, in: task)
-        guard let drawn = live.dividerX,
-              let even = SplitLayout(
-                  paneCount: 2, fraction: 0.5, width: live.width, minimumPaneWidth: live.minimumPaneWidth
-              ).dividerX
-        else { return spring.stop() }
         spring.stop()
-        spring.rebase(by: even - drawn)
+        TaskStore.setSplitFraction(0.5, in: task)
     }
 
     /// Drops the drag and the spring with no animation, as a task switch does.

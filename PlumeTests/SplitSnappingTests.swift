@@ -131,10 +131,12 @@ struct SplitDividerDragTests {
         let (task, context) = try makeTask()
         _ = context
         let drag = SplitDividerDrag()
-        drag.resetToEven(in: task, live: layout(0.3))
+        drag.begin(in: task)
+        drag.move(toDividerX: 760, in: layout(0.5))
         let start = Date()
         drag.spring.step(to: start)
         drag.spring.step(to: start.addingTimeInterval(1.0 / 60))
+        drag.end(in: task, layout: layout(0.5))
         let drawn = try #require(layout(task.splitFraction).movingDivider(by: drag.spring.offset).dividerX)
         drag.begin(in: task)
         #expect(drag.spring.offset == 0)
