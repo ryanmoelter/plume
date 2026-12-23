@@ -18,6 +18,7 @@ struct ChatListView: NSViewRepresentable {
     var redoContext: MessageRedoContext?
     var onOpenPlan: (() -> Void)?
     var onToggleAgentMessage: (String) -> Void = { _ in }
+    var onToggleUserMessage: (String) -> Void = { _ in }
     var onToggleTurn: (String) -> Void = { _ in }
     var onVisiblePieceIDs: (Set<String>) -> Void = { _ in }
     var onDetachedChange: (Bool) -> Void = { _ in }
@@ -55,6 +56,7 @@ struct ChatListView: NSViewRepresentable {
         // comparison below cannot see.
         controller.onOpenPlan = onOpenPlan
         controller.onToggleAgentMessage = onToggleAgentMessage
+        controller.onToggleUserMessage = onToggleUserMessage
         controller.onToggleTurn = onToggleTurn
         controller.onVisiblePieceIDs = onVisiblePieceIDs
         controller.onDetachedChange = onDetachedChange

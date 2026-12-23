@@ -247,6 +247,9 @@ enum ChatOutlineBuilder {
             return .prompt(firstLine(of: text))
         case .markdown, .codeSegment, .listSegment, .image:
             return .prompt(firstLine(of: promptText(of: piece).replacingOccurrences(of: String(ReferenceChipText.placeholder), with: "")))
+        case .userMessageToggle:
+            // Always follows its prompt's pieces, so it joins that entry.
+            return .prompt("")
         default:
             return nil
         }
@@ -288,7 +291,7 @@ enum ChatOutlineBuilder {
             toolCallWeight
         case .agentPeer:
             toolCallWeight
-        case .agentMessageToggle:
+        case .agentMessageToggle, .userMessageToggle:
             0
         case .turnToggle, .turnGroup, .turnSummary:
             0

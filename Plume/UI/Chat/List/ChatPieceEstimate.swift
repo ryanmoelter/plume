@@ -13,7 +13,8 @@ enum ChatPieceEstimate {
             lines(in: segment.code) * 17 + 56
         case let .listSegment(segment):
             CGFloat(segment.items.count) * 24
-        case .thinking, .toolCall, .injected, .slashCommandPrompt, .working, .waitingOnSubagents, .agentMessageToggle:
+        case .thinking, .toolCall, .injected, .slashCommandPrompt, .working, .waitingOnSubagents, .agentMessageToggle,
+             .userMessageToggle:
             27
         case .turnToggle, .turnGroup:
             27

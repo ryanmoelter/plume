@@ -78,6 +78,8 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     /// The agent messages the reader has opened past their preview. View
     /// state only: every message starts collapsed again in a new view.
     @State private var expandedAgentMessages: Set<String> = []
+    /// The user's long messages the reader has unfolded, by message id.
+    @State private var expandedUserMessages: Set<String> = []
     /// Only for a list with no tab; a tab's turns are kept per tab.
     @State private var untabbedTurns = ChatTurnExpansion()
 
@@ -230,6 +232,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
             redoContext: redoContext,
             onOpenPlan: onOpenPlan,
             onToggleAgentMessage: toggleAgentMessage,
+            onToggleUserMessage: toggleUserMessage,
             onToggleTurn: toggleTurn,
             onVisiblePieceIDs: visiblePiecesChanged,
             onDetachedChange: { jumpButton.isDetached = $0 }
@@ -300,6 +303,16 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
             commands.hold(pieceID: tail.id, overridingFollow: true)
         }
         expandedAgentMessages.formSymmetricDifference([key])
+        rebuildPieces()
+    }
+
+    private func toggleUserMessage(_ messageID: String) {
+        if expandedUserMessages.contains(messageID) {
+            commands.hold(pieceID: ChatPieceSplitter.userMessageToggleID(messageID), overridingFollow: false)
+        } else if let tail = pieces.last(where: { $0.messageID == messageID && $0.collapsedTail != nil }) {
+            commands.hold(pieceID: tail.id, overridingFollow: false)
+        }
+        expandedUserMessages.formSymmetricDifference([messageID])
         rebuildPieces()
     }
 
@@ -418,6 +431,9 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
             tabID.map(ChatActivityPacing.forTab)?.moveTurn(movedTurns)
             self.turnSummaries?.moveTurns(movedTurns)
             tabID.map(ChatFindModel.forTab)?.moveTurns(movedTurns)
+            for (old, new) in movedTurns where expandedUserMessages.remove(old) != nil {
+                expandedUserMessages.insert(new)
+            }
         }
         let cache = tabID.map(ChatPieceCache.forTab) ?? untabbedCache
         let store = ReferenceChipStore.shared
@@ -444,6 +460,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
                 status: status,
                 hiddenToolUseIDs: pendingToolUseIDs,
                 expandedAgentMessages: expandedAgentMessages,
+                expandedUserMessages: expandedUserMessages,
                 turns: turns,
                 dimensions: dimensions,
                 referenceRevision: revision,
@@ -460,6 +477,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
                 status: status,
                 hiddenToolUseIDs: pendingToolUseIDs,
                 expandedAgentMessages: expandedAgentMessages,
+                expandedUserMessages: expandedUserMessages,
                 dimensions: dimensions,
                 referenceRevision: revision,
                 linkBase: linkDirectory,
