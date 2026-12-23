@@ -660,7 +660,8 @@ struct StackGraphLines: View {
                 let top = node.maxY + gap
                 let bendTop = bendNode(of: row, node: node, joinY: joinY).maxY + gap
                 let turn = bend(of: row, node: node, top: top, bendTop: bendTop, joinY: joinY)
-                add(row, key: id, x: node.midX, from: top, to: turn.map { top + $0.end.y } ?? bendTop, bend: turn)
+                // Straight on, it lights as far as the last branch's rows reach, which is what a click collapses.
+                add(row, key: id, x: node.midX, from: top, to: turn.map { top + $0.end.y } ?? joinY, bend: turn)
             case .branch(let branch):
                 if let issueID = row.issueID, let parentID = row.parentID, let parent = nodeRect(parentID) {
                     add(row, key: issueID, x: node.midX, from: node.maxY + gap, to: parent.minY - gap)

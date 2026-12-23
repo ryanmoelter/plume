@@ -99,6 +99,15 @@ struct CollapseLineTests {
         #expect(segment.bottom == segment.top + (segment.bend?.end.y ?? 0))
     }
 
+    @Test func aStraightIssueLineLightsToTheBottomOfItsLastBranchsRows() throws {
+        let (segments, _) = try forkSegments(issueIDs: ["side": "P-1", "spine": "P-2"])
+        let straight = try #require(segments.first { $0.key == "P-2" })
+        #expect(straight.bend == nil)
+        let spineRow = try #require(segments.first { $0.key == InfoPaneLinkedWork.stackExpansionKey("spine") })
+        // The block of "branch:spine" is 50 tall from its node's top.
+        #expect(straight.bottom == spineRow.top - StackGraphLayout.nodeGap - 12 + 50)
+    }
+
     @Test func aFlippedForksLineFollowsItsBendFromItsNode() throws {
         let (segments, parent) = try forkSegments()
         let side = try #require(segments.first { $0.key == InfoPaneLinkedWork.stackExpansionKey("side") })
