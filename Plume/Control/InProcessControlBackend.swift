@@ -340,7 +340,10 @@ final class InProcessControlBackend: ControlBackend {
         let shortcut = try Self.shortcut(from: params)
         let window = try window(for: params.windowNumber)
         let item = NSApp.mainMenu.flatMap { Self.menuItem(matching: shortcut, in: $0) }
-        let code = try await SyntheticKey.perform(shortcut, isMenuChord: item != nil, in: window)
+        // A disabled item leaves the chord to the focused view, and an inactive
+        // app's text input takes only the plain event.
+        let isMenuChord = item.map { $0.isEnabled || NSApp.isActive } ?? false
+        let code = try await SyntheticKey.perform(shortcut, isMenuChord: isMenuChord, in: window)
         return KeyResult(
             chord: Self.chordName(shortcut, typed: params.key), keyCode: Int(code), windowNumber: window.windowNumber,
             handledBy: item.map(Self.path(of:)), handledByEnabled: item?.isEnabled,
