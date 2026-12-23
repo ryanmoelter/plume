@@ -455,6 +455,26 @@ enum PullRequestMenuEntries {
     }
 }
 
+/// Its number, then its branch, or `fallback` while the branch is unknown.
+struct PullRequestDetailLine: View {
+    let numberLabel: String
+    let branch: String?
+    var fallback: String?
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if let branch {
+                Text("\(numberLabel) · ").fixedSize()
+                Text(branch).truncationMode(.middle)
+            } else {
+                Text(fallback ?? numberLabel).truncationMode(.tail)
+            }
+        }
+        .lineLimit(1)
+        .emphasis(.subtle)
+    }
+}
+
 /// Clicking opens the pull request. The open mark tops the trailing edge
 /// and the actions menu sits under it. A mentioned one opens its menu
 /// instead, so the menu takes the open mark's place, and it reads dimmer
@@ -497,10 +517,11 @@ private struct PullRequestRow: View, ThemedView {
                         }
                     }
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { titleHeight = $0 }
-                    Text(item.summary.map(PullRequestRowContent.detail) ?? label)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .emphasis(.subtle)
+                    PullRequestDetailLine(
+                        numberLabel: label,
+                        branch: item.headBranch,
+                        fallback: item.summary.map(PullRequestRowContent.detail)
+                    )
                 }
                 Spacer(minLength: 4)
                 LinkOpenIcon()

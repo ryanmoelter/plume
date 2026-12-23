@@ -177,6 +177,8 @@ struct PullRequestStackGroup: View, ThemedView {
     let branchItem: InfoPanePullRequestItem?
     /// Nil draws every branch as its own row.
     var issues: StackIssues?
+    /// False where the section's own header already names the stack.
+    var showsHeader = true
     @Binding var checksPopoverItemID: String?
 
     @Environment(\.chatLinkDirectory) private var linkDirectory
@@ -184,13 +186,17 @@ struct PullRequestStackGroup: View, ThemedView {
     @State private var settings = AppSettings.shared
 
     var body: some View {
-        let isExpanded = settings.infoPaneStackExpanded
-        InfoPaneBracketedSection(isExpanded: isExpanded, level: .nested) {
-            header(isExpanded: isExpanded)
-        } rows: {
-            if isExpanded {
-                graph
+        if showsHeader {
+            let isExpanded = settings.infoPaneStackExpanded
+            InfoPaneBracketedSection(isExpanded: isExpanded, level: .nested) {
+                header(isExpanded: isExpanded)
+            } rows: {
+                if isExpanded {
+                    graph
+                }
             }
+        } else {
+            graph
         }
     }
 
@@ -211,8 +217,7 @@ struct PullRequestStackGroup: View, ThemedView {
                         .help(StackGraphLayout.restackHelp(count: stack.needsRestackCount))
                 }
                 if stack.pullRequestsFailed {
-                    Image(systemName: StackGraphLayout.lookupFailedSymbol)
-                        .help("Couldn't load \(stack.forge.requestNoun) status for this stack, so a branch may have one it doesn't show")
+                    StackLookupFailedMark(forge: stack.forge)
                 }
                 Spacer(minLength: 0)
             }
@@ -251,6 +256,7 @@ struct PullRequestStackGroup: View, ThemedView {
                 .transformAnchorPreference(key: StackGraphAnchors.self, value: .bounds) { anchors, block in
                     anchors[row.id, default: StackGraphAnchors.Entry()].block = block
                 }
+                .padding(.bottom, rows.contains { $0.lastBranchID == row.id } ? InfoPaneLayout.expandedIssueSpacing : 0)
             }
         }
         // Above the rows, so a hover wash never hides a line.
@@ -447,6 +453,15 @@ struct PullRequestStackGroup: View, ThemedView {
     }
 }
 
+struct StackLookupFailedMark: View {
+    let forge: ForgeKind
+
+    var body: some View {
+        Image(systemName: StackGraphLayout.lookupFailedSymbol)
+            .help("Couldn't load \(forge.requestNoun) status for this stack, so a branch may have one it doesn't show")
+    }
+}
+
 /// The bounds of each row's node glyph, and of the row with anything under
 /// it, such as the current branch's checks.
 private struct StackGraphAnchors: PreferenceKey {
@@ -604,14 +619,16 @@ private struct StackBranchRow: View {
         }
     }
 
+    private var title: String { row.pullRequest?.title ?? row.name }
+
     private func content(opens: Bool) -> some View {
         HStack(alignment: .stackRowFirstLine, spacing: InfoPaneLayout.columnSpacing) {
             StackNode(graphRow: graphRow) { glyph }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
-                    Text(row.name)
+                    Text(title)
                         .lineLimit(1)
-                        .truncationMode(.middle)
+                        .truncationMode(title == row.name ? .middle : .tail)
                         .fontWeight(row.isCurrent ? .semibold : nil)
                         .emphasis(row.isCurrent ? .primary : .secondary)
                     if row.needsRestack {
@@ -621,10 +638,16 @@ private struct StackBranchRow: View {
                     }
                 }
                 .alignmentGuide(.stackRowFirstLine) { $0[VerticalAlignment.center] }
-                Text(row.pullRequest.map { forge.requestNumberLabel($0.number) } ?? "No \(forge.requestNoun)")
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .emphasis(row.pullRequest == nil ? .disabled : .subtle)
+                if let pullRequest = row.pullRequest {
+                    PullRequestDetailLine(
+                        numberLabel: forge.requestNumberLabel(pullRequest.number),
+                        branch: title == row.name ? nil : row.name
+                    )
+                } else {
+                    Text("No \(forge.requestNoun)")
+                        .lineLimit(1)
+                        .emphasis(.disabled)
+                }
             }
             Spacer(minLength: 4)
             LinkOpenIcon()

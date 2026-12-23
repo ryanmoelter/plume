@@ -48,7 +48,7 @@ struct InfoPaneLinkedWorkTests {
             switch row {
             case .issue(let issue, let isLingering, _): issue.id + (isLingering ? "?" : "")
             case .chips(let issue): "(\(issue.pullRequests.map(\.numberLabel).joined(separator: " ")))"
-            case .pullRequest(let item, let issueID): item.numberLabel + (issueID == nil ? "" : ">")
+            case .pullRequest(let item, let issueID, _): item.numberLabel + (issueID == nil ? "" : ">")
             case .capToggle(let cap): cap.toggleTitle ?? ""
             }
         }
@@ -172,6 +172,23 @@ struct InfoPaneLinkedWorkTests {
         #expect(outline(work) == ["P-2"])
         #expect(work.working[0].otherRequests == ["#20"])
         #expect(work.headerCount == 2)
+    }
+
+    @Test func aStackAloneNamesTheSection() throws {
+        let stack = try stack([("p-1-base", 20), ("top", 21)])
+        #expect(work([issue("P-1")], [item(22, branch: "p-1-docs")], stack: stack).isOnlyStack)
+        #expect(!work([issue("P-1"), issue("P-2")], stack: stack).isOnlyStack)
+        #expect(!work([issue("P-1")], [item(23, branch: "other")], stack: stack).isOnlyStack)
+        #expect(!work([issue("P-1")], [item(23, .mentioned, branch: "other")], stack: stack).isOnlyStack)
+        #expect(!work([issue("P-1")]).isOnlyStack)
+    }
+
+    @Test func onlyAnExpandedIssuesLastRequestIsMarkedLast() {
+        let work = work([issue("P-1")], [item(20, branch: "p-1-a"), item(21, branch: "p-1-b"), item(22, branch: "other")])
+        let last = work.rows(showsAll: false, expanded: ["P-1"]).compactMap { row -> Int? in
+            if case .pullRequest(let item, _, isLast: true) = row { item.number } else { nil }
+        }
+        #expect(last == [21])
     }
 
     @Test func aPinInTheStackShowsOnlyThere() throws {

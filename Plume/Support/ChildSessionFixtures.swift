@@ -50,7 +50,9 @@ import SwiftData
 ///   branches in a row for PLUME-230, a fork off them and a branch on top for
 ///   PLUME-231 and PLUME-232, and a root for no issue. It also pins #2310, for
 ///   PLUME-230 but outside the stack. "Ship the theme picker" has a stack of
-///   four for PLUME-240 alone.
+///   four for PLUME-240 alone. "Export to PDF" has a stack beside unrelated
+///   work: #2504 for PLUME-252, #2505 for none, and mentions of PLUME-253 and
+///   #2506.
 @MainActor
 enum ChildSessionFixtures {
     private static let root = "/tmp/plume-fixtures/child-sessions"
@@ -98,7 +100,8 @@ enum ChildSessionFixtures {
             _ title: String,
             folder name: String,
             current: String,
-            _ branches: [(name: String, parent: String, pullRequest: PullRequest?)]
+            _ branches: [(name: String, parent: String, pullRequest: PullRequest?)],
+            reply: String = "On it."
         ) -> TaskTab {
             let pulls = Dictionary(uniqueKeysWithValues: branches.compactMap { branch in
                 branch.pullRequest.map { (branch.name, $0) }
@@ -117,7 +120,7 @@ enum ChildSessionFixtures {
                 pullRequests: pulls
             )
             let tab = newTask(title, in: folder).1
-            seedTranscript(for: tab)
+            seedTranscript(for: tab, reply: reply)
             return tab
         }
 
@@ -236,6 +239,14 @@ enum ChildSessionFixtures {
                     ("ryanm/plume-240-picker", "ryanm/plume-240-preview", openPullRequest(2403, "Add the theme picker")),
                     ("ryanm/plume-240-docs", "ryanm/plume-240-picker", nil),
                 ])
+                let fontCache = seedPullRequest(2506, "Cache rendered fonts", headBranch: "ryanm/font-cache")
+                let exportTab = stackedTask("Export to PDF", folder: "plume-250-export", current: "ryanm/plume-250-layout", [
+                    ("ryanm/plume-250-render", "main", openPullRequest(2501, "Render a note to a page")),
+                    ("ryanm/plume-250-layout", "ryanm/plume-250-render", openPullRequest(2502, "Break long notes across pages")),
+                    ("ryanm/plume-251-links", "ryanm/plume-250-layout", openPullRequest(2503, "Keep links in the PDF", isDraft: true)),
+                ], reply: "PLUME-253 asks for the same thing. See \(fontCache.url).")
+                pin(2504, "Print from the File menu", headBranch: "ryanm/plume-252-print", to: exportTab)
+                pin(2505, "Update the CI image", headBranch: "ryanm/ci-image", to: exportTab)
             default:
                 Log.app.error("Unknown PLUME_SEED_CHILD_SESSIONS case \(seedCase, privacy: .public)")
             }
@@ -384,6 +395,10 @@ enum ChildSessionFixtures {
         issue("PLUME-231", "Report every parse error", "Todo", .unstarted, "#e2e2e2")
         issue("PLUME-232", "Recover from bad tokens", "In Review", .started, "#0f783c")
         issue("PLUME-240", "Pick a theme in Settings", "In Progress", .started, "#f2c94c")
+        issue("PLUME-250", "Export a note to PDF", "In Progress", .started, "#f2c94c")
+        issue("PLUME-251", "Keep links when exporting", "In Progress", .started, "#f2c94c")
+        issue("PLUME-252", "Print a note", "In Review", .started, "#0f783c")
+        issue("PLUME-253", "Share a note as a file", "Todo", .unstarted, "#e2e2e2")
     }
 }
 #endif

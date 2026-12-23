@@ -585,6 +585,9 @@ enum InfoPaneLayout {
     /// Above and below every row, so a clickable row's hover wash has room
     /// and plain rows keep the same rhythm.
     static let rowVerticalPadding: CGFloat = 5
+    /// Below an expanded issue's last row, half the usual space between two
+    /// rows, so its indent line doesn't seem to reach the next issue.
+    static let expandedIssueSpacing: CGFloat = rowVerticalPadding
     static let sectionAnimation: Animation = .snappy(duration: 0.22)
     static let panePadding: CGFloat = 12
     /// Above and below a section, and above a subgroup, which always ends

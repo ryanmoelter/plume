@@ -19,6 +19,7 @@ struct LinksSection: View, ThemedView {
     @Binding var expandedIssues: Set<String>
 
     static let title = "Work"
+    static let onlyStackTitle = "Stack"
 
     @Environment(\.chatLinkDirectory) private var linkDirectory
     @Environment(\.openSettings) private var openSettings
@@ -44,6 +45,7 @@ struct LinksSection: View, ThemedView {
                         stack: stack,
                         branchItem: work.branchItem,
                         issues: stackIssues,
+                        showsHeader: !work.isOnlyStack,
                         checksPopoverItemID: $checksPopoverItemID
                     )
                 }
@@ -84,7 +86,7 @@ struct LinksSection: View, ThemedView {
             )
         case .chips(let linked):
             LinkedRequestChips(chips: linked.pullRequests.map(chip)) { toggleIssue(linked.id) }
-        case .pullRequest(let item, let issueID):
+        case .pullRequest(let item, let issueID, let isLast):
             requestRows(item, indent: issueID == nil ? 0 : InfoPaneLayout.nestedIndent)
                 .environment(\.infoPaneSuppressesRowWash, issueID != nil && issueID == hoveredIssueID)
                 .overlay(alignment: .leading) {
@@ -92,6 +94,7 @@ struct LinksSection: View, ThemedView {
                         IssueIndentLine(issueID: issueID, hoveredIssueID: $hoveredIssueID) { toggleIssue(issueID) }
                     }
                 }
+                .padding(.bottom, isLast ? InfoPaneLayout.expandedIssueSpacing : 0)
         case .capToggle(let cap):
             capToggle(cap)
         }
@@ -140,8 +143,8 @@ struct LinksSection: View, ThemedView {
         let restackCount = work.stack?.needsRestackCount ?? 0
         let hoveringAdd = isHoveringAdd && !work.isEmpty
         return InfoPaneSectionHeader(
-            title: Self.title,
-            icon: .linearAndForge(work.forge),
+            title: work.isOnlyStack ? Self.onlyStackTitle : Self.title,
+            icon: work.isOnlyStack ? .symbol(StackGraphLayout.symbol) : .linearAndForge(work.forge),
             isExpanded: isExpanded,
             accessibilityID: AccessibilityID.infoPaneLinksToggle,
             accessibilityValue: work.isEmpty ? "empty" : nil,
@@ -154,11 +157,15 @@ struct LinksSection: View, ThemedView {
                 withAnimation(InfoPaneLayout.sectionAnimation) { settings.infoPaneLinksExpanded.toggle() }
             }
         } accessory: {
-            InfoPaneHeaderCount(count: work.headerCount, accessibilityID: AccessibilityID.infoPaneLinksCount)
+            InfoPaneHeaderCount(count: work.isOnlyStack ? work.stack?.count : work.headerCount, accessibilityID: AccessibilityID.infoPaneLinksCount)
             if !isExpanded, restackCount > 0 {
                 Image(systemName: StackGraphLayout.restackSymbol)
                     .emphasis(.subtle)
                     .help(StackGraphLayout.restackHelp(count: restackCount))
+            }
+            if work.isOnlyStack, let stack = work.stack, stack.pullRequestsFailed {
+                StackLookupFailedMark(forge: stack.forge)
+                    .emphasis(.subtle)
             }
         }
         .overlay(alignment: .trailing) {

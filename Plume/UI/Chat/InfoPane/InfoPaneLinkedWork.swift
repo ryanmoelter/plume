@@ -33,15 +33,16 @@ struct InfoPaneLinkedWork: Equatable {
         case issue(Issue, isLingering: Bool, isExpanded: Bool)
         /// A collapsed issue's pull requests.
         case chips(Issue)
-        /// `issueID` is the expanded issue it sits under, if any.
-        case pullRequest(InfoPanePullRequestItem, issueID: String?)
+        /// `issueID` is the expanded issue it sits under, if any, and `isLast`
+        /// whether it is that issue's last.
+        case pullRequest(InfoPanePullRequestItem, issueID: String?, isLast: Bool = false)
         case capToggle(LinearIssueCap.Layout)
 
         var id: String {
             switch self {
             case .issue(let issue, _, _): "issue:\(issue.id)"
             case .chips(let issue): "chips:\(issue.id)"
-            case .pullRequest(let item, _): "request:\(item.id)"
+            case .pullRequest(let item, _, _): "request:\(item.id)"
             case .capToggle: "cap"
             }
         }
@@ -114,6 +115,11 @@ struct InfoPaneLinkedWork: Equatable {
             && pullRequests.isEmpty && mentionedPullRequests.isEmpty && stack == nil
     }
 
+    /// The stack is all there is, so the section takes its name.
+    var isOnlyStack: Bool {
+        stack != nil && working.isEmpty && lingering.isEmpty && pullRequests.isEmpty && mentionedCount == 0
+    }
+
     var mentionedCount: Int { mentionedIssues.count + mentionedPullRequests.count }
 
     /// Everything outside the stack. The cap never hides the branch's own issue
@@ -140,7 +146,8 @@ struct InfoPaneLinkedWork: Equatable {
         func place(_ row: Row) -> String {
             if case .chips(let issue) = row { "\(row.id) \(issue.pullRequests.map(\.id))" } else { row.id }
         }
-        return (stack?.rows ?? []).map { "stack \($0.name) \(stackIssueIDs[$0.name] ?? "")" }
+        return (isOnlyStack ? ["only stack"] : [])
+            + (stack?.rows ?? []).map { "stack \($0.name) \(stackIssueIDs[$0.name] ?? "")" }
             + rows(showsAll: false, expanded: []).map(place)
             + mentionedRows(expanded: []).map { "mentioned \(place($0))" }
     }
@@ -149,7 +156,9 @@ struct InfoPaneLinkedWork: Equatable {
         guard !issue.pullRequests.isEmpty else { return [.issue(issue, isLingering: isLingering, isExpanded: false)] }
         let isExpanded = expanded.contains(issue.id)
         return [.issue(issue, isLingering: isLingering, isExpanded: isExpanded)]
-            + (isExpanded ? issue.pullRequests.map { .pullRequest($0, issueID: issue.id) } : [.chips(issue)])
+            + (isExpanded ? issue.pullRequests.map {
+                .pullRequest($0, issueID: issue.id, isLast: $0.id == issue.pullRequests.last?.id)
+            } : [.chips(issue)])
     }
 
     /// Nests `item` under the first issue it names and notes it on the rest.
