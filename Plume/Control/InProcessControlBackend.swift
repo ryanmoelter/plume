@@ -339,8 +339,8 @@ final class InProcessControlBackend: ControlBackend {
     func key(_ params: KeyParams) async throws -> KeyResult {
         let shortcut = try Self.shortcut(from: params)
         let window = try window(for: params.windowNumber)
-        let item = NSApp.mainMenu.flatMap { Self.refreshedItem(matching: shortcut, in: $0) }
-        let code = try await SyntheticKey.perform(shortcut, in: window)
+        let item = NSApp.mainMenu.flatMap { Self.menuItem(matching: shortcut, in: $0) }
+        let code = try await SyntheticKey.perform(shortcut, isMenuChord: item != nil, in: window)
         return KeyResult(
             chord: Self.chordName(shortcut, typed: params.key), keyCode: Int(code), windowNumber: window.windowNumber,
             handledBy: item.map(Self.path(of:)), handledByEnabled: item?.isEnabled,
@@ -409,13 +409,9 @@ final class InProcessControlBackend: ControlBackend {
         return MenuResult(items: items)
     }
 
-    /// Brings a main menu's items up to date with the app.
-    ///
-    /// SwiftUI writes an item's action and enabled state only when AppKit asks
-    /// its menu delegate to update. AppKit asks when a menu opens, and before
-    /// matching a key press that came from the system. It never asks for an
-    /// `NSEvent` built in-process, so without this a chord runs the closure of
-    /// whichever tab the menu last saw.
+    /// Brings a main menu's items up to date with the app. SwiftUI writes an
+    /// item's enabled state only when AppKit asks its menu delegate to update,
+    /// which it does when a menu opens and before matching a key press.
     private static func refresh(_ menu: NSMenu) {
         menu.delegate?.menuNeedsUpdate?(menu)
         menu.update()
@@ -450,9 +446,8 @@ final class InProcessControlBackend: ControlBackend {
     /// The menu item carrying this chord, matched by key equivalent and
     /// modifier mask rather than by title. Enabled state is reported
     /// separately: `performKeyEquivalent` re-validates as it dispatches, so an
-    /// item can answer a chord that reads disabled here. Refreshes the menus
-    /// it walks, the match's own included, so the press runs current actions.
-    static func refreshedItem(matching shortcut: MenuShortcut, in main: NSMenu) -> NSMenuItem? {
+    /// item can answer a chord that reads disabled here.
+    static func menuItem(matching shortcut: MenuShortcut, in main: NSMenu) -> NSMenuItem? {
         let wanted = MenuShortcut.appKitFlags(shortcut.modifiers)
         func search(_ menu: NSMenu) -> NSMenuItem? {
             refresh(menu)

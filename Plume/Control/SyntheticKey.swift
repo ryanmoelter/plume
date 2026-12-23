@@ -77,8 +77,15 @@ enum SyntheticKey {
     /// The window is made key (not activated) first: a shortcut is dispatched
     /// relative to the key window, and a hidden scratch instance may have
     /// none.
+    ///
+    /// Pass `isMenuChord` when a main menu item carries the chord. The press
+    /// then takes the form AppKit's menu matching needs, `menuEvent`. Every
+    /// other press is a plain `NSEvent`, because an inactive app's text input
+    /// ignores the other form.
     @discardableResult
-    static func perform(_ shortcut: MenuShortcut, in window: NSWindow) async throws -> CGKeyCode {
+    static func perform(
+        _ shortcut: MenuShortcut, isMenuChord: Bool = false, in window: NSWindow
+    ) async throws -> CGKeyCode {
         let unshifted = keyCode(for: shortcut.key)
         guard let code = unshifted ?? shiftedKeyCode(for: shortcut.key) else {
             throw ControlError.badParams("no key on this layout types \"\(shortcut.key)\"")
@@ -100,7 +107,8 @@ enum SyntheticKey {
             characters = composed(code, flags: flags) ?? bare
         }
         func event(_ type: NSEvent.EventType) -> NSEvent? {
-            NSEvent.keyEvent(
+            if isMenuChord { return menuEvent(type, code: code, flags: flags, in: window) }
+            return NSEvent.keyEvent(
                 with: type, location: .zero, modifierFlags: flags,
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                 context: nil, characters: characters,
@@ -152,6 +160,25 @@ enum SyntheticKey {
         await Task.yield()
         return code
     }
+
+    /// A key event that carries a `CGEvent`, as one from the keyboard does.
+    ///
+    /// Only for such an event does AppKit ask a menu's delegate to update
+    /// before it matches the chord. SwiftUI writes the main menu's actions in
+    /// that update, so an event from `NSEvent.keyEvent` runs the action of
+    /// whichever tab the menu last saw. It can also match ⌘] to the ⇧⌘] item.
+    static func menuEvent(
+        _ type: NSEvent.EventType, code: CGKeyCode, flags: NSEvent.ModifierFlags, in window: NSWindow
+    ) -> NSEvent? {
+        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: type == .keyDown) else { return nil }
+        event.flags = CGEventFlags(rawValue: UInt64(flags.rawValue))
+        event.timestamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        event.setIntegerValueField(windowNumberField, value: Int64(window.windowNumber))
+        return NSEvent(cgEvent: event)
+    }
+
+    /// Undocumented: the field `NSEvent(cgEvent:)` reads `windowNumber` from.
+    private static let windowNumberField = CGEventField(rawValue: 51)!
 
     /// Resumes the press's wait exactly once, whether the press is handled or
     /// the task is cancelled first, and keeps a cancelled press from being sent.
