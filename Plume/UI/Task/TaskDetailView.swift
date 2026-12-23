@@ -105,8 +105,9 @@ struct TaskDetailView: View {
             let panes = task.panes
             let shown = task.paneTabIDs(in: panes)
             let committed = layout(panes: panes.count, fraction: task.splitFraction, width: proxy.size.width)
-            let live = (dividerDrag.rawFraction.map { layout(panes: panes.count, fraction: $0, width: proxy.size.width) } ?? committed)
-                .movingDivider(by: dividerDrag.spring.offset)
+            let drag = dividerDrag.taskID == task.id ? dividerDrag : nil
+            let live = (drag?.rawFraction.map { layout(panes: panes.count, fraction: $0, width: proxy.size.width) } ?? committed)
+                .movingDivider(by: drag?.spring.offset ?? 0)
             VStack(spacing: 0) {
                 SwitchStripHost {
                     VStack(spacing: 0) {

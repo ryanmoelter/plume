@@ -40,8 +40,9 @@ struct TabContentView: View {
                     pane(for: tab, size: proxy.size)
                 }
                 if let dividerX = layout.dividerX {
-                    // The drag starts from the pointer's position, without the spring's offset.
-                    SplitDivider(x: dividerX - (dividerDrag?.spring.offset ?? 0)) { x in
+                    SplitDivider(x: dividerX) {
+                        dividerDrag?.begin(in: task)
+                    } onChanged: { x in
                         dividerDrag?.move(toDividerX: x, in: layout)
                     } onEnded: {
                         dividerDrag?.end(in: task, layout: layout)
@@ -243,6 +244,7 @@ private struct SplitDivider: View {
     static let hitWidth: CGFloat = 9
 
     let x: CGFloat
+    let onBegan: () -> Void
     let onChanged: (CGFloat) -> Void
     let onEnded: () -> Void
     let onCancelled: () -> Void
@@ -267,7 +269,10 @@ private struct SplitDivider: View {
             DragGesture(minimumDistance: 3, coordinateSpace: .named(TabContentView.coordinateSpace))
                 .updating($isDragging) { _, dragging, _ in dragging = true }
                 .onChanged { value in
-                    if dragStartX == nil { SplitDividerCursor.shared.set(.drag, held: true) }
+                    if dragStartX == nil {
+                        SplitDividerCursor.shared.set(.drag, held: true)
+                        onBegan()
+                    }
                     let start = dragStartX ?? x
                     dragStartX = start
                     onChanged(start + value.translation.width)
@@ -292,8 +297,12 @@ private struct SplitDivider: View {
             SplitDividerCursor.shared.set(.hover, held: hovering)
         }
         .onDisappear {
-            SplitDividerCursor.shared.set(.hover, held: false)
-            if dragStartX != nil { SplitDividerCursor.shared.set(.drag, held: false) }
+            if isHovering { SplitDividerCursor.shared.set(.hover, held: false) }
+            if dragStartX != nil {
+                dragStartX = nil
+                SplitDividerCursor.shared.set(.drag, held: false)
+                onCancelled()
+            }
         }
         .plumeID(AccessibilityID.splitDivider, invoke: onReset)
     }

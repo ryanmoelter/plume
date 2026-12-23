@@ -41,38 +41,42 @@ final class SplitDividerDrag {
     /// Where the pointer has the divider, written to the task once on release.
     private(set) var rawFraction: Double?
     let spring = SnapSpring()
+    /// The task the drag and spring belong to, so another task never draws them.
+    private(set) var taskID: UUID?
 
-    @ObservationIgnored private var rawLeading: CGFloat = 0
-    @ObservationIgnored private var snappedLeading: CGFloat = 0
+    /// The grab starts from where the divider is drawn, so a settling spring
+    /// stops there rather than leaving the divider off the pointer.
+    func begin(in task: WorkTask) {
+        taskID = task.id
+        spring.stop()
+    }
 
     /// `layout` supplies only the width and pane floors.
     func move(toDividerX x: CGFloat, in layout: SplitLayout) {
-        rawLeading = layout.clampedDividerX(x.rounded())
-        snappedLeading = SplitSnapping.snappedLeadingWidth(
-            rawLeading, available: layout.availableWidth, minimumPaneWidth: layout.minimumPaneWidth
-        )
-        rawFraction = layout.fraction(forDividerAt: rawLeading)
-        spring.retarget(snappedLeading - rawLeading)
+        rawFraction = layout.fraction(forDividerAt: x.rounded())
+        guard let (raw, snapped) = leadingWidths(in: layout) else { return }
+        spring.retarget(snapped - raw)
     }
 
     /// Commits the snapped position, not the one mid-spring, and keeps the
     /// divider where it is drawn so the spring settles from there.
     func end(in task: WorkTask, layout: SplitLayout) {
-        guard rawFraction != nil else { return }
-        TaskStore.setSplitFraction(layout.fraction(forDividerAt: snappedLeading), in: task)
+        guard let (raw, snapped) = leadingWidths(in: layout) else { return }
+        TaskStore.setSplitFraction(layout.fraction(forDividerAt: snapped), in: task)
         rawFraction = nil
-        spring.rebase(by: snappedLeading - rawLeading)
+        spring.rebase(by: snapped - raw)
     }
 
     /// Springs back to the committed position.
     func cancel(committed: SplitLayout) {
-        guard rawFraction != nil, let committedLeading = committed.dividerX else { return }
+        guard let (raw, _) = leadingWidths(in: committed), let committedLeading = committed.dividerX else { return }
         rawFraction = nil
-        spring.rebase(by: committedLeading - rawLeading)
+        spring.rebase(by: committedLeading - raw)
     }
 
     /// Commits an even split and springs there from where the divider is drawn.
     func resetToEven(in task: WorkTask, live: SplitLayout) {
+        taskID = task.id
         rawFraction = nil
         TaskStore.setSplitFraction(0.5, in: task)
         guard let drawn = live.dividerX,
@@ -86,8 +90,20 @@ final class SplitDividerDrag {
 
     /// Drops the drag and the spring with no animation, as a task switch does.
     func clear() {
+        taskID = nil
         rawFraction = nil
         spring.stop()
+    }
+
+    /// Measured against `layout`'s current width, so a resize mid-drag
+    /// still commits a snap point of the new width.
+    private func leadingWidths(in layout: SplitLayout) -> (raw: CGFloat, snapped: CGFloat)? {
+        guard let rawFraction else { return nil }
+        let raw = layout.clampedDividerX((layout.availableWidth * CGFloat(rawFraction)).rounded())
+        let snapped = SplitSnapping.snappedLeadingWidth(
+            raw, available: layout.availableWidth, minimumPaneWidth: layout.minimumPaneWidth
+        )
+        return (raw, snapped)
     }
 }
 
@@ -127,8 +143,8 @@ final class SnapSpring {
         guard isMoving else { return }
         defer { lastStep = date }
         guard let lastStep else { return }
-        // A stalled frame shouldn't fling the divider.
-        let delta = min(date.timeIntervalSince(lastStep), 1.0 / 30)
+        // A stall shouldn't jump the divider to the end.
+        let delta = min(date.timeIntervalSince(lastStep), 0.1)
         guard delta > 0 else { return }
         var value = Double(offset)
         SplitSnapping.spring.update(value: &value, velocity: &velocity, target: Double(target), deltaTime: delta)

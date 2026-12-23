@@ -127,6 +127,21 @@ struct SplitDividerDragTests {
         #expect(committed.movingDivider(by: drag.spring.offset).dividerX == (reducesMotion ? 750 : 600))
     }
 
+    @Test func aGrabDuringTheSettleStartsWhereTheDividerIsDrawn() throws {
+        let (task, context) = try makeTask()
+        _ = context
+        let drag = SplitDividerDrag()
+        drag.resetToEven(in: task, live: layout(0.3))
+        let start = Date()
+        drag.spring.step(to: start)
+        drag.spring.step(to: start.addingTimeInterval(1.0 / 60))
+        let drawn = try #require(layout(task.splitFraction).movingDivider(by: drag.spring.offset).dividerX)
+        drag.begin(in: task)
+        #expect(drag.spring.offset == 0)
+        drag.move(toDividerX: drawn + 5, in: layout(task.splitFraction))
+        #expect(drag.rawFraction == Double(drawn + 5) / 1500)
+    }
+
     @Test func clearDropsTheOffsetAtOnce() {
         let drag = SplitDividerDrag()
         drag.move(toDividerX: 760, in: layout(0.5))
