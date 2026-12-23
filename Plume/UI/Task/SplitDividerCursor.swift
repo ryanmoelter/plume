@@ -19,6 +19,22 @@ final class SplitDividerCursor {
     private var reasons: Set<Reason> = []
     private var monitor: Any?
 
+    /// A hover exit can go missing when the app deactivates under a still
+    /// pointer, and a stale hold would force the cursor over every pane.
+    private init() {
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { SplitDividerCursor.shared.releaseAll() }
+        }
+    }
+
+    private func releaseAll() {
+        guard !reasons.isEmpty else { return }
+        reasons = []
+        stop()
+    }
+
     func set(_ reason: Reason, held: Bool) {
         let wasHeld = !reasons.isEmpty
         if held { reasons.insert(reason) } else { reasons.remove(reason) }

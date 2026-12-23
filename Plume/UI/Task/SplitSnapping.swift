@@ -68,16 +68,14 @@ final class SplitDividerDrag {
         spring.rebase(by: snapped - raw)
     }
 
-    /// Springs back to the committed position.
-    func cancel(committed: SplitLayout) {
-        let widths = leadingWidths(in: committed)
+    /// Returns to the committed position. This and `resetToEven` jump rather
+    /// than spring: either can cross the whole width, and every frame of a
+    /// spring resizes the panes' terminals.
+    func cancel() {
         rawFraction = nil
-        guard let raw = widths?.raw, let committedLeading = committed.dividerX else { return }
-        spring.rebase(by: committedLeading - raw)
+        spring.stop()
     }
 
-    /// Jumps rather than springs: the reset can cross the whole width, and
-    /// every frame of a spring resizes the panes' terminals.
     func resetToEven(in task: WorkTask) {
         rawFraction = nil
         spring.stop()

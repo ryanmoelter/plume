@@ -115,16 +115,15 @@ struct SplitDividerDragTests {
         #expect(!drag.spring.isMoving)
     }
 
-    @Test func cancelReturnsToTheCommittedPosition() throws {
+    @Test func cancelReturnsToTheCommittedPositionAtOnce() throws {
         let (task, context) = try makeTask()
         _ = context
         let drag = SplitDividerDrag()
-        let committed = layout(task.splitFraction)
-        drag.move(toDividerX: 600, in: committed)
-        drag.cancel(committed: committed)
+        drag.move(toDividerX: 760, in: layout(task.splitFraction))
+        drag.cancel()
         #expect(drag.rawFraction == nil)
+        #expect(drag.spring.offset == 0)
         #expect(task.splitFraction == 0.5)
-        #expect(committed.movingDivider(by: drag.spring.offset).dividerX == (reducesMotion ? 750 : 600))
     }
 
     @Test func aGrabDuringTheSettleStartsWhereTheDividerIsDrawn() throws {

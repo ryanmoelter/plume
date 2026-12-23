@@ -47,7 +47,7 @@ struct TabContentView: View {
                     } onEnded: {
                         dividerDrag?.end(in: task, layout: layout)
                     } onCancelled: {
-                        dividerDrag?.cancel(committed: committedLayout)
+                        dividerDrag?.cancel()
                     } onReset: {
                         dividerDrag?.resetToEven(in: task)
                     }
