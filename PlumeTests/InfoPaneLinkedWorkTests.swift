@@ -291,6 +291,12 @@ struct InfoPaneLinkedWorkTests {
         #expect(PullRequestDetailLines.checksGlyph(for: other, ignoredChecks: [])?.label == "checks pass")
     }
 
+    @Test func checksLineUpWithChipsUntilTheyExpand() {
+        let chips = InfoPaneLayout.iconColumnWidth + InfoPaneLayout.columnSpacing
+        #expect(InfoPaneLayout.checksIndent(aboveChips: true) == chips)
+        #expect(InfoPaneLayout.checksIndent(aboveChips: false) == InfoPaneLayout.nestedIndent)
+    }
+
     @Test func onlyALinkedPullRequestBlocksUnpinningFromTheMenu() {
         func unpinEnabled(_ sources: Set<LinearLinkSource>) -> Bool? {
             var facts = issue("P-1")

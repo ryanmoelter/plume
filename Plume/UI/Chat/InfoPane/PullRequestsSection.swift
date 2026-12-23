@@ -351,6 +351,8 @@ struct PullRequestItemRows: View {
     /// No issue above it, so the forge's mark leads.
     var leadsWithForge = false
     var indent: CGFloat = 0
+    /// Collapsed chips show under these rows.
+    var aboveChips = false
     let actions: InfoPanePullRequestActions
     var pinAnother: (() -> Void)?
     /// The item whose check list popover is showing.
@@ -363,6 +365,7 @@ struct PullRequestItemRows: View {
                 item: item,
                 summary: summary,
                 indent: indent,
+                aboveChips: aboveChips,
                 showsPopover: Binding(
                     get: { checksPopoverItemID == item.id },
                     set: { shows in
@@ -653,6 +656,7 @@ struct PullRequestChecksRow: View, ThemedView {
     let item: InfoPanePullRequestItem
     let summary: PullRequestSummary
     var indent: CGFloat = 0
+    var aboveChips = false
     @Binding var showsPopover: Bool
 
     private var label: String { item.numberLabel }
@@ -678,7 +682,7 @@ struct PullRequestChecksRow: View, ThemedView {
                     .frame(width: InfoPaneLayout.iconColumnWidth)
             }
             .emphasis(.secondary)
-            .padding(.leading, indent + InfoPaneLayout.nestedIndent)
+            .padding(.leading, indent + InfoPaneLayout.checksIndent(aboveChips: aboveChips))
         }
         .buttonStyle(InfoPaneRowButtonStyle())
         .help("Show every check")

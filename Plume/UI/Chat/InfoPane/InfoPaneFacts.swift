@@ -582,6 +582,11 @@ enum InfoPaneLayout {
     static let columnSpacing: CGFloat = 6
     /// Puts a nested row's icon under the start of its parent's text.
     static let nestedIndent = iconColumnWidth / 2 + columnSpacing
+    /// A checks row lines up with the chips under it, and with the child
+    /// rows they expand into.
+    static func checksIndent(aboveChips: Bool) -> CGFloat {
+        aboveChips ? iconColumnWidth + columnSpacing : nestedIndent
+    }
     /// Above and below every row, so a clickable row's hover wash has room
     /// and plain rows keep the same rhythm.
     static let rowVerticalPadding: CGFloat = 5

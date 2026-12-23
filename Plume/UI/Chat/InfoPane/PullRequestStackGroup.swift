@@ -424,6 +424,9 @@ struct PullRequestStackGroup: View, ThemedView {
             PullRequestChecksRow(
                 item: item,
                 summary: summary,
+                aboveChips: issues.map {
+                    $0.flipped[branch.name] != nil && !$0.expanded.contains(InfoPaneLinkedWork.stackExpansionKey(branch.name))
+                } ?? false,
                 showsPopover: Binding(
                     get: { checksPopoverItemID == item.id },
                     set: { shows in

@@ -107,7 +107,7 @@ struct LinksSection: View, ThemedView {
                 }
                 .padding(.bottom, isLast ? InfoPaneLayout.expandedIssueSpacing : 0)
         case .flipped(let request, let isExpanded):
-            requestRows(request.item, indent: 0, leadsWithForge: true)
+            requestRows(request.item, indent: 0, leadsWithForge: true, aboveChips: !isExpanded)
                 .environment(\.infoPaneSuppressesRowWash, isExpanded && lineHover.suppressesWash(for: request.expansionKey))
                 .overlay(alignment: .topLeading) {
                     if isExpanded {
@@ -144,12 +144,15 @@ struct LinksSection: View, ThemedView {
         }
     }
 
-    private func requestRows(_ item: InfoPanePullRequestItem, indent: CGFloat, leadsWithForge: Bool = false) -> some View {
+    private func requestRows(
+        _ item: InfoPanePullRequestItem, indent: CGFloat, leadsWithForge: Bool = false, aboveChips: Bool = false
+    ) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             PullRequestItemRows(
                 item: item,
                 leadsWithForge: leadsWithForge,
                 indent: indent,
+                aboveChips: aboveChips,
                 actions: pullRequestActions,
                 checksPopoverItemID: $checksPopoverItemID
             )
