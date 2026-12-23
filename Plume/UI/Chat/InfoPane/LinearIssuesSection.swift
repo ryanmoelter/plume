@@ -253,6 +253,7 @@ struct IssueRow: View, ThemedView {
     /// Nests it under a flipped pull request.
     var indent: CGFloat = 0
 
+    @Environment(\.infoPaneRowsMovedAt) private var rowsMovedAt
     @State private var isHoveringMenu = false
     @State private var titleHeight: CGFloat?
 
@@ -333,6 +334,7 @@ struct IssueRow: View, ThemedView {
     }
 
     private func activate() {
+        guard RowsMovedGuard.allowsActivation(rowsMovedAt: rowsMovedAt) else { return }
         if issue.role == .working, let url = issue.url {
             NSWorkspace.shared.open(url)
         } else {

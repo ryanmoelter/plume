@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 
 /// The branch's stack under its Linear issues, then other issues with their
@@ -33,6 +34,7 @@ struct LinksSection: View, ThemedView {
     /// The item whose check list popover is showing.
     @State private var checksPopoverItemID: String?
     @State private var lineHover = CollapseLineHover()
+    @State private var rowsMovedAt: Date?
 
     private var isExpanded: Bool { settings.infoPaneLinksExpanded && !work.isEmpty }
 
@@ -62,6 +64,7 @@ struct LinksSection: View, ThemedView {
             }
         }
         .environment(\.collapseLineHover, lineHover)
+        .environment(\.infoPaneRowsMovedAt, rowsMovedAt)
         .coordinateSpace(CollapseLineHighlight.space)
         .preference(key: InfoPaneHoldsOpenKey.self, value: showsPinPopover || checksPopoverItemID != nil)
         .onChange(of: isPaneOpen) { _, isOpen in
@@ -162,6 +165,8 @@ struct LinksSection: View, ThemedView {
     /// `key` is an issue's identifier or a flipped pull request's
     /// expansion key.
     private func toggleIssue(_ key: String) {
+        guard RowsMovedGuard.allowsActivation(rowsMovedAt: rowsMovedAt) else { return }
+        rowsMovedAt = Date()
         lineHover.collapse(key, animation: InfoPaneLayout.sectionAnimation) {
             expandedIssues.formSymmetricDifference([key])
         }

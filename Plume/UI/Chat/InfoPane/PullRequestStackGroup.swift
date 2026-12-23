@@ -785,6 +785,7 @@ struct StackNode<Glyph: View>: View {
 /// for what needs doing, then the pull request's number under it.
 private struct StackBranchRow: View {
     @Environment(\.chatLinkDirectory) private var linkDirectory
+    @Environment(\.infoPaneRowsMovedAt) private var rowsMovedAt
     @Environment(\.openSettings) private var openSettings
 
     let row: InfoPaneFacts.StackFacts.Row
@@ -798,7 +799,10 @@ private struct StackBranchRow: View {
 
     var body: some View {
         if let url = row.url {
-            let open = { ChatLinkOpener.open(.web(url), directory: linkDirectory) }
+            let open = {
+                guard RowsMovedGuard.allowsActivation(rowsMovedAt: rowsMovedAt) else { return }
+                ChatLinkOpener.open(.web(url), directory: linkDirectory)
+            }
             Button(action: open) { content(opens: true) }
                 .buttonStyle(InfoPaneRowButtonStyle(suppressesWash: isHoveringMenu))
                 .contextMenu { RowMenuItems(entries: menuEntries(url: url)) }

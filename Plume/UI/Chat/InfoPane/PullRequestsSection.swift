@@ -519,6 +519,7 @@ private struct PullRequestRow: View, ThemedView {
     /// Set on a lone row, which has no header to carry the pin button.
     var pinAnother: (() -> Void)?
 
+    @Environment(\.infoPaneRowsMovedAt) private var rowsMovedAt
     @State private var isHoveringMenu = false
     @State private var titleHeight: CGFloat?
 
@@ -572,6 +573,7 @@ private struct PullRequestRow: View, ThemedView {
     private var opensPullRequest: Bool { !menuIsPrimary && item.url != nil }
 
     private func activate() {
+        guard RowsMovedGuard.allowsActivation(rowsMovedAt: rowsMovedAt) else { return }
         if menuIsPrimary {
             RowMenu.popUp(menuEntries)
         } else {
