@@ -160,6 +160,9 @@ final class CollapseLineHover {
     private(set) var highlight = CollapseLineHighlight()
     /// The line under the pointer. A fading highlight's line is not.
     private(set) var hoveredKey: String?
+    /// A line whose click is still animating its rows away, which would
+    /// otherwise flash their wash as the pointer stops counting as on it.
+    private(set) var collapsingKey: String?
 
     @ObservationIgnored private var pieces: Set<UUID> = []
     @ObservationIgnored private var spans: [UUID: (key: String, span: ClosedRange<CGFloat>)] = [:]
@@ -205,6 +208,22 @@ final class CollapseLineHover {
         pieces.removeAll()
         hoveredKey = nil
         highlight = CollapseLineHighlight()
+    }
+
+    /// Whether `key`'s rows hold back their hover wash.
+    func suppressesWash(for key: String) -> Bool {
+        hoveredKey == key || collapsingKey == key
+    }
+
+    /// Drops the highlight and holds back `key`'s row wash until `toggle`'s
+    /// animation completes.
+    func collapse(_ key: String, animation: Animation, toggle: () -> Void) {
+        clear()
+        collapsingKey = key
+        withAnimation(animation, toggle) { [weak self] in
+            guard let self, collapsingKey == key else { return }
+            collapsingKey = nil
+        }
     }
 
     private func settle() {

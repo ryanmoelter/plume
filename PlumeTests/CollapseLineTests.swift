@@ -119,4 +119,15 @@ struct CollapseLineTests {
         await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
         #expect(hover.hoveredKey == nil)
     }
+
+    @Test func aClickedLineHoldsBackItsRowsWashWhileTheyAnimate() {
+        let hover = CollapseLineHover()
+        hover.enter("PLUME-1", piece: UUID(), at: 10, reduceMotion: true)
+        var toggled = false
+        hover.collapse("PLUME-1", animation: .default) { toggled = true }
+        #expect(toggled)
+        #expect(hover.hoveredKey == nil)
+        #expect(hover.suppressesWash(for: "PLUME-1"))
+        #expect(!hover.suppressesWash(for: "PLUME-2"))
+    }
 }

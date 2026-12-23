@@ -256,7 +256,7 @@ struct PullRequestStackGroup: View, ThemedView {
                         flippedIssues(flipped, under: branch, graphRow: row)
                     }
                 }
-                .environment(\.infoPaneSuppressesRowWash, row.issueID != nil && row.issueID == lineHover?.hoveredKey)
+                .environment(\.infoPaneSuppressesRowWash, row.issueID.map { lineHover?.suppressesWash(for: $0) ?? false } ?? false)
                 .overlay(alignment: .leading) { collapseLine(row) }
                 .transformAnchorPreference(key: StackGraphAnchors.self, value: .bounds) { anchors, block in
                     anchors[row.id, default: StackGraphAnchors.Entry()].block = block
@@ -381,7 +381,7 @@ struct PullRequestStackGroup: View, ThemedView {
                         otherRequests: linked.otherRequests,
                         indent: leading + InfoPaneLayout.nestedIndent
                     )
-                    .environment(\.infoPaneSuppressesRowWash, lineHover?.hoveredKey == key)
+                    .environment(\.infoPaneSuppressesRowWash, lineHover?.suppressesWash(for: key) ?? false)
                     .overlay(alignment: .leading) {
                         IssueIndentLine(key: key, label: label, draws: false, highlights: false) { issues.toggle(key) }
                             .padding(.leading, leading)

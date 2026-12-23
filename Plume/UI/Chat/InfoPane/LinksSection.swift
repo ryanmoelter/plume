@@ -96,7 +96,7 @@ struct LinksSection: View, ThemedView {
             LinkedRequestChips(chips: linked.pullRequests.map(chip)) { toggleIssue(linked.id) }
         case .pullRequest(let item, let issueID, let isLast):
             requestRows(item, indent: issueID == nil ? 0 : InfoPaneLayout.nestedIndent, leadsWithForge: issueID == nil)
-                .environment(\.infoPaneSuppressesRowWash, issueID != nil && issueID == lineHover.hoveredKey)
+                .environment(\.infoPaneSuppressesRowWash, issueID.map(lineHover.suppressesWash(for:)) ?? false)
                 .overlay(alignment: .leading) {
                     if let issueID {
                         IssueIndentLine(key: issueID) { toggleIssue(issueID) }
@@ -122,7 +122,7 @@ struct LinksSection: View, ThemedView {
                 otherRequests: linked.otherRequests,
                 indent: InfoPaneLayout.nestedIndent
             )
-            .environment(\.infoPaneSuppressesRowWash, request.expansionKey == lineHover.hoveredKey)
+            .environment(\.infoPaneSuppressesRowWash, lineHover.suppressesWash(for: request.expansionKey))
             .overlay(alignment: .leading) {
                 IssueIndentLine(key: request.expansionKey, label: request.item.numberLabel) { toggleIssue(request.expansionKey) }
             }
@@ -153,8 +153,7 @@ struct LinksSection: View, ThemedView {
     /// `key` is an issue's identifier or a flipped pull request's
     /// expansion key.
     private func toggleIssue(_ key: String) {
-        lineHover.clear()
-        withAnimation(InfoPaneLayout.sectionAnimation) {
+        lineHover.collapse(key, animation: InfoPaneLayout.sectionAnimation) {
             expandedIssues.formSymmetricDifference([key])
         }
     }
