@@ -234,6 +234,29 @@ struct ChatLayoutModel {
         return entries[start...end].reduce(0) { $0 + $1.item.topInset + $1.targetHeight + $1.item.bottomInset }
     }
 
+    /// Where the item's slot starts, and how far the list scrolls, if it held
+    /// only the remaining items and every height and gap had eased to its
+    /// target. Nil while one below the item isn't measured, since its height can
+    /// be far too short to tell whether the list ends there.
+    func settledPosition(
+        of id: String,
+        among remaining: Set<String>,
+        isMeasured: (String) -> Bool
+    ) -> (top: CGFloat, maxOffset: CGFloat)? {
+        var top: CGFloat?
+        var pinTop: CGFloat?
+        var height: CGFloat = 0
+        for entry in entries where remaining.contains(entry.item.id) {
+            if top != nil, !isMeasured(entry.item.id) { return nil }
+            if entry.item.id == id { top = height }
+            if entry.item.id == anchorID { pinTop = max(0, height - pinInset) }
+            height += entry.item.topInset + entry.targetHeight + entry.item.bottomInset
+        }
+        guard let top else { return nil }
+        let end = height + trailingInset - viewportHeight
+        return (top, max(0, end, slackExhausted ? 0 : pinTop ?? 0))
+    }
+
     func allMeasured(from first: String, through last: String) -> Bool {
         guard let start = indexByID[first], let end = indexByID[last], start <= end else { return true }
         return entries[start...end].allSatisfy(\.hasMeasurement)
