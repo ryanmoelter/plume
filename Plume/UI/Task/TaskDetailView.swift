@@ -7,10 +7,8 @@ struct TaskDetailView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.openTaskTab) private var openTaskTab
 
-    /// Where the divider is while it is being dragged, written to the task
-    /// once on release rather than on every pointer move. Held here so the
-    /// strips follow the drag along with the content.
-    @State private var draggedFraction: Double?
+    /// Held here so the strips follow the drag along with the content.
+    @State private var dividerDrag = SplitDividerDrag()
     @State private var openingOwner = UUID()
     /// The task whose tab content is mounted. A switch changes the strip
     /// first, then unmounts the old content in the next turn and mounts the
@@ -59,6 +57,8 @@ struct TaskDetailView: View {
             let opened = TaskStore.openIssueTab(for: target, in: task, context: context)
             if let owner = opened.task, owner.id != task.id { openTaskTab?(owner.id, opened.id) }
         }
+        .onChange(of: task.id) { dividerDrag.clear() }
+        .background { SnapSpringClock(spring: dividerDrag.spring) }
         .navigationTitle(TitleStore.shared.displayTitle(for: task))
         .sheet(isPresented: openPullRequestPromptShown) {
             OpenPullRequestSheet(task: task)
@@ -105,7 +105,8 @@ struct TaskDetailView: View {
             let panes = task.panes
             let shown = task.paneTabIDs(in: panes)
             let committed = layout(panes: panes.count, fraction: task.splitFraction, width: proxy.size.width)
-            let live = draggedFraction.map { layout(panes: panes.count, fraction: $0, width: proxy.size.width) } ?? committed
+            let live = (dividerDrag.rawFraction.map { layout(panes: panes.count, fraction: $0, width: proxy.size.width) } ?? committed)
+                .movingDivider(by: dividerDrag.spring.offset)
             VStack(spacing: 0) {
                 SwitchStripHost {
                     VStack(spacing: 0) {
@@ -143,7 +144,7 @@ struct TaskDetailView: View {
                             shown: outgoing?.shown ?? TabContentHold.shared.shown(for: task.id) ?? shown,
                             layout: outgoing?.layout ?? live,
                             committedLayout: outgoing?.layout ?? committed,
-                            draggedFraction: isOutgoing ? .constant(nil) : $draggedFraction
+                            dividerDrag: isOutgoing ? nil : dividerDrag
                         )
                         .environment(\.contentReadinessOwner, readinessOwner)
                     } else {
