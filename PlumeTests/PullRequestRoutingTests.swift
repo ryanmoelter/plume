@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import Plume
@@ -89,6 +90,24 @@ struct PullRequestRoutingTests {
 struct PullRequestOpeningWindowTests {
     private let first = UUID()
     private let second = UUID()
+
+    @Test @MainActor func keepsWindowWhileSuspended() {
+        let window = NSWindow()
+        let opening = PullRequestOpening { (window.windowNumber, nil) }
+        let reference = PullRequestReference(owner: "owner", repo: "repo", number: 12)
+        var opened: [PullRequestReference] = []
+
+        opening.setWindow(window, for: first)
+        opening.register(owner: first) { opened.append($0) }
+        #expect(opening.open(reference))
+
+        opening.suspend(owner: first)
+        #expect(!opening.open(reference))
+
+        opening.register(owner: first) { opened.append($0) }
+        #expect(opening.open(reference))
+        #expect(opened == [reference, reference])
+    }
 
     @Test func theKeyWindowsTaskOpensTheLink() {
         let windows: [UUID: Int?] = [first: 10, second: 20]

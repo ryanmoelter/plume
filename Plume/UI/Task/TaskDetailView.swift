@@ -78,7 +78,7 @@ struct TaskDetailView: View {
             }
         }
         guard !task.isIssuesSurface else {
-            PullRequestOpening.shared.unregister(owner: openingOwner)
+            PullRequestOpening.shared.suspend(owner: openingOwner)
             return
         }
         PullRequestOpening.shared.register(owner: openingOwner) { [task, context, openTaskTab] reference in
