@@ -21,6 +21,7 @@ struct CollapsedTailClipTests {
                 size: size
             )
             #expect(clipped >= shownBottom && clipped <= hiddenTop, "agent voice \(isAgentVoice)")
+            #expect(clipped == clipped.rounded(), "agent voice \(isAgentVoice)")
         }
     }
 
@@ -55,6 +56,15 @@ struct CollapsedTailClipTests {
         let natural = NSHostingController(rootView: whole.frame(width: 400)).sizeThatFits(in: bounds).height
         #expect(folded < natural)
         #expect(unfolded == natural)
+    }
+
+    @Test func aPieceThatDrawsNothingTakesNoRoom() {
+        let line = Text("One line")
+        let withEmptyPiece = VStack(spacing: 0) {
+            line
+            EmptyView().collapsedTail(nil, isAgentVoice: false)
+        }
+        #expect(size(of: withEmptyPiece).height == size(of: line).height)
     }
 
     private func size(of view: some View) -> CGSize {

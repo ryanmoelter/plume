@@ -152,9 +152,10 @@ private nonisolated struct TailClipLayout: Layout {
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let unbounded = ProposedViewSize(width: proposal.width, height: nil)
-        let piece = subviews[0].sizeThatFits(unbounded)
+        guard let piece = subviews.first?.sizeThatFits(unbounded) else { return .zero }
         guard clips, subviews.count > 1 else { return piece }
-        let limit = subviews[1].sizeThatFits(unbounded).height + gap
+        // A whole point, or the bubble's fill shows a seam at the cut.
+        let limit = (subviews[1].sizeThatFits(unbounded).height + gap).rounded()
         return CGSize(width: piece.width, height: min(piece.height, limit))
     }
 
