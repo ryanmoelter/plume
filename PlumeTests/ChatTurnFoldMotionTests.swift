@@ -654,6 +654,149 @@ struct ChatTurnFoldMotionTests {
         }
     }
 
+    /// Opening a group holds its row, so the list stops following. Closing
+    /// the turn leaves the reader at the bottom, where new rows must show.
+    /// `arrival` is how far through the closing they come, -1 for in the same
+    /// update, or nil for after it.
+    @Test(arguments: [-1, 0, 0.1, 0.5, 0.95, nil]) func closingATurnThatLeavesTheReaderAtTheBottomFollowsAgain(arrival: Double?) throws {
+        let (controller, window) = makeList()
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+
+        let earlier = said("e", 30)
+        let steps = said("s", 12)
+        let reply = piece("r/0", content: .markdown(.paragraph("The reply."), index: 0), topInset: 40)
+        let row = turnRow(isExpanded: false).id
+        var arriving = said("n", 40)
+        for index in arriving.indices { arriving[index].turnKey = nil }
+        // Twice, since a finished fold can start a scroll.
+        func settle() {
+            for _ in 0..<2 {
+                controller.finishAnimations()
+                layOut(controller)
+            }
+        }
+        func distanceFromBottom() -> CGFloat {
+            controller.documentView.frame.height - controller.scrollView.contentView.bounds.maxY
+        }
+
+        controller.update(ChatListInputs(pieces: earlier + [turnRow(isExpanded: false), reply]))
+        layOut(controller)
+        controller.toggle(rowID: row, turnKey: "u1", isExpanding: true)
+        controller.update(ChatListInputs(pieces: earlier + [turnRow(isExpanded: true), group, reply]))
+        layOut(controller)
+        settle()
+        controller.toggle(rowID: group.id, turnKey: nil, isExpanding: true)
+        controller.update(ChatListInputs(pieces: earlier + [turnRow(isExpanded: true), group] + steps + [reply]))
+        layOut(controller)
+        settle()
+        guard case .anchor = controller.readingPosition else {
+            Issue.record("Opening the group should hold its row")
+            return
+        }
+
+        controller.toggle(rowID: row, turnKey: "u1", isExpanding: false)
+        let closed = earlier + [turnRow(isExpanded: false), reply]
+        controller.update(ChatListInputs(pieces: closed + (arrival == -1 ? arriving : [])))
+        layOut(controller)
+        if arrival == -1 {
+            settle()
+        } else if let arrival {
+            let ease = try #require(controller.heightEase(of: steps[0].id))
+            controller.runAnimationFrame(at: ease.start + ease.duration * arrival)
+        } else {
+            settle()
+            #expect(abs(distanceFromBottom()) < 1)
+        }
+
+        controller.update(ChatListInputs(pieces: closed + arriving))
+        layOut(controller)
+        settle()
+        #expect(abs(distanceFromBottom()) < 1)
+        #expect(controller.readingPosition == .bottom)
+    }
+
+    /// A reply that outgrew its last measurement while it was off screen
+    /// still keeps the reader on the row they closed.
+    @Test func closingATurnOverAReplyMeasuredAtAnotherWidthKeepsTheReader() throws {
+        let (controller, window) = makeList()
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+
+        let earlier = said("e", 30)
+        let steps = said("s", 60)
+        let text = Array(repeating: "A reply that wraps onto many more lines in a narrow window.", count: 12).joined(separator: " ")
+        let reply = piece("r/0", content: .markdown(.paragraph(text), index: 0), topInset: 40)
+        let row = turnRow(isExpanded: false).id
+        func settle() {
+            for _ in 0..<2 {
+                controller.finishAnimations()
+                layOut(controller)
+            }
+        }
+
+        controller.update(ChatListInputs(pieces: earlier + [turnRow(isExpanded: false), reply]))
+        layOut(controller)
+        try #require(controller.realizedIDs.contains(reply.id))
+        controller.toggle(rowID: row, turnKey: "u1", isExpanding: true)
+        controller.update(ChatListInputs(pieces: earlier + [turnRow(isExpanded: true)] + steps + [reply]))
+        layOut(controller)
+        settle()
+        controller.scroll(to: .itemOffset(row, distance: 0), animated: false)
+        layOut(controller)
+        try #require(!controller.realizedIDs.contains(reply.id))
+
+        window.setContentSize(NSSize(width: 260, height: window.contentLayoutRect.height))
+        window.layoutIfNeeded()
+        controller.scroll(to: .itemOffset(row, distance: 0), animated: false)
+        layOut(controller)
+        controller.toggle(rowID: row, turnKey: "u1", isExpanding: false)
+        controller.update(ChatListInputs(pieces: earlier + [turnRow(isExpanded: false), reply]))
+        layOut(controller)
+        settle()
+        let clip = controller.scrollView.contentView
+        try #require(controller.documentView.frame.height > clip.bounds.maxY + 1)
+        guard case let .anchor(id, _) = controller.readingPosition else {
+            Issue.record("The reader should not follow the bottom")
+            return
+        }
+        #expect(id == row)
+    }
+
+    /// Closing a turn high in the chat leaves the reader where they are.
+    @Test func closingATurnWithMoreBelowItKeepsTheReader() throws {
+        let (controller, window) = makeList()
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+
+        let earlier = said("e", 30)
+        let work = said("a", 6)
+        let after = said("b", 60)
+        let row = turnRow(isExpanded: false).id
+        controller.update(ChatListInputs(pieces: earlier + [turnRow(isExpanded: true)] + work + after))
+        layOut(controller)
+        controller.scroll(to: .itemOffset(row, distance: -100), animated: false)
+        layOut(controller)
+
+        controller.toggle(rowID: row, turnKey: "u1", isExpanding: false)
+        controller.update(ChatListInputs(pieces: earlier + [turnRow(isExpanded: false)] + after))
+        layOut(controller)
+        controller.finishAnimations()
+        layOut(controller)
+        guard case let .anchor(id, distance) = controller.readingPosition else {
+            Issue.record("The reader should not follow the bottom")
+            return
+        }
+        #expect(id == row)
+        #expect(abs(distance + 100) < 1)
+    }
+
     /// Opening every turn at once, as turning off "Collapse each turn's
     /// work" does, moves only the turn the reader toggled.
     @Test func onlyTheToggledRowOpensInMotion() throws {
