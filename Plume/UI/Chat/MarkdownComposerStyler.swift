@@ -339,7 +339,7 @@ enum MarkdownComposerStyler {
             var kern = chip.triggerKern(brand: reference.brand)
             if let title = reference.title {
                 storage.addAttribute(.foregroundColor, value: NSColor.clear, range: range)
-                storage.addAttribute(.font, value: hiddenMarkerFont, range: NSRange(location: range.location, length: range.length - 1))
+                storage.addAttribute(.font, value: collapsedTokenFont, range: NSRange(location: range.location, length: range.length - 1))
                 kern = titledTriggerKern(for: reference, title: title, in: storage, metrics: metrics)
             }
             storage.addAttributes([
@@ -505,6 +505,8 @@ enum MarkdownComposerStyler {
     }
 
     private static let hiddenMarkerFont = NSFont.systemFont(ofSize: 1)
+    /// Small enough that a long URL under a titled chip takes no room.
+    private static let collapsedTokenFont = NSFont.systemFont(ofSize: 0.01)
 
     static func titleWidth(_ title: String, font: NSFont) -> CGFloat {
         ceil((title as NSString).size(withAttributes: [.font: font]).width)

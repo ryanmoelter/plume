@@ -178,6 +178,10 @@ struct MarkdownComposerTextView: NSViewRepresentable {
         }
     }
 
+    static func dismantleNSView(_ view: ScrollableComposerTextView, coordinator: Coordinator) {
+        coordinator.linkSource.release()
+    }
+
     func makeCoordinator() -> Coordinator {
         Coordinator(
             text: $text,
@@ -212,6 +216,8 @@ struct MarkdownComposerTextView: NSViewRepresentable {
                 referenceLookup?.cancel()
                 pendingReferences = []
                 attemptedReferences = []
+                parsedReferences = nil
+                linkSource.release()
             }
         }
         var referencePalette: ReferenceChipPalette?
@@ -219,7 +225,8 @@ struct MarkdownComposerTextView: NSViewRepresentable {
         private var attemptedReferences: Set<MentionReference.Kind> = []
         /// What the running lookup was started for.
         private var pendingReferences: [MentionReference.Kind] = []
-        private var parsedReferences: (text: String, references: [MentionReference])?
+        private var parsedReferences: (text: String, references: [MentionReference], links: [ComposerLink])?
+        let linkSource = ComposerLinkSource()
         private var referenceLookup: Task<Void, Never>?
         /// True inside `makeNSView`/`updateNSView`. Selection and focus
         /// changes made there reach the caller on the next main-queue turn,
@@ -242,6 +249,7 @@ struct MarkdownComposerTextView: NSViewRepresentable {
             self.onCaretChange = onCaretChange
             super.init()
             self.placeholder = placeholder
+            linkSource.onTitlesChange = { [weak self] in self?.restyle() }
         }
 
         override func contentDidReflow() {
@@ -250,24 +258,43 @@ struct MarkdownComposerTextView: NSViewRepresentable {
 
         override func referenceChips(in text: String, caret: NSRange) -> [ComposerReferenceChip] {
             guard !isCommandMode, let referenceResolver, let referencePalette else { return [] }
+            let parsed = parsedChipSources(in: text, directory: referenceResolver.directory)
+            let textTint = ThemeChrome.accentNSColor(isActive: isActive)
             let found = ComposerReferenceChip.chips(
-                for: references(in: text),
+                for: parsed.references,
                 caret: caret,
                 palette: referencePalette,
-                textTint: ThemeChrome.accentNSColor(isActive: isActive),
+                textTint: textTint,
                 directory: referenceResolver.directory,
                 resolution: referenceResolver.cached
             )
             lookUp(found.misses.filter { !attemptedReferences.contains($0) }, with: referenceResolver)
-            return found.chips
+            linkSource.want(Set(parsed.links.map(\.target)), after: referenceLookupDelay)
+            let linked = ComposerReferenceChip.chips(
+                for: parsed.links,
+                excluding: parsed.references,
+                caret: caret,
+                palette: referencePalette,
+                textTint: textTint,
+                directory: referenceResolver.directory,
+                title: linkSource.store.title,
+                icon: linkSource.store.icon
+            )
+            return (found.chips + linked).sorted { $0.range.location < $1.range.location }
         }
 
         /// Parsed once per text, since every caret move asks again.
-        private func references(in text: String) -> [MentionReference] {
-            if let parsedReferences, parsedReferences.text == text { return parsedReferences.references }
-            let references = MentionReference.references(in: text)
-            parsedReferences = (text, references)
-            return references
+        private func parsedChipSources(in text: String, directory: String?) -> (references: [MentionReference], links: [ComposerLink]) {
+            if let parsedReferences, parsedReferences.text == text {
+                return (parsedReferences.references, parsedReferences.links)
+            }
+            var links = linkSource.links(in: text, directory: directory)
+            let mayReference = text.contains { $0 == "@" || $0 == "#" || $0 == "!" }
+            let markup = mayReference || !links.isEmpty ? MentionMarkup.whole(text) : .none
+            links = ComposerLink.outsideCode(links, markup: markup)
+            let references = mayReference ? MentionReference.references(in: text, markup: markup) : []
+            parsedReferences = (text, references, links)
+            return (references, links)
         }
 
         /// Each reference is looked up once per composer, after typing
