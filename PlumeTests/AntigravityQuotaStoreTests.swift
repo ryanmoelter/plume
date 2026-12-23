@@ -15,6 +15,77 @@ struct AntigravityQuotaStoreTests {
 
     // MARK: - Parser
 
+    @Test func parsesLiveAgyUsageCommandDataEnvelope() {
+        let json = #"{"conversation_id":"","status":"SUCCESS","response":"Gemini Models\tWeekly Limit Remaining\t97%\t2026-12-29T19:16:52Z\nGemini Models\tFive Hour Limit Remaining\t98%\t2026-12-23T10:15:59Z\nClaude and GPT models\tWeekly Limit Remaining\t100%\t\nClaude and GPT models\tFive Hour Limit Remaining\t100%\t\n","duration_seconds":0,"num_turns":0,"usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0},"command":{"name":"usage","data":{"description":"Within each group, models share a weekly limit and a 5-hour limit...","groups":[{"name":"Gemini Models","description":"...","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","description":"...","window":"weekly","remaining_fraction":0.9741738438606262,"reset_time":"2026-12-29T19:16:52Z"},{"id":"gemini-5h","name":"Five Hour Limit Remaining","description":"...","window":"5h","remaining_fraction":0.9769682884216309,"reset_time":"2026-12-23T10:15:59Z"}]},{"name":"Claude and GPT models","description":"...","buckets":[{"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":1},{"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":1}]}]}}}"#
+
+        let parsed = AntigravityQuotaParser.parse(data: Data(json.utf8))
+        #expect(parsed != nil)
+        #expect(parsed?.credits == nil)
+        #expect(parsed?.windows.map(\.id) == ["gemini-5h", "3p-5h", "gemini-weekly", "3p-weekly"])
+
+        let gemini5h = parsed?.windows[0]
+        #expect(gemini5h?.groupName == "Gemini Models")
+        #expect(gemini5h?.windowLabel == "5h")
+        #expect(gemini5h?.durationMinutes == 300)
+        #expect(gemini5h?.usedPercent == 2)
+        #expect(gemini5h?.resetsAt == ISO8601DateFormatter().date(from: "2026-12-23T10:15:59Z"))
+
+        let thirdParty5h = parsed?.windows[1]
+        #expect(thirdParty5h?.groupName == "Claude and GPT models")
+        #expect(thirdParty5h?.windowLabel == "5h")
+        #expect(thirdParty5h?.usedPercent == 0)
+        #expect(thirdParty5h?.resetsAt == nil)
+
+        let geminiWeekly = parsed?.windows[2]
+        #expect(geminiWeekly?.groupName == "Gemini Models")
+        #expect(geminiWeekly?.windowLabel == "7d")
+        #expect(geminiWeekly?.durationMinutes == 10_080)
+        #expect(geminiWeekly?.usedPercent == 3)
+        #expect(geminiWeekly?.resetsAt == ISO8601DateFormatter().date(from: "2026-12-29T19:16:52Z"))
+
+        let thirdPartyWeekly = parsed?.windows[3]
+        #expect(thirdPartyWeekly?.groupName == "Claude and GPT models")
+        #expect(thirdPartyWeekly?.windowLabel == "7d")
+        #expect(thirdPartyWeekly?.usedPercent == 0)
+        #expect(thirdPartyWeekly?.resetsAt == nil)
+
+        let store = AntigravityQuotaStore()
+        #expect(store.record(jsonData: Data(json.utf8), at: Self.baseDate))
+        #expect(store.hasDisplayableUsage)
+        #expect(store.visibleWindows.map(\.id) == ["gemini-5h", "gemini-weekly"])
+        #expect(!store.showsCreditsOnly)
+    }
+
+    @Test func parsesCommandDataCreditsAndPrecedingJSONLogLine() {
+        let text = """
+        {"level":"info","msg":"fetching usage"}
+        {"conversation_id":"","status":"SUCCESS","command":{"name":"usage","data":{"groups":[],"credits":{"remaining_credits":420,"plan_name":"Ultra","upgrade_uri":"https://example.com/upgrade"}}}}
+        """
+
+        let parsed = AntigravityQuotaParser.parse(data: Data(text.utf8))
+        #expect(parsed != nil)
+        #expect(parsed?.windows.isEmpty == true)
+        #expect(parsed?.credits == AntigravityCredits(
+            remainingCredits: 420,
+            planName: "Ultra",
+            upgradeURI: "https://example.com/upgrade"
+        ))
+    }
+
+    @Test func fakeUsageEmitsCommandDataEnvelope() throws {
+        var server = FakeAntigravityUsageServer()
+        server.recordTurn(at: Self.baseDate)
+        let data = server.usageJSON(at: Self.baseDate)
+
+        let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(json["status"] as? String == "SUCCESS")
+        let command = try #require(json["command"] as? [String: Any])
+        #expect(command["name"] as? String == "usage")
+        let commandData = try #require(command["data"] as? [String: Any])
+        #expect(commandData["groups"] is [[String: Any]])
+        #expect(commandData["credits"] is [String: Any])
+    }
+
     @Test func parsesNestedQuotaAndCreditsAndOrdersShorterWindowFirst() {
         let json = """
         {
