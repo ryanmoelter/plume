@@ -267,12 +267,14 @@ private struct SplitDivider: View {
             DragGesture(minimumDistance: 3, coordinateSpace: .named(TabContentView.coordinateSpace))
                 .updating($isDragging) { _, dragging, _ in dragging = true }
                 .onChanged { value in
+                    if dragStartX == nil { SplitDividerCursor.shared.set(.drag, held: true) }
                     let start = dragStartX ?? x
                     dragStartX = start
                     onChanged(start + value.translation.width)
                 }
                 .onEnded { _ in
                     dragStartX = nil
+                    SplitDividerCursor.shared.set(.drag, held: false)
                     onEnded()
                 }
         )
@@ -281,15 +283,17 @@ private struct SplitDivider: View {
         .onChange(of: isDragging) { _, dragging in
             guard !dragging, dragStartX != nil else { return }
             dragStartX = nil
+            SplitDividerCursor.shared.set(.drag, held: false)
             onCancelled()
         }
         .plumeHover { hovering in
             guard hovering != isHovering else { return }
             isHovering = hovering
-            if hovering { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+            SplitDividerCursor.shared.set(.hover, held: hovering)
         }
         .onDisappear {
-            if isHovering { NSCursor.pop() }
+            SplitDividerCursor.shared.set(.hover, held: false)
+            if dragStartX != nil { SplitDividerCursor.shared.set(.drag, held: false) }
         }
         .plumeID(AccessibilityID.splitDivider, invoke: onReset)
     }
