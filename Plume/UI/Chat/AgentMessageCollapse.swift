@@ -177,34 +177,3 @@ private nonisolated struct TailClip: Shape {
         return Path(clip)
     }
 }
-
-/// The row closing a collapsible agent message: "Show more" while it is
-/// collapsed, "Hide message" once it is open.
-struct AgentMessageToggleRow: View, ThemedView {
-    @Environment(\.theme) var theme
-
-    let isExpanded: Bool
-    /// The message's key, which tells one message's row from another's.
-    let key: String
-    let toggle: (() -> Void)?
-
-    var body: some View {
-        Button {
-            toggle?()
-        } label: {
-            Label(isExpanded ? "Hide message" : "Show more", systemImage: isExpanded ? "chevron.up" : "chevron.down")
-                .font(typography.caption.font)
-                .emphasis(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .plumeID(
-            isExpanded ? AccessibilityID.agentMessageHide : AccessibilityID.agentMessageShowMore,
-            label: key,
-            invoke: toggle
-        )
-        .disabled(toggle == nil)
-        .listItemPadding(vertical: false)
-    }
-}

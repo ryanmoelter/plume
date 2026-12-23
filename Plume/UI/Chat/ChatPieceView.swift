@@ -180,9 +180,21 @@ struct ChatPieceView: View, ThemedView {
         case let .agentPeer(link):
             AgentPeerRow(link: link)
         case let .agentMessageToggle(isExpanded):
-            AgentMessageToggleRow(isExpanded: isExpanded, key: piece.agentMessageKey ?? piece.id, toggle: agentMessageToggle)
+            MessageToggleRow(
+                isExpanded: isExpanded,
+                key: piece.agentMessageKey ?? piece.id,
+                showMoreID: AccessibilityID.agentMessageShowMore,
+                hideID: AccessibilityID.agentMessageHide,
+                toggle: agentMessageToggle
+            )
         case let .userMessageToggle(isExpanded):
-            UserMessageToggleRow(isExpanded: isExpanded, key: piece.messageID, toggle: userMessageToggle)
+            MessageToggleRow(
+                isExpanded: isExpanded,
+                key: piece.messageID,
+                showMoreID: AccessibilityID.userMessageShowMore,
+                hideID: AccessibilityID.userMessageHide,
+                toggle: userMessageToggle
+            )
         case let .turnToggle(toggle):
             ChatTurnRow(
                 label: toggle,

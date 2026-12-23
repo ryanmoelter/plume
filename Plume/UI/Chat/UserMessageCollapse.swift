@@ -46,34 +46,3 @@ enum UserMessageCollapse {
         return (lineCounts.count, nil)
     }
 }
-
-/// The row closing a foldable user message, inside its bubble: "Show more"
-/// while it is folded, "Hide message" once it is open.
-struct UserMessageToggleRow: View, ThemedView {
-    @Environment(\.theme) var theme
-
-    let isExpanded: Bool
-    /// The message's id, which tells one message's row from another's.
-    let key: String
-    let toggle: (() -> Void)?
-
-    var body: some View {
-        Button {
-            toggle?()
-        } label: {
-            Label(isExpanded ? "Hide message" : "Show more", systemImage: isExpanded ? "chevron.up" : "chevron.down")
-                .font(typography.caption.font)
-                .emphasis(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .plumeID(
-            isExpanded ? AccessibilityID.userMessageHide : AccessibilityID.userMessageShowMore,
-            label: key,
-            invoke: toggle
-        )
-        .disabled(toggle == nil)
-        .listItemPadding(vertical: false)
-    }
-}
