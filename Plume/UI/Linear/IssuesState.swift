@@ -261,8 +261,16 @@ final class IssueDetailState {
     }
 
     func accept(_ row: LinearBrowserIssue) {
-        guard connected, let current = detail?.row, row.updatedAt > current.updatedAt else { return }
-        if let pendingListUpdate, row.updatedAt <= pendingListUpdate { return }
+        guard connected else { return }
+        guard let current = detail?.row else {
+            if loading { startFetch(.initial) }
+            return
+        }
+        if let pendingListUpdate, row.updatedAt <= pendingListUpdate {
+            if row.updatedAt == pendingListUpdate { reload() }
+            return
+        }
+        guard row.updatedAt > current.updatedAt else { return }
         pendingListUpdate = row.updatedAt
         if current.snapshot.teamID == row.snapshot.teamID { detail?.row = row }
         if !saving { startFetch(fetchPhase ?? .background) }

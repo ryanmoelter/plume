@@ -156,6 +156,18 @@ struct IssuesStateTests {
         #expect(state.rows.map(\.id) == ["APP-119"])
     }
 
+    @Test func listUpdateSupersedesAnInFlightFirstDetailRead() async throws {
+        let state = await makeState()
+        let row = try #require(state.rows.first)
+        let session = state.open(try #require(state.account), issueID: row.id)
+        let first = try #require(session.request)
+        session.accept(row)
+        #expect(first.isCancelled)
+        #expect(session.loading)
+        await session.request?.value
+        #expect(session.detail?.row.id == row.id)
+    }
+
     @Test func listRefreshUpdatesOpenDetailWithoutClearingDraft() async throws {
         let store = LinearStore(cacheDirectory: nil)
         let fixture = LinearBrowserFixture(scenario: "standard")
