@@ -1,4 +1,6 @@
 import Foundation
+import Observation
+import os
 import Testing
 
 @testable import Plume
@@ -162,36 +164,18 @@ struct AntigravityItemStoreTests {
         #expect(updated.messages[0].blocks == [.markdown("## Plan\n\n- [x] Read code\n- [x] Write fix\n- [x] Run tests")])
     }
 
-    @Test func beginReplayClearsTranscriptToNilUntilChunksOrCommitAndRestoresSnapshot() throws {
+    @Test func beginReplayBuffersUpdatesUntilCommitAndRestoresPriorTranscript() throws {
         let store = AntigravityItemStore()
         let tabID = UUID()
+        var latestEvents: [String] = []
+        store.onLatestItemChanged = { id, itemID in
+            if id == tabID { latestEvents.append(itemID) }
+        }
 
-        store.recordUserMessage(tabID: tabID, blocks: [.text("Stale message")])
-        let revisionBefore = store.revision(forTab: tabID)
-
-        // beginReplay removes the active transcript so readiness waits for replay chunks.
+        // Empty tab: beginReplay keeps transcript nil until commitReplay, even as chunks stream in.
         store.beginReplay(tabID: tabID)
-        #expect(store.revision(forTab: tabID) == revisionBefore + 1)
+        #expect(store.revision(forTab: tabID) == 0)
         #expect(store.transcript(forTab: tabID) == nil)
-
-        // restoreReplay before any chunk restores the snapshotted transcript.
-        store.restoreReplay(tabID: tabID)
-        let restoredBeforeChunks = try #require(store.transcript(forTab: tabID))
-        #expect(restoredBeforeChunks.messages.count == 1)
-        #expect(restoredBeforeChunks.messages[0].blocks == [.markdown("Stale message")])
-
-        // An empty resumed session resolves to an empty non-nil Transcript on commitReplay.
-        store.beginReplay(tabID: tabID)
-        #expect(store.transcript(forTab: tabID) == nil)
-        store.commitReplay(tabID: tabID)
-        let emptyCommitted = try #require(store.transcript(forTab: tabID))
-        #expect(emptyCommitted.messages.isEmpty)
-
-        // Replayed chunks immediately make transcript non-nil and replace prior history.
-        store.recordUserMessage(tabID: tabID, blocks: [.text("Outdated")])
-        store.beginReplay(tabID: tabID)
-        #expect(store.transcript(forTab: tabID) == nil)
-
         store.applySessionUpdate(tabID: tabID, update: .object([
             "sessionUpdate": .string("user_message_chunk"),
             "content": .object(["type": .string("text"), "text": .string("Replayed ")])
@@ -204,7 +188,14 @@ struct AntigravityItemStoreTests {
             "sessionUpdate": .string("agent_message_chunk"),
             "content": .object(["type": .string("text"), "text": .string("Replayed reply")])
         ]))
+        #expect(store.revision(forTab: tabID) == 0)
+        #expect(store.transcript(forTab: tabID) == nil)
+        #expect(latestEvents.isEmpty)
+
+        // commitReplay publishes all buffered frames atomically in one revision bump and one latest-item event.
         store.commitReplay(tabID: tabID)
+        #expect(store.revision(forTab: tabID) == 1)
+        #expect(latestEvents.count == 1)
         store.finishAssistantTurn(tabID: tabID)
 
         let replayed = try #require(store.transcript(forTab: tabID))
@@ -214,6 +205,33 @@ struct AntigravityItemStoreTests {
         #expect(replayed.messages[1].role == .assistant)
         #expect(replayed.messages[1].blocks == [.markdown("Replayed reply")])
         #expect(!replayed.messages[1].isLive)
+
+        // Populated tab: beginReplay preserves the prior transcript without intermediate revision bumps.
+        let revisionBefore = store.revision(forTab: tabID)
+        let latestCountBefore = latestEvents.count
+        store.beginReplay(tabID: tabID)
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("user_message_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("Buffered replacement")])
+        ]))
+        #expect(store.revision(forTab: tabID) == revisionBefore)
+        #expect(latestEvents.count == latestCountBefore)
+        #expect(store.transcript(forTab: tabID)?.messages.count == 2)
+
+        // restoreReplay discards staged frames and leaves the prior transcript intact.
+        store.restoreReplay(tabID: tabID)
+        #expect(store.revision(forTab: tabID) == revisionBefore)
+        let restored = try #require(store.transcript(forTab: tabID))
+        #expect(restored.messages.count == 2)
+        #expect(restored.messages[0].blocks == [.markdown("Replayed prompt")])
+
+        // An empty resumed session resolves to an empty non-nil Transcript on commitReplay.
+        let emptyTabID = UUID()
+        store.beginReplay(tabID: emptyTabID)
+        #expect(store.transcript(forTab: emptyTabID) == nil)
+        store.commitReplay(tabID: emptyTabID)
+        let emptyCommitted = try #require(store.transcript(forTab: emptyTabID))
+        #expect(emptyCommitted.messages.isEmpty)
     }
 
     @Test func forgetRemovesTabTranscriptRevisionAndLatestItem() {
@@ -533,5 +551,122 @@ struct AntigravityItemStoreTests {
         }
         #expect(call.name == "SwitchMode")
         #expect(call.interactive == nil)
+    }
+
+    @Test func transcriptCachesStorageAcrossIdleReadsAndPatchesStreamingUpdatesIncrementally() throws {
+        let store = AntigravityItemStore()
+        let tabID = UUID()
+
+        store.recordUserMessage(tabID: tabID, blocks: [.text("Investigate scroll jank")])
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("call_diff"),
+            "title": .string("Sources/View.swift"),
+            "kind": .string("edit"),
+            "status": .string("completed"),
+            "content": .array([
+                .object([
+                    "type": .string("diff"),
+                    "path": .string("Sources/View.swift"),
+                    "oldText": .string("a\nb\nc"),
+                    "newText": .string("a\nB\nc")
+                ])
+            ])
+        ]))
+
+        let first = try #require(store.transcript(forTab: tabID))
+        let second = try #require(store.transcript(forTab: tabID))
+        let firstBase = first.messages.withUnsafeBufferPointer(\.baseAddress)
+        let secondBase = second.messages.withUnsafeBufferPointer(\.baseAddress)
+        #expect(firstBase != nil)
+        #expect(firstBase == secondBase)
+
+        // Multiple updates before the next read: thought -> assistant -> tool_call.
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("agent_thought_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("Thinking...")])
+        ]))
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("agent_message_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("Part 1 ")])
+        ]))
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("agent_message_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("Part 2")])
+        ]))
+
+        let streamed = try #require(store.transcript(forTab: tabID))
+        #expect(streamed.messages.count == 4)
+        #expect(streamed.messages[0] == first.messages[0])
+        #expect(streamed.messages[1] == first.messages[1])
+        #expect(streamed.messages[2].blocks == [.thinking("Thinking...")])
+        #expect(!streamed.messages[2].isLive)
+        #expect(streamed.messages[3].blocks == [.markdown("Part 1 Part 2")])
+        #expect(streamed.messages[3].isLive)
+
+        // A second idle read shares the exact same cached backing buffer again.
+        let streamedAgain = try #require(store.transcript(forTab: tabID))
+        #expect(streamed.messages.withUnsafeBufferPointer(\.baseAddress) == streamedAgain.messages.withUnsafeBufferPointer(\.baseAddress))
+
+        // Incremental patch on planFilePath and finishAssistantTurn updates cached transcript accurately.
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("call_plan"),
+            "name": .string("exit_plan_mode"),
+            "kind": .string("switch_mode"),
+            "status": .string("pending"),
+            "rawInput": .object([
+                "plan": .string("# Plan"),
+                "planFilePath": .string("/tmp/cached-plan.md")
+            ])
+        ]))
+        let withPlan = try #require(store.transcript(forTab: tabID))
+        #expect(withPlan.planFilePath == "/tmp/cached-plan.md")
+        #expect(!withPlan.messages[3].isLive)
+        #expect(withPlan.messages[4].isLive)
+
+        store.finishAssistantTurn(tabID: tabID)
+        let finished = try #require(store.transcript(forTab: tabID))
+        #expect(finished.messages.allSatisfy { !$0.isLive })
+    }
+
+    @Test func streamingInOneTabDoesNotInvalidateOtherTabObservers() {
+        let store = AntigravityItemStore()
+        let tabA = UUID()
+        let tabB = UUID()
+
+        store.recordUserMessage(tabID: tabA, blocks: [.text("Tab A prompt")])
+        _ = store.transcript(forTab: tabA)
+
+        let tabAChanged = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = store.transcript(forTab: tabA)
+            _ = store.revision(forTab: tabA)
+        } onChange: {
+            tabAChanged.withLock { $0 = true }
+        }
+
+        // Creating, streaming into, replaying, and forgetting tabB must not invalidate tabA.
+        store.recordUserMessage(tabID: tabB, blocks: [.text("Tab B prompt")])
+        store.applySessionUpdate(tabID: tabB, update: .object([
+            "sessionUpdate": .string("agent_message_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("Streaming in B")])
+        ]))
+        store.beginReplay(tabID: tabB)
+        store.applySessionUpdate(tabID: tabB, update: .object([
+            "sessionUpdate": .string("user_message_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("Replayed in B")])
+        ]))
+        store.commitReplay(tabID: tabB)
+        store.forget(tabID: tabB)
+
+        #expect(!tabAChanged.withLock { $0 })
+
+        // Streaming into tabA itself MUST fire its observer.
+        store.applySessionUpdate(tabID: tabA, update: .object([
+            "sessionUpdate": .string("agent_message_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("Reply in A")])
+        ]))
+        #expect(tabAChanged.withLock { $0 })
     }
 }
