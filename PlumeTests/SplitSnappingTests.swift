@@ -9,17 +9,18 @@ import Testing
 /// snap points both pane floors allow. Regions never overlap and never cover
 /// most of the range the divider can move in.
 struct SplitSnappingTests {
-    private func snapped(_ leading: CGFloat, available: CGFloat, region: CGFloat = 32) -> CGFloat {
+    private func snapped(_ leading: CGFloat, available: CGFloat, region: CGFloat = SplitSnapping.regionWidth) -> CGFloat {
         SplitSnapping.snappedLeadingWidth(leading, available: available, minimumPaneWidth: 360, regionWidth: region)
     }
 
     @Test(arguments: [500, 750, 1000] as [CGFloat])
     func snapsWithinHalfARegionOfEachPoint(point: CGFloat) {
+        let half = SplitSnapping.regionWidth / 2
         #expect(snapped(point, available: 1500) == point)
-        #expect(snapped(point - 16, available: 1500) == point)
-        #expect(snapped(point + 16, available: 1500) == point)
-        #expect(snapped(point - 17, available: 1500) == point - 17)
-        #expect(snapped(point + 17, available: 1500) == point + 17)
+        #expect(snapped(point - half, available: 1500) == point)
+        #expect(snapped(point + half, available: 1500) == point)
+        #expect(snapped(point - half - 1, available: 1500) == point - half - 1)
+        #expect(snapped(point + half + 1, available: 1500) == point + half + 1)
     }
 
     @Test func leavesPositionsBetweenRegionsAlone() {

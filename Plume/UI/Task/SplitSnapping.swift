@@ -7,8 +7,8 @@ import SwiftUI
 nonisolated enum SplitSnapping {
     static let ratios: [Double] = [1.0 / 3, 1.0 / 2, 2.0 / 3]
     /// The full width of each snap region, centered on its snap point.
-    static let regionWidth: CGFloat = 32
-    static let spring = Spring(duration: 0.3, bounce: 0)
+    static let regionWidth: CGFloat = 48
+    static let spring = Spring(duration: 0.2, bounce: 0)
 
     /// Where a divider dragged to `leading` settles: the snap point whose
     /// region holds it, or `leading` itself. A snap point the pane floors
