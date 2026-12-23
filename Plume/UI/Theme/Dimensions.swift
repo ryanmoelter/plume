@@ -85,24 +85,33 @@ struct Dimensions: Equatable {
     /// to code.
     let blockSpacing: CGFloat
 
-    /// Gap between two messages in the chat list. The rows themselves carry
-    /// no vertical inset, so this is the whole of it.
-    let messageSpacing: CGFloat = 40
+    // The chat list's vertical rhythm, which `ChatBlockSpacing` picks from.
+    // Each gap stays wider than the one before it.
 
-    /// Gap between two blocks of one message — prose to a tool call, a tool
-    /// call to the turn in flight.
-    let messageBlockSpacing: CGFloat = 8
+    /// Gap where the speaker changes: between the user's message, a notice
+    /// and the agent's turn. The rows carry no vertical inset of their own, so
+    /// this is the whole of it.
+    let messageSpacing: CGFloat = 48
 
-    /// Gap between consecutive tool calls, whether they sit in one message or
-    /// in a run of messages. Tight enough that a run reads as one list.
-    let toolCallSpacing: CGFloat = 4
+    /// Gap between two blocks of the agent's turn, such as prose to a tool
+    /// call, whether they sit in one transcript message or two. It matches
+    /// the paragraph gap, so the turn reads as one column.
+    var messageBlockSpacing: CGFloat { blockSpacing }
+
+    /// Gap between consecutive one-line rows: tool calls, group rows and the
+    /// turn's toggle row. Tight enough that a run reads as one list.
+    let toolCallSpacing: CGFloat = 6
+
+    /// Gap between two items of a markdown list, and between two pieces of
+    /// one split list.
+    let listItemSpacing: CGFloat = 6
 
     /// Gap above the waiting-on-subagents indicator when it follows prose in
     /// the same message. Wider than `messageSpacing` so the indicator reads
     /// as its own footer beneath the reply, never as more of it. The working
     /// indicator takes `messageBlockSpacing`, where the group row that
     /// replaces it will sit.
-    let workingIndicatorSpacing: CGFloat = 56
+    let workingIndicatorSpacing: CGFloat = 64
 
     private let bodySize: CGFloat
 

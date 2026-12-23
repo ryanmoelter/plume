@@ -82,6 +82,7 @@ enum ChatPieceSplitter {
             if !group.isEmpty {
                 previousMessageKind = key.endsInGroup ? .turnGroup : ChatBlockSpacing.lastRenderedKind(
                     key.shownBlocks,
+                    role: message.role,
                     hiddenToolUseIDs: messageHiddenToolUseIDs
                 ) ?? previousMessageKind
             }
@@ -416,7 +417,7 @@ enum ChatPieceSplitter {
             role: message.role,
             content: .userMessageToggle(isExpanded: isExpanded),
             wash: context.wash,
-            topInset: context.dimensions.messageBlockSpacing
+            topInset: ChatBlockSpacing.bubbleBlockSpacing
         )
         toggle.messageCopySource = copySource
         toggle.timestamp = timestamp
@@ -637,7 +638,7 @@ enum ChatPieceSplitter {
             role: message.role,
             content: .agentMessageToggle(isExpanded: isExpanded),
             wash: .agentBubble,
-            topInset: context.dimensions.messageBlockSpacing
+            topInset: ChatBlockSpacing.bubbleBlockSpacing
         )
         return (body + [toggle]).map { piece in
             var piece = piece
@@ -725,7 +726,7 @@ enum ChatPieceSplitter {
                         items: [item],
                         position: place(position, of: items.count)
                     )),
-                    joinInset: ChatBlockSpacing.listSegmentSpacing
+                    joinInset: dimensions.listItemSpacing
                 )
             }
 

@@ -24,7 +24,7 @@ struct SentFilesView: View, ThemedView {
             images
             ForEach(sent.cards, id: \.self) { SentFileCard(file: $0) }
         }
-        .padding(.vertical, dimensions.messageBlockSpacing / 2)
+        .padding(.vertical, dimensions.toolCallSpacing)
         .frame(maxWidth: .infinity, alignment: .leading)
         .listItemPadding(vertical: false)
     }

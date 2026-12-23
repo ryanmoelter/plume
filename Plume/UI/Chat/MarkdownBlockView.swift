@@ -347,7 +347,7 @@ struct ListSegmentView: View, ThemedView {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: ChatBlockSpacing.listSegmentSpacing) {
+        VStack(alignment: .leading, spacing: dimensions.listItemSpacing) {
             ForEach(segment.items.indices, id: \.self) { index in
                 let item = segment.items[index]
                 HStack(alignment: .top, spacing: 6) {

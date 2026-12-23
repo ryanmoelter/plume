@@ -1514,6 +1514,16 @@ struct ChatTurnCollapseTests {
         #expect(inset("a3/0/0") == dimensions.messageBlockSpacing)
     }
 
+    @Test func theFirstRowUnderAnOpenTurnsToggleContinuesItsRun() {
+        let result = pieces(conversation, policy: .init(overrides: ["u1": true]))
+        let toggle = result.firstIndex { $0.id == ChatTurnCollapse.toggleID("u1") }
+        let below = toggle.map { result[$0 + 1] }
+        #expect(
+            below?.topInset == dimensions.toolCallSpacing,
+            "\(result.map { "\($0.id): \($0.topInset)" })"
+        )
+    }
+
     /// Only the turn's own text joins the group's column. What the user
     /// sent, an interruption and a notice keep the message-sized gap.
     @Test func onlyTheAgentsTextSitsCloseBelowAGroup() {

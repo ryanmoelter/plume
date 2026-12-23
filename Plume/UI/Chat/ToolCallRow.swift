@@ -281,9 +281,9 @@ struct ToolCallRow: View, ThemedView {
         .plumeID(AccessibilityID.toolCallArtifactLink, label: call.id, value: url.absoluteString) {
             ChatLinkOpener.open(.web(url), besideTab: linkTabID)
         }
-        // Half the gap between prose and a tool call, so the button stands
-        // apart from the calls around it.
-        .padding(.vertical, dimensions.messageBlockSpacing / 2)
+        // Doubles the gap of a run, so the button stands apart from the
+        // calls around it.
+        .padding(.vertical, dimensions.toolCallSpacing)
         .frame(maxWidth: .infinity, alignment: .leading)
         .listItemPadding(vertical: false)
     }
