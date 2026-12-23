@@ -51,7 +51,7 @@ struct ChatPieceView: View, ThemedView {
             content
                 .environment(\.chatReveal, piece.revealLength > 0 ? reveal : nil)
                 .revealGate(piece.revealLength == 0 ? reveal : nil)
-                .collapsedTail(piece.collapsedTail)
+                .collapsedTail(piece.collapsedTail, isAgentVoice: piece.isAgentVoice)
             footer
         }
             .environment(\.chatHugsContent, piece.wash.isBubble)
