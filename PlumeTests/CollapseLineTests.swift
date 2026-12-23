@@ -109,4 +109,14 @@ struct CollapseLineTests {
         let spine = try #require(segments.first { $0.key == InfoPaneLinkedWork.stackExpansionKey("spine") })
         #expect(spine.bend == nil)
     }
+
+    @Test func theLastPieceLeavingDropsTheHoveredLine() async {
+        let hover = CollapseLineHover()
+        let piece = UUID()
+        hover.enter("PLUME-1", piece: piece, at: 10, reduceMotion: true)
+        #expect(hover.hoveredKey == "PLUME-1")
+        hover.leave(piece: piece)
+        await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+        #expect(hover.hoveredKey == nil)
+    }
 }

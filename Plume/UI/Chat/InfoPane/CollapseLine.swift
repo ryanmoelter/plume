@@ -239,6 +239,8 @@ struct CollapseLineHoverTarget: ViewModifier {
                 hover?.leave(piece: piece)
             }
         }
+        // A piece unmounted under the pointer gets no hover end.
+        .onDisappear { hover?.leave(piece: piece) }
     }
 }
 
