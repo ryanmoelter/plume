@@ -173,7 +173,7 @@ struct ChatPieceView: View, ThemedView {
             } else if kind == .limitContinue {
                 LimitContinueRow(text: text, key: piece.id)
             } else {
-                InjectedContentRow(kind: kind, text: text)
+                InjectedContentRow(kind: kind, text: text, key: piece.id)
             }
         case let .slashCommandPrompt(kind, text):
             SlashCommandPromptRow(kind: kind, text: text, key: piece.id)

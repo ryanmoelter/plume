@@ -598,6 +598,7 @@ enum AccessibilityID {
 
     static let toolCallRow = "tool-call-row"
     static let thinkingRow = "thinking-row"
+    static let injectedContentRow = "injected-content-row"
     static let toolCallArtifactLink = "tool-call-artifact-link"
     static let toolCallSubagentRow = "tool-call-subagent-row"
     static let sentFileImage = "sent-file-image"
