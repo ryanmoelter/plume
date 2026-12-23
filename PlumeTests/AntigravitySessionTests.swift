@@ -1930,6 +1930,149 @@ struct AntigravitySessionTests {
         #expect(transport.receivedPrompts[1] == "Revise the proposed plan with this feedback:\n\nUse smaller steps")
     }
 
+    @Test func resumeDiscoversPlanFileFromBrainDirectoryFallback() async throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent("plume-brain-\(UUID().uuidString)", isDirectory: true)
+        let tempBrainDir = tempRoot.appendingPathComponent("brain", isDirectory: true)
+        let sessionDir = tempBrainDir.appendingPathComponent("sess_brain_resume", isDirectory: true)
+        let scratchDir = sessionDir.appendingPathComponent("scratch", isDirectory: true)
+        let systemDir = sessionDir.appendingPathComponent(".system_generated", isDirectory: true)
+        try fm.createDirectory(at: scratchDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: systemDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        // Ignored entries: walkthrough.md, hidden file, non-.md file, scratch/plan.md, .system_generated/plan.md.
+        try "# Walkthrough".write(to: sessionDir.appendingPathComponent("walkthrough.md"), atomically: true, encoding: .utf8)
+        try "# Hidden".write(to: sessionDir.appendingPathComponent(".hidden_plan.md"), atomically: true, encoding: .utf8)
+        try "not markdown".write(to: sessionDir.appendingPathComponent("plan.txt"), atomically: true, encoding: .utf8)
+        try "# Scratch".write(to: scratchDir.appendingPathComponent("plan.md"), atomically: true, encoding: .utf8)
+        try "# System".write(to: systemDir.appendingPathComponent("plan.md"), atomically: true, encoding: .utf8)
+
+        // Two candidate .md files: a newer non-"plan" file, an older *plan*.md, and a newer *plan*.md.
+        let notesURL = sessionDir.appendingPathComponent("design_notes.md")
+        let olderPlanURL = sessionDir.appendingPathComponent("old_plan.md")
+        let newerPlanURL = sessionDir.appendingPathComponent("implementation_plan.md")
+        try "# Notes".write(to: notesURL, atomically: true, encoding: .utf8)
+        try "# Old Plan".write(to: olderPlanURL, atomically: true, encoding: .utf8)
+        try "# New Plan".write(to: newerPlanURL, atomically: true, encoding: .utf8)
+
+        let now = Date()
+        try fm.setAttributes([.modificationDate: now.addingTimeInterval(-100)], ofItemAtPath: olderPlanURL.path)
+        try fm.setAttributes([.modificationDate: now.addingTimeInterval(-10)], ofItemAtPath: newerPlanURL.path)
+        try fm.setAttributes([.modificationDate: now], ofItemAtPath: notesURL.path)
+
+        let seeded = FakeACPServer.SeededSession(
+            id: "sess_brain_resume",
+            cwd: "/tmp/brain-resume",
+            history: [.init(userText: "Make a plan", assistantText: "Wrote the plan.")]
+        )
+        let store = AntigravityItemStore()
+        let client = FakeACPBackend.makeClient(knobs: FakeACPKnobs(scenario: .default), seededSessions: [seeded])
+        let session = AntigravitySession(
+            tabID: UUID(),
+            taskID: UUID(),
+            client: client,
+            itemStore: store,
+            catalogStore: AntigravityCatalogStore(),
+            brainBaseDirectory: tempBrainDir
+        )
+        defer { cleanup(session) }
+
+        session.start(workingDirectory: "/tmp/brain-resume", resumeSessionID: "sess_brain_resume")
+        try await waitUntil { session.isReady && session.latestPlanFilePath != nil }
+
+        let expectedPath = newerPlanURL.resolvingSymlinksInPath().path
+        #expect(session.latestPlanFilePath.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path } == expectedPath)
+        #expect(store.transcript(forTab: session.tabID)?.planFilePath.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path } == expectedPath)
+    }
+
+    @Test func brainDirectoryFallbackDoesNotOverwriteToolDetectedPlanFile() async throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent("plume-brain-no-overwrite-\(UUID().uuidString)", isDirectory: true)
+        let tempBrainDir = tempRoot.appendingPathComponent("brain", isDirectory: true)
+        let sessionDir = tempBrainDir.appendingPathComponent("sess_tool_wins", isDirectory: true)
+        try fm.createDirectory(at: sessionDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let fallbackPlanURL = sessionDir.appendingPathComponent("fallback_plan.md")
+        let toolPlanURL = sessionDir.appendingPathComponent("tool_plan.md")
+        try "# Fallback".write(to: fallbackPlanURL, atomically: true, encoding: .utf8)
+        try "# Tool Plan".write(to: toolPlanURL, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.modificationDate: Date().addingTimeInterval(60)], ofItemAtPath: fallbackPlanURL.path)
+
+        @MainActor final class ReplayToolPlanTransport {
+            let toolPlanPath: String
+            weak var client: ACPClient?
+
+            init(toolPlanPath: String) {
+                self.toolPlanPath = toolPlanPath
+            }
+
+            func write(_ line: String) -> Bool {
+                guard case .serverRequest(let id, let method, _)? = ACPRPC.decode(line: line) else {
+                    return true
+                }
+                switch method {
+                case "initialize":
+                    let reply = ACPRPC.encodeResponse(id: id, result: .object([
+                        "protocolVersion": .number(1),
+                        "agentCapabilities": .object(["loadSession": .bool(true)])
+                    ]))!
+                    Task { @MainActor [weak self] in self?.client?.receive(line: reply) }
+                case "session/load":
+                    let toolUpdate = ACPRPC.encodeNotification(method: "session/update", params: .object([
+                        "sessionId": .string("sess_tool_wins"),
+                        "update": .object([
+                            "sessionUpdate": .string("tool_call"),
+                            "toolCallId": .string("call_replayed_plan"),
+                            "name": .string("write_file"),
+                            "status": .string("completed"),
+                            "rawInput": .object([
+                                "Path": .string(toolPlanPath),
+                                "ArtifactMetadata": .object(["RequestFeedback": .bool(true), "UserFacing": .bool(true)])
+                            ])
+                        ])
+                    ]))!
+                    let reply = ACPRPC.encodeResponse(id: id, result: .object([
+                        "sessionId": .string("sess_tool_wins")
+                    ]))!
+                    Task { @MainActor [weak self] in
+                        self?.client?.receive(line: toolUpdate)
+                        self?.client?.receive(line: reply)
+                    }
+                default:
+                    let err = ACPRPC.encodeError(id: id, code: -32601, message: "Unexpected \(method)")!
+                    Task { @MainActor [weak self] in self?.client?.receive(line: err) }
+                }
+                return true
+            }
+        }
+
+        let transport = ReplayToolPlanTransport(toolPlanPath: toolPlanURL.path)
+        let client = ACPClient { transport.write($0) }
+        transport.client = client
+        let store = AntigravityItemStore()
+        let session = AntigravitySession(
+            tabID: UUID(),
+            taskID: UUID(),
+            client: client,
+            itemStore: store,
+            catalogStore: AntigravityCatalogStore(),
+            brainBaseDirectory: tempBrainDir
+        )
+        defer { cleanup(session) }
+
+        session.start(workingDirectory: "/tmp/tool-wins", resumeSessionID: "sess_tool_wins")
+        try await waitUntil { session.isReady }
+        // Give any detached discovery task time to finish if one had been scheduled.
+        try await Task.sleep(for: .milliseconds(30))
+
+        #expect(session.latestPlanFilePath == toolPlanURL.path)
+        #expect(store.transcript(forTab: session.tabID)?.planFilePath == toolPlanURL.path)
+    }
+
     /// Polls with no deadline: several conditions read plain test state that
     /// observation cannot see, and a loaded run can starve any fixed budget.
     private func waitUntil(_ condition: () -> Bool) async throws {

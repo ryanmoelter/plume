@@ -534,4 +534,206 @@ struct AntigravityItemStoreTests {
         #expect(call.name == "SwitchMode")
         #expect(call.interactive == nil)
     }
+
+    @Test func detectsWriteFileBrainPlanArtifactWithArtifactMetadata() throws {
+        let store = AntigravityItemStore()
+        let tabID = UUID()
+        let planPath = "/Users/tester/.gemini/antigravity-cli/brain/conv-123/implementation_plan.md"
+
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("call_write_plan"),
+            "name": .string("write_file"),
+            "kind": .string("edit"),
+            "status": .string("completed"),
+            "rawInput": .object([
+                "Path": .string(planPath),
+                "Content": .string("# Plan\n\n1. Build it"),
+                "ArtifactMetadata": .object([
+                    "UserFacing": .bool(true),
+                    "RequestFeedback": .bool(true),
+                    "Summary": .string("Implementation plan")
+                ])
+            ])
+        ]))
+
+        let transcript = try #require(store.transcript(forTab: tabID))
+        #expect(transcript.planFilePath == planPath)
+        #expect(store.planFilePath(forTab: tabID) == planPath)
+
+        // Tool call still renders as a normal edit tool call, not ExitPlanMode.
+        guard case .toolCall(let call)? = transcript.messages.first?.blocks.first else {
+            Issue.record("expected toolCall block")
+            return
+        }
+        #expect(call.name == "Edit")
+        #expect(call.interactive == nil)
+
+        // Snake-case artifact_metadata with UserFacing only (no "plan" in filename) also qualifies.
+        let tabID2 = UUID()
+        let designPath = "/Users/tester/.gemini/antigravity-cli/brain/conv-456/architecture.md"
+        store.applySessionUpdate(tabID: tabID2, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("call_write_design"),
+            "name": .string("write_file"),
+            "status": .string("completed"),
+            "rawInput": .object([
+                "file_path": .string(designPath),
+                "artifact_metadata": .object([
+                    "user_facing": .bool(true),
+                    "request_feedback": .bool(false)
+                ])
+            ])
+        ]))
+        #expect(store.transcript(forTab: tabID2)?.planFilePath == designPath)
+    }
+
+    @Test func editFileOnBrainPlanSetsAndPreservesPlanFilePath() throws {
+        let store = AntigravityItemStore()
+        let tabID = UUID()
+        let planPath = "/Users/tester/.gemini/antigravity-cli/brain/conv-edit/Migration_Plan.md"
+
+        // edit_file with no ArtifactMetadata still matches *plan*.md in brain/<conv>/.
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("call_edit_plan"),
+            "name": .string("edit_file"),
+            "status": .string("completed"),
+            "rawInput": .object([
+                "Path": .string(planPath),
+                "Target": .string("old"),
+                "Replacement": .string("new")
+            ])
+        ]))
+        #expect(store.transcript(forTab: tabID)?.planFilePath == planPath)
+
+        // kind == "edit" with path only in locations also detects *plan*.md.
+        let tabID2 = UUID()
+        let locationsPlanPath = "/Users/tester/.gemini/antigravity-cli/brain/conv-loc/plan.md"
+        store.applySessionUpdate(tabID: tabID2, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("call_loc_plan"),
+            "kind": .string("edit"),
+            "status": .string("completed"),
+            "locations": .array([.object(["path": .string(locationsPlanPath)])])
+        ]))
+        #expect(store.transcript(forTab: tabID2)?.planFilePath == locationsPlanPath)
+
+        // Editing an already-tracked non-"plan"-named artifact preserves it.
+        let tabID3 = UUID()
+        let customPath = "/Users/tester/.gemini/antigravity-cli/brain/conv-custom/spec.md"
+        store.applySessionUpdate(tabID: tabID3, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("call_write_spec"),
+            "name": .string("write_file"),
+            "status": .string("completed"),
+            "rawInput": .object([
+                "Path": .string(customPath),
+                "ArtifactMetadata": .object(["RequestFeedback": .bool(true)])
+            ])
+        ]))
+        #expect(store.transcript(forTab: tabID3)?.planFilePath == customPath)
+
+        store.applySessionUpdate(tabID: tabID3, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("call_edit_spec"),
+            "name": .string("edit_file"),
+            "status": .string("completed"),
+            "rawInput": .object(["Path": .string(customPath)])
+        ]))
+        #expect(store.transcript(forTab: tabID3)?.planFilePath == customPath)
+    }
+
+    @Test func ignoresWalkthroughScratchAndSystemGeneratedArtifactsWithoutOverwritingPlan() throws {
+        let store = AntigravityItemStore()
+        let tabID = UUID()
+        let planPath = "/Users/tester/.gemini/antigravity-cli/brain/conv-789/plan.md"
+
+        // Walkthrough before any plan is ignored.
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("call_walkthrough_1"),
+            "name": .string("write_file"),
+            "status": .string("completed"),
+            "rawInput": .object([
+                "Path": .string("/Users/tester/.gemini/antigravity-cli/brain/conv-789/walkthrough.md"),
+                "ArtifactMetadata": .object(["UserFacing": .bool(true), "RequestFeedback": .bool(true)])
+            ])
+        ]))
+        #expect(store.transcript(forTab: tabID)?.planFilePath == nil)
+
+        // Record a real plan file.
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("call_plan"),
+            "name": .string("write_file"),
+            "status": .string("completed"),
+            "rawInput": .object([
+                "Path": .string(planPath),
+                "ArtifactMetadata": .object(["UserFacing": .bool(true), "RequestFeedback": .bool(true)])
+            ])
+        ]))
+        #expect(store.transcript(forTab: tabID)?.planFilePath == planPath)
+
+        // Subsequent walkthrough.md, scratch/*.md, and .system_generated/*.md must not overwrite it.
+        let ignoredPaths = [
+            "/Users/tester/.gemini/antigravity-cli/brain/conv-789/Walkthrough.md",
+            "/Users/tester/.gemini/antigravity-cli/brain/conv-789/scratch/plan.md",
+            "/Users/tester/.gemini/antigravity-cli/brain/conv-789/.system_generated/plan.md",
+            "/Users/tester/.gemini/antigravity-cli/brain/conv-789/.hidden_plan.md"
+        ]
+        for (index, ignoredPath) in ignoredPaths.enumerated() {
+            store.applySessionUpdate(tabID: tabID, update: .object([
+                "sessionUpdate": .string("tool_call"),
+                "toolCallId": .string("call_ignored_\(index)"),
+                "name": .string("write_file"),
+                "status": .string("completed"),
+                "rawInput": .object([
+                    "Path": .string(ignoredPath),
+                    "ArtifactMetadata": .object(["UserFacing": .bool(true), "RequestFeedback": .bool(true)])
+                ])
+            ]))
+            #expect(store.transcript(forTab: tabID)?.planFilePath == planPath)
+        }
+    }
+
+    @Test func nonBrainMarkdownFilesAreNotMisclassifiedAsPlanFiles() throws {
+        let store = AntigravityItemStore()
+        let tabID = UUID()
+
+        let nonBrainPaths = [
+            "/Users/tester/Development/plume/README.md",
+            "/Users/tester/Development/plume/docs/plan.md",
+            "/tmp/implementation_plan.md",
+            "/Users/tester/.gemini/antigravity-cli/brain/conv-1/notes.txt"
+        ]
+        for (index, path) in nonBrainPaths.enumerated() {
+            store.applySessionUpdate(tabID: tabID, update: .object([
+                "sessionUpdate": .string("tool_call"),
+                "toolCallId": .string("call_non_brain_\(index)"),
+                "name": .string("write_file"),
+                "kind": .string("edit"),
+                "status": .string("completed"),
+                "rawInput": .object([
+                    "Path": .string(path),
+                    "ArtifactMetadata": .object(["UserFacing": .bool(true), "RequestFeedback": .bool(true)])
+                ])
+            ]))
+        }
+
+        #expect(store.transcript(forTab: tabID)?.planFilePath == nil)
+    }
+
+    @Test func setPlanFilePathIfUnsetDoesNotOverwriteDetectedPlan() {
+        let store = AntigravityItemStore()
+        let tabID = UUID()
+        let firstPath = "/Users/tester/.gemini/antigravity-cli/brain/conv-1/first_plan.md"
+        let secondPath = "/Users/tester/.gemini/antigravity-cli/brain/conv-1/second_plan.md"
+
+        store.setPlanFilePathIfUnset(firstPath, forTab: tabID)
+        #expect(store.transcript(forTab: tabID)?.planFilePath == firstPath)
+
+        store.setPlanFilePathIfUnset(secondPath, forTab: tabID)
+        #expect(store.transcript(forTab: tabID)?.planFilePath == firstPath)
+    }
 }

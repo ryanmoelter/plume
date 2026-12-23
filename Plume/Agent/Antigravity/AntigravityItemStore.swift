@@ -124,6 +124,21 @@ final class AntigravityItemStore {
         return snapshot
     }
 
+    func planFilePath(forTab tabID: UUID) -> String? {
+        tabs[tabID]?.planFilePath
+    }
+
+    /// Records a discovered plan file path without overwriting one already
+    /// detected from tool calls.
+    func setPlanFilePathIfUnset(_ path: String, forTab tabID: UUID) {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        var state = tabs[tabID] ?? TabState()
+        guard state.planFilePath == nil else { return }
+        state.planFilePath = trimmed
+        commit(state, forTab: tabID)
+    }
+
     func transcript(forTab tabID: UUID) -> Transcript? {
         guard let state = tabs[tabID] else { return nil }
         let messages = state.order.compactMap { id -> ChatMessage? in
@@ -399,6 +414,18 @@ final class AntigravityItemStore {
             if let planPath = snapshot.planFilePath {
                 state.planFilePath = planPath
             }
+        } else if let artifactPlanPath = Self.extractPlanArtifactFilePath(
+            rawToolName: snapshot.rawToolName,
+            title: snapshot.title,
+            kind: snapshot.kind,
+            rawInput: snapshot.rawInput,
+            locations: snapshot.locations,
+            existingPlanFilePath: state.planFilePath
+        ) {
+            state.planFilePath = artifactPlanPath
+            if snapshot.status == "completed" {
+                PlanFileExistence.invalidate(artifactPlanPath)
+            }
         }
 
         let isLive = Self.isToolCallLive(status: snapshot.status)
@@ -659,6 +686,94 @@ final class AntigravityItemStore {
             ?? locations.first?["path"]?.stringValue?.trimmedNonEmpty
 
         return (markdown, filePath)
+    }
+
+    nonisolated static func isPlanArtifactToolCall(
+        rawToolName: String?,
+        title: String?,
+        kind: String?
+    ) -> Bool {
+        let normalizedName = rawToolName?.trimmedNonEmpty?.lowercased()
+        let normalizedTitle = title?.trimmedNonEmpty?.lowercased()
+        return normalizedName == "write_file"
+            || normalizedName == "edit_file"
+            || normalizedTitle == "write_file"
+            || normalizedTitle == "edit_file"
+            || kind?.lowercased() == "edit"
+    }
+
+    nonisolated static func extractPlanArtifactFilePath(
+        rawToolName: String?,
+        title: String?,
+        kind: String?,
+        rawInput: JSONValue?,
+        locations: [JSONValue] = [],
+        existingPlanFilePath: String? = nil
+    ) -> String? {
+        guard isPlanArtifactToolCall(rawToolName: rawToolName, title: title, kind: kind) else {
+            return nil
+        }
+        guard let rawPath = rawInput?["Path"]?.stringValue?.trimmedNonEmpty
+            ?? rawInput?["path"]?.stringValue?.trimmedNonEmpty
+            ?? rawInput?["file_path"]?.stringValue?.trimmedNonEmpty
+            ?? locations.first?["path"]?.stringValue?.trimmedNonEmpty
+        else { return nil }
+
+        let expandedPath = (rawPath as NSString).expandingTildeInPath
+        guard let fileName = brainArtifactFileName(for: expandedPath) else {
+            return nil
+        }
+
+        let metadata = rawInput?["ArtifactMetadata"] ?? rawInput?["artifact_metadata"]
+        let requestsFeedback = metadata?["RequestFeedback"]?.boolValue == true
+            || metadata?["request_feedback"]?.boolValue == true
+        let isUserFacing = metadata?["UserFacing"]?.boolValue == true
+            || metadata?["user_facing"]?.boolValue == true
+        if requestsFeedback || isUserFacing {
+            return expandedPath
+        }
+
+        // For edit_file or tool updates whose ArtifactMetadata was stripped,
+        // accept brain markdown files named *plan*.md or edits to an already-tracked plan.
+        if metadata == nil || metadata == .null {
+            if fileName.lowercased().contains("plan") {
+                return expandedPath
+            }
+            if let existingPlanFilePath,
+               normalizedArtifactPath(existingPlanFilePath) == normalizedArtifactPath(expandedPath) {
+                return expandedPath
+            }
+        }
+        return nil
+    }
+
+    /// Returns the basename when `path` is a `.md` file directly inside
+    /// `.../brain/<conversation-id>/` (excluding `scratch/`, `.system_generated/`,
+    /// hidden files, and `walkthrough.md`).
+    nonisolated static func brainArtifactFileName(for path: String) -> String? {
+        let components = URL(fileURLWithPath: path).standardized.pathComponents
+        guard components.count >= 3 else { return nil }
+        let fileName = components[components.count - 1]
+        let conversationDir = components[components.count - 2]
+        let brainDir = components[components.count - 3]
+
+        guard brainDir == "brain",
+              !conversationDir.isEmpty,
+              !conversationDir.hasPrefix("."),
+              conversationDir.lowercased() != "scratch",
+              !fileName.isEmpty,
+              !fileName.hasPrefix(".")
+        else { return nil }
+
+        let lowered = fileName.lowercased()
+        guard lowered.hasSuffix(".md"), lowered != "walkthrough.md" else {
+            return nil
+        }
+        return fileName
+    }
+
+    private nonisolated static func normalizedArtifactPath(_ path: String) -> String {
+        URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardized.path
     }
 
     private static func toolDetail(

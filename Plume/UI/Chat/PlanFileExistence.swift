@@ -28,6 +28,11 @@ enum PlanFileExistence {
         return exists
     }
 
+    /// Drops one cached entry so a newly written file is seen immediately.
+    static func invalidate(_ path: String) {
+        entries.removeValue(forKey: path)
+    }
+
     /// Drops the cache. For tests.
     static func reset() {
         entries.removeAll()
