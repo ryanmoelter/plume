@@ -46,6 +46,17 @@ struct ControlInputTests {
         #expect(item.title == "Next Task, current")
     }
 
+    @Test func anUppercaseKeyEquivalentImpliesShift() {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Search With Google", action: nil, keyEquivalent: "L")
+        menu.addItem(withTitle: "Open Location", action: nil, keyEquivalent: "l")
+        func title(_ modifiers: EventModifiers) -> String? {
+            InProcessControlBackend.menuItem(matching: MenuShortcut("l", modifiers: modifiers), in: menu)?.title
+        }
+        #expect(title(.command) == "Open Location")
+        #expect(title([.command, .shift]) == "Search With Google")
+    }
+
     /// A main menu whose items are out of date until its delegate updates them.
     @MainActor private final class DelegatedMenu: NSObject, NSMenuDelegate {
         let main = NSMenu()

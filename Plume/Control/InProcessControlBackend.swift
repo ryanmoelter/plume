@@ -452,8 +452,11 @@ final class InProcessControlBackend: ControlBackend {
         func search(_ menu: NSMenu) -> NSMenuItem? {
             refresh(menu)
             for item in menu.items {
-                if item.keyEquivalent.lowercased() == shortcut.menuItemKeyEquivalent.lowercased(),
-                   MenuShortcut.deviceIndependentFlags(item.keyEquivalentModifierMask) == wanted {
+                let key = item.keyEquivalent
+                // An uppercase key equivalent implies Shift, as in Services.
+                let mask = item.keyEquivalentModifierMask.union(key == key.lowercased() ? [] : .shift)
+                if key.lowercased() == shortcut.menuItemKeyEquivalent.lowercased(),
+                   MenuShortcut.deviceIndependentFlags(mask) == wanted {
                     return item
                 }
                 if let submenu = item.submenu, let found = search(submenu) { return found }
