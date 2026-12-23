@@ -273,17 +273,8 @@ struct PullRequestStackGroup: View, ThemedView {
                 color: colors.foreground,
                 opacity: colors.emphasis[.disabled]
             )
-            if let issues, let highlight = lineHover?.highlight {
-                let isLit = highlight.key.map { StackGraphLines.highlightsInStack(key: $0, rows: rows) } ?? false
-                StackGraphHighlight(
-                    rows: rows,
-                    anchors: anchors,
-                    highlight: highlight,
-                    isLit: isLit,
-                    progress: isLit ? highlight.progress : 0,
-                    strength: highlight.strength,
-                    color: colors.selection
-                )
+            if let issues {
+                StackGraphHighlight(rows: rows, anchors: anchors)
                 StackCollapseTargets(rows: rows, anchors: anchors, collapse: issues.toggle)
             }
         }
@@ -616,31 +607,26 @@ private struct StackGraphLines: View {
         return bottom > node.maxY ? CGRect(x: node.minX, y: node.minY, width: node.width, height: bottom - node.minY) : node
     }
 
-    /// Whether `key`'s collapse line runs through the stack.
-    static func highlightsInStack(key: String, rows: [InfoPaneFacts.StackFacts.GraphRow]) -> Bool {
-        rows.contains { row in
-            switch row.kind {
-            case .issue(let id, _, isExpanded: true): id == key
-            case .branch(let branch): InfoPaneLinkedWork.stackExpansionKey(branch.name) == key
-            default: false
-            }
-        }
+    struct HighlightSegment: Identifiable {
+        let id: String
+        let key: String
+        let x: CGFloat
+        let top: CGFloat
+        let bottom: CGFloat
     }
 
-    /// `key`'s collapse line in the stack: an expanded issue's line beside its
-    /// branches and the line through them, or a flipped branch's own line
-    /// beside its issues.
-    static func highlightPath(
-        key: String,
+    /// The lengths of every collapse line in the stack: an expanded issue's
+    /// line beside its branches and the line through them, and a flipped
+    /// branch's own line beside its issues.
+    static func highlightSegments(
         rows: [InfoPaneFacts.StackFacts.GraphRow],
         anchors: [String: StackGraphAnchors.Entry],
         in proxy: GeometryProxy
-    ) -> Path {
-        var path = Path()
-        func line(x: CGFloat, from top: CGFloat, to bottom: CGFloat) {
+    ) -> [HighlightSegment] {
+        var segments: [HighlightSegment] = []
+        func add(_ row: InfoPaneFacts.StackFacts.GraphRow, key: String, x: CGFloat, from top: CGFloat, to bottom: CGFloat) {
             guard bottom > top else { return }
-            path.move(to: CGPoint(x: x, y: top))
-            path.addLine(to: CGPoint(x: x, y: bottom))
+            segments.append(HighlightSegment(id: "\(row.id):\(key)", key: key, x: x, top: top, bottom: bottom))
         }
         let gap = StackGraphLayout.nodeGap
         let trunkID = rows.first { if case .trunk = $0.kind { true } else { false } }?.id
@@ -648,22 +634,24 @@ private struct StackGraphLines: View {
             guard let nodeAnchor = anchors[row.id]?.node else { continue }
             let node = proxy[nodeAnchor]
             switch row.kind {
-            case .issue(let id, _, isExpanded: true) where id == key:
+            case .issue(let id, _, isExpanded: true):
                 guard let parentID = row.parentID, let parentNode = anchors[parentID]?.node,
                       let block = anchors[row.lastBranchID ?? row.id]?.block else { continue }
                 let joinY = parentID == trunkID ? proxy[parentNode].minY : proxy[block].maxY
-                line(x: node.midX, from: node.maxY + gap, to: bendNode(of: row, node: node, joinY: joinY).maxY + gap)
+                add(row, key: id, x: node.midX, from: node.maxY + gap, to: bendNode(of: row, node: node, joinY: joinY).maxY + gap)
             case .branch(let branch):
-                if row.issueID == key, let parentID = row.parentID, let parentNode = anchors[parentID]?.node {
-                    line(x: node.midX, from: node.maxY + gap, to: proxy[parentNode].minY - gap)
-                } else if InfoPaneLinkedWork.stackExpansionKey(branch.name) == key, let block = anchors[row.id]?.block {
-                    line(x: node.midX, from: node.maxY + gap, to: proxy[block].maxY)
+                if let issueID = row.issueID, let parentID = row.parentID, let parentNode = anchors[parentID]?.node {
+                    add(row, key: issueID, x: node.midX, from: node.maxY + gap, to: proxy[parentNode].minY - gap)
+                }
+                let flippedKey = InfoPaneLinkedWork.stackExpansionKey(branch.name)
+                if flippedKey != row.issueID, let block = anchors[row.id]?.block {
+                    add(row, key: flippedKey, x: node.midX, from: node.maxY + gap, to: proxy[block].maxY)
                 }
             default:
                 break
             }
         }
-        return path
+        return segments
     }
 
     private struct TrunkLine {
@@ -677,34 +665,18 @@ private struct StackGraphLines: View {
     }
 }
 
-/// The hovered collapse line's lengths in the stack, in the selection colour.
-/// The spread reaches them the way it reaches an `IssueIndentLine`, and
-/// interpolating its own `progress` keeps the redrawing to the transition.
-private struct StackGraphHighlight: View, Animatable {
+/// The stack's lengths of the collapse lines, which light like an
+/// `IssueIndentLine`.
+private struct StackGraphHighlight: View {
     let rows: [InfoPaneFacts.StackFacts.GraphRow]
     let anchors: [String: StackGraphAnchors.Entry]
-    let highlight: CollapseLineHighlight
-    let isLit: Bool
-    var progress: Double
-    var strength: Double
-    let color: Color
-
-    var animatableData: AnimatablePair<Double, Double> {
-        get { AnimatablePair(progress, strength) }
-        set { (progress, strength) = (newValue.first, newValue.second) }
-    }
 
     var body: some View {
         GeometryReader { proxy in
-            if isLit, let key = highlight.key {
-                let path = StackGraphLines.highlightPath(key: key, rows: rows, anchors: anchors, in: proxy)
-                let frame = proxy.frame(in: CollapseLineHighlight.space)
-                let reach = min(highlight.reach(progress: progress), frame.height + abs(highlight.originY - frame.minY))
-                Canvas { context, size in
-                    context.clip(to: Path(CGRect(x: 0, y: highlight.originY - frame.minY - reach, width: size.width, height: 2 * reach)))
-                    context.opacity = strength * (highlight.isPlainFade ? progress : 1)
-                    context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                }
+            ForEach(StackGraphLines.highlightSegments(rows: rows, anchors: anchors, in: proxy)) { segment in
+                CollapseLineStroke(key: segment.key, draws: false)
+                    .frame(width: 1, height: segment.bottom - segment.top)
+                    .position(x: segment.x, y: (segment.top + segment.bottom) / 2)
             }
         }
         .allowsHitTesting(false)
