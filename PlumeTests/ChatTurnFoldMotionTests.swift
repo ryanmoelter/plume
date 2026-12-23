@@ -421,6 +421,30 @@ struct ChatTurnFoldMotionTests {
         #expect(controller.opacity(of: indicator.id) == 0)
     }
 
+    @Test func aLeavingIndicatorHoldsItsPlaceBelowTheGap() throws {
+        let (controller, window) = makeList()
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+
+        let reply = piece("r/0", content: .markdown(.paragraph("The reply."), index: 0))
+        var indicator = piece(ChatPieceSplitter.workingID, content: .working)
+        indicator.topInset = 32
+        indicator.turnKey = nil
+        controller.update(ChatListInputs(pieces: [reply, indicator]))
+        layOut(controller)
+        try #require(controller.foldContentTop(of: indicator.id) == nil)
+
+        controller.update(ChatListInputs(pieces: [reply]))
+        #expect(controller.foldContentTop(of: indicator.id) == 32)
+        #expect(controller.clipsContent(of: indicator.id) == false)
+
+        controller.update(ChatListInputs(pieces: [reply, indicator]))
+        #expect(controller.foldContentTop(of: indicator.id) == nil)
+        #expect(controller.clipsContent(of: indicator.id) == true)
+    }
+
     /// The rows a turn folds away fade out together, then close toward the
     /// row that sums them up, wherever it sits: below them as the turn ends,
     /// above them as the reader folds it. Neither it nor the reply is ever
