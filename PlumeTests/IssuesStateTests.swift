@@ -147,6 +147,37 @@ struct IssuesStateTests {
         await last.request?.value
         #expect(state.rows.isEmpty)
         #expect(last.detail?.row.assigneeID == "sam")
+
+        state.reload()
+        await state.request?.value
+        #expect(state.rows.isEmpty)
+        last.update(.assignee("alex"))
+        await last.request?.value
+        #expect(state.rows.map(\.id) == ["APP-119"])
+    }
+
+    @Test func listRefreshUpdatesOpenDetailWithoutClearingDraft() async throws {
+        let store = LinearStore(cacheDirectory: nil)
+        let fixture = LinearBrowserFixture(scenario: "standard")
+        store.browserFixture = fixture
+        let state = IssuesState(store: store)
+        state.configure(state.accounts)
+        await state.request?.value
+        let session = try await open(state)
+        let cached = try #require(session.detail)
+        session.draft = "Keep this draft"
+        _ = try await fixture.update(issueID: cached.row.id, change: .priority(1))
+        let comment = try await fixture.comment(issueID: cached.row.id, body: "New remote comment")
+
+        state.reload()
+        await state.request?.value
+        #expect(session.detail?.row.priority == 1)
+        #expect(!session.loading)
+        #expect(!session.refreshing)
+        await session.request?.value
+        #expect(session.detail?.comments.last == comment)
+        #expect(session.detail?.activity.last?.action == "set priority to Urgent")
+        #expect(session.draft == "Keep this draft")
     }
 
     @Test func editsReachBothCachedListsAndSurvivePendingRefresh() async throws {

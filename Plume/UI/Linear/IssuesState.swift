@@ -50,6 +50,7 @@ final class IssuesState {
     }
 
     private var workflows: [LinearAccount: [String: [LinearWorkflowState]]] = [:]
+    private var inferredViewerIDs: [LinearAccount: String] = [:]
     private var lists: [ListKey: [LinearBrowserIssue]] = [:]
     private var details: [DetailKey: IssueDetailState] = [:]
     @ObservationIgnored private(set) var request: Task<Void, Never>?
@@ -81,6 +82,7 @@ final class IssuesState {
 
     func discardDisconnectedAccounts(_ accounts: [LinearAccount]) {
         workflows = workflows.filter { accounts.contains($0.key) }
+        inferredViewerIDs = inferredViewerIDs.filter { accounts.contains($0.key) }
         lists = lists.filter { accounts.contains($0.key.account) }
         for (key, session) in details where !accounts.contains(key.account) {
             session.disconnect()
@@ -128,6 +130,9 @@ final class IssuesState {
             do {
                 let results = try await store.browserIssues(orgID: account.id, filter: key.filter)
                 guard !Task.isCancelled, accounts.contains(account) else { return }
+                if account.viewerID == nil, key.filter == .assignedToMe, let viewerID = results.first?.assigneeID {
+                    inferredViewerIDs[account] = viewerID
+                }
                 lists[key] = results
                 for row in results {
                     details[DetailKey(account: account, id: row.id)]?.accept(row)
@@ -194,11 +199,10 @@ final class IssuesState {
         if let detail = session(for: account, issueID: row.id)?.detail, detail.row.snapshot.teamID == row.snapshot.teamID {
             workflows[account, default: [:]][row.snapshot.teamID] = detail.states
         }
+        let viewerID = account.viewerID ?? inferredViewerIDs[account]
         for (key, rows) in lists where key.account == account {
             let index = rows.firstIndex { $0.id == row.id }
             if let index, rows[index].updatedAt > row.updatedAt { continue }
-            // Older accounts lack a viewer ID. Their server-filtered rows identify the viewer.
-            let viewerID = account.viewerID ?? rows.first?.assigneeID
             let belongs = switch key.filter {
             case .assignedToMe: row.assigneeID != nil && row.assigneeID == viewerID
             case .currentCycle: row.inCurrentCycle
@@ -231,6 +235,7 @@ final class IssueDetailState {
     private(set) var detailError: String?
     private(set) var saveError: String?
     private var fetchPhase: FetchPhase?
+    private var pendingListUpdate: Date?
     private(set) var saving = false
     var draft = ""
     @ObservationIgnored private(set) var request: Task<Void, Never>?
@@ -250,18 +255,17 @@ final class IssueDetailState {
     func disconnect() {
         request?.cancel()
         fetchPhase = nil
+        pendingListUpdate = nil
         detail = nil
         draft = ""
     }
 
     func accept(_ row: LinearBrowserIssue) {
-        guard let current = detail?.row, row.updatedAt > current.updatedAt else { return }
-        if current.snapshot.teamID != row.snapshot.teamID {
-            guard !saving, connected else { return }
-            startFetch(fetchPhase ?? .background)
-        } else {
-            detail?.row = row
-        }
+        guard connected, let current = detail?.row, row.updatedAt > current.updatedAt else { return }
+        if let pendingListUpdate, row.updatedAt <= pendingListUpdate { return }
+        pendingListUpdate = row.updatedAt
+        if current.snapshot.teamID == row.snapshot.teamID { detail?.row = row }
+        if !saving { startFetch(fetchPhase ?? .background) }
     }
 
     func reload() {
@@ -291,6 +295,8 @@ final class IssueDetailState {
             let result = try await store.browserDetail(orgID: account.id, issueID: issueID)
             guard !Task.isCancelled, connected else { return }
             if let current = detail?.row, current.updatedAt > result.row.updatedAt { return }
+            if let pendingListUpdate, pendingListUpdate > result.row.updatedAt { return }
+            pendingListUpdate = nil
             detailError = nil
             detail = result
             reconcile(result.row)
@@ -304,6 +310,7 @@ final class IssueDetailState {
         save {
             let row = try await self.store.browserUpdate(orgID: self.account.id, issueID: self.issueID, change: change)
             guard !Task.isCancelled, self.connected else { return }
+            if let pendingListUpdate = self.pendingListUpdate, pendingListUpdate > row.updatedAt { return }
             self.detail?.row = row
             self.reconcile(row)
         }
@@ -335,7 +342,7 @@ final class IssueDetailState {
             }
             guard !Task.isCancelled else { return }
             saving = false
-            if saveError == nil {
+            if saveError == nil || pendingListUpdate != nil {
                 fetchPhase = .background
                 await fetch()
             }
