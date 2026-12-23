@@ -507,7 +507,7 @@ struct StackLookupFailedMark: View {
 
 /// The bounds of each row's node glyph, and of the row with anything under
 /// it, such as the current branch's checks.
-private struct StackGraphAnchors: PreferenceKey {
+struct StackGraphAnchors: PreferenceKey {
     struct Entry {
         var node: Anchor<CGRect>?
         var block: Anchor<CGRect>?
@@ -529,7 +529,7 @@ private struct StackGraphAnchors: PreferenceKey {
 /// Every line strokes in opaque `color` within one layer drawn at `opacity`,
 /// so where lines overlap they don't darken, and the trunk's line fades from
 /// exactly the other lines' strength.
-private struct StackGraphLines: View {
+struct StackGraphLines: View {
     let rows: [InfoPaneFacts.StackFacts.GraphRow]
     let anchors: [String: StackGraphAnchors.Entry]
     let isTrunkAhead: Bool
@@ -613,39 +613,50 @@ private struct StackGraphLines: View {
         let x: CGFloat
         let top: CGFloat
         let bottom: CGFloat
+        /// In the segment's own coordinates, `x` across and `top` down.
+        var bend: StackGraphLayout.Bend?
     }
 
     /// The lengths of every collapse line in the stack: an expanded issue's
-    /// line beside its branches and the line through them, and a flipped
-    /// branch's own line beside its issues.
+    /// line beside its branches and on round its bend, the line through
+    /// them, and a flipped branch's own line beside its issues.
     static func highlightSegments(
         rows: [InfoPaneFacts.StackFacts.GraphRow],
-        anchors: [String: StackGraphAnchors.Entry],
-        in proxy: GeometryProxy
+        nodeRect: (String) -> CGRect?,
+        blockRect: (String) -> CGRect?
     ) -> [HighlightSegment] {
         var segments: [HighlightSegment] = []
-        func add(_ row: InfoPaneFacts.StackFacts.GraphRow, key: String, x: CGFloat, from top: CGFloat, to bottom: CGFloat) {
+        func add(
+            _ row: InfoPaneFacts.StackFacts.GraphRow, key: String, x: CGFloat, from top: CGFloat, to bottom: CGFloat,
+            bend: StackGraphLayout.Bend? = nil
+        ) {
             guard bottom > top else { return }
-            segments.append(HighlightSegment(id: "\(row.id):\(key)", key: key, x: x, top: top, bottom: bottom))
+            segments.append(HighlightSegment(id: "\(row.id):\(key)", key: key, x: x, top: top, bottom: bottom, bend: bend))
         }
         let gap = StackGraphLayout.nodeGap
         let trunkID = rows.first { if case .trunk = $0.kind { true } else { false } }?.id
         for row in rows {
-            guard let nodeAnchor = anchors[row.id]?.node else { continue }
-            let node = proxy[nodeAnchor]
+            guard let node = nodeRect(row.id) else { continue }
             switch row.kind {
             case .issue(let id, _, isExpanded: true):
-                guard let parentID = row.parentID, let parentNode = anchors[parentID]?.node,
-                      let block = anchors[row.lastBranchID ?? row.id]?.block else { continue }
-                let joinY = parentID == trunkID ? proxy[parentNode].minY : proxy[block].maxY
-                add(row, key: id, x: node.midX, from: node.maxY + gap, to: bendNode(of: row, node: node, joinY: joinY).maxY + gap)
+                guard let parentID = row.parentID, let parent = nodeRect(parentID),
+                      let block = blockRect(row.lastBranchID ?? row.id) else { continue }
+                let joinY = parentID == trunkID ? parent.minY : block.maxY
+                let top = node.maxY + gap
+                let bendTop = bendNode(of: row, node: node, joinY: joinY).maxY + gap
+                let bend = StackGraphLayout.Bend(
+                    from: CGPoint(x: 0, y: bendTop - top),
+                    to: CGPoint(x: parent.midX - node.midX, y: parent.minY - gap - top),
+                    joinY: joinY - top
+                )
+                add(row, key: id, x: node.midX, from: top, to: bend.map { top + $0.end.y } ?? bendTop, bend: bend)
             case .branch(let branch):
-                if let issueID = row.issueID, let parentID = row.parentID, let parentNode = anchors[parentID]?.node {
-                    add(row, key: issueID, x: node.midX, from: node.maxY + gap, to: proxy[parentNode].minY - gap)
+                if let issueID = row.issueID, let parentID = row.parentID, let parent = nodeRect(parentID) {
+                    add(row, key: issueID, x: node.midX, from: node.maxY + gap, to: parent.minY - gap)
                 }
                 let flippedKey = InfoPaneLinkedWork.stackExpansionKey(branch.name)
-                if flippedKey != row.issueID, let block = anchors[row.id]?.block {
-                    add(row, key: flippedKey, x: node.midX, from: node.maxY + gap, to: proxy[block].maxY)
+                if flippedKey != row.issueID, let block = blockRect(row.id) {
+                    add(row, key: flippedKey, x: node.midX, from: node.maxY + gap, to: block.maxY)
                 }
             default:
                 break
@@ -673,8 +684,13 @@ private struct StackGraphHighlight: View {
 
     var body: some View {
         GeometryReader { proxy in
-            ForEach(StackGraphLines.highlightSegments(rows: rows, anchors: anchors, in: proxy)) { segment in
-                CollapseLineStroke(key: segment.key, draws: false)
+            let segments = StackGraphLines.highlightSegments(
+                rows: rows,
+                nodeRect: { id in anchors[id]?.node.map { proxy[$0] } },
+                blockRect: { id in anchors[id]?.block.map { proxy[$0] } }
+            )
+            ForEach(segments) { segment in
+                CollapseLineStroke(key: segment.key, draws: false, bend: segment.bend)
                     .frame(width: 1, height: segment.bottom - segment.top)
                     .position(x: segment.x, y: (segment.top + segment.bottom) / 2)
             }

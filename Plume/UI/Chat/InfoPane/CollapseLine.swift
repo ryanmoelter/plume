@@ -64,18 +64,91 @@ struct CollapseLineLitStroke: Equatable {
         fadeFraction = reach.isFinite ? min(CollapseLineHighlight.edgeFade / (2 * reach), 0.5) : 0
     }
 
-    var stopLocations: [CGFloat] { [0, fadeFraction, 1 - fadeFraction, 1] }
+    /// The gradient down `path` that fades each end of the spread, nil where
+    /// it has no soft end. A gradient only varies with y, so its stops sit at
+    /// the y of each distance, which follows the fade round a bend.
+    func fade(along path: CollapseLinePath) -> (top: CGFloat, bottom: CGFloat, stops: [(location: CGFloat, alpha: Double)])? {
+        guard fadeFraction > 0, spreadTop.isFinite else { return nil }
+        let length = fadeFraction * (spreadBottom - spreadTop)
+        let steps = 0...6
+        let fadeIn = steps.map { step in
+            let share = Double(step) / Double(steps.upperBound)
+            return (y: path.y(atDistance: spreadTop + share * length), alpha: share)
+        }
+        let fadeOut = steps.map { step in
+            let share = Double(step) / Double(steps.upperBound)
+            return (y: path.y(atDistance: spreadBottom - length + share * length), alpha: 1 - share)
+        }
+        let samples = fadeIn + fadeOut
+        let (first, last) = (samples[0].y, samples[samples.count - 1].y)
+        return (first, last, samples.map { (($0.y - first) / (last - first), $0.alpha) })
+    }
 
-    func shading(_ color: Color) -> AnyShapeStyle {
-        guard fadeFraction > 0, spreadTop.isFinite else { return AnyShapeStyle(color) }
-        let clear = color.opacity(0)
-        let stops = zip([clear, color, color, clear], stopLocations).map { Gradient.Stop(color: $0, location: $1) }
-        let height = bottom - top
+    func shading(_ color: Color, along path: CollapseLinePath, height: CGFloat) -> AnyShapeStyle {
+        guard let fade = fade(along: path) else { return AnyShapeStyle(color) }
         return AnyShapeStyle(LinearGradient(
-            stops: stops,
-            startPoint: UnitPoint(x: 0.5, y: (spreadTop - top) / height),
-            endPoint: UnitPoint(x: 0.5, y: (spreadBottom - top) / height)
+            stops: fade.stops.map { Gradient.Stop(color: color.opacity($0.alpha), location: $0.location) },
+            startPoint: UnitPoint(x: 0.5, y: fade.top / height),
+            endPoint: UnitPoint(x: 0.5, y: fade.bottom / height)
         ))
+    }
+}
+
+/// The course of one drawn length of a line: straight down from (0, 0), then
+/// round `bend` where a fork's line leaves for its parent's lane. Distances
+/// along it are what the spread travels.
+struct CollapseLinePath {
+    let bend: StackGraphLayout.Bend?
+    private let straight: CGFloat
+    /// The distance round the bend to each of its evenly spaced parameters.
+    private let bendDistances: [CGFloat]
+
+    var length: CGFloat { straight + (bendDistances.last ?? 0) }
+
+    /// `height` is the whole course's, so a bend ends at it.
+    init(height: CGFloat, bend: StackGraphLayout.Bend? = nil) {
+        self.bend = bend
+        straight = bend?.start.y ?? height
+        guard let bend else {
+            bendDistances = []
+            return
+        }
+        var distances: [CGFloat] = [0]
+        var previous = bend.start
+        for step in 1...64 {
+            let point = bend.point(at: CGFloat(step) / 64)
+            distances.append(distances[step - 1] + hypot(point.x - previous.x, point.y - previous.y))
+            previous = point
+        }
+        bendDistances = distances
+    }
+
+    /// Runs on straight past either end.
+    func y(atDistance distance: CGFloat) -> CGFloat {
+        guard let bend, distance > straight else { return distance }
+        let along = distance - straight
+        guard let next = bendDistances.firstIndex(where: { $0 >= along }) else {
+            return bend.end.y + distance - length
+        }
+        let span = bendDistances[next] - bendDistances[next - 1]
+        let part = span > 0 ? (along - bendDistances[next - 1]) / span : 0
+        return bend.point(at: (CGFloat(next - 1) + part) / CGFloat(bendDistances.count - 1)).y
+    }
+
+    /// The part between two distances along the course, `x` across.
+    func path(from top: CGFloat, to bottom: CGFloat, x: CGFloat) -> Path {
+        let whole = Path { path in
+            path.move(to: CGPoint(x: x, y: 0))
+            path.addLine(to: CGPoint(x: x, y: straight))
+            if let bend {
+                path.addCurve(
+                    to: CGPoint(x: x + bend.end.x, y: bend.end.y),
+                    control1: CGPoint(x: x + bend.control1.x, y: bend.control1.y),
+                    control2: CGPoint(x: x + bend.control2.x, y: bend.control2.y)
+                )
+            }
+        }
+        return whole.trimmedPath(from: top / length, to: bottom / length)
     }
 }
 
@@ -179,6 +252,8 @@ struct CollapseLineStroke: View, ThemedView {
     var draws = true
     /// False where the stack's lines draw the highlight.
     var highlights = true
+    /// Where the lit line turns off its lane, from (0, 0) at its top.
+    var bend: StackGraphLayout.Bend?
 
     @State private var length = UUID()
 
@@ -195,13 +270,15 @@ struct CollapseLineStroke: View, ThemedView {
                         strength: highlight.strength,
                         highlight: highlight,
                         isLit: isLit,
-                        color: colors.selection
+                        color: colors.selection,
+                        bend: bend
                     )
                 }
             }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(CollapseLineHighlight.spaceName)) } action: { frame in
                 if highlights {
-                    hover?.place(length, of: key, over: frame.minY...frame.maxY)
+                    let course = CollapseLinePath(height: frame.height, bend: bend)
+                    hover?.place(length, of: key, over: frame.minY...(frame.minY + course.length))
                 }
             }
             .onDisappear { hover?.remove(length: length) }
@@ -218,6 +295,7 @@ private struct CollapseLineGlow: View, Animatable {
     let highlight: CollapseLineHighlight
     let isLit: Bool
     let color: Color
+    let bend: StackGraphLayout.Bend?
 
     var animatableData: AnimatablePair<Double, Double> {
         get { AnimatablePair(progress, strength) }
@@ -227,14 +305,15 @@ private struct CollapseLineGlow: View, Animatable {
     var body: some View {
         GeometryReader { proxy in
             let frame = proxy.frame(in: CollapseLineHighlight.space)
+            let course = CollapseLinePath(height: frame.height, bend: bend)
             let lit = CollapseLineLitStroke(
-                originY: highlight.originY, reach: highlight.reach(progress: progress), frame: frame
+                originY: highlight.originY,
+                reach: highlight.reach(progress: progress),
+                frame: CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: course.length)
             )
             if isLit, let lit {
-                Rectangle()
-                    .fill(lit.shading(color))
-                    .frame(width: 2, height: lit.bottom - lit.top)
-                    .position(x: frame.width / 2, y: (lit.top + lit.bottom) / 2)
+                course.path(from: lit.top, to: lit.bottom, x: frame.width / 2)
+                    .stroke(lit.shading(color, along: course, height: frame.height), lineWidth: 2)
             }
         }
         .opacity(strength * (highlight.isPlainFade ? progress : 1))
