@@ -83,9 +83,13 @@ extension LinkedRequestChip.Model {
             summary: item.summary,
             help: PullRequestRowContent.tooltip(
                 item.summary, number: item.number, forgeName: PullRequestMenuEntries.forgeName(item.forge)
-            ),
+            ) + "\n" + Self.expandHint(item.forge ?? .github),
             menuEntries: menuEntries
         )
+    }
+
+    static func expandHint(_ forge: ForgeKind) -> String {
+        "Click to show the issue's \(forge.requestNoun)s"
     }
 
     init(_ row: InfoPaneFacts.StackFacts.Row, stack: InfoPaneFacts.StackFacts, menuEntries: [RowMenu.Entry]) {
@@ -96,7 +100,7 @@ extension LinkedRequestChip.Model {
             summary: summary,
             help: (row.isCurrent ? "\(row.name) (this branch)" : row.name) + "\n" + (summary.map {
                 PullRequestRowContent.tooltip($0, number: $0.number, forgeName: PullRequestMenuEntries.forgeName(stack.forge))
-            } ?? "No \(stack.forge.requestNoun)"),
+            } ?? "No \(stack.forge.requestNoun)") + "\n" + Self.expandHint(stack.forge),
             hasPullRequest: summary != nil,
             isCurrent: row.isCurrent,
             needsRestack: row.needsRestack,
