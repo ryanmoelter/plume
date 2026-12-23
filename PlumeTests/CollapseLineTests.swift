@@ -132,11 +132,12 @@ struct CollapseLineTests {
     @Test func aClickedLineHoldsBackItsRowsWashWhileTheyAnimate() {
         let hover = CollapseLineHover()
         hover.enter("PLUME-1", piece: UUID(), at: 10, reduceMotion: true)
-        var toggled = false
-        hover.collapse("PLUME-1", animation: .default) { toggled = true }
-        #expect(toggled)
-        #expect(hover.hoveredKey == nil)
-        #expect(hover.suppressesWash(for: "PLUME-1"))
-        #expect(!hover.suppressesWash(for: "PLUME-2"))
+        var heldDuringToggle: (clicked: Bool, other: Bool, hovered: String?)?
+        hover.collapse("PLUME-1", animation: .default) {
+            heldDuringToggle = (hover.suppressesWash(for: "PLUME-1"), hover.suppressesWash(for: "PLUME-2"), hover.hoveredKey)
+        }
+        #expect(heldDuringToggle?.clicked == true)
+        #expect(heldDuringToggle?.other == false)
+        #expect(heldDuringToggle?.hovered == nil)
     }
 }
