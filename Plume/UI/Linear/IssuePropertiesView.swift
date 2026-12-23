@@ -40,8 +40,10 @@ struct IssuePropertiesView: View, ThemedView {
                 IssueDueDateButton(value: issue.dueDate) { update(.dueDate($0)) }
                     .disabled(saving)
                 property("Team", issue.teamKey, "person.2")
-                property("Updated", row.updatedAt.formatted(.relative(presentation: .named)), "clock")
-                    .help(row.updatedAt.formatted())
+                TimelineView(.everyMinute) { _ in
+                    property("Updated", row.updatedAt.formatted(.relative(presentation: .named)), "clock")
+                        .help(row.updatedAt.formatted())
+                }
             }
             labels.disabled(saving)
             VStack(alignment: .leading, spacing: 8) {

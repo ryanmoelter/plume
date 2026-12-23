@@ -34,8 +34,10 @@ struct IssueActivityView: View {
                 case .activity(let event):
                     HStack(alignment: .firstTextBaseline, spacing: 9) {
                         avatar(event.author)
-                        Text("\(Text(event.author).fontWeight(.medium)) \(event.action) · \(timestamp(entry.date))")
-                            .foregroundStyle(.secondary)
+                        TimelineView(.everyMinute) { _ in
+                            Text("\(Text(event.author).fontWeight(.medium)) \(event.action) · \(timestamp(entry.date))")
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     .plumeID("issues-activity", label: event.author, value: event.action)
                 case .comment(let comment):
@@ -43,7 +45,9 @@ struct IssueActivityView: View {
                         HStack(spacing: 8) {
                             avatar(comment.author)
                             Text(comment.author).fontWeight(.medium)
-                            timestamp(entry.date).foregroundStyle(.secondary)
+                            TimelineView(.everyMinute) { _ in
+                                timestamp(entry.date).foregroundStyle(.secondary)
+                            }
                         }
                         IssueMarkdownView(source: comment.body)
                     }

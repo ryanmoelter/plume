@@ -344,6 +344,7 @@ enum TaskStore {
         if tab.issueTarget?.identifier != target.identifier {
             var updated = target
             if let prior = tab.issueTarget?.lastStatus, prior.updatedAt > (updated.lastStatus?.updatedAt ?? .distantPast) {
+                updated.identifier = prior.identifier ?? updated.identifier
                 updated.lastStatus = prior
             }
             tab.issueTarget = updated
@@ -360,7 +361,12 @@ enum TaskStore {
 
     static func rememberIssueTabStatus(_ status: IssueTabTarget.Status, in tab: TaskTab) {
         guard var target = tab.issueTarget else { return }
-        if let prior = target.lastStatus, prior.updatedAt > status.updatedAt || prior.matchesAppearance(of: status) { return }
+        let identifier = status.identifier ?? target.identifier
+        if let prior = target.lastStatus {
+            if prior.updatedAt > status.updatedAt { return }
+            if identifier == target.identifier && prior.matchesAppearance(of: status) { return }
+        }
+        target.identifier = identifier
         target.lastStatus = status
         tab.issueTarget = target
     }

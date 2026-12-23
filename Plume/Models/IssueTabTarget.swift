@@ -3,10 +3,11 @@ import Foundation
 nonisolated struct IssueTabTarget: Codable, Hashable {
     let orgID: String
     let issueID: String
-    let identifier: String
+    var identifier: String
     var lastStatus: Status? = nil
 
     nonisolated struct Status: Codable, Equatable {
+        let identifier: String?
         let issueTitle: String?
         let name: String
         let type: LinearStateType
@@ -15,6 +16,7 @@ nonisolated struct IssueTabTarget: Codable, Hashable {
         let updatedAt: Date
 
         init(_ issue: LinearIssue, updatedAt: Date) {
+            identifier = issue.identifier
             issueTitle = issue.title
             name = issue.stateName
             type = issue.stateType

@@ -98,6 +98,33 @@ struct IssuesSurfaceTests {
         #expect(restored.displayTitle == target.identifier)
     }
 
+    @Test func teamMoveUpdatesTheRestoredIdentifierWithoutChangingTabIdentity() throws {
+        let context = try makeContext()
+        let task = TaskStore.issuesSurface(in: context)
+        let tab = TaskStore.openIssueTab(for: target, in: task, context: context)
+        func status(_ identifier: String, at time: TimeInterval) -> IssueTabTarget.Status {
+            let issue = LinearIssue(
+                identifier: identifier, title: "Example", url: "https://linear.app/studio/issue/\(identifier)",
+                stateName: "Done", stateType: .completed, stateColor: "#6475cb", assigneeName: nil,
+                teamKey: String(identifier.prefix { $0 != "-" })
+            )
+            return IssueTabTarget.Status(issue, updatedAt: Date(timeIntervalSince1970: time))
+        }
+        let original = status(target.identifier, at: 1)
+        TaskStore.rememberIssueTabStatus(original, in: tab)
+        TaskStore.rememberIssueTabStatus(status("UI-5", at: 2), in: tab)
+        #expect(tab.displayTitle == "UI-5")
+        var stale = target
+        stale.lastStatus = original
+        #expect(TaskStore.openIssueTab(for: stale, in: task, context: context).id == tab.id)
+        try context.save()
+
+        let reopened = ModelContext(context.container)
+        let restored = try #require(TaskStore.existingTab(in: reopened) { $0.id == tab.id })
+        #expect(restored.issueTarget == target)
+        #expect(restored.displayTitle == "UI-5")
+    }
+
     @Test func disablingIssuesRemovesItFromNavigation() {
         let id = UUID()
         let route = SidebarSelection.task(id).normalized(reviewsSurfaceID: nil, issuesSurfaceID: id)
