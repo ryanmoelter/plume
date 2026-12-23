@@ -455,7 +455,8 @@ final class InProcessControlBackend: ControlBackend {
                 let key = item.keyEquivalent
                 // An uppercase key equivalent implies Shift, as in Services.
                 let mask = item.keyEquivalentModifierMask.union(key == key.lowercased() ? [] : .shift)
-                if key.lowercased() == shortcut.menuItemKeyEquivalent.lowercased(),
+                // A Globe chord, like Start Dictation's, is not the bare key.
+                if !mask.contains(.function), key.lowercased() == shortcut.menuItemKeyEquivalent.lowercased(),
                    MenuShortcut.deviceIndependentFlags(mask) == wanted {
                     return item
                 }
