@@ -469,6 +469,30 @@ final class ComposerNSTextView: MarkdownTextView {
     /// backspaced out of the way the `!` that started it was typed.
     var onDeleteBackwardWhenEmpty: (() -> Void)?
 
+    // MARK: - Spelling under titled chips
+
+    override var referenceChips: [ComposerReferenceChip] {
+        didSet {
+            guard referenceChips != oldValue else { return }
+            clearSpellingUnderTitledChips(in: NSRange(location: 0, length: (string as NSString).length))
+        }
+    }
+
+    /// A marker on a titled chip's hidden characters draws as a dot under
+    /// its title.
+    override func setSpellingState(_ value: Int, range: NSRange) {
+        super.setSpellingState(value, range: range)
+        if value != 0 { clearSpellingUnderTitledChips(in: range) }
+    }
+
+    private func clearSpellingUnderTitledChips(in range: NSRange) {
+        let length = (string as NSString).length
+        for chip in referenceChips where chip.title != nil && NSMaxRange(chip.range) <= length {
+            let hidden = NSIntersectionRange(chip.range, range)
+            if hidden.length > 0 { super.setSpellingState(0, range: hidden) }
+        }
+    }
+
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
         if accepted { composerCoordinator?.focusDidChange(true) }
