@@ -122,37 +122,120 @@ struct LinkedRequestChips: View {
     }
 }
 
-/// One row's length of the line down from an expanded issue's icon. The
-/// lengths join into one line, and clicking any of it collapses the issue.
-struct IssueIndentLine: View, ThemedView {
-    static let gap: CGFloat = 2
-
-    @Environment(\.theme) var theme
-
-    let issueID: String
+/// One row's length of the line down from an expanded issue's icon, or a
+/// flipped pull request's. The lengths join into one line, and clicking any
+/// of it collapses what it hangs from. The click target is the indent's
+/// full width and the row's full height, not just the line.
+struct IssueIndentLine: View {
+    /// The issue's identifier, or the flipped pull request's expansion key.
+    let key: String
+    /// What a driver finds it by, when not `key`.
+    var label: String?
     /// False where the stack's own line already runs here.
     var draws = true
-    /// The issue whose line the pointer is on, so every length lights up.
-    @Binding var hoveredIssueID: String?
+    /// False where the stack's lines draw the highlight.
+    var highlights = true
     let collapse: () -> Void
-
-    private var isHovering: Bool { hoveredIssueID == issueID }
 
     var body: some View {
         Button(action: collapse) {
-            Rectangle()
-                .fill(isHovering ? AnyShapeStyle(colors.selection) : AnyShapeStyle(colors.surface(.disabled)))
-                .frame(width: isHovering ? 2 : 1)
-                .opacity(draws || isHovering ? 1 : 0)
+            CollapseLineStroke(key: key, draws: draws, highlights: highlights)
                 .frame(width: InfoPaneLayout.nestedIndent)
                 .frame(maxHeight: .infinity)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .plumeHover { hoveredIssueID = $0 ? issueID : isHovering ? nil : hoveredIssueID }
+        .modifier(CollapseLineHoverTarget(key: key))
         .help("Collapse")
-        .plumeID(AccessibilityID.infoPaneLinksIndentLine, label: issueID, invoke: collapse)
+        .plumeID(AccessibilityID.infoPaneLinksIndentLine, label: label ?? key, invoke: collapse)
         .padding(.leading, InfoPaneLayout.iconColumnWidth / 2 - InfoPaneLayout.nestedIndent / 2)
+    }
+}
+
+/// The line down from a row's icon to the rows nested under it.
+struct ChildrenLine<Icon: View>: View {
+    let key: String
+    var draws = true
+    var highlights = true
+    @ViewBuilder let icon: Icon
+
+    var body: some View {
+        VStack(spacing: gap) {
+            InfoPaneIcon { icon }.hidden()
+            CollapseLineStroke(key: key, draws: draws, highlights: highlights)
+        }
+        .frame(width: InfoPaneLayout.iconColumnWidth)
+    }
+
+    private var gap: CGFloat { 2 }
+}
+
+/// An issue as a chip under the flipped pull request that names it: its
+/// status, then its identifier.
+struct LinkedIssueChip: View, ThemedView {
+    @Environment(\.theme) var theme
+
+    let issue: InfoPaneFacts.LinearIssueFacts
+    /// The pull request it sits under, which tells its repeats apart.
+    let requestLabel: String
+    let expand: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: expand) {
+            HStack(spacing: 3) {
+                glyph
+                Text(verbatim: issue.identifier)
+                    .lineLimit(1)
+                    .emphasis(.secondary)
+            }
+            .imageScale(.small)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(isHovering ? colors.selection.opacity(0.2) : colors.surfaceTint, in: .capsule)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .plumeHover { isHovering = $0 }
+        .help(issue.title.map { "\(issue.identifier) \($0)" } ?? issue.identifier)
+        .plumeID(
+            AccessibilityID.infoPaneLinksIssueChip,
+            label: Self.label(issue.identifier, under: requestLabel),
+            value: issue.statusWord ?? issue.stateName ?? "",
+            invoke: expand
+        )
+    }
+
+    static func label(_ identifier: String, under requestLabel: String) -> String {
+        "\(identifier) on \(requestLabel)"
+    }
+
+    @ViewBuilder
+    private var glyph: some View {
+        if let type = issue.stateType {
+            LinearIssueGlyph(stateType: type, progress: issue.startedProgress, colorHex: issue.stateColor, changeKey: issue.id)
+        } else {
+            Image(systemName: "circle.dotted").emphasis(.subtle)
+        }
+    }
+}
+
+/// A flipped pull request's issues, wrapping under its text.
+struct LinkedIssueChips: View {
+    let issues: [InfoPaneLinkedWork.Issue]
+    let requestLabel: String
+    /// Where the pull request's own row starts.
+    var indent: CGFloat = 0
+    let expand: () -> Void
+
+    var body: some View {
+        FlowLayout(spacing: 4, lineSpacing: 4) {
+            ForEach(issues) { LinkedIssueChip(issue: $0.issue, requestLabel: requestLabel, expand: expand) }
+        }
+        .padding(.leading, indent + InfoPaneLayout.iconColumnWidth + InfoPaneLayout.columnSpacing)
+        .padding(.bottom, InfoPaneLayout.rowVerticalPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

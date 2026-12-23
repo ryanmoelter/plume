@@ -154,10 +154,11 @@ enum StackGraphLayout {
 struct StackIssues {
     let issues: [String: InfoPaneLinkedWork.Issue]
     let issueIDs: [String: String]
+    /// The issues each flipped branch names, which show under it.
+    let flipped: [String: [InfoPaneLinkedWork.Issue]]
     let pins: [PullRequestReference]
     let unpin: (PullRequestReference) -> Void
     let expanded: Set<String>
-    @Binding var hoveredIssueID: String?
     let linearActions: InfoPaneLinearActions
     let chip: (InfoPanePullRequestItem) -> LinkedRequestChip.Model
     /// A pull request's full rows at an indent.
@@ -183,6 +184,7 @@ struct PullRequestStackGroup: View, ThemedView {
 
     @Environment(\.chatLinkDirectory) private var linkDirectory
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.collapseLineHover) private var lineHover
     @State private var settings = AppSettings.shared
 
     var body: some View {
@@ -250,8 +252,11 @@ struct PullRequestStackGroup: View, ThemedView {
                             issues?.requestRows($0, StackGraphLayout.nodeLeading(lane: row.lane))
                         }
                     }
+                    if case .branch(let branch) = row.kind, let flipped = issues?.flipped[branch.name] {
+                        flippedIssues(flipped, under: branch, graphRow: row)
+                    }
                 }
-                .environment(\.infoPaneSuppressesRowWash, row.issueID != nil && row.issueID == issues?.hoveredIssueID)
+                .environment(\.infoPaneSuppressesRowWash, row.issueID != nil && row.issueID == lineHover?.hoveredKey)
                 .overlay(alignment: .leading) { collapseLine(row) }
                 .transformAnchorPreference(key: StackGraphAnchors.self, value: .bounds) { anchors, block in
                     anchors[row.id, default: StackGraphAnchors.Entry()].block = block
@@ -268,6 +273,19 @@ struct PullRequestStackGroup: View, ThemedView {
                 color: colors.foreground,
                 opacity: colors.emphasis[.disabled]
             )
+            if let issues, let highlight = lineHover?.highlight {
+                let isLit = highlight.key.map { StackGraphLines.highlightsInStack(key: $0, rows: rows) } ?? false
+                StackGraphHighlight(
+                    rows: rows,
+                    anchors: anchors,
+                    highlight: highlight,
+                    isLit: isLit,
+                    progress: isLit ? highlight.progress : 0,
+                    strength: highlight.strength,
+                    color: colors.selection
+                )
+                StackCollapseTargets(rows: rows, anchors: anchors, collapse: issues.toggle)
+            }
         }
         .transformPreference(StackGraphAnchors.self) { $0 = [:] }
     }
@@ -346,8 +364,42 @@ struct PullRequestStackGroup: View, ThemedView {
     @ViewBuilder
     private func collapseLine(_ row: InfoPaneFacts.StackFacts.GraphRow) -> some View {
         if let issues, let issueID = row.issueID {
-            IssueIndentLine(issueID: issueID, draws: false, hoveredIssueID: issues.$hoveredIssueID) { issues.toggle(issueID) }
+            IssueIndentLine(key: issueID, draws: false, highlights: false) { issues.toggle(issueID) }
                 .padding(.leading, StackGraphLayout.nodeLeading(lane: row.lane - 1))
+        }
+    }
+
+    /// A flipped branch's issues: chips, or rows beside its own line once
+    /// expanded.
+    @ViewBuilder
+    private func flippedIssues(
+        _ flipped: [InfoPaneLinkedWork.Issue],
+        under branch: InfoPaneFacts.StackFacts.Row,
+        graphRow: InfoPaneFacts.StackFacts.GraphRow
+    ) -> some View {
+        if let issues {
+            let key = InfoPaneLinkedWork.stackExpansionKey(branch.name)
+            let label = branch.pullRequest.map { stack.forge.requestNumberLabel($0.number) } ?? branch.name
+            let leading = StackGraphLayout.nodeLeading(lane: graphRow.lane)
+            if issues.expanded.contains(key) {
+                ForEach(flipped) { linked in
+                    IssueRow(
+                        issue: linked.issue,
+                        showsBubble: false,
+                        actions: issues.linearActions,
+                        otherRequests: linked.otherRequests,
+                        indent: leading + InfoPaneLayout.nestedIndent
+                    )
+                    .environment(\.infoPaneSuppressesRowWash, lineHover?.hoveredKey == key)
+                    .overlay(alignment: .leading) {
+                        IssueIndentLine(key: key, label: label, draws: false, highlights: false) { issues.toggle(key) }
+                            .padding(.leading, leading)
+                    }
+                    .padding(.bottom, linked.id == flipped.last?.id ? InfoPaneLayout.expandedIssueSpacing : 0)
+                }
+            } else {
+                LinkedIssueChips(issues: flipped, requestLabel: label, indent: leading) { issues.toggle(key) }
+            }
         }
     }
 
@@ -555,9 +607,63 @@ private struct StackGraphLines: View {
     /// An issue's line runs straight down past its chips or branches before
     /// it bends, so the bend starts from a node stretched that far.
     private func bendNode(of row: InfoPaneFacts.StackFacts.GraphRow, node: CGRect, joinY: CGFloat) -> CGRect {
+        Self.bendNode(of: row, node: node, joinY: joinY)
+    }
+
+    fileprivate static func bendNode(of row: InfoPaneFacts.StackFacts.GraphRow, node: CGRect, joinY: CGFloat) -> CGRect {
         guard case .issue = row.kind else { return node }
         let bottom = joinY - StackGraphLayout.issueBendHeight - StackGraphLayout.nodeGap
         return bottom > node.maxY ? CGRect(x: node.minX, y: node.minY, width: node.width, height: bottom - node.minY) : node
+    }
+
+    /// Whether `key`'s collapse line runs through the stack.
+    static func highlightsInStack(key: String, rows: [InfoPaneFacts.StackFacts.GraphRow]) -> Bool {
+        rows.contains { row in
+            switch row.kind {
+            case .issue(let id, _, isExpanded: true): id == key
+            case .branch(let branch): InfoPaneLinkedWork.stackExpansionKey(branch.name) == key
+            default: false
+            }
+        }
+    }
+
+    /// `key`'s collapse line in the stack: an expanded issue's line beside its
+    /// branches and the line through them, or a flipped branch's own line
+    /// beside its issues.
+    static func highlightPath(
+        key: String,
+        rows: [InfoPaneFacts.StackFacts.GraphRow],
+        anchors: [String: StackGraphAnchors.Entry],
+        in proxy: GeometryProxy
+    ) -> Path {
+        var path = Path()
+        func line(x: CGFloat, from top: CGFloat, to bottom: CGFloat) {
+            guard bottom > top else { return }
+            path.move(to: CGPoint(x: x, y: top))
+            path.addLine(to: CGPoint(x: x, y: bottom))
+        }
+        let gap = StackGraphLayout.nodeGap
+        let trunkID = rows.first { if case .trunk = $0.kind { true } else { false } }?.id
+        for row in rows {
+            guard let nodeAnchor = anchors[row.id]?.node else { continue }
+            let node = proxy[nodeAnchor]
+            switch row.kind {
+            case .issue(let id, _, isExpanded: true) where id == key:
+                guard let parentID = row.parentID, let parentNode = anchors[parentID]?.node,
+                      let block = anchors[row.lastBranchID ?? row.id]?.block else { continue }
+                let joinY = parentID == trunkID ? proxy[parentNode].minY : proxy[block].maxY
+                line(x: node.midX, from: node.maxY + gap, to: bendNode(of: row, node: node, joinY: joinY).maxY + gap)
+            case .branch(let branch):
+                if row.issueID == key, let parentID = row.parentID, let parentNode = anchors[parentID]?.node {
+                    line(x: node.midX, from: node.maxY + gap, to: proxy[parentNode].minY - gap)
+                } else if InfoPaneLinkedWork.stackExpansionKey(branch.name) == key, let block = anchors[row.id]?.block {
+                    line(x: node.midX, from: node.maxY + gap, to: proxy[block].maxY)
+                }
+            default:
+                break
+            }
+        }
+        return path
     }
 
     private struct TrunkLine {
@@ -567,6 +673,91 @@ private struct StackGraphLines: View {
         func shading(_ color: Color) -> GraphicsContext.Shading {
             guard let fade else { return .color(color) }
             return .linearGradient(Gradient(colors: [color, color.opacity(0)]), startPoint: fade.start, endPoint: fade.end)
+        }
+    }
+}
+
+/// The hovered collapse line's lengths in the stack, in the selection colour.
+/// The spread reaches them the way it reaches an `IssueIndentLine`, and
+/// interpolating its own `progress` keeps the redrawing to the transition.
+private struct StackGraphHighlight: View, Animatable {
+    let rows: [InfoPaneFacts.StackFacts.GraphRow]
+    let anchors: [String: StackGraphAnchors.Entry]
+    let highlight: CollapseLineHighlight
+    let isLit: Bool
+    var progress: Double
+    var strength: Double
+    let color: Color
+
+    var animatableData: AnimatablePair<Double, Double> {
+        get { AnimatablePair(progress, strength) }
+        set { (progress, strength) = (newValue.first, newValue.second) }
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            if isLit, let key = highlight.key {
+                let path = StackGraphLines.highlightPath(key: key, rows: rows, anchors: anchors, in: proxy)
+                let frame = proxy.frame(in: CollapseLineHighlight.space)
+                let reach = min(highlight.reach(progress: progress), frame.height + abs(highlight.originY - frame.minY))
+                Canvas { context, size in
+                    context.clip(to: Path(CGRect(x: 0, y: highlight.originY - frame.minY - reach, width: size.width, height: 2 * reach)))
+                    context.opacity = strength * (highlight.isPlainFade ? progress : 1)
+                    context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// Click targets over the line through an expanded issue's branches, one
+/// between each pair of nodes, so a click on a node still opens its pull
+/// request.
+private struct StackCollapseTargets: View {
+    let rows: [InfoPaneFacts.StackFacts.GraphRow]
+    let anchors: [String: StackGraphAnchors.Entry]
+    let collapse: (String) -> Void
+
+    private struct Target: Identifiable {
+        let id: String
+        let branch: String
+        let issueID: String
+        let rect: CGRect
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            ForEach(targets(in: proxy)) { target in
+                Button { collapse(target.issueID) } label: {
+                    Color.clear.contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .frame(width: target.rect.width, height: target.rect.height)
+                .modifier(CollapseLineHoverTarget(key: target.issueID))
+                .help("Collapse")
+                .plumeID(AccessibilityID.infoPaneLinksStackLine, label: target.branch, value: target.issueID, invoke: {
+                    collapse(target.issueID)
+                })
+                .position(x: target.rect.midX, y: target.rect.midY)
+            }
+        }
+    }
+
+    private func targets(in proxy: GeometryProxy) -> [Target] {
+        let gap = StackGraphLayout.nodeGap
+        return rows.compactMap { row in
+            guard let issueID = row.issueID, case .branch(let branch) = row.kind, let parentID = row.parentID,
+                  let node = anchors[row.id]?.node, let parentNode = anchors[parentID]?.node else { return nil }
+            let (top, bottom) = (proxy[node].maxY + gap, proxy[parentNode].minY - gap)
+            guard bottom > top else { return nil }
+            let width = max(StackGraphLayout.laneStep, InfoPaneLayout.nestedIndent)
+            return Target(
+                id: row.id,
+                branch: branch.name,
+                issueID: issueID,
+                rect: CGRect(x: proxy[node].midX - width / 2, y: top, width: width, height: bottom - top)
+            )
         }
     }
 }
@@ -638,11 +829,8 @@ private struct StackBranchRow: View {
                     }
                 }
                 .alignmentGuide(.stackRowFirstLine) { $0[VerticalAlignment.center] }
-                if let pullRequest = row.pullRequest {
-                    PullRequestDetailLine(
-                        numberLabel: forge.requestNumberLabel(pullRequest.number),
-                        branch: title == row.name ? nil : row.name
-                    )
+                if let lines = PullRequestDetailLines.lines(for: row) {
+                    PullRequestDetailLines(lines: lines)
                 } else {
                     Text("No \(forge.requestNoun)")
                         .lineLimit(1)

@@ -52,7 +52,11 @@ import SwiftData
 ///   PLUME-230 but outside the stack. "Ship the theme picker" has a stack of
 ///   four for PLUME-240 alone. "Export to PDF" has a stack beside unrelated
 ///   work: #2504 for PLUME-252, #2505 for none, and mentions of PLUME-253 and
-///   #2506.
+///   #2506. "Import Markdown" has a stack that flips whole: #2601 for
+///   PLUME-260 and PLUME-261, #2602 for PLUME-261 and PLUME-262, and draft
+///   #2603 for PLUME-262. "Sync settings" flips without a stack: its branch's
+///   #2701 for PLUME-270 and PLUME-271, and #2702 for PLUME-271, beside
+///   PLUME-272 with #2703, which stays put, and #2704 for none.
 @MainActor
 enum ChildSessionFixtures {
     private static let root = "/tmp/plume-fixtures/child-sessions"
@@ -247,6 +251,22 @@ enum ChildSessionFixtures {
                 ], reply: "PLUME-253 asks for the same thing. See \(fontCache.url).")
                 pin(2504, "Print from the File menu", headBranch: "ryanm/plume-252-print", to: exportTab)
                 pin(2505, "Update the CI image", headBranch: "ryanm/ci-image", to: exportTab)
+                // `plume-260-261` would name only PLUME-260: each identifier needs its own key.
+                _ = stackedTask("Import Markdown", folder: "plume-260-import", current: "ryanm/plume-261-plume-262-tables", [
+                    ("ryanm/plume-260-plume-261-parse", "main", openPullRequest(2601, "Parse Markdown into notes")),
+                    ("ryanm/plume-261-plume-262-tables", "ryanm/plume-260-plume-261-parse",
+                     openPullRequest(2602, "Import tables and their images")),
+                    ("ryanm/plume-262-images", "ryanm/plume-261-plume-262-tables",
+                     openPullRequest(2603, "Copy images into the library", isDraft: true)),
+                ])
+
+                let settingsFolder = worktree("plume-270-settings", branch: "ryanm/plume-270-plume-271-sync",
+                                              pullRequest: pullRequest(2701, "Sync settings through iCloud"))
+                let (_, settings) = newTask("Sync settings", in: settingsFolder)
+                pin(2702, "Keep the newer change to a setting", headBranch: "ryanm/plume-271-conflicts", to: settings)
+                pin(2703, "Add Reset to Defaults", headBranch: "ryanm/plume-272-reset", to: settings)
+                pin(2704, "Redraw the settings icons", headBranch: "ryanm/settings-icons", to: settings)
+                seedTranscript(for: settings)
             default:
                 Log.app.error("Unknown PLUME_SEED_CHILD_SESSIONS case \(seedCase, privacy: .public)")
             }
@@ -399,6 +419,12 @@ enum ChildSessionFixtures {
         issue("PLUME-251", "Keep links when exporting", "In Progress", .started, "#f2c94c")
         issue("PLUME-252", "Print a note", "In Review", .started, "#0f783c")
         issue("PLUME-253", "Share a note as a file", "Todo", .unstarted, "#e2e2e2")
+        issue("PLUME-260", "Import a Markdown file", "In Progress", .started, "#f2c94c")
+        issue("PLUME-261", "Keep tables when importing", "In Review", .started, "#0f783c")
+        issue("PLUME-262", "Import a note's images", "Todo", .unstarted, "#e2e2e2")
+        issue("PLUME-270", "Sync settings across Macs", "In Progress", .started, "#f2c94c")
+        issue("PLUME-271", "Settle a setting changed on two Macs", "Todo", .unstarted, "#e2e2e2")
+        issue("PLUME-272", "Reset settings to defaults", "In Review", .started, "#0f783c")
     }
 }
 #endif

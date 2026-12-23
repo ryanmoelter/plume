@@ -42,16 +42,25 @@ struct InfoPaneLinkedWorkTests {
 
     private static let everyIssue = Set((1...9).map { "P-\($0)" })
 
-    /// `#1>` marks a nested pull request, `(#1 #2)` a row of chips.
+    /// `#1>` marks a nested pull request, `(#1 #2)` a row of chips, `^#1` a
+    /// flipped pull request, `{P-1 P-2}` its issue chips and `P-1<` an issue
+    /// nested under it.
     private func outline(_ rows: [InfoPaneLinkedWork.Row]) -> [String] {
         rows.map { row in
             switch row {
             case .issue(let issue, let isLingering, _): issue.id + (isLingering ? "?" : "")
             case .chips(let issue): "(\(issue.pullRequests.map(\.numberLabel).joined(separator: " ")))"
             case .pullRequest(let item, let issueID, _): item.numberLabel + (issueID == nil ? "" : ">")
+            case .flipped(let request, _): "^" + request.item.numberLabel
+            case .issueChips(let request): "{\(request.issues.map(\.id).joined(separator: " "))}"
+            case .flippedIssue(let issue, _, _): issue.id + "<"
             case .capToggle(let cap): cap.toggleTitle ?? ""
             }
         }
+    }
+
+    private func flippedRequests(_ rows: [InfoPaneLinkedWork.Row]) -> [InfoPaneLinkedWork.FlippedRequest] {
+        rows.compactMap { if case .flipped(let request, _) = $0 { request } else { nil } }
     }
 
     private func outline(_ work: InfoPaneLinkedWork, showsAll: Bool = false) -> [String] {
@@ -85,12 +94,44 @@ struct InfoPaneLinkedWorkTests {
         #expect(work.headerCount == 3)
     }
 
-    @Test func aPullRequestForTwoIssuesNestsOnceAndIsNamedOnTheOther() {
+    @Test func aPullRequestForTwoIssuesFlipsAboveThem() {
         let work = work([issue("P-1"), issue("P-2")], [item(10, branch: "p-2", title: "P-1 and P-2")])
-        #expect(outline(work) == ["P-1", "P-2", "#10>"])
-        #expect(work.working[0].otherRequests == ["#10"])
-        #expect(work.working[1].otherRequests.isEmpty)
-        #expect(work.headerCount == 2)
+        #expect(outline(work) == ["^#10", "{P-2 P-1}"])
+        #expect(work.working.isEmpty)
+        #expect(work.headerCount == 1)
+    }
+
+    @Test func anotherPullRequestForAFlippedIssueFlipsWithIt() {
+        let work = work(
+            [issue("P-1"), issue("P-2"), issue("P-3")],
+            [item(10, branch: "p-1-p-2"), item(11, branch: "p-2-retry"), item(12, branch: "p-3")]
+        )
+        #expect(outline(work) == ["^#10", "{P-1 P-2}", "^#11", "{P-2}", "P-3", "#12>"])
+        #expect(work.headerCount == 3)
+    }
+
+    @Test func aFlippedGroupSitsWhereItsFirstIssueWas() {
+        let work = work([issue("P-3"), issue("P-1"), issue("P-4"), issue("P-2")], [item(10, branch: "p-2-p-1")])
+        #expect(outline(work) == ["P-3", "^#10", "{P-2 P-1}", "P-4"])
+    }
+
+    @Test func anExpandedFlippedPullRequestShowsItsIssuesUnderIt() throws {
+        let work = work([issue("P-1"), issue("P-2")], [item(10, branch: "p-1-p-2"), item(11, branch: "p-2")])
+        let keys = Set(flippedRequests(work.rows(showsAll: false, expanded: [])).map(\.expansionKey))
+        let rows = work.rows(showsAll: false, expanded: keys)
+        #expect(outline(rows) == ["^#10", "P-1<", "P-2<", "^#11", "P-2<"])
+        let nested = rows.compactMap { row -> String? in
+            guard case .flippedIssue(let issue, let request, let isLast) = row else { return nil }
+            return "\(request.item.numberLabel) \(issue.id) \(issue.otherRequests) \(isLast)"
+        }
+        #expect(nested == ["#10 P-1 [] false", "#10 P-2 [\"#11\"] true", "#11 P-2 [\"#10\"] true"])
+        #expect(Set(rows.map(\.id)).count == rows.count)
+    }
+
+    @Test func mentionedPullRequestsFlipAmongMentionedIssues() {
+        let work = work([], mentioned: [issue("P-1", .mentioned), issue("P-2", .mentioned)], [item(10, .mentioned, branch: "p-1-p-2")])
+        #expect(outline(work.mentionedRows(expanded: [])) == ["^#10", "{P-1 P-2}"])
+        #expect(work.mentionedCount == 2)
     }
 
     @Test func aPinNeverNestsUnderAMentionedIssue() {
@@ -165,13 +206,35 @@ struct InfoPaneLinkedWorkTests {
         #expect(work.headerCount == 3)
     }
 
-    @Test func aStackBranchForTwoIssuesIsNamedOnTheSecond() throws {
+    @Test func aStackBranchForTwoIssuesFlipsInTheStack() throws {
         let stack = try stack([("p-1-and-p-2", 20)])
         let work = work([issue("P-1"), issue("P-2")], stack: stack)
-        #expect(work.stackIssueIDs.values.sorted() == ["P-1"])
-        #expect(outline(work) == ["P-2"])
-        #expect(work.working[0].otherRequests == ["#20"])
-        #expect(work.headerCount == 2)
+        #expect(work.stackIssueIDs.isEmpty)
+        #expect(work.stackFlipped.mapValues { $0.map(\.id) } == ["p-1-and-p-2": ["P-1", "P-2"]])
+        #expect(outline(work).isEmpty)
+        #expect(work.isOnlyStack)
+        #expect(work.headerCount == 1)
+    }
+
+    @Test func theStackFlipsOnlyTheGroupsThatNameSeveralIssues() throws {
+        let stack = try stack([("p-1-p-2", 20), ("p-2-more", 21), ("p-3-c", 22), ("top", 23)])
+        let work = work([issue("P-1"), issue("P-2"), issue("P-3")], [item(24, branch: "p-1-docs")], stack: stack)
+        #expect(work.stackFlipped.mapValues { $0.map(\.id) } == ["p-1-p-2": ["P-1", "P-2"], "p-2-more": ["P-2"]])
+        #expect(work.stackFlipped["p-2-more"]?.first?.otherRequests == ["#20"])
+        #expect(work.stackIssueIDs == ["p-3-c": "P-3"])
+        // The flipped issue's pull request outside the stack flips in the list.
+        #expect(outline(work) == ["^#24", "{P-1}"])
+        #expect(work.headerCount == 5)
+    }
+
+    @Test func otherWorkGetsASubsectionOnlyBesideAStack() throws {
+        let stack = try stack([("p-1-base", 20)])
+        #expect(work([issue("P-1"), issue("P-2")], stack: stack).showsOtherGroup)
+        #expect(work([issue("P-1")], [item(23, branch: "other")], stack: stack).showsOtherGroup)
+        #expect(!work([issue("P-1")], [item(23, .mentioned, branch: "other")], stack: stack).showsOtherGroup)
+        #expect(!work([issue("P-1")], stack: stack).showsOtherGroup)
+        #expect(!work([issue("P-1"), issue("P-2")]).showsOtherGroup)
+        #expect(work([issue("P-1"), issue("P-2"), issue("P-3")], [item(24, branch: "p-2-p-3"), item(25)], stack: stack).otherCount == 2)
     }
 
     @Test func aStackAloneNamesTheSection() throws {
@@ -204,5 +267,13 @@ struct InfoPaneLinkedWorkTests {
         #expect(work([]).headerCount == nil)
         #expect(!work([], mentioned: [issue("P-1", .mentioned)]).isEmpty)
         #expect(work([], mentioned: [issue("P-1", .mentioned)]).headerCount == nil)
+    }
+
+    @Test func theBranchLineShowsOnlyWhenTheBranchIsKnown() throws {
+        #expect(PullRequestDetailLines.lines(status: "#10 · Open", branch: "p-1-x") == ["#10 · Open", "p-1-x"])
+        #expect(PullRequestDetailLines.lines(status: "#10 · Open", branch: nil) == ["#10 · Open"])
+        #expect(PullRequestDetailLines.lines(status: "#10 · Open", branch: "") == ["#10 · Open"])
+        let row = try #require(try stack([("p-1-x", 20)]).rows.first)
+        #expect(PullRequestDetailLines.lines(for: row)?.last == "p-1-x")
     }
 }

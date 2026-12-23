@@ -7,6 +7,8 @@ struct HoverRegion {
     var frame: CGRect
     weak var window: NSWindow?
     let setHovering: (Bool) -> Void
+    /// Hears every point of a move over the region, in the same coordinates.
+    var moved: ((CGPoint) -> Void)? = nil
 }
 
 /// The hover regions `plumeHover` registers, and which of them the
@@ -48,6 +50,7 @@ final class HoverRegistry {
             hovered.insert(token)
             regions[token]?.setHovering(true)
         }
+        for token in under { regions[token]?.moved?(point) }
         return under.count
     }
 

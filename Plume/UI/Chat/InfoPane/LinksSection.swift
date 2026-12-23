@@ -2,7 +2,9 @@ import SwiftUI
 
 /// The branch's stack under its Linear issues, then other issues with their
 /// pull requests, pull requests no issue claims, and what the conversation
-/// only mentions. An issue's pull requests are chips until it is expanded.
+/// only mentions. An issue's pull requests are chips until it is expanded,
+/// and so are a flipped pull request's issues. Beside a stack, the rest sits
+/// in its own Other subsection.
 struct LinksSection: View, ThemedView {
     @Environment(\.theme) var theme
 
@@ -30,7 +32,7 @@ struct LinksSection: View, ThemedView {
     @State private var isHoveringAdd = false
     /// The item whose check list popover is showing.
     @State private var checksPopoverItemID: String?
-    @State private var hoveredIssueID: String?
+    @State private var lineHover = CollapseLineHover()
 
     private var isExpanded: Bool { settings.infoPaneLinksExpanded && !work.isEmpty }
 
@@ -49,12 +51,18 @@ struct LinksSection: View, ThemedView {
                         checksPopoverItemID: $checksPopoverItemID
                     )
                 }
-                // One flat list, so a pull request that gains or loses its
-                // issue slides between places rather than fading out and in.
-                ForEach(rows) { row($0) }
+                if work.showsOtherGroup {
+                    other(rows)
+                } else {
+                    // One flat list, so a pull request that gains or loses its
+                    // issue slides between places rather than fading out and in.
+                    ForEach(rows) { row($0) }
+                }
                 if work.mentionedCount > 0 { mentioned }
             }
         }
+        .environment(\.collapseLineHover, lineHover)
+        .coordinateSpace(CollapseLineHighlight.space)
         .preference(key: InfoPaneHoldsOpenKey.self, value: showsPinPopover || checksPopoverItemID != nil)
         .onChange(of: isPaneOpen) { _, isOpen in
             if !isOpen {
@@ -82,28 +90,53 @@ struct LinksSection: View, ThemedView {
                 actions: linearActions,
                 requestForge: linked.forge,
                 otherRequests: linked.otherRequests,
-                lineBelow: isExpanded ? (hoveredIssueID == linked.id ? .highlighted : .plain) : nil
+                lineBelowKey: isExpanded ? linked.id : nil
             )
         case .chips(let linked):
             LinkedRequestChips(chips: linked.pullRequests.map(chip)) { toggleIssue(linked.id) }
         case .pullRequest(let item, let issueID, let isLast):
-            requestRows(item, indent: issueID == nil ? 0 : InfoPaneLayout.nestedIndent)
-                .environment(\.infoPaneSuppressesRowWash, issueID != nil && issueID == hoveredIssueID)
+            requestRows(item, indent: issueID == nil ? 0 : InfoPaneLayout.nestedIndent, leadsWithForge: issueID == nil)
+                .environment(\.infoPaneSuppressesRowWash, issueID != nil && issueID == lineHover.hoveredKey)
                 .overlay(alignment: .leading) {
                     if let issueID {
-                        IssueIndentLine(issueID: issueID, hoveredIssueID: $hoveredIssueID) { toggleIssue(issueID) }
+                        IssueIndentLine(key: issueID) { toggleIssue(issueID) }
                     }
                 }
                 .padding(.bottom, isLast ? InfoPaneLayout.expandedIssueSpacing : 0)
+        case .flipped(let request, let isExpanded):
+            requestRows(request.item, indent: 0, leadsWithForge: true)
+                .overlay(alignment: .topLeading) {
+                    if isExpanded {
+                        ChildrenLine(key: request.expansionKey) { RequestForgeMark(forge: request.item.forge) }
+                            .padding(.top, InfoPaneLayout.rowVerticalPadding)
+                            .allowsHitTesting(false)
+                    }
+                }
+        case .issueChips(let request):
+            LinkedIssueChips(issues: request.issues, requestLabel: request.item.numberLabel) { toggleIssue(request.expansionKey) }
+        case .flippedIssue(let linked, let request, let isLast):
+            IssueRow(
+                issue: linked.issue,
+                showsBubble: request.isLingering,
+                actions: linearActions,
+                otherRequests: linked.otherRequests,
+                indent: InfoPaneLayout.nestedIndent
+            )
+            .environment(\.infoPaneSuppressesRowWash, request.expansionKey == lineHover.hoveredKey)
+            .overlay(alignment: .leading) {
+                IssueIndentLine(key: request.expansionKey, label: request.item.numberLabel) { toggleIssue(request.expansionKey) }
+            }
+            .padding(.bottom, isLast ? InfoPaneLayout.expandedIssueSpacing : 0)
         case .capToggle(let cap):
             capToggle(cap)
         }
     }
 
-    private func requestRows(_ item: InfoPanePullRequestItem, indent: CGFloat) -> some View {
+    private func requestRows(_ item: InfoPanePullRequestItem, indent: CGFloat, leadsWithForge: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             PullRequestItemRows(
                 item: item,
+                leadsWithForge: leadsWithForge,
                 indent: indent,
                 actions: pullRequestActions,
                 checksPopoverItemID: $checksPopoverItemID
@@ -117,10 +150,12 @@ struct LinksSection: View, ThemedView {
         ))
     }
 
-    private func toggleIssue(_ id: String) {
+    /// `key` is an issue's identifier or a flipped pull request's
+    /// expansion key.
+    private func toggleIssue(_ key: String) {
+        lineHover.clear()
         withAnimation(InfoPaneLayout.sectionAnimation) {
-            hoveredIssueID = nil
-            expandedIssues.formSymmetricDifference([id])
+            expandedIssues.formSymmetricDifference([key])
         }
     }
 
@@ -128,10 +163,10 @@ struct LinksSection: View, ThemedView {
         StackIssues(
             issues: work.stackIssues,
             issueIDs: work.stackIssueIDs,
+            flipped: work.stackFlipped,
             pins: work.stackPins,
             unpin: pullRequestActions.unpin,
             expanded: expandedIssues,
-            hoveredIssueID: $hoveredIssueID,
             linearActions: linearActions,
             chip: chip,
             requestRows: { AnyView(requestRows($0, indent: $1)) },
@@ -206,6 +241,24 @@ struct LinksSection: View, ThemedView {
         .plumeID(AccessibilityID.infoPaneLinksCapToggle, value: showsAll ? "expanded" : "collapsed", invoke: toggle)
     }
 
+    private func other(_ rows: [InfoPaneLinkedWork.Row]) -> some View {
+        let isExpanded = settings.infoPaneOtherWorkExpanded
+        return InfoPaneBracketedSection(isExpanded: isExpanded, level: .nested) {
+            InfoPaneSubgroupHeader(
+                title: "Other",
+                count: work.otherCount,
+                isExpanded: isExpanded,
+                accessibilityID: AccessibilityID.infoPaneLinksOtherToggle
+            ) {
+                withAnimation(InfoPaneLayout.sectionAnimation) { settings.infoPaneOtherWorkExpanded.toggle() }
+            }
+        } rows: {
+            if isExpanded {
+                ForEach(rows) { row($0) }
+            }
+        }
+    }
+
     private var mentioned: some View {
         InfoPaneBracketedSection(isExpanded: showsMentioned, level: .nested) {
             InfoPaneSubgroupHeader(
@@ -220,6 +273,20 @@ struct LinksSection: View, ThemedView {
             if showsMentioned {
                 ForEach(work.mentionedRows(expanded: expandedIssues)) { row($0) }
             }
+        }
+    }
+}
+
+/// The size of a flipped pull request's mark, so the line below it starts
+/// where the mark ends.
+private struct RequestForgeMark: View {
+    let forge: ForgeKind?
+
+    var body: some View {
+        if let forge, forge.markImageName != nil {
+            ForgeMarkCell(forge: forge)
+        } else {
+            Image(systemName: "arrow.triangle.pull")
         }
     }
 }

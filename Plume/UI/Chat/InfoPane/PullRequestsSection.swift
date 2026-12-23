@@ -348,6 +348,8 @@ struct PullRequestsSection: View, ThemedView {
 struct PullRequestItemRows: View {
     let item: InfoPanePullRequestItem
     var isLone = false
+    /// No issue above it, so the forge's mark leads.
+    var leadsWithForge = false
     var indent: CGFloat = 0
     let actions: InfoPanePullRequestActions
     var pinAnother: (() -> Void)?
@@ -355,7 +357,7 @@ struct PullRequestItemRows: View {
     @Binding var checksPopoverItemID: String?
 
     var body: some View {
-        PullRequestRow(item: item, isLone: isLone, indent: indent, actions: actions, pinAnother: pinAnother)
+        PullRequestRow(item: item, leadsWithForge: isLone || leadsWithForge, indent: indent, actions: actions, pinAnother: pinAnother)
         if let summary = item.summary, summary.state == .open, !summary.checkContexts.isEmpty {
             PullRequestChecksRow(
                 item: item,
@@ -455,23 +457,33 @@ enum PullRequestMenuEntries {
     }
 }
 
-/// Its number, then its branch, or `fallback` while the branch is unknown.
-struct PullRequestDetailLine: View {
-    let numberLabel: String
-    let branch: String?
-    var fallback: String?
+/// A pull request's lines under its title: its status, then its branch on
+/// a line of its own when known.
+struct PullRequestDetailLines: View {
+    let lines: [String]
 
     var body: some View {
-        HStack(spacing: 0) {
-            if let branch {
-                Text("\(numberLabel) · ").fixedSize()
-                Text(branch).truncationMode(.middle)
-            } else {
-                Text(fallback ?? numberLabel).truncationMode(.tail)
-            }
+        ForEach(Array(lines.enumerated()), id: \.offset) { offset, line in
+            Text(line)
+                .lineLimit(1)
+                // A branch name's ends tell branches apart.
+                .truncationMode(offset == 0 ? .tail : .middle)
+                .emphasis(.subtle)
         }
-        .lineLimit(1)
-        .emphasis(.subtle)
+    }
+
+    static func lines(status: String, branch: String?) -> [String] {
+        [status] + [branch].compactMap { $0?.isEmpty == false ? $0 : nil }
+    }
+
+    /// Nil for a branch with no pull request. A pull request with no title
+    /// already shows the branch as its title.
+    static func lines(for row: InfoPaneFacts.StackFacts.Row) -> [String]? {
+        guard let pullRequest = row.pullRequest else { return nil }
+        return lines(
+            status: PullRequestRowContent.detail(PullRequestSummary(pullRequest)),
+            branch: pullRequest.title == nil ? nil : row.name
+        )
     }
 }
 
@@ -485,9 +497,9 @@ private struct PullRequestRow: View, ThemedView {
     @Environment(\.openSettings) private var openSettings
 
     let item: InfoPanePullRequestItem
-    /// A row with no header above it, which names its forge in the icon
-    /// column and moves its status beside the title.
-    let isLone: Bool
+    /// A row with no issue or header above it, which names its forge in
+    /// the icon column and moves its status beside the title.
+    let leadsWithForge: Bool
     let indent: CGFloat
     let actions: InfoPanePullRequestActions
     /// Set on a lone row, which has no header to carry the pin button.
@@ -504,11 +516,11 @@ private struct PullRequestRow: View, ThemedView {
         Button(action: activate) {
             HStack(alignment: .top, spacing: InfoPaneLayout.columnSpacing) {
                 InfoPaneIcon {
-                    if isLone { forgeMark } else { leadingGlyph }
+                    if leadsWithForge { forgeMark } else { leadingGlyph }
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
-                        if isLone { leadingGlyph }
+                        if leadsWithForge { leadingGlyph }
                         FadeWipeText(item.title) {
                             Text($0)
                                 .lineLimit(1)
@@ -517,11 +529,10 @@ private struct PullRequestRow: View, ThemedView {
                         }
                     }
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { titleHeight = $0 }
-                    PullRequestDetailLine(
-                        numberLabel: label,
-                        branch: item.headBranch,
-                        fallback: item.summary.map(PullRequestRowContent.detail)
-                    )
+                    PullRequestDetailLines(lines: PullRequestDetailLines.lines(
+                        status: item.summary.map(PullRequestRowContent.detail) ?? label,
+                        branch: item.headBranch
+                    ))
                 }
                 Spacer(minLength: 4)
                 LinkOpenIcon()

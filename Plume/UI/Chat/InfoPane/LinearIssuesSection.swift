@@ -245,14 +245,13 @@ struct IssueRow: View, ThemedView {
     var requestForge: ForgeKind?
     /// Pull requests for this issue that no row beneath it shows.
     var otherRequests: [String] = []
-    /// Set while its pull requests show as rows beneath it.
-    var lineBelow: LineBelow?
+    /// The collapse line's key while its pull requests show as rows
+    /// beneath it.
+    var lineBelowKey: String?
     /// Where it sits in the stack, when it heads branches there.
     var graphRow: InfoPaneFacts.StackFacts.GraphRow?
-
-    enum LineBelow {
-        case plain, highlighted
-    }
+    /// Nests it under a flipped pull request.
+    var indent: CGFloat = 0
 
     @State private var isHoveringMenu = false
     @State private var titleHeight: CGFloat?
@@ -279,6 +278,7 @@ struct IssueRow: View, ThemedView {
                     .opacity(opensIssue ? 1 : 0)
             }
             .overlay(alignment: .topLeading) { lineToChildren }
+            .padding(.leading, indent)
         }
         .buttonStyle(InfoPaneRowButtonStyle(suppressesWash: isHoveringMenu))
         .contextMenu { menuItems }
@@ -294,14 +294,9 @@ struct IssueRow: View, ThemedView {
 
     @ViewBuilder
     private var lineToChildren: some View {
-        if let lineBelow {
-            VStack(spacing: IssueIndentLine.gap) {
-                InfoPaneIcon { icon }.hidden()
-                Rectangle()
-                    .fill(lineBelow == .highlighted ? AnyShapeStyle(colors.selection) : AnyShapeStyle(colors.surface(.disabled)))
-                    .frame(width: lineBelow == .highlighted ? 2 : 1)
-            }
-            .padding(.bottom, -InfoPaneLayout.rowVerticalPadding)
+        if let lineBelowKey {
+            ChildrenLine(key: lineBelowKey) { icon }
+                .padding(.bottom, -InfoPaneLayout.rowVerticalPadding)
         }
     }
 
