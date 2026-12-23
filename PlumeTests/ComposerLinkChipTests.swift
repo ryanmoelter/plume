@@ -144,6 +144,7 @@ struct ComposerLinkChipTests {
         var now = Date()
         var fileExists = false
         var pullState = PullRequestState.open
+        var askedPulls: [Int] = []
     }
 
     private func composer(_ fake: Fake) -> (MarkdownComposerTextView.Coordinator, ComposerNSTextView, ReferenceChipStore) {
@@ -151,7 +152,8 @@ struct ComposerLinkChipTests {
             linearIssue: { _ in nil },
             wantLinear: { _, _ in },
             pullRequests: { keys in
-                Dictionary(uniqueKeysWithValues: keys.map {
+                fake.askedPulls += keys.map(\.number)
+                return Dictionary(uniqueKeysWithValues: keys.map {
                     ($0, .found(.init(number: $0.number, title: "Fix layout", state: fake.pullState, isDraft: false)))
                 })
             },
@@ -205,6 +207,19 @@ struct ComposerLinkChipTests {
         await type()
 
         #expect(view.referenceChips.map(\.title) == ["Notes.md"])
+    }
+
+    @Test func aLinkStillBeingTypedIsNotLookedUp() async {
+        let fake = Fake()
+        let (coordinator, view, _) = composer(fake)
+        coordinator.apply(text: pullURL, fontSize: 13, to: view, caret: (pullURL as NSString).length)
+        await coordinator.linkSource.settled()
+        #expect(fake.askedPulls.isEmpty)
+
+        coordinator.apply(text: pullURL, fontSize: 13, to: view, caret: 0)
+        await coordinator.linkSource.settled()
+
+        #expect(fake.askedPulls == [7])
     }
 
     @Test func anIconChangingUnderTheSameTitleRedraws() async {

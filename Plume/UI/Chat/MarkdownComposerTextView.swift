@@ -269,7 +269,8 @@ struct MarkdownComposerTextView: NSViewRepresentable {
                 resolution: referenceResolver.cached
             )
             lookUp(found.misses.filter { !attemptedReferences.contains($0) }, with: referenceResolver)
-            linkSource.want(Set(parsed.links.map(\.target)), after: referenceLookupDelay)
+            let finished = parsed.links.filter { !ComposerReferenceChip.isBeingTyped($0.range, caret: caret) }
+            linkSource.want(Set(finished.map(\.target)), after: referenceLookupDelay)
             let linked = ComposerReferenceChip.chips(
                 for: parsed.links,
                 excluding: parsed.references,

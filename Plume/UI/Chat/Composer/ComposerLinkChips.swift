@@ -91,7 +91,7 @@ extension ComposerReferenceChip {
         let wash = NSColor(palette.accentWash)
         return links.compactMap { link in
             let range = link.range
-            if caret.length == 0, caret.location > range.location, caret.location <= NSMaxRange(range) { return nil }
+            if isBeingTyped(range, caret: caret) { return nil }
             if references.contains(where: { NSIntersectionRange($0.range, range).length > 0 }) { return nil }
             let named: String? = if case .artifact(let id) = link.target {
                 artifactTitle(id) ?? ArtifactChipTitles.fallback(label: link.label, destination: link.destination)
@@ -137,8 +137,8 @@ final class ComposerLinkSource {
         parser.links(in: text, base: directory.map { URL(fileURLWithPath: $0, isDirectory: true) })
     }
 
-    /// Waits `delay` first, so a half-typed link never reaches the network,
-    /// and so the store is never written during a view update.
+    /// Waits `delay` first, and so the store is never written during a view
+    /// update. The caller leaves out a link still being typed.
     func want(_ targets: Set<ReferenceTarget>, after delay: Duration) {
         guard targets != self.targets || isDueForRetry else { return }
         guard !targets.isEmpty else { return release() }

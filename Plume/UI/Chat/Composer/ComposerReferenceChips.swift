@@ -118,7 +118,7 @@ extension ComposerReferenceChip {
         let wash = NSColor(palette.accentWash)
         for reference in references {
             let range = reference.range
-            if caret.length == 0, caret.location > range.location, caret.location <= NSMaxRange(range) { continue }
+            if isBeingTyped(range, caret: caret) { continue }
             guard let resolved = resolution(reference.kind) else {
                 misses.append(reference.kind)
                 continue
@@ -170,6 +170,11 @@ extension ComposerReferenceChip {
             let absolute = path.hasPrefix("/") || directory == nil ? path : (directory! as NSString).appendingPathComponent(path)
             return ToolTip(target: .file(path: absolute), directory: directory)
         }
+    }
+
+    /// Whether a collapsed caret sits inside or just after `range`.
+    nonisolated static func isBeingTyped(_ range: NSRange, caret: NSRange) -> Bool {
+        caret.length == 0 && caret.location > range.location && caret.location <= NSMaxRange(range)
     }
 
     /// The parts of `proposed` that land among a titled chip's hidden
