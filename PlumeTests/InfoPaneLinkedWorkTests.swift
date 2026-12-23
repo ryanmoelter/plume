@@ -276,4 +276,18 @@ struct InfoPaneLinkedWorkTests {
         let row = try #require(try stack([("p-1-x", 20)]).rows.first)
         #expect(PullRequestDetailLines.lines(for: row)?.last == "p-1-x")
     }
+
+    @Test func aStackBranchShowsItsChecksUnlessItsChecksHaveARow() throws {
+        let stack = try stack([("current", 20), ("other", 21)])
+        var rows = stack.rows
+        for index in rows.indices {
+            rows[index].pullRequest = PullRequest(
+                number: 20 + index, state: .open, isDraft: false, checkContexts: [CheckContext(name: "build", status: "SUCCESS")]
+            )
+        }
+        let current = try #require(rows.first { $0.isCurrent })
+        let other = try #require(rows.first { !$0.isCurrent })
+        #expect(PullRequestDetailLines.checksGlyph(for: current, ignoredChecks: []) == nil)
+        #expect(PullRequestDetailLines.checksGlyph(for: other, ignoredChecks: [])?.label == "checks pass")
+    }
 }

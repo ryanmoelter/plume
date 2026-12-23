@@ -285,7 +285,7 @@ struct PullRequestStackGroup: View, ThemedView {
     private func row(_ row: InfoPaneFacts.StackFacts.GraphRow) -> some View {
         switch row.kind {
         case .branch(let branch):
-            StackBranchRow(row: branch, graphRow: row, forge: stack.forge, unpin: unpin(branch))
+            StackBranchRow(row: branch, graphRow: row, forge: stack.forge, ignoredChecks: stack.ignoredChecks, unpin: unpin(branch))
         case .issue(let issueID, let branches, let isExpanded):
             if let issues, let linked = issues.issues[issueID] {
                 IssueRow(
@@ -790,6 +790,7 @@ private struct StackBranchRow: View {
     let row: InfoPaneFacts.StackFacts.Row
     let graphRow: InfoPaneFacts.StackFacts.GraphRow
     let forge: ForgeKind
+    let ignoredChecks: Set<String>
     /// Set when the user also pinned its pull request.
     var unpin: (() -> Void)?
 
@@ -834,7 +835,7 @@ private struct StackBranchRow: View {
                 }
                 .alignmentGuide(.stackRowFirstLine) { $0[VerticalAlignment.center] }
                 if let lines = PullRequestDetailLines.lines(for: row) {
-                    PullRequestDetailLines(lines: lines)
+                    PullRequestDetailLines(lines: lines, statusGlyph: checksGlyph)
                 } else {
                     Text("No \(forge.requestNoun)")
                         .lineLimit(1)
@@ -900,6 +901,10 @@ private struct StackBranchRow: View {
         ]
     }
 
+    private var checksGlyph: PullRequestGlyph? {
+        PullRequestDetailLines.checksGlyph(for: row, ignoredChecks: ignoredChecks)
+    }
+
     private var stateWord: String? {
         guard let pullRequest = row.pullRequest else { return nil }
         switch pullRequest.state {
@@ -919,7 +924,8 @@ private struct StackBranchRow: View {
     }
 
     /// What a driver reads back: `current`, the pull request and its state,
-    /// `restack` when it applies, then the row's lane.
+    /// its checks when the row shows them, `restack` when it applies, then
+    /// the row's lane.
     private var value: String {
         var words: [String] = []
         if row.isCurrent { words.append("current") }
@@ -928,6 +934,7 @@ private struct StackBranchRow: View {
         } else {
             words.append("no-pr")
         }
+        if let checksGlyph { words.append(checksGlyph.label.replacingOccurrences(of: " ", with: "-")) }
         if row.needsRestack { words.append("restack") }
         words.append("lane=\(graphRow.lane)")
         return words.joined(separator: " ")

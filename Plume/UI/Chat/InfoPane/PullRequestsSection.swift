@@ -461,15 +461,29 @@ enum PullRequestMenuEntries {
 /// a line of its own when known.
 struct PullRequestDetailLines: View {
     let lines: [String]
+    /// Follows the status, for a row with no checks row of its own.
+    var statusGlyph: PullRequestGlyph?
 
     var body: some View {
         ForEach(Array(lines.enumerated()), id: \.offset) { offset, line in
-            Text(line)
-                .lineLimit(1)
-                // A branch name's ends tell branches apart.
-                .truncationMode(offset == 0 ? .tail : .middle)
-                .emphasis(.subtle)
+            HStack(spacing: 4) {
+                Text(line)
+                    .lineLimit(1)
+                    // A branch name's ends tell branches apart.
+                    .truncationMode(offset == 0 ? .tail : .middle)
+                    .emphasis(.subtle)
+                if offset == 0, let statusGlyph {
+                    PullRequestGlyphImage(glyph: statusGlyph)
+                        .imageScale(.small)
+                }
+            }
         }
+    }
+
+    /// A stack branch's checks, which only the current branch gives a row.
+    static func checksGlyph(for row: InfoPaneFacts.StackFacts.Row, ignoredChecks: Set<String>) -> PullRequestGlyph? {
+        guard !row.isCurrent, let pullRequest = row.pullRequest, pullRequest.state == .open else { return nil }
+        return PullRequestChipContent.checkGlyph(PullRequestSummary(pullRequest, ignoredChecks: ignoredChecks).checkRollup)
     }
 
     static func lines(status: String, branch: String?) -> [String] {
