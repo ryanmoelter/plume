@@ -152,19 +152,40 @@ struct IssueIndentLine: View {
     }
 }
 
-/// The line down from a row's icon to the rows nested under it.
+/// The line down from a row's icon to the rows nested under it. With
+/// `collapse`, the column under the icon collapses them, like an
+/// `IssueIndentLine`.
 struct ChildrenLine<Icon: View>: View {
     let key: String
     var draws = true
     var highlights = true
+    /// What a driver finds the collapse target by, when not `key`.
+    var label: String?
+    var collapse: (() -> Void)?
     @ViewBuilder let icon: Icon
 
     var body: some View {
         VStack(spacing: gap) {
-            InfoPaneIcon { icon }.hidden()
-            CollapseLineStroke(key: key, draws: draws, highlights: highlights)
+            InfoPaneIcon { icon }.hidden().allowsHitTesting(false)
+            if let collapse {
+                Button(action: collapse) {
+                    stroke
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .modifier(CollapseLineHoverTarget(key: key))
+                .help("Collapse")
+                .plumeID(AccessibilityID.infoPaneLinksIndentLine, label: label ?? key, invoke: collapse)
+            } else {
+                stroke
+            }
         }
         .frame(width: InfoPaneLayout.iconColumnWidth)
+    }
+
+    private var stroke: some View {
+        CollapseLineStroke(key: key, draws: draws, highlights: highlights)
     }
 
     private var gap: CGFloat { 2 }

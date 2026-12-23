@@ -105,11 +105,15 @@ struct LinksSection: View, ThemedView {
                 .padding(.bottom, isLast ? InfoPaneLayout.expandedIssueSpacing : 0)
         case .flipped(let request, let isExpanded):
             requestRows(request.item, indent: 0, leadsWithForge: true)
+                .environment(\.infoPaneSuppressesRowWash, isExpanded && lineHover.suppressesWash(for: request.expansionKey))
                 .overlay(alignment: .topLeading) {
                     if isExpanded {
-                        ChildrenLine(key: request.expansionKey) { RequestForgeMark(forge: request.item.forge) }
+                        ChildrenLine(
+                            key: request.expansionKey,
+                            label: request.item.numberLabel,
+                            collapse: { toggleIssue(request.expansionKey) }
+                        ) { RequestForgeMark(forge: request.item.forge) }
                             .padding(.top, InfoPaneLayout.rowVerticalPadding)
-                            .allowsHitTesting(false)
                     }
                 }
         case .issueChips(let request):
