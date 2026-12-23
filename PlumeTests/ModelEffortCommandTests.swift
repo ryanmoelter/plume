@@ -114,6 +114,27 @@ struct ModelEffortCommandTests {
 
     /// The CLI echoes back whatever ID it was given, including one this build
     /// has never heard of, so an unknown ID has to survive rather than vanish.
+    @Test(arguments: [
+        ("opus", "opus[1m]"),
+        (" Sonnet ", "sonnet[1m]"),
+        ("haiku", "haiku"),
+        ("fable", "fable"),
+        ("opus 5.5", "claude-opus-5-5"),
+        ("claude-opus-5-5", "claude-opus-5-5"),
+        ("claude-opus-9", "claude-opus-9")
+    ])
+    func aChildSessionKeepsAShortModelNameAsAnAlias(name: String, token: String) throws {
+        let request = try StartSessionRequest.parse([
+            "initiation": .string("user_asked"), "title": .string("T"), "prompt": .string("P"),
+            "background": .string(String(repeating: "b", count: 80)), "model": .string(name)
+        ]).get()
+        #expect(request.model?.token == token)
+    }
+
+    @Test func requestedLeavesOtherProvidersNamesAlone() {
+        #expect(AgentModel.requested("opus", provider: .codex)?.token == "opus")
+    }
+
     @Test func recognizingRoundTripsAnUnknownID() throws {
         let model = try #require(AgentModel.recognizing("claude-newthing-9"))
         #expect(model.id == "claude-newthing-9")

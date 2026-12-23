@@ -101,7 +101,7 @@ nonisolated struct StartSessionRequest: Equatable {
         }
         request.useWorktree = arguments["use_worktree"]?.boolValue
         if let raw = text("model") {
-            guard let model = AgentModel.recognizing(raw, provider: request.provider) else {
+            guard let model = AgentModel.requested(raw, provider: request.provider) else {
                 return .failure(.invalid("unknown model \(raw)"))
             }
             request.model = model

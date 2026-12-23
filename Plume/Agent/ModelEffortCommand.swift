@@ -134,7 +134,9 @@ nonisolated struct AgentModel: Identifiable, Hashable, Sendable {
     ]
 
     /// Everything the menu can offer, top-level items first.
-    static let selectable: [AgentModel] = [fable, opus, sonnet, haiku] + more
+    static let selectable: [AgentModel] = familyAliases + more
+
+    private static let familyAliases: [AgentModel] = [fable, opus, sonnet, haiku]
 
     static let codexSelectable: [AgentModel] = [
         AgentModel(id: "gpt-6-astra", label: "Astra"),
@@ -191,6 +193,17 @@ nonisolated struct AgentModel: Identifiable, Hashable, Sendable {
             return antigravitySelectable.first { $0.id.caseInsensitiveCompare(trimmed) == .orderedSame }
                 ?? AgentModel(unrecognizedID: trimmed)
         }
+    }
+
+    /// The model to launch for a name someone asked for. Unlike `recognizing`,
+    /// a bare family name stays an alias, so the CLI picks its current version.
+    static func requested(_ name: String, provider: AgentProviderKind) -> AgentModel? {
+        let family = name.trimmingCharacters(in: .whitespaces)
+        if provider == .claudeCode,
+           let alias = familyAliases.first(where: { $0.label.caseInsensitiveCompare(family) == .orderedSame }) {
+            return alias
+        }
+        return recognizing(name, provider: provider)
     }
 
     /// Short names and display strings the CLI or a statusline may report in

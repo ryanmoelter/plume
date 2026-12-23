@@ -44,7 +44,7 @@ Plume answers `can_use_tool` for its own tools (`PlumeMCPServer.decision`). In m
 | `provider` | no | `claude-code` (default) or `codex` |
 | `context` | no | `fresh` (default) or `fork`, which copies a Claude Code parent's whole conversation into a Claude Code child |
 | `use_worktree` | no | A worktree of its own, cut from the parent's HEAD. By default a subagent shares its parent's folder. A tab follows the parent's worktree choice. A fork never gets one: `true` is ignored, and the result says so |
-| `model`, `effort` | no | Override the child provider's launch settings. A Claude Code child inherits from a Claude Code parent. A Claude Code child of a Codex parent uses Claude Code defaults. A Codex child uses the Codex CLI defaults and accepts a model ID such as `gpt-5.6-luna` |
+| `model`, `effort` | no | Override the child provider's launch settings. A Claude Code child inherits from a Claude Code parent. A Claude Code child of a Codex parent uses Claude Code defaults. A Codex child uses the Codex CLI defaults and accepts a model ID such as `gpt-5.6-luna`. A bare Claude family name (`opus`) launches as the CLI's alias, so it follows the CLI's current version |
 | `permission_mode` | no | Claude Code only. Overrides the parent's mode. Bypass from a parent outside bypass needs the user's approval (see Permissions) |
 | `wake_when_done` | no | Defaults to true. False holds every report for the parent's next turn |
 
