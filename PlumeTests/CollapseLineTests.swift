@@ -63,7 +63,10 @@ struct CollapseLineTests {
         #expect(partway.maxY < 30)
     }
 
-    @Test func onlyAnExpandedIssuesOwnBendLights() throws {
+    /// The segments of a two-way fork on "base", each row 60 below the last.
+    private func forkSegments(
+        issueIDs: [String: String] = [:]
+    ) throws -> (segments: [StackGraphLines.HighlightSegment], parent: CGRect) {
         let branches: StackBranches = [
             "base": StackEntry(parent: "main", base: "m"),
             "spine": StackEntry(parent: "base", base: "b"),
@@ -74,7 +77,7 @@ struct CollapseLineTests {
             pullRequests: nil,
             forge: .github
         ))
-        let rows = facts.layout(openedBranches: [], issueIDs: ["side": "P-1", "spine": "P-2"], expandedIssues: ["P-1", "P-2"])
+        let rows = facts.layout(openedBranches: [], issueIDs: issueIDs, expandedIssues: Set(issueIDs.values))
         var nodes: [String: CGRect] = [:]
         for (index, row) in rows.enumerated() {
             nodes[row.id] = CGRect(x: CGFloat(row.lane) * 20, y: CGFloat(index) * 60, width: 12, height: 12)
@@ -84,11 +87,26 @@ struct CollapseLineTests {
             nodeRect: { nodes[$0] },
             blockRect: { nodes[$0].map { CGRect(x: 0, y: $0.minY, width: 200, height: 50) } }
         )
-        let bent = segments.filter { $0.bend != nil }
+        return (segments, try #require(nodes["branch:base"]))
+    }
+
+    @Test func onlyAnExpandedIssuesOwnBendLights() throws {
+        let (segments, parent) = try forkSegments(issueIDs: ["side": "P-1", "spine": "P-2"])
+        let bent = segments.filter { $0.bend != nil && $0.key.hasPrefix("P-") }
         #expect(bent.map(\.key) == ["P-1"])
         let segment = try #require(bent.first)
-        let parent = try #require(nodes[rows.first { $0.id.hasSuffix(":base") }?.id ?? ""])
         #expect(segment.x + (segment.bend?.end.x ?? 0) == parent.midX)
         #expect(segment.bottom == segment.top + (segment.bend?.end.y ?? 0))
+    }
+
+    @Test func aFlippedForksLineFollowsItsBendFromItsNode() throws {
+        let (segments, parent) = try forkSegments()
+        let side = try #require(segments.first { $0.key == InfoPaneLinkedWork.stackExpansionKey("side") })
+        let bend = try #require(side.bend)
+        #expect(bend.start == .zero)
+        #expect(side.x + bend.end.x == parent.midX)
+        #expect(side.bottom == side.top + bend.end.y)
+        let spine = try #require(segments.first { $0.key == InfoPaneLinkedWork.stackExpansionKey("spine") })
+        #expect(spine.bend == nil)
     }
 }

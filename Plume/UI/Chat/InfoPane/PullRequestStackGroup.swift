@@ -618,8 +618,8 @@ struct StackGraphLines: View {
     }
 
     /// The lengths of every collapse line in the stack: an expanded issue's
-    /// line beside its branches and on round its bend, the line through
-    /// them, and a flipped branch's own line beside its issues.
+    /// line beside its branches, the line through them, and a flipped
+    /// branch's own line beside its issues, each on round its bend.
     static func highlightSegments(
         rows: [InfoPaneFacts.StackFacts.GraphRow],
         nodeRect: (String) -> CGRect?,
@@ -635,28 +635,43 @@ struct StackGraphLines: View {
         }
         let gap = StackGraphLayout.nodeGap
         let trunkID = rows.first { if case .trunk = $0.kind { true } else { false } }?.id
+        /// The bend of `row`'s line to its parent, turning off at `bendTop`,
+        /// in the coordinates of a segment on `node`'s lane starting at `top`.
+        func bend(
+            of row: InfoPaneFacts.StackFacts.GraphRow, node: CGRect, top: CGFloat, bendTop: CGFloat, joinY: CGFloat
+        ) -> StackGraphLayout.Bend? {
+            guard let parent = row.parentID.flatMap(nodeRect) else { return nil }
+            return StackGraphLayout.Bend(
+                from: CGPoint(x: 0, y: bendTop - top),
+                to: CGPoint(x: parent.midX - node.midX, y: parent.minY - gap - top),
+                joinY: joinY - top
+            )
+        }
+        func joinY(of parentID: String, under block: CGRect) -> CGFloat {
+            parentID == trunkID ? nodeRect(parentID)?.minY ?? block.maxY : block.maxY
+        }
         for row in rows {
             guard let node = nodeRect(row.id) else { continue }
             switch row.kind {
             case .issue(let id, _, isExpanded: true):
-                guard let parentID = row.parentID, let parent = nodeRect(parentID),
+                guard let parentID = row.parentID, nodeRect(parentID) != nil,
                       let block = blockRect(row.lastBranchID ?? row.id) else { continue }
-                let joinY = parentID == trunkID ? parent.minY : block.maxY
+                let joinY = joinY(of: parentID, under: block)
                 let top = node.maxY + gap
                 let bendTop = bendNode(of: row, node: node, joinY: joinY).maxY + gap
-                let bend = StackGraphLayout.Bend(
-                    from: CGPoint(x: 0, y: bendTop - top),
-                    to: CGPoint(x: parent.midX - node.midX, y: parent.minY - gap - top),
-                    joinY: joinY - top
-                )
-                add(row, key: id, x: node.midX, from: top, to: bend.map { top + $0.end.y } ?? bendTop, bend: bend)
+                let turn = bend(of: row, node: node, top: top, bendTop: bendTop, joinY: joinY)
+                add(row, key: id, x: node.midX, from: top, to: turn.map { top + $0.end.y } ?? bendTop, bend: turn)
             case .branch(let branch):
                 if let issueID = row.issueID, let parentID = row.parentID, let parent = nodeRect(parentID) {
                     add(row, key: issueID, x: node.midX, from: node.maxY + gap, to: parent.minY - gap)
                 }
                 let flippedKey = InfoPaneLinkedWork.stackExpansionKey(branch.name)
                 if flippedKey != row.issueID, let block = blockRect(row.id) {
-                    add(row, key: flippedKey, x: node.midX, from: node.maxY + gap, to: block.maxY)
+                    let top = node.maxY + gap
+                    let turn = row.parentID.flatMap { parentID in
+                        bend(of: row, node: node, top: top, bendTop: top, joinY: joinY(of: parentID, under: block))
+                    }
+                    add(row, key: flippedKey, x: node.midX, from: top, to: turn.map { top + $0.end.y } ?? block.maxY, bend: turn)
                 }
             default:
                 break
