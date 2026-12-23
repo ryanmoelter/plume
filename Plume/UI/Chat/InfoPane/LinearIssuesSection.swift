@@ -365,6 +365,14 @@ struct IssueRow: View, ThemedView {
     }
 
     private var menuEntries: [RowMenu.Entry] {
+        Self.menuEntries(issue: issue, showsBubble: showsBubble, actions: actions)
+    }
+
+    static func menuEntries(
+        issue: InfoPaneFacts.LinearIssueFacts,
+        showsBubble: Bool,
+        actions: InfoPaneLinearActions
+    ) -> [RowMenu.Entry] {
         let identifier = issue.identifier
         var entries: [RowMenu.Entry] = []
         if issue.role == .mentioned {

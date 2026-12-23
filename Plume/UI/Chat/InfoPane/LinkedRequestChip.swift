@@ -199,6 +199,9 @@ struct LinkedIssueChip: View, ThemedView {
     let issue: InfoPaneFacts.LinearIssueFacts
     /// The pull request it sits under, which tells its repeats apart.
     let requestLabel: String
+    /// Marks a mentioned issue lingering among the working ones.
+    var showsBubble = false
+    let actions: InfoPaneLinearActions
     let expand: () -> Void
 
     @State private var isHovering = false
@@ -218,6 +221,7 @@ struct LinkedIssueChip: View, ThemedView {
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)
+        .contextMenu { RowMenuItems(entries: IssueRow.menuEntries(issue: issue, showsBubble: showsBubble, actions: actions)) }
         .plumeHover { isHovering = $0 }
         .help(issue.title.map { "\(issue.identifier) \($0)" } ?? issue.identifier)
         .plumeID(
@@ -248,11 +252,15 @@ struct LinkedIssueChips: View {
     let requestLabel: String
     /// Where the pull request's own row starts.
     var indent: CGFloat = 0
+    var showsBubble = false
+    let actions: InfoPaneLinearActions
     let expand: () -> Void
 
     var body: some View {
         FlowLayout(spacing: 4, lineSpacing: 4) {
-            ForEach(issues) { LinkedIssueChip(issue: $0.issue, requestLabel: requestLabel, expand: expand) }
+            ForEach(issues) {
+                LinkedIssueChip(issue: $0.issue, requestLabel: requestLabel, showsBubble: showsBubble, actions: actions, expand: expand)
+            }
         }
         .padding(.leading, indent + InfoPaneLayout.iconColumnWidth + InfoPaneLayout.columnSpacing)
         .padding(.bottom, InfoPaneLayout.rowVerticalPadding)

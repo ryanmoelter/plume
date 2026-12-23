@@ -389,7 +389,7 @@ struct PullRequestStackGroup: View, ThemedView {
                     .padding(.bottom, linked.id == flipped.last?.id ? InfoPaneLayout.expandedIssueSpacing : 0)
                 }
             } else {
-                LinkedIssueChips(issues: flipped, requestLabel: label, indent: leading) { issues.toggle(key) }
+                LinkedIssueChips(issues: flipped, requestLabel: label, indent: leading, actions: issues.linearActions) { issues.toggle(key) }
             }
         }
     }

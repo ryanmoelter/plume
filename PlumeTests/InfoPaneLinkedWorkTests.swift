@@ -290,4 +290,18 @@ struct InfoPaneLinkedWorkTests {
         #expect(PullRequestDetailLines.checksGlyph(for: current, ignoredChecks: []) == nil)
         #expect(PullRequestDetailLines.checksGlyph(for: other, ignoredChecks: [])?.label == "checks pass")
     }
+
+    @Test func onlyALinkedPullRequestBlocksUnpinningFromTheMenu() {
+        func unpinEnabled(_ sources: Set<LinearLinkSource>) -> Bool? {
+            var facts = issue("P-1")
+            facts.sources = sources
+            for case let .action(_, id, isEnabled, _) in IssueRow.menuEntries(issue: facts, showsBubble: false, actions: .none)
+            where id == AccessibilityID.infoPaneLinearUnlinkButton {
+                return isEnabled
+            }
+            return nil
+        }
+        #expect(unpinEnabled([.manual]) == true)
+        #expect(unpinEnabled([.manual, .pullRequest]) == false)
+    }
 }

@@ -117,7 +117,12 @@ struct LinksSection: View, ThemedView {
                     }
                 }
         case .issueChips(let request):
-            LinkedIssueChips(issues: request.issues, requestLabel: request.item.numberLabel) { toggleIssue(request.expansionKey) }
+            LinkedIssueChips(
+                issues: request.issues,
+                requestLabel: request.item.numberLabel,
+                showsBubble: request.isLingering,
+                actions: linearActions
+            ) { toggleIssue(request.expansionKey) }
         case .flippedIssue(let linked, let request, let isLast):
             IssueRow(
                 issue: linked.issue,
