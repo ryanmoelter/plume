@@ -10,6 +10,8 @@ struct InjectedContentRow: View, ThemedView {
 
     let kind: InjectedContent
     let text: String
+    /// Names the row to the control server.
+    let key: String
 
     @State private var isExpanded = false
 
@@ -20,19 +22,27 @@ struct InjectedContentRow: View, ThemedView {
             // one lazy item many times its neighbours' height.
             InjectedContentBody(kind: kind, text: text)
         } label: {
-            Label {
-                Text(kind.markerLabel ?? "")
+            HStack(alignment: .firstTextBaseline, spacing: ToolCallRow.iconSpacing) {
+                Image(systemName: kind.markerSymbol)
+                    .frame(width: ToolCallRow.iconWidth)
+                Text(label)
                     .lineLimit(1)
                     .truncationMode(.middle)
-            } icon: {
-                Image(systemName: kind.markerSymbol)
-                    .imageScale(.small)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .font(typography.caption.mono(when: monospacedLabel))
             .emphasis(.secondary)
         }
+        .disclosureGroupStyle(FirstLineChevronStyle(
+            controlID: AccessibilityID.injectedContentRow,
+            key: key,
+            accessibilityLabel: AttributedString(label),
+            accessibilityHint: "Shows or hides the full text"
+        ))
         .listItemPadding(vertical: false)
     }
+
+    private var label: String { kind.markerLabel ?? "" }
 
     /// A shell command reads as code; the rest read as labels.
     private var monospacedLabel: Bool {

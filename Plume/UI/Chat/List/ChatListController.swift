@@ -713,6 +713,7 @@ final class ChatListController: NSObject {
         for id in returned where !openingIDs.contains(id) {
             animateHeight(of: id, from: model.displayHeight(of: id), to: model.targetHeight(of: id))
             if foldOfRow[id] == nil { hosts[id]?.state.foldContentTop = nil }
+            if let host = hosts[id], let item = next[id] { applyClipping(for: item, view: host.view, state: host.state) }
         }
         let starting = departing.filter { !$0.value.isCollapsing }
         let closing = closingRuns(of: starting, gaps: previousGaps)
@@ -1353,6 +1354,7 @@ final class ChatListController: NSObject {
     func containerHeight(of id: String) -> CGFloat? { hosts[id]?.state.containerHeight }
     func heightEase(of id: String) -> ChatListAnimator.Ease? { animator.eases[id] ?? foldOfRow[id].flatMap { animator.eases[$0] } }
     func foldContentTop(of id: String) -> CGFloat? { hosts[id]?.state.foldContentTop }
+    func clipsContent(of id: String) -> Bool? { hosts[id]?.state.clipsContent }
     func isInFoldRun(_ id: String) -> Bool { foldOfRow[id] != nil }
     var pinnedID: String? { model.anchorID }
     var slack: CGFloat { model.slack }
@@ -1897,6 +1899,8 @@ final class ChatListController: NSObject {
         if departing[id]?.hidesAtOnce == true { setOpacity(0, of: id, host) }
         model.setDisplayHeight(departure.drawn.height, for: id)
         host.state.containerHeight = departure.drawn.height
+        host.state.foldContentTop = departure.drawn.contentTop
+        applyClipping(for: .piece(departure.piece), view: host.view, state: host.state)
         animator.ease(id, from: departure.drawn.height, to: 0, duration: 0.2)
     }
 
@@ -2296,11 +2300,17 @@ final class ChatListController: NSObject {
         return view.fittingSize.height - 2 * ChatListItemState.overhang
     }
 
+    /// Whether an indicator is leaving. Its space closes faster than it
+    /// fades, so clipping would cut it off.
+    private func isFadingOut(_ id: String) -> Bool {
+        departing[id].map { !$0.isFold && $0.isCollapsing } ?? false
+    }
+
     /// A washed piece stays clipped even while live, because its wash follows
     /// the eased height and the text would spill past it.
     private func applyClipping(for item: Item, view: NSHostingView<AnyView>, state: ChatListItemState) {
         let overflows = if case let .piece(piece) = item {
-            piece.isLive && piece.wash == .none && foldOfRow[piece.id] == nil
+            piece.isLive && piece.wash == .none && foldOfRow[piece.id] == nil || isFadingOut(piece.id)
         } else {
             false
         }
