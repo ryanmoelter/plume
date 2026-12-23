@@ -791,8 +791,11 @@ enum ChatPieceSplitter {
 
     /// Fades out the last of `body`, which a fold cut short of `lineCounts`.
     private static func markCollapsedTail(_ body: inout [ChatPiece], lineCounts: [Int], lineLimit: Int?) {
+        let last = body.count - 1
         let tails = ChatPiece.CollapsedTail.fade(
-            lastLines: lineLimit ?? lineCounts[body.count - 1], lineLimit: lineLimit, pieceCount: body.count
+            upperLines: last > 0 ? lineCounts[last - 1] : nil,
+            lastLines: lineLimit ?? lineCounts[last],
+            lineLimit: lineLimit
         )
         for (index, tail) in zip(body.indices.suffix(tails.count), tails) {
             body[index].collapsedTail = tail

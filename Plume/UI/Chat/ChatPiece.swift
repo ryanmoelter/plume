@@ -87,9 +87,14 @@ struct ChatPiece: Identifiable, Equatable {
         static let fadeLines = 2
 
         /// The tails of a folded message's last one or two pieces, top to
-        /// bottom, for a last piece of `lastLines`.
-        static func fade(lastLines: Int, lineLimit: Int?, pieceCount: Int) -> [CollapsedTail] {
-            guard lastLines < fadeLines, pieceCount > 1 else { return [CollapsedTail(lineLimit: lineLimit)] }
+        /// bottom, for a last piece of `lastLines` under one of `upperLines`,
+        /// nil when nothing is above it. The fade splits only across two
+        /// pieces of text: an image has no lines, and fading one over its
+        /// whole height would all but hide it.
+        static func fade(upperLines: Int?, lastLines: Int, lineLimit: Int?) -> [CollapsedTail] {
+            guard let upperLines, upperLines > 0, (1..<fadeLines).contains(lastLines) else {
+                return [CollapsedTail(lineLimit: lineLimit)]
+            }
             return [CollapsedTail(part: .upper), CollapsedTail(lineLimit: lineLimit, part: .lower)]
         }
     }

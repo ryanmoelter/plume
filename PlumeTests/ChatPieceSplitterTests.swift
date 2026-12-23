@@ -353,10 +353,34 @@ struct ChatPieceSplitterTests {
 
     @Test func theFadeSplitsOnlyBelowItsLineSpan() {
         typealias Tail = ChatPiece.CollapsedTail
-        #expect(Tail.fade(lastLines: 1, lineLimit: nil, pieceCount: 3) == [Tail(part: .upper), Tail(part: .lower)])
-        #expect(Tail.fade(lastLines: Tail.fadeLines, lineLimit: nil, pieceCount: 3) == [Tail()])
-        #expect(Tail.fade(lastLines: 1, lineLimit: nil, pieceCount: 1) == [Tail()])
-        #expect(Tail.fade(lastLines: 4, lineLimit: 4, pieceCount: 3) == [Tail(lineLimit: 4)])
+        #expect(Tail.fade(upperLines: 1, lastLines: 1, lineLimit: nil) == [Tail(part: .upper), Tail(part: .lower)])
+        #expect(Tail.fade(upperLines: 1, lastLines: Tail.fadeLines, lineLimit: nil) == [Tail()])
+        #expect(Tail.fade(upperLines: nil, lastLines: 1, lineLimit: nil) == [Tail()])
+        #expect(Tail.fade(upperLines: 1, lastLines: 4, lineLimit: 4) == [Tail(lineLimit: 4)])
+        #expect(Tail.fade(upperLines: 1, lastLines: 0, lineLimit: nil) == [Tail()])
+        #expect(Tail.fade(upperLines: 0, lastLines: 1, lineLimit: nil) == [Tail()])
+    }
+
+    /// Nine lines, a screenshot, then a five-line paragraph: the fold ends
+    /// on the image, which takes the fade whole rather than the lower half of
+    /// a split one.
+    @Test func anImageEndingTheFoldTakesTheWholeFade() {
+        let image = ChatImage(mediaType: "image/png", base64: "aW1hZ2U=")
+        let paragraph = (1...5).map { "Line \($0)." }.joined(separator: "\n")
+        let result = userPieces([.markdown(lines(9)), .image(image), .markdown(paragraph)])
+        let tails = result.filter { $0.collapsedTail != nil }
+        #expect(tails.map(\.kindName) == ["image"])
+        #expect(tails.first?.collapsedTail == ChatPiece.CollapsedTail())
+        #expect(result.last?.content == .userMessageToggle(isExpanded: false))
+    }
+
+    /// An image above a one-line last piece takes none of the fade.
+    @Test func anImageAboveAOneLineTailKeepsTheFadeOffIt() {
+        let image = ChatImage(mediaType: "image/png", base64: "aW1hZ2U=")
+        let result = userPieces([.markdown(lines(9)), .image(image), .markdown(lines(5))])
+        let tails = result.filter { $0.collapsedTail != nil }
+        #expect(tails.map(\.kindName) == ["markdown.paragraph"])
+        #expect(tails.first?.collapsedTail == ChatPiece.CollapsedTail())
     }
 
     @Test func anUnfoldedUserMessageShowsEveryPieceAndAHideRow() {
