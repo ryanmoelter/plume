@@ -34,6 +34,9 @@ extension InfoPaneFacts {
                 /// Heads an opened fold's rows, top first, and folds them again.
                 case foldHeader([Row])
                 case trunk(String)
+                /// A run of branches for one Linear issue, top first. Expanded,
+                /// its branches follow one lane right.
+                case issue(String, [Row], isExpanded: Bool)
             }
 
             let kind: Kind
@@ -41,6 +44,10 @@ extension InfoPaneFacts {
             /// Nil for the trunk, and for a fold header with no branch stacked
             /// on its run.
             let parentID: String?
+            /// The expanded issue this branch sits under.
+            var issueID: String?
+            /// An expanded issue's last branch, whose row its line runs past.
+            var lastBranchID: String?
 
             var id: String {
                 switch kind {
@@ -48,14 +55,15 @@ extension InfoPaneFacts {
                 case .fold(let rows): "fold:\(rows.first?.name ?? "")"
                 case .foldHeader(let rows): "fold-header:\(rows.first?.name ?? "")"
                 case .trunk(let name): "trunk:\(name)"
+                case .issue(let id, let rows, _): "issue:\(id):\(rows.first?.name ?? "")"
                 }
             }
 
             var rows: [Row] {
                 switch kind {
                 case .branch(let row): [row]
-                case .fold(let rows): rows
-                case .foldHeader, .trunk: []
+                case .fold(let rows), .issue(_, let rows, isExpanded: false): rows
+                case .foldHeader, .trunk, .issue: []
                 }
             }
 
@@ -96,11 +104,20 @@ extension InfoPaneFacts {
         /// unfolded rows would put them. A run holding any of
         /// `openedBranches` shows its rows under a header that folds it again,
         /// so it stays open while the current branch moves.
-        func layout(openedBranches: Set<String>) -> [GraphRow] {
+        ///
+        /// `issueIDs` names the issue each branch is for. Branches for one
+        /// issue that follow one another the same way gather under a row for
+        /// it, however near or far they are.
+        func layout(
+            openedBranches: Set<String>,
+            issueIDs: [String: String] = [:],
+            expandedIssues: Set<String> = []
+        ) -> [GraphRow] {
             enum Group {
                 case rows([Row])
                 case fold([Row])
                 case opened([Row])
+                case issue(String, [Row])
             }
             var groups: [Group] = []
             var run: [Row] = []
@@ -113,6 +130,16 @@ extension InfoPaneFacts {
                 run.removeAll()
             }
             for row in rows {
+                if let issueID = issueIDs[row.name] {
+                    flush()
+                    if case .issue(issueID, let run) = groups.last, let last = run.last,
+                       last.parent == row.name, last.lane == row.lane {
+                        groups[groups.count - 1] = .issue(issueID, run + [row])
+                    } else {
+                        groups.append(.issue(issueID, [row]))
+                    }
+                    continue
+                }
                 let isFar = row.distance > Self.foldDistance
                 if isFar, let last = run.last, last.parent == row.name, last.lane == row.lane {
                     run.append(row)
@@ -133,6 +160,24 @@ extension InfoPaneFacts {
                     graphRows += rows.map { GraphRow(kind: .branch($0), lane: $0.lane, parentID: nil) }
                 case .fold(let rows):
                     graphRows.append(GraphRow(kind: .fold(rows), lane: rows[0].lane, parentID: nil))
+                case .issue(let issueID, let rows):
+                    let isExpanded = expandedIssues.contains(issueID)
+                    var header = GraphRow(kind: .issue(issueID, rows, isExpanded: isExpanded), lane: rows[0].lane, parentID: nil)
+                    if isExpanded {
+                        header.lastBranchID = rows.last.map { "branch:\($0.name)" }
+                        headers[rows[0].name] = header.id
+                    }
+                    graphRows.append(header)
+                    if isExpanded {
+                        graphRows += rows.enumerated().map { offset, row in
+                            GraphRow(
+                                kind: .branch(row),
+                                lane: row.lane + 1,
+                                parentID: offset + 1 < rows.count ? "branch:\(rows[offset + 1].name)" : nil,
+                                issueID: issueID
+                            )
+                        }
+                    }
                 case .opened(let rows):
                     // With nothing stacked on the run, a line down from the header would lead nowhere.
                     let top = rows[0].name
@@ -148,9 +193,19 @@ extension InfoPaneFacts {
                 for row in graphRow.rows { rowIDs[row.name] = graphRow.id }
             }
             return graphRows.map { graphRow in
-                if case .foldHeader = graphRow.kind { return graphRow }
-                let parentID = graphRow.rows.last?.parent.flatMap { headers[$0] ?? rowIDs[$0] } ?? trunkRow.id
-                return GraphRow(kind: graphRow.kind, lane: graphRow.lane, parentID: parentID)
+                if graphRow.issueID != nil { return graphRow }
+                let bottom: Row?
+                switch graphRow.kind {
+                case .foldHeader: return graphRow
+                case .issue(_, let rows, _): bottom = rows.last
+                default: bottom = graphRow.rows.last
+                }
+                return GraphRow(
+                    kind: graphRow.kind,
+                    lane: graphRow.lane,
+                    parentID: bottom?.parent.flatMap { headers[$0] ?? rowIDs[$0] } ?? trunkRow.id,
+                    lastBranchID: graphRow.lastBranchID
+                )
             } + [trunkRow]
         }
 

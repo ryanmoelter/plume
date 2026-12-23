@@ -44,10 +44,13 @@ import SwiftData
 /// - `linked-work`: how the info pane pairs issues with pull requests, one
 ///   task each. "Queue edits offline" has every pairing: PLUME-210 with its
 ///   branch's #2101 and pinned draft #2102, PLUME-212 with merged #2103,
-///   PLUME-211 with none, #2104 whose branch names the unlinked PLUME-214,
+///   PLUME-211 with none, #2104 whose branch names PLUME-214, #2107 for none,
 ///   and mentions of PLUME-213 with #2105, and of #2106. "Plan the beta" has
-///   eight issues, past the cap. "Split the parser" has a stack of three for
-///   PLUME-230.
+///   eight issues, past the cap. "Split the parser" has a stack: three
+///   branches in a row for PLUME-230, a fork off them and a branch on top for
+///   PLUME-231 and PLUME-232, and a root for no issue. It also pins #2310, for
+///   PLUME-230 but outside the stack. "Ship the theme picker" has a stack of
+///   four for PLUME-240 alone.
 @MainActor
 enum ChildSessionFixtures {
     private static let root = "/tmp/plume-fixtures/child-sessions"
@@ -89,6 +92,33 @@ enum ChildSessionFixtures {
         func set(_ status: TaskStatus, on tab: TaskTab, in task: WorkTask) {
             tab.lastStatus = status
             StatusEngine.shared.setStatus(status, taskID: task.id, tabID: tab.id, notifiable: false)
+        }
+
+        func stackedTask(
+            _ title: String,
+            folder name: String,
+            current: String,
+            _ branches: [(name: String, parent: String, pullRequest: PullRequest?)]
+        ) -> TaskTab {
+            let pulls = Dictionary(uniqueKeysWithValues: branches.compactMap { branch in
+                branch.pullRequest.map { (branch.name, $0) }
+            })
+            let folder = worktree(name, branch: current, pullRequest: pulls[current].map { .pullRequest($0) } ?? .noPR)
+            StackStore.shared.seedFixture(
+                directory: folder.path,
+                snapshot: StackSnapshot(
+                    trunk: "main",
+                    current: current,
+                    branches: Dictionary(uniqueKeysWithValues: branches.map {
+                        ($0.name, StackEntry(parent: $0.parent, base: "\($0.parent)-base"))
+                    }),
+                    pushed: Set(pulls.keys)
+                ),
+                pullRequests: pulls
+            )
+            let tab = newTask(title, in: folder).1
+            seedTranscript(for: tab)
+            return tab
         }
 
         for seedCase in cases {
@@ -178,6 +208,7 @@ enum ChildSessionFixtures {
                 pin(2103, "Keep both sides of a conflict", state: .merged, headBranch: "ryanm/plume-212-conflicts",
                     to: offline)
                 pin(2104, "Merge old edits once they sync", headBranch: "ryanm/plume-214-compaction", to: offline)
+                pin(2107, "Speed up the test suite", headBranch: "ryanm/faster-tests", to: offline)
                 let mentions = [
                     seedPullRequest(2105, "Batch the sync requests", state: .merged,
                                     headBranch: "ryanm/plume-213-batching"),
@@ -190,30 +221,21 @@ enum ChildSessionFixtures {
                 for number in 220...227 { _ = TaskStore.linkLinearIssue("PLUME-\(number)", to: beta) }
                 seedTranscript(for: beta)
 
-                let stackBranches = ["ryanm/parser-tokens", "ryanm/plume-230-parser", "ryanm/parser-errors"]
-                let stackFolder = worktree("plume-230-parser", branch: stackBranches[1],
-                                           pullRequest: pullRequest(2302, "Split the parser from the lexer"))
-                StackStore.shared.seedFixture(
-                    directory: stackFolder.path,
-                    snapshot: StackSnapshot(
-                        trunk: "main",
-                        current: stackBranches[1],
-                        branches: [
-                            stackBranches[0]: StackEntry(parent: "main", base: "a1"),
-                            stackBranches[1]: StackEntry(parent: stackBranches[0], base: "b1"),
-                            stackBranches[2]: StackEntry(parent: stackBranches[1], base: "c1"),
-                        ],
-                        pushed: Set(stackBranches)
-                    ),
-                    pullRequests: [
-                        stackBranches[0]: openPullRequest(2301, "Name the parser's tokens"),
-                        stackBranches[1]: openPullRequest(2302, "Split the parser from the lexer"),
-                        stackBranches[2]: openPullRequest(2303, "Report every parse error", isDraft: true),
-                    ]
-                )
-                let (_, parser) = newTask("Split the parser", in: stackFolder)
-                _ = TaskStore.linkLinearIssue("PLUME-231", to: parser)
-                seedTranscript(for: parser)
+                let parserTab = stackedTask("Split the parser", folder: "plume-230-parser", current: "ryanm/plume-230-parser", [
+                    ("ryanm/parser-tokens", "main", openPullRequest(2301, "Name the parser's tokens")),
+                    ("ryanm/plume-230-lexer", "ryanm/parser-tokens", openPullRequest(2302, "Move the lexer to its own file")),
+                    ("ryanm/plume-230-parser", "ryanm/plume-230-lexer", openPullRequest(2303, "Split the parser from the lexer")),
+                    ("ryanm/plume-230-cleanup", "ryanm/plume-230-parser", openPullRequest(2304, "Drop the old parser", isDraft: true)),
+                    ("ryanm/plume-232-recovery", "ryanm/plume-230-cleanup", openPullRequest(2306, "Recover after a bad token")),
+                    ("ryanm/plume-231-errors", "ryanm/plume-230-cleanup", openPullRequest(2305, "Report every parse error", isDraft: true)),
+                ])
+                pin(2310, "PLUME-230: Document the parser", to: parserTab)
+                _ = stackedTask("Ship the theme picker", folder: "plume-240-themes", current: "ryanm/plume-240-picker", [
+                    ("ryanm/plume-240-model", "main", openPullRequest(2401, "Load themes from disk")),
+                    ("ryanm/plume-240-preview", "ryanm/plume-240-model", openPullRequest(2402, "Draw a theme preview")),
+                    ("ryanm/plume-240-picker", "ryanm/plume-240-preview", openPullRequest(2403, "Add the theme picker")),
+                    ("ryanm/plume-240-docs", "ryanm/plume-240-picker", nil),
+                ])
             default:
                 Log.app.error("Unknown PLUME_SEED_CHILD_SESSIONS case \(seedCase, privacy: .public)")
             }
@@ -360,6 +382,8 @@ enum ChildSessionFixtures {
         }
         issue("PLUME-230", "Split the parser", "In Progress", .started, "#f2c94c")
         issue("PLUME-231", "Report every parse error", "Todo", .unstarted, "#e2e2e2")
+        issue("PLUME-232", "Recover from bad tokens", "In Review", .started, "#0f783c")
+        issue("PLUME-240", "Pick a theme in Settings", "In Progress", .started, "#f2c94c")
     }
 }
 #endif

@@ -54,6 +54,7 @@ private func names(_ rows: [InfoPaneFacts.StackFacts.GraphRow]) -> [String] {
         case .fold(let rows): "[" + rows.map(\.name).joined(separator: ",") + "]"
         case .foldHeader(let rows): "^[" + rows.map(\.name).joined(separator: ",") + "]"
         case .trunk(let name): "(\(name))"
+        case .issue(let id, let rows, let isExpanded): id + (isExpanded ? "" : "[" + rows.map(\.name).joined(separator: ",") + "]")
         }
     }
 }
@@ -392,6 +393,35 @@ struct StackFactsTests {
             == ["^[five,four]", "five", "four", "three", "two", "side", "one", "(main)"])
         #expect(names(try fixtureFacts(current: "side").layout(openedBranches: ["four"]))
             == ["^[five,four,three]", "five", "four", "three", "two", "side", "one", "(main)"])
+    }
+
+    @Test func branchesForOneIssueGatherUnderIt() throws {
+        let facts = try fixtureFacts(current: "one")
+        let issueIDs = ["four": "P-1", "three": "P-1", "two": "P-2", "side": "P-1"]
+        let rows = facts.layout(openedBranches: [], issueIDs: issueIDs)
+        #expect(names(rows) == ["five", "P-1[four,three]", "P-2[two]", "P-1[side]", "one", "(main)"])
+        #expect(rows.map(\.lane) == [1, 1, 1, 2, 1, 0])
+        #expect(rows.map(\.parentID) == ["issue:P-1:four", "issue:P-2:two", "branch:one", "branch:one", "trunk:main", nil])
+        #expect(Set(rows.map(\.id)).count == rows.count)
+    }
+
+    @Test func anExpandedIssuesBranchesFollowOneLaneRight() throws {
+        let issueIDs = ["four": "P-1", "three": "P-1"]
+        let rows = try fixtureFacts(current: "one").layout(openedBranches: [], issueIDs: issueIDs, expandedIssues: ["P-1"])
+        #expect(names(rows) == ["five", "P-1", "four", "three", "two", "side", "one", "(main)"])
+        #expect(rows.map(\.lane) == [1, 1, 2, 2, 1, 2, 1, 0])
+        #expect(rows.map(\.parentID) == [
+            "issue:P-1:four", "branch:two", "branch:three", nil, "branch:one", "branch:one", "trunk:main", nil,
+        ])
+        #expect(rows[1].lastBranchID == "branch:three")
+        #expect(rows.compactMap(\.issueID) == ["P-1", "P-1"])
+    }
+
+    @Test func aForkSplitsAnIssuesBranches() throws {
+        let issueIDs = ["two": "P-1", "side": "P-2", "one": "P-1"]
+        let rows = try fixtureFacts(current: "one").layout(openedBranches: ["four"], issueIDs: issueIDs)
+        #expect(names(rows).suffix(4) == ["P-1[two]", "P-2[side]", "P-1[one]", "(main)"])
+        #expect(rows.suffix(4).map(\.parentID) == ["issue:P-1:one", "issue:P-1:one", "trunk:main", nil])
     }
 
     @Test func siblingForksEachHangFromTheirParent() throws {

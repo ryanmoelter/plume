@@ -401,6 +401,25 @@ extension InfoPaneFacts {
 }
 
 extension InfoPaneFacts {
+    /// Every pull request the pane shows, by how it got there.
+    struct ShownRequests: Equatable {
+        var branch: PullRequestFacts?
+        var stack: StackFacts?
+        var linked: [LinkedPullRequestFacts] = []
+
+        var linearRequests: [LinearPullRequestMatcher.Request] {
+            var requests: [LinearPullRequestMatcher.Request] = []
+            if case .pullRequest(let pull) = branch?.state {
+                requests.append(.init(branch: branch?.headBranch, title: pull.title))
+            }
+            requests += (stack?.rows ?? []).map { .init(branch: $0.name, title: $0.pullRequest?.title) }
+            requests += linked.map {
+                .init(branch: $0.pullRequest?.headBranch, title: $0.pullRequest?.title, isMentioned: $0.role == .mentioned)
+            }
+            return requests
+        }
+    }
+
     /// The pull request the linked ones leave out because the Edited row
     /// shows it. A stack shows pins beside it instead, so a pin of the
     /// current row's pull request keeps its Unpin action.
@@ -561,6 +580,8 @@ enum InfoPaneLayout {
     /// icons starts on one edge.
     static let iconColumnWidth: CGFloat = 16
     static let columnSpacing: CGFloat = 6
+    /// Puts a nested row's icon under the start of its parent's text.
+    static let nestedIndent = iconColumnWidth / 2 + columnSpacing
     /// Above and below every row, so a clickable row's hover wash has room
     /// and plain rows keep the same rhythm.
     static let rowVerticalPadding: CGFloat = 5

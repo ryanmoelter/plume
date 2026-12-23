@@ -22,4 +22,34 @@ struct LinearPullRequestMatcherTests {
         #expect(issues("plume-12-sync", nil) == [])
         #expect(issues(nil, nil).isEmpty)
     }
+
+    private func link(_ id: String, _ role: LinearLinkRole, _ sources: Set<LinearLinkSource>) -> LinkedLinearIssue {
+        LinkedLinearIssue(identifier: id, role: role, sources: sources, subagents: [], touchedByMainAgent: false)
+    }
+
+    @Test func aShownRequestBringsItsIssue() {
+        let links = LinearPullRequestMatcher.adding([
+            .init(branch: "ada/plume-1-sync", title: "Decode UTF-8"),
+            .init(branch: "plume-2", title: nil, isMentioned: true),
+        ], to: [], teamKeys: ["PLUME"])
+        #expect(links == [link("PLUME-1", .working, [.pullRequest]), link("PLUME-2", .mentioned, [.pullRequest])])
+    }
+
+    @Test func aShownRequestOverridesAnUnlinkedIssue() {
+        let links = LinearPullRequestMatcher.adding(
+            [.init(branch: "plume-1", title: nil)],
+            to: [link("PLUME-1", .mentioned, [.unlinked])],
+            teamKeys: ["PLUME"]
+        )
+        #expect(links == [link("PLUME-1", .working, [.unlinked, .pullRequest])])
+    }
+
+    @Test func aMentionedRequestNeverDemotesAnIssue() {
+        let links = LinearPullRequestMatcher.adding(
+            [.init(branch: "plume-1", title: nil, isMentioned: true)],
+            to: [link("PLUME-1", .working, [.manual])],
+            teamKeys: ["PLUME"]
+        )
+        #expect(links.map(\.role) == [.working])
+    }
 }

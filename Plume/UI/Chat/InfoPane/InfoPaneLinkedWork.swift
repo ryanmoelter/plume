@@ -5,26 +5,24 @@ import Foundation
 ///
 /// A pull request the user or the branch put here nests only under a working
 /// issue, so it never disappears into the folded Mentioned group. A mentioned
-/// one may nest under any issue. The stack keeps its graph whole, so an issue
-/// only names the stack's pull requests rather than taking them out of it.
+/// one may nest under any issue. An issue with a branch in the stack shows
+/// inside the stack, heading its branches there.
 struct InfoPaneLinkedWork: Equatable {
     struct Issue: Equatable, Identifiable {
         let issue: InfoPaneFacts.LinearIssueFacts
         var pullRequests: [InfoPanePullRequestItem] = []
         /// Number labels of pull requests that name this issue but show
-        /// elsewhere: in the stack, or under another issue they also name.
+        /// under another issue they also name.
         var otherRequests: [String] = []
         /// The forge of its first pull request, wherever that one shows.
         var forge: ForgeKind?
-        /// The stack's current branch names this issue.
-        fileprivate var isCurrentInStack = false
 
         var id: String { issue.id }
 
         /// Which issues keep their place when the cap folds the rest: lowest
         /// first, and `alwaysShown` whatever the limit.
         fileprivate var capRank: Int {
-            if isCurrentInStack || issue.sources.contains(.branch) || pullRequests.contains(where: { $0.role != .mentioned }) { return Self.alwaysShown }
+            if issue.sources.contains(.branch) || pullRequests.contains(where: { $0.role != .mentioned }) { return Self.alwaysShown }
             return issue.sources.isDisjoint(with: [.manual, .promoted]) ? 2 : 1
         }
 
@@ -32,20 +30,30 @@ struct InfoPaneLinkedWork: Equatable {
     }
 
     enum Row: Equatable, Identifiable {
-        case issue(Issue, isLingering: Bool)
-        case pullRequest(InfoPanePullRequestItem, isNested: Bool)
+        case issue(Issue, isLingering: Bool, isExpanded: Bool)
+        /// A collapsed issue's pull requests.
+        case chips(Issue)
+        /// `issueID` is the expanded issue it sits under, if any.
+        case pullRequest(InfoPanePullRequestItem, issueID: String?)
         case capToggle(LinearIssueCap.Layout)
 
         var id: String {
             switch self {
-            case .issue(let issue, _): "issue:\(issue.id)"
+            case .issue(let issue, _, _): "issue:\(issue.id)"
+            case .chips(let issue): "chips:\(issue.id)"
             case .pullRequest(let item, _): "request:\(item.id)"
             case .capToggle: "cap"
             }
         }
     }
 
+    /// Working issues with no branch in the stack.
     private(set) var working: [Issue]
+    /// Working issues the stack's branches are for, by identifier. Each
+    /// one's `pullRequests` are those outside the stack.
+    private(set) var stackIssues: [String: Issue] = [:]
+    /// The issue each of the stack's branches is for.
+    private(set) var stackIssueIDs: [String: String] = [:]
     /// Mentioned issues not yet settled, still among the working ones.
     private(set) var lingering: [Issue]
     private(set) var mentionedIssues: [Issue]
@@ -55,6 +63,10 @@ struct InfoPaneLinkedWork: Equatable {
     private(set) var stack: InfoPaneFacts.StackFacts?
     /// The branch's own, whose checks the stack draws under its current row.
     private(set) var branchItem: InfoPanePullRequestItem?
+    /// Pins the stack shows, so they take no row of their own.
+    private(set) var stackPins: [PullRequestReference] = []
+    /// The forge the section's icon names.
+    private(set) var forge: ForgeKind?
     /// Units of work the tab owns or the user added: an issue counts once
     /// with its pull requests. Nil rather than zero, so nothing draws.
     private(set) var headerCount: Int?
@@ -62,9 +74,11 @@ struct InfoPaneLinkedWork: Equatable {
     init(
         linear: InfoPaneFacts.LinearFacts,
         items: [InfoPanePullRequestItem],
-        stack: InfoPaneFacts.StackFacts? = nil
+        stack: InfoPaneFacts.StackFacts? = nil,
+        branchForge: ForgeKind? = nil
     ) {
         self.stack = stack
+        forge = stack?.forge ?? items.lazy.compactMap(\.forge).first ?? branchForge
         let groups = InfoPanePullRequestGroups(items, stack: stack)
         branchItem = groups.branch
         working = linear.main.filter { $0.role == .working }.map { Issue(issue: $0) }
@@ -72,7 +86,13 @@ struct InfoPaneLinkedWork: Equatable {
         mentionedIssues = linear.mentioned.map { Issue(issue: $0) }
 
         let workingIDs = Set(working.map(\.id))
-        for item in groups.edited + groups.pinned where !nest(item, among: workingIDs, in: \.working) {
+        let stackURLs = stack?.pullRequestURLs ?? []
+        for item in groups.edited + groups.pinned {
+            if let reference = item.reference, stackURLs.contains(where: { reference.matches(url: $0) }) {
+                stackPins.append(reference)
+                continue
+            }
+            if nest(item, among: workingIDs, in: \.working) { continue }
             pullRequests.append(item)
         }
         let lingeringIDs = Set(lingering.map(\.id))
@@ -84,7 +104,8 @@ struct InfoPaneLinkedWork: Equatable {
             mentionedPullRequests.append(item)
         }
 
-        let count = working.count + pullRequests.count + countStackOnly(among: workingIDs, pinned: groups.pinned)
+        let unclaimed = claimStackBranches(among: workingIDs)
+        let count = working.count + stackIssues.count + pullRequests.count + unclaimed
         headerCount = count > 0 ? count : nil
     }
 
@@ -95,36 +116,40 @@ struct InfoPaneLinkedWork: Equatable {
 
     var mentionedCount: Int { mentionedIssues.count + mentionedPullRequests.count }
 
-    /// Everything above the stack. The cap never hides the branch's own issue
+    /// Everything outside the stack. The cap never hides the branch's own issue
     /// or a pull request the user pinned, and folds issues the user pinned last.
-    func rows(showsAll: Bool) -> [Row] {
+    func rows(showsAll: Bool, expanded: Set<String>) -> [Row] {
         let ranked = working.enumerated().sorted { ($0.element.capRank, $0.offset) < ($1.element.capRank, $1.offset) }
         let hidden = Set(ranked.dropFirst(LinearIssueCap.limit).map(\.element).filter { $0.capRank != Issue.alwaysShown }.map(\.id))
         let shown = showsAll ? working : working.filter { !hidden.contains($0.id) }
-        var rows = shown.flatMap { Self.rows(for: $0) }
+        var rows = shown.flatMap { Self.rows(for: $0, expanded: expanded) }
         if !hidden.isEmpty { rows.append(.capToggle(LinearIssueCap.toggle(hiddenCount: hidden.count, visibleCount: shown.count, isExpanded: showsAll))) }
-        rows += lingering.flatMap { Self.rows(for: $0, isLingering: true) }
-        rows += pullRequests.map { .pullRequest($0, isNested: false) }
+        rows += lingering.flatMap { Self.rows(for: $0, isLingering: true, expanded: expanded) }
+        rows += pullRequests.map { .pullRequest($0, issueID: nil) }
         return rows
     }
 
-    var mentionedRows: [Row] {
-        mentionedIssues.flatMap { Self.rows(for: $0) } + mentionedPullRequests.map { .pullRequest($0, isNested: false) }
+    func mentionedRows(expanded: Set<String>) -> [Row] {
+        mentionedIssues.flatMap { Self.rows(for: $0, expanded: expanded) }
+            + mentionedPullRequests.map { .pullRequest($0, issueID: nil) }
     }
 
     /// Where each row sits, without what it says, so a status change alone
     /// moves nothing.
     var placement: [String] {
         func place(_ row: Row) -> String {
-            if case .pullRequest(_, isNested: true) = row { "nested \(row.id)" } else { row.id }
+            if case .chips(let issue) = row { "\(row.id) \(issue.pullRequests.map(\.id))" } else { row.id }
         }
-        return rows(showsAll: false).map(place)
-            + (stack == nil ? [] : ["stack"])
-            + mentionedRows.map { "mentioned \(place($0))" }
+        return (stack?.rows ?? []).map { "stack \($0.name) \(stackIssueIDs[$0.name] ?? "")" }
+            + rows(showsAll: false, expanded: []).map(place)
+            + mentionedRows(expanded: []).map { "mentioned \(place($0))" }
     }
 
-    private static func rows(for issue: Issue, isLingering: Bool = false) -> [Row] {
-        [.issue(issue, isLingering: isLingering)] + issue.pullRequests.map { .pullRequest($0, isNested: true) }
+    private static func rows(for issue: Issue, isLingering: Bool = false, expanded: Set<String>) -> [Row] {
+        guard !issue.pullRequests.isEmpty else { return [.issue(issue, isLingering: isLingering, isExpanded: false)] }
+        let isExpanded = expanded.contains(issue.id)
+        return [.issue(issue, isLingering: isLingering, isExpanded: isExpanded)]
+            + (isExpanded ? issue.pullRequests.map { .pullRequest($0, issueID: issue.id) } : [.chips(issue)])
     }
 
     /// Nests `item` under the first issue it names and notes it on the rest.
@@ -133,15 +158,7 @@ struct InfoPaneLinkedWork: Equatable {
         among identifiers: Set<String>,
         in list: WritableKeyPath<InfoPaneLinkedWork, [Issue]>
     ) -> Bool {
-        // The stack may know a pin whose own lookup hasn't answered.
-        let stackRow = item.reference.flatMap { reference in
-            stack?.rows.first { reference.matches(url: $0.pullRequest?.url) }
-        }
-        let named = LinearPullRequestMatcher.issues(
-            branch: item.headBranch ?? stackRow?.name,
-            title: item.summary?.title ?? stackRow?.pullRequest?.title,
-            among: identifiers
-        )
+        let named = LinearPullRequestMatcher.issues(branch: item.headBranch, title: item.summary?.title, among: identifiers)
         for (offset, identifier) in named.enumerated() {
             guard let index = self[keyPath: list].firstIndex(where: { $0.id == identifier }) else { continue }
             if offset == 0 {
@@ -154,23 +171,27 @@ struct InfoPaneLinkedWork: Equatable {
         return !named.isEmpty
     }
 
-    /// Notes each of the stack's pull requests on the working issues it
-    /// names, and counts the ones no working issue or pinned row accounts for.
-    private mutating func countStackOnly(among workingIDs: Set<String>, pinned: [InfoPanePullRequestItem]) -> Int {
+    /// Moves each issue a stack branch names into the stack. Returns how many
+    /// of the stack's pull requests name no working issue.
+    private mutating func claimStackBranches(among workingIDs: Set<String>) -> Int {
         guard let stack else { return 0 }
-        var unaccounted = 0
+        var unclaimed = 0
         var seen: Set<String> = []
         for row in stack.rows {
+            let named = LinearPullRequestMatcher.issues(branch: row.name, title: row.pullRequest?.title, among: workingIDs)
+            stackIssueIDs[row.name] = named.first
             guard let pullRequest = row.pullRequest, let url = pullRequest.url, seen.insert(url).inserted else { continue }
-            if pinned.contains(where: { $0.reference?.matches(url: url) == true }) { continue }
-            let named = LinearPullRequestMatcher.issues(branch: row.name, title: pullRequest.title, among: workingIDs)
-            if named.isEmpty { unaccounted += 1 }
+            if named.isEmpty { unclaimed += 1 }
             for index in working.indices where named.contains(working[index].id) {
-                working[index].otherRequests.append(stack.forge.requestNumberLabel(pullRequest.number))
+                if working[index].id != named.first {
+                    working[index].otherRequests.append(stack.forge.requestNumberLabel(pullRequest.number))
+                }
                 if working[index].forge == nil { working[index].forge = stack.forge }
-                if row.isCurrent { working[index].isCurrentInStack = true }
             }
         }
-        return unaccounted
+        let claimed = Set(stackIssueIDs.values)
+        for issue in working where claimed.contains(issue.id) { stackIssues[issue.id] = issue }
+        working.removeAll { claimed.contains($0.id) }
+        return unclaimed
     }
 }

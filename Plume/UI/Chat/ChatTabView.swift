@@ -350,7 +350,45 @@ struct ChatTabView: View, ThemedView {
 
     private var linkedLinearIssues: [LinkedLinearIssue] {
         guard showsLinear else { return [] }
-        return LinearStore.shared.links(for: tab, in: task)
+        return LinearPullRequestMatcher.adding(
+            shownRequests.linearRequests,
+            to: LinearStore.shared.links(for: tab, in: task),
+            teamKeys: LinearStore.shared.teamKeys
+        )
+    }
+
+    /// Every pull request the info pane shows.
+    private var shownRequests: InfoPaneFacts.ShownRequests {
+        let pullRequest = settings.showsPullRequestStatus
+            ? InfoPaneFacts.pullRequest(
+                state: PullRequestStore.shared.state(for: gitDirectory),
+                forge: PullRequestStore.shared.forge(for: gitDirectory),
+                ignoredChecks: PullRequestStore.shared.ignoredPendingChecks(for: gitDirectory),
+                headBranch: PullRequestStore.shared.pullRequestSource(for: gitDirectory)?.branch
+            ) {
+                PullRequestStore.shared.checkRollup(for: gitDirectory, of: $0)
+            }
+            : nil
+        var stack = InfoPaneFacts.stack(
+            snapshot: StackStore.shared.snapshot(for: gitDirectory),
+            pullRequests: settings.showsPullRequestStatus ? StackStore.shared.pullRequests(for: gitDirectory) : nil,
+            currentPullRequest: pullRequest.flatMap { if case .pullRequest(let pull) = $0.state { pull } else { nil } },
+            currentPullRequestSource: PullRequestStore.shared.pullRequestSource(for: gitDirectory),
+            repository: StackStore.shared.lookupIdentity(for: gitDirectory),
+            commonDirectory: StackStore.shared.commonDirectory(for: gitDirectory),
+            pullRequestsFailed: settings.showsPullRequestStatus && StackStore.shared.pullRequestLookupFailed(for: gitDirectory),
+            forge: StackStore.shared.forge(for: gitDirectory)
+        )
+        stack?.ignoredChecks = PullRequestStore.shared.ignoredPendingChecks(for: gitDirectory)
+        let linked = settings.showsPullRequestStatus
+            ? InfoPaneFacts.linkedPullRequests(
+                pinned: TaskStore.pinnedPullRequests(of: tab),
+                mentioned: LinkedPullRequestStore.shared.references(for: tab),
+                branchPullRequestURL: InfoPaneFacts.editedPullRequestURL(pullRequest, stack: stack),
+                detail: { LinkedPullRequestStore.shared.detail(for: $0) }
+            )
+            : []
+        return InfoPaneFacts.ShownRequests(branch: pullRequest, stack: stack, linked: linked)
     }
 
     private var linearActions: InfoPaneLinearActions {
@@ -443,16 +481,8 @@ struct ChatTabView: View, ThemedView {
                 isDirty: gitState?.isDirty ?? false
             )
         }
-        let pullRequest = settings.showsPullRequestStatus
-            ? InfoPaneFacts.pullRequest(
-                state: PullRequestStore.shared.state(for: gitDirectory),
-                forge: PullRequestStore.shared.forge(for: gitDirectory),
-                ignoredChecks: PullRequestStore.shared.ignoredPendingChecks(for: gitDirectory),
-                headBranch: PullRequestStore.shared.pullRequestSource(for: gitDirectory)?.branch
-            ) {
-                PullRequestStore.shared.checkRollup(for: gitDirectory, of: $0)
-            }
-            : nil
+        let requests = shownRequests
+        let (pullRequest, stack) = (requests.branch, requests.stack)
         let family = [tab] + [TaskStore.openParent(of: tab)].compactMap(\.self) + TaskStore.openChildren(of: tab)
         let relations = InfoPaneFacts.directRelations(of: tab.id, in: family, id: \.id, parentID: \.parentTabID)
         let workflowRuns: [WorkflowRun] = switch tab.provider {
@@ -461,17 +491,6 @@ struct ChatTabView: View, ThemedView {
         case .codex: []
         }
         let workflowTaskIDs = Set(workflowRuns.compactMap(\.taskID))
-        var stack = InfoPaneFacts.stack(
-            snapshot: StackStore.shared.snapshot(for: gitDirectory),
-            pullRequests: settings.showsPullRequestStatus ? StackStore.shared.pullRequests(for: gitDirectory) : nil,
-            currentPullRequest: pullRequest.flatMap { if case .pullRequest(let pull) = $0.state { pull } else { nil } },
-            currentPullRequestSource: PullRequestStore.shared.pullRequestSource(for: gitDirectory),
-            repository: StackStore.shared.lookupIdentity(for: gitDirectory),
-            commonDirectory: StackStore.shared.commonDirectory(for: gitDirectory),
-            pullRequestsFailed: settings.showsPullRequestStatus && StackStore.shared.pullRequestLookupFailed(for: gitDirectory),
-            forge: StackStore.shared.forge(for: gitDirectory)
-        )
-        stack?.ignoredChecks = PullRequestStore.shared.ignoredPendingChecks(for: gitDirectory)
         let nesting = InfoPaneFacts.nest(
             live: split.live,
             completed: split.completed,
@@ -500,14 +519,7 @@ struct ChatTabView: View, ThemedView {
             folderRestart: folderRestart,
             branch: branch,
             pullRequest: pullRequest,
-            linkedPullRequests: settings.showsPullRequestStatus
-                ? InfoPaneFacts.linkedPullRequests(
-                    pinned: TaskStore.pinnedPullRequests(of: tab),
-                    mentioned: LinkedPullRequestStore.shared.references(for: tab),
-                    branchPullRequestURL: InfoPaneFacts.editedPullRequestURL(pullRequest, stack: stack),
-                    detail: { LinkedPullRequestStore.shared.detail(for: $0) }
-                )
-                : [],
+            linkedPullRequests: requests.linked,
             canPinPullRequests: settings.showsPullRequestStatus,
             stack: stack,
             linear: InfoPaneFacts.linear(

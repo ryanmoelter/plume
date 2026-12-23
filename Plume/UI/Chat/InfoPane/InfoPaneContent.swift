@@ -36,6 +36,7 @@ struct InfoPaneContent: View, ThemedView {
     @Binding var showsEditedPullRequests: Bool
     @Binding var showsMentionedPullRequests: Bool
     @Binding var showsMentionedLinks: Bool
+    @Binding var expandedLinkIssues: Set<String>
 
     @State private var settings = AppSettings.shared
     @State private var isFolderDropTargeted = false
@@ -90,7 +91,8 @@ struct InfoPaneContent: View, ThemedView {
         return InfoPaneLinkedWork(
             linear: linear,
             items: InfoPanePullRequestItem.items(branch: facts.pullRequest, linked: facts.linkedPullRequests),
-            stack: facts.stack
+            stack: facts.stack,
+            branchForge: facts.pullRequest?.forge
         )
     }
 
@@ -147,7 +149,8 @@ struct InfoPaneContent: View, ThemedView {
                     canPinPullRequests: facts.canPinPullRequests,
                     linearActions: linearActions,
                     pullRequestActions: pullRequestActions,
-                    showsMentioned: $showsMentionedLinks
+                    showsMentioned: $showsMentionedLinks,
+                    expandedIssues: $expandedLinkIssues
                 )
             }
         }
@@ -743,6 +746,11 @@ private struct NestedTaskGlyphs: View {
     }
 }
 
+extension EnvironmentValues {
+    /// True while an indent line over the rows is hovered.
+    @Entry var infoPaneSuppressesRowWash = false
+}
+
 /// A clickable pane row: insets that give its hover wash and click target
 /// room, pulled back out so the row's icon and text stay on the pane's
 /// columns.
@@ -763,13 +771,14 @@ struct InfoPaneRowButtonStyle: ButtonStyle {
         @Environment(\.infoPaneRowWash) private var wash
         @Environment(\.colorScheme) private var colorScheme
         @Environment(\.appearsActive) private var appearsActive
+        @Environment(\.infoPaneSuppressesRowWash) private var paneSuppressesWash
         @State private var isHovering = false
         let configuration: ButtonStyleConfiguration
         let suppressesWash: Bool
         let isSelected: Bool
 
         var body: some View {
-            let showsWash = isEnabled && !suppressesWash && (isHovering || configuration.isPressed)
+            let showsWash = isEnabled && !suppressesWash && !paneSuppressesWash && (isHovering || configuration.isPressed)
             let fill = isSelected
                 ? SidebarSelectionFill.wash(for: colorScheme, isActive: appearsActive)
                 : showsWash ? colors.surfaceTint : Color.clear

@@ -40,19 +40,22 @@ struct InfoPaneLinkedWorkTests {
         InfoPaneLinkedWork(linear: .init(main: main, mentioned: mentioned), items: items, stack: stack)
     }
 
-    /// `#1>` marks a nested pull request.
+    private static let everyIssue = Set((1...9).map { "P-\($0)" })
+
+    /// `#1>` marks a nested pull request, `(#1 #2)` a row of chips.
     private func outline(_ rows: [InfoPaneLinkedWork.Row]) -> [String] {
         rows.map { row in
             switch row {
-            case .issue(let issue, let isLingering): issue.id + (isLingering ? "?" : "")
-            case .pullRequest(let item, let isNested): item.numberLabel + (isNested ? ">" : "")
+            case .issue(let issue, let isLingering, _): issue.id + (isLingering ? "?" : "")
+            case .chips(let issue): "(\(issue.pullRequests.map(\.numberLabel).joined(separator: " ")))"
+            case .pullRequest(let item, let issueID): item.numberLabel + (issueID == nil ? "" : ">")
             case .capToggle(let cap): cap.toggleTitle ?? ""
             }
         }
     }
 
     private func outline(_ work: InfoPaneLinkedWork, showsAll: Bool = false) -> [String] {
-        outline(work.rows(showsAll: showsAll))
+        outline(work.rows(showsAll: showsAll, expanded: Self.everyIssue))
     }
 
     private func stack(_ branches: [(name: String, number: Int)]) throws -> InfoPaneFacts.StackFacts {
@@ -96,7 +99,7 @@ struct InfoPaneLinkedWorkTests {
             item(12, .mentioned, branch: "p-1"), item(13, .mentioned, branch: "p-3"), item(14, .mentioned),
         ])
         #expect(outline(work) == ["P-3?", "#13>", "#10", "#11"])
-        #expect(outline(work.mentionedRows) == ["P-1", "#12>", "#14"])
+        #expect(outline(work.mentionedRows(expanded: Self.everyIssue)) == ["P-1", "#12>", "#14"])
         #expect(work.mentionedCount == 2)
         #expect(work.headerCount == 2)
     }
@@ -104,7 +107,7 @@ struct InfoPaneLinkedWorkTests {
     @Test func aMentionedPullRequestNestsUnderAWorkingIssueFirst() {
         let work = work([issue("P-1")], mentioned: [issue("P-2", .mentioned)], [item(10, .mentioned, branch: "p-2-p-1")])
         #expect(outline(work) == ["P-1", "#10>"])
-        #expect(outline(work.mentionedRows) == ["P-2"])
+        #expect(outline(work.mentionedRows(expanded: Self.everyIssue)) == ["P-2"])
         #expect(work.headerCount == 1)
     }
 
@@ -146,38 +149,36 @@ struct InfoPaneLinkedWorkTests {
         #expect(work([issue("P-1")], [item(1)]).placement == work([issue("P-1")], [item(1, title: "Other")]).placement)
     }
 
-    @Test func aStackStaysWholeAndItsIssueNamesThePullRequest() throws {
+    @Test func pullRequestsAreChipsUntilTheirIssueExpands() {
+        let work = work([issue("P-1"), issue("P-2"), issue("P-3")], [item(10, branch: "p-1"), item(11, branch: "p-1"), item(12, branch: "p-2")])
+        #expect(outline(work.rows(showsAll: false, expanded: ["P-2"])) == ["P-1", "(#10 #11)", "P-2", "#12>", "P-3"])
+    }
+
+    @Test func anIssueWithABranchInTheStackShowsThereInstead() throws {
         let stack = try stack([("p-1-base", 20), ("top", 21)])
-        let work = work([issue("P-1")], [item(20, .branch, branch: "p-1-base")], stack: stack)
-        #expect(outline(work) == ["P-1"])
-        #expect(work.working[0].otherRequests == ["#20"])
-        #expect(work.working[0].forge == .github)
+        let work = work([issue("P-1"), issue("P-2")], [item(20, .branch, branch: "p-1-base"), item(22, branch: "p-1-docs")], stack: stack)
+        #expect(outline(work) == ["P-2"])
+        #expect(work.stackIssueIDs == ["p-1-base": "P-1"])
+        #expect(work.stackIssues["P-1"]?.forge == .github)
+        #expect(work.stackIssues["P-1"]?.pullRequests.map(\.number) == [22])
         #expect(work.branchItem?.number == 20)
+        #expect(work.headerCount == 3)
+    }
+
+    @Test func aStackBranchForTwoIssuesIsNamedOnTheSecond() throws {
+        let stack = try stack([("p-1-and-p-2", 20)])
+        let work = work([issue("P-1"), issue("P-2")], stack: stack)
+        #expect(work.stackIssueIDs.values.sorted() == ["P-1"])
+        #expect(outline(work) == ["P-2"])
+        #expect(work.working[0].otherRequests == ["#20"])
         #expect(work.headerCount == 2)
     }
 
-    @Test func aPinStillLoadingTakesItsIssueFromTheStack() throws {
-        let stack = try stack([("p-1-base", 20), ("top", 21)])
-        var pin = item(20)
-        pin = InfoPanePullRequestItem(
-            id: pin.id, role: .pinned, number: 20, summary: nil, url: pin.url, reference: pin.reference,
-            forge: .github, placeholderTitle: "a/b", headBranch: nil
-        )
-        let work = work([issue("P-1")], [pin], stack: stack)
-        #expect(outline(work) == ["P-1", "#20>"])
-        #expect(work.headerCount == 2)
-    }
-
-    @Test func theCapKeepsTheStacksCurrentIssueInView() throws {
-        let stack = try stack([("p-9-base", 20), ("p-8-top", 21)])
-        let rows = outline(work((1...9).map { issue("P-\($0)") }, stack: stack))
-        #expect(rows == ["P-1", "P-2", "P-3", "P-4", "P-5", "P-9", "Show 3 more"])
-    }
-
-    @Test func aPinInTheStackCountsOnce() throws {
+    @Test func aPinInTheStackShowsOnlyThere() throws {
         let stack = try stack([("base", 20), ("top", 21)])
         let work = work([issue("P-1")], [item(21)], stack: stack)
-        #expect(outline(work) == ["P-1", "#21"])
+        #expect(outline(work) == ["P-1"])
+        #expect(work.stackPins.map(\.number) == [21])
         #expect(work.headerCount == 3)
     }
 

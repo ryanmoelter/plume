@@ -20,4 +20,45 @@ nonisolated enum LinearPullRequestMatcher {
         }
         return found
     }
+
+    /// What a shown pull request says about itself.
+    struct Request: Equatable {
+        var branch: String?
+        var title: String?
+        /// Only mentioned in the conversation, so its issues are too.
+        var isMentioned = false
+    }
+
+    /// `links` plus every issue `requests` name, so no pull request shows
+    /// without its issue. This overrides an unlinked issue.
+    static func adding(
+        _ requests: [Request],
+        to links: [LinkedLinearIssue],
+        teamKeys: Set<String>
+    ) -> [LinkedLinearIssue] {
+        var links = links
+        for request in requests {
+            let named = [request.branch, request.title].compactMap(\.self)
+                .flatMap { LinearIdentifier.filter(LinearIdentifier.candidates(inBranch: $0), teamKeys: teamKeys) }
+            for identifier in named {
+                let role: LinearLinkRole = request.isMentioned ? .mentioned : .working
+                if let index = links.firstIndex(where: { $0.identifier == identifier }) {
+                    let link = links[index]
+                    links[index] = LinkedLinearIssue(
+                        identifier: identifier,
+                        role: min(link.role, role),
+                        sources: link.sources.union([.pullRequest]),
+                        subagents: link.subagents,
+                        touchedByMainAgent: link.touchedByMainAgent,
+                        createdByAgent: link.createdByAgent
+                    )
+                } else {
+                    links.append(LinkedLinearIssue(
+                        identifier: identifier, role: role, sources: [.pullRequest], subagents: [], touchedByMainAgent: false
+                    ))
+                }
+            }
+        }
+        return links
+    }
 }

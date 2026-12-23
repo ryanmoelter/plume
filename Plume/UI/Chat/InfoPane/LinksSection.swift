@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Linear issues with their pull requests under them, then pull requests no
-/// issue claims, the branch's stack, and what the conversation only mentions.
+/// The branch's stack under its Linear issues, then other issues with their
+/// pull requests, pull requests no issue claims, and what the conversation
+/// only mentions. An issue's pull requests are chips until it is expanded.
 struct LinksSection: View, ThemedView {
     @Environment(\.theme) var theme
 
@@ -14,7 +15,13 @@ struct LinksSection: View, ThemedView {
     let linearActions: InfoPaneLinearActions
     let pullRequestActions: InfoPanePullRequestActions
     @Binding var showsMentioned: Bool
+    /// Issues showing their pull requests as full rows.
+    @Binding var expandedIssues: Set<String>
 
+    static let title = "Work"
+
+    @Environment(\.chatLinkDirectory) private var linkDirectory
+    @Environment(\.openSettings) private var openSettings
     @Environment(\.infoPaneIsOpen) private var isPaneOpen
     @State private var settings = AppSettings.shared
     @State private var showsAll = false
@@ -22,27 +29,27 @@ struct LinksSection: View, ThemedView {
     @State private var isHoveringAdd = false
     /// The item whose check list popover is showing.
     @State private var checksPopoverItemID: String?
-
-    private static let nestedIndent = InfoPaneLayout.iconColumnWidth + InfoPaneLayout.columnSpacing
+    @State private var hoveredIssueID: String?
 
     private var isExpanded: Bool { settings.infoPaneLinksExpanded && !work.isEmpty }
 
     var body: some View {
-        let rows = work.rows(showsAll: showsAll)
+        let rows = work.rows(showsAll: showsAll, expanded: expandedIssues)
         InfoPaneBracketedSection(isExpanded: isExpanded, isDisclosable: !work.isEmpty) {
             header
         } rows: {
             if isExpanded {
-                // One flat list, so a pull request that gains or loses its
-                // issue slides between places rather than fading out and in.
-                ForEach(rows) { row($0) }
                 if let stack = work.stack {
                     PullRequestStackGroup(
                         stack: stack,
                         branchItem: work.branchItem,
+                        issues: stackIssues,
                         checksPopoverItemID: $checksPopoverItemID
                     )
                 }
+                // One flat list, so a pull request that gains or loses its
+                // issue slides between places rather than fading out and in.
+                ForEach(rows) { row($0) }
                 if work.mentionedCount > 0 { mentioned }
             }
         }
@@ -66,34 +73,75 @@ struct LinksSection: View, ThemedView {
     @ViewBuilder
     private func rowContent(_ row: InfoPaneLinkedWork.Row) -> some View {
         switch row {
-        case .issue(let linked, let isLingering):
+        case .issue(let linked, let isLingering, let isExpanded):
             IssueRow(
                 issue: linked.issue,
                 showsBubble: isLingering,
                 actions: linearActions,
                 requestForge: linked.forge,
-                otherRequests: linked.otherRequests
+                otherRequests: linked.otherRequests,
+                lineBelow: isExpanded ? (hoveredIssueID == linked.id ? .highlighted : .plain) : nil
             )
-        case .pullRequest(let item, let isNested):
-            VStack(alignment: .leading, spacing: 0) {
-                PullRequestItemRows(
-                    item: item,
-                    indent: isNested ? Self.nestedIndent : 0,
-                    actions: pullRequestActions,
-                    checksPopoverItemID: $checksPopoverItemID
-                )
-            }
+        case .chips(let linked):
+            LinkedRequestChips(chips: linked.pullRequests.map(chip)) { toggleIssue(linked.id) }
+        case .pullRequest(let item, let issueID):
+            requestRows(item, indent: issueID == nil ? 0 : InfoPaneLayout.nestedIndent)
+                .environment(\.infoPaneSuppressesRowWash, issueID != nil && issueID == hoveredIssueID)
+                .overlay(alignment: .leading) {
+                    if let issueID {
+                        IssueIndentLine(issueID: issueID, hoveredIssueID: $hoveredIssueID) { toggleIssue(issueID) }
+                    }
+                }
         case .capToggle(let cap):
             capToggle(cap)
         }
+    }
+
+    private func requestRows(_ item: InfoPanePullRequestItem, indent: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PullRequestItemRows(
+                item: item,
+                indent: indent,
+                actions: pullRequestActions,
+                checksPopoverItemID: $checksPopoverItemID
+            )
+        }
+    }
+
+    private func chip(_ item: InfoPanePullRequestItem) -> LinkedRequestChip.Model {
+        LinkedRequestChip.Model(item, menuEntries: PullRequestMenuEntries.row(
+            item, actions: pullRequestActions, directory: linkDirectory, openSettings: openSettings
+        ))
+    }
+
+    private func toggleIssue(_ id: String) {
+        withAnimation(InfoPaneLayout.sectionAnimation) {
+            hoveredIssueID = nil
+            expandedIssues.formSymmetricDifference([id])
+        }
+    }
+
+    private var stackIssues: StackIssues {
+        StackIssues(
+            issues: work.stackIssues,
+            issueIDs: work.stackIssueIDs,
+            pins: work.stackPins,
+            unpin: pullRequestActions.unpin,
+            expanded: expandedIssues,
+            hoveredIssueID: $hoveredIssueID,
+            linearActions: linearActions,
+            chip: chip,
+            requestRows: { AnyView(requestRows($0, indent: $1)) },
+            toggle: toggleIssue
+        )
     }
 
     private var header: some View {
         let restackCount = work.stack?.needsRestackCount ?? 0
         let hoveringAdd = isHoveringAdd && !work.isEmpty
         return InfoPaneSectionHeader(
-            title: "Links",
-            icon: .symbol("link"),
+            title: Self.title,
+            icon: .linearAndForge(work.forge),
             isExpanded: isExpanded,
             accessibilityID: AccessibilityID.infoPaneLinksToggle,
             accessibilityValue: work.isEmpty ? "empty" : nil,
@@ -163,49 +211,8 @@ struct LinksSection: View, ThemedView {
             }
         } rows: {
             if showsMentioned {
-                ForEach(work.mentionedRows) { row($0) }
+                ForEach(work.mentionedRows(expanded: expandedIssues)) { row($0) }
             }
-        }
-    }
-}
-
-/// The forge's mark behind an issue's status glyph, like the far circle of a
-/// Venn diagram, with a gap cut around the near one. It marks an issue that
-/// has a pull request.
-struct ForgeMarkBehind: ViewModifier {
-    let forge: ForgeKind?
-
-    private static let offset = CGSize(width: 6, height: -6)
-    /// As large as fits before the title at that offset.
-    private static let markSize: CGFloat = 13
-    private static let gap: CGFloat = 1
-
-    func body(content: Content) -> some View {
-        content.background {
-            ZStack {
-                if let markImageName = forge?.markImageName {
-                    Color.clear
-                        .overlay {
-                            Image(markImageName)
-                                .renderingMode(.template)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: Self.markSize, height: Self.markSize)
-                                .offset(Self.offset)
-                        }
-                        .overlay {
-                            Circle()
-                                .fill(.black)
-                                .padding(-Self.gap)
-                                .blendMode(.destinationOut)
-                        }
-                        .compositingGroup()
-                        .emphasis(.secondary)
-                        .accessibilityHidden(true)
-                        .transition(.opacity)
-                }
-            }
-            .animation(InfoPaneLayout.sectionAnimation, value: forge)
         }
     }
 }

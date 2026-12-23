@@ -390,6 +390,38 @@ enum PullRequestMenuEntries {
         return url.flatMap { PullRequestReference(parsing: $0.absoluteString) }
     }
 
+    /// The branch's own pull request keeps a pinned one's menu, with Unpin
+    /// greyed out since the branch, not a pin, puts it here.
+    static func row(
+        _ item: InfoPanePullRequestItem,
+        actions: InfoPanePullRequestActions,
+        directory: URL?,
+        openSettings: OpenSettingsAction
+    ) -> [RowMenu.Entry] {
+        let reference = item.reference
+        var entries: [RowMenu.Entry] = []
+        if item.role == .mentioned, let reference {
+            entries.append(.action("Pin to Conversation", AccessibilityID.infoPaneLinkedPullRequestPinButton, isEnabled: true) {
+                actions.pin(reference)
+            })
+            entries.append(.divider)
+        }
+        entries += opening(
+            url: item.url,
+            reference: reference,
+            forge: item.forge,
+            directory: directory,
+            openSettings: openSettings
+        )
+        if item.role != .mentioned {
+            entries.append(.divider)
+            entries.append(.action("Unpin from Conversation", AccessibilityID.infoPaneLinkedPullRequestUnpinButton, isEnabled: reference != nil) {
+                if let reference { actions.unpin(reference) }
+            })
+        }
+        return entries
+    }
+
     static func opening(
         url: URL?,
         reference: PullRequestReference?,
@@ -552,30 +584,8 @@ private struct PullRequestRow: View, ThemedView {
 
     private var menuItems: some View { RowMenuItems(entries: menuEntries) }
 
-    /// The branch's own pull request keeps a pinned one's menu, with Unpin
-    /// greyed out since the branch, not a pin, puts it here.
     private var menuEntries: [RowMenu.Entry] {
-        let reference = item.reference
-        var entries: [RowMenu.Entry] = []
-        if item.role == .mentioned, let reference {
-            entries.append(.action("Pin to Conversation", AccessibilityID.infoPaneLinkedPullRequestPinButton, isEnabled: true) {
-                actions.pin(reference)
-            })
-            entries.append(.divider)
-        }
-        entries += PullRequestMenuEntries.opening(
-            url: item.url,
-            reference: reference,
-            forge: item.forge,
-            directory: linkDirectory,
-            openSettings: openSettings
-        )
-        if item.role != .mentioned {
-            entries.append(.divider)
-            entries.append(.action("Unpin from Conversation", AccessibilityID.infoPaneLinkedPullRequestUnpinButton, isEnabled: reference != nil) {
-                if let reference { actions.unpin(reference) }
-            })
-        }
+        var entries = PullRequestMenuEntries.row(item, actions: actions, directory: linkDirectory, openSettings: openSettings)
         if let pinAnother {
             entries.append(.divider)
             entries.append(.action("Pin Another Request…", AccessibilityID.infoPaneLinkedPullRequestPinAnotherButton, isEnabled: true) {
@@ -603,9 +613,12 @@ struct PullRequestChecksRow: View, ThemedView {
         let entries = CheckListContent.entries(summary.checkContexts, ignored: summary.ignoredChecks)
         Button { showsPopover.toggle() } label: {
             HStack(spacing: InfoPaneLayout.columnSpacing) {
-                InfoPaneIcon { Image(systemName: "checklist").hidden() }
-                if let rollup = PullRequestChipContent.checkGlyph(summary.checkRollup) {
-                    PullRequestGlyphImage(glyph: rollup)
+                InfoPaneIcon {
+                    if let rollup = PullRequestChipContent.checkGlyph(summary.checkRollup) {
+                        PullRequestGlyphImage(glyph: rollup)
+                    } else {
+                        Image(systemName: "checklist").hidden()
+                    }
                 }
                 Text(CheckListContent.summary(entries))
                     .lineLimit(1)
@@ -617,7 +630,7 @@ struct PullRequestChecksRow: View, ThemedView {
                     .frame(width: InfoPaneLayout.iconColumnWidth)
             }
             .emphasis(.secondary)
-            .padding(.leading, indent)
+            .padding(.leading, indent + InfoPaneLayout.nestedIndent)
         }
         .buttonStyle(InfoPaneRowButtonStyle())
         .help("Show every check")

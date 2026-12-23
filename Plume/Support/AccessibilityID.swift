@@ -702,6 +702,8 @@ enum AccessibilityID {
     static let infoPaneLinearLinkButton = "info-pane-linear-link-button"
     static let infoPaneLinksToggle = "info-pane-links-toggle"
     static let infoPaneLinksCount = "info-pane-links-count"
+    static let infoPaneLinksRequestChip = "info-pane-links-request-chip"
+    static let infoPaneLinksIndentLine = "info-pane-links-indent-line"
     static let infoPaneLinksCapToggle = "info-pane-links-cap-toggle"
     static let infoPaneLinksMentionedToggle = "info-pane-links-mentioned-toggle"
     static let infoPaneLinksAddButton = "info-pane-links-add-button"

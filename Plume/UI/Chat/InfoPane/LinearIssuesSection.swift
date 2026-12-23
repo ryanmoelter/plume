@@ -223,7 +223,7 @@ private enum LinearIssueCategory {
 private extension InfoPaneFacts.LinearIssueFacts {
     var category: LinearIssueCategory? {
         guard role == .working else { return nil }
-        if !sources.isDisjoint(with: [.manual, .promoted, .branch]) { return .pinned }
+        if !sources.isDisjoint(with: [.manual, .promoted, .branch, .pullRequest]) { return .pinned }
         if sources.contains(.agentStarted) { return .started }
         if createdByAgent { return .created }
         return nil
@@ -241,10 +241,18 @@ struct IssueRow: View, ThemedView {
     /// Marks a mentioned issue lingering among the working ones.
     let showsBubble: Bool
     let actions: InfoPaneLinearActions
-    /// Draws its mark behind the status glyph.
+    /// Draws its mark under the status glyph.
     var requestForge: ForgeKind?
     /// Pull requests for this issue that no row beneath it shows.
     var otherRequests: [String] = []
+    /// Set while its pull requests show as rows beneath it.
+    var lineBelow: LineBelow?
+    /// Where it sits in the stack, when it heads branches there.
+    var graphRow: InfoPaneFacts.StackFacts.GraphRow?
+
+    enum LineBelow {
+        case plain, highlighted
+    }
 
     @State private var isHoveringMenu = false
     @State private var titleHeight: CGFloat?
@@ -254,7 +262,7 @@ struct IssueRow: View, ThemedView {
     var body: some View {
         Button(action: activate) {
             HStack(alignment: .top, spacing: InfoPaneLayout.columnSpacing) {
-                InfoPaneIcon { icon }
+                if let graphRow { StackNode(graphRow: graphRow) { icon } } else { InfoPaneIcon { icon } }
                 VStack(alignment: .leading, spacing: 2) {
                     FadeWipeText(issue.title ?? issue.identifier) {
                         Text($0)
@@ -270,6 +278,7 @@ struct IssueRow: View, ThemedView {
                     .frame(width: InfoPaneLayout.iconColumnWidth)
                     .opacity(opensIssue ? 1 : 0)
             }
+            .overlay(alignment: .topLeading) { lineToChildren }
         }
         .buttonStyle(InfoPaneRowButtonStyle(suppressesWash: isHoveringMenu))
         .contextMenu { menuItems }
@@ -283,6 +292,19 @@ struct IssueRow: View, ThemedView {
         .overlay(alignment: menuIsPrimary ? .topTrailing : .bottomTrailing) { actionsMenu }
     }
 
+    @ViewBuilder
+    private var lineToChildren: some View {
+        if let lineBelow {
+            VStack(spacing: IssueIndentLine.gap) {
+                InfoPaneIcon { icon }.hidden()
+                Rectangle()
+                    .fill(lineBelow == .highlighted ? AnyShapeStyle(colors.selection) : AnyShapeStyle(colors.surface(.disabled)))
+                    .frame(width: lineBelow == .highlighted ? 2 : 1)
+            }
+            .padding(.bottom, -InfoPaneLayout.rowVerticalPadding)
+        }
+    }
+
     private var opensIssue: Bool { issue.role == .working && issue.url != nil }
 
     @ViewBuilder
@@ -291,11 +313,11 @@ struct IssueRow: View, ThemedView {
             Image(systemName: "questionmark.bubble").emphasis(.secondary)
         } else if let type = issue.stateType {
             LinearIssueGlyph(stateType: type, progress: issue.startedProgress, colorHex: issue.stateColor, changeKey: issue.id)
-                .modifier(ForgeMarkBehind(forge: requestForge))
+                .modifier(ForgeMarkBelow(forge: requestForge))
         } else {
             Image(systemName: "circle.dotted")
                 .emphasis(.subtle)
-                .modifier(ForgeMarkBehind(forge: requestForge))
+                .modifier(ForgeMarkBelow(forge: requestForge))
         }
     }
 
@@ -370,7 +392,7 @@ struct IssueRow: View, ThemedView {
         })
         if issue.role == .working {
             entries.append(.divider)
-            entries.append(.action("Unpin from Conversation", AccessibilityID.infoPaneLinearUnlinkButton, isEnabled: true) {
+            entries.append(.action("Unpin from Conversation", AccessibilityID.infoPaneLinearUnlinkButton, isEnabled: !issue.sources.contains(.pullRequest)) {
                 actions.unlink(identifier)
             })
         } else if showsBubble {

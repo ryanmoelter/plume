@@ -46,6 +46,7 @@ struct InfoSidePane: View, ThemedView {
     @State private var showsEditedPullRequests = true
     @State private var showsMentionedPullRequests = true
     @State private var showsMentionedLinks = false
+    @State private var expandedLinkIssues: Set<String> = []
     @State private var pendingHover: Task<Void, Never>?
     @State private var collapsedSize: CGSize = .zero
     @State private var expandedHeight: CGFloat = 0
@@ -184,7 +185,8 @@ struct InfoSidePane: View, ThemedView {
             showsPinnedPullRequests: $showsPinnedPullRequests,
             showsEditedPullRequests: $showsEditedPullRequests,
             showsMentionedPullRequests: $showsMentionedPullRequests,
-            showsMentionedLinks: $showsMentionedLinks
+            showsMentionedLinks: $showsMentionedLinks,
+            expandedLinkIssues: $expandedLinkIssues
         )
         .environment(\.infoPaneIsOpen, isOpen)
         .onPreferenceChange(InfoPaneHoldsOpenKey.self) { holdsHoverOpen = $0 }

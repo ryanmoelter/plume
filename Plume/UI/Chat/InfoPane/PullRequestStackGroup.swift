@@ -16,7 +16,9 @@ enum StackGraphLayout {
     static let laneWidth = InfoPaneLayout.iconColumnWidth
     /// From a node's center to where its row's text starts, so each fork's
     /// track runs under its parent's name.
-    static let laneStep = laneWidth / 2 + InfoPaneLayout.columnSpacing
+    static let laneStep = InfoPaneLayout.nestedIndent
+    /// The most height an issue's line takes to bend into its parent's lane.
+    static let issueBendHeight: CGFloat = 28
     static let trunkNodeDiameter: CGFloat = 5
     /// Between a node and the lines touching it.
     static let nodeGap: CGFloat = 2
@@ -148,6 +150,21 @@ enum StackGraphLayout {
     }
 }
 
+/// The Linear issues a stack's branches are for, and what a row does with them.
+struct StackIssues {
+    let issues: [String: InfoPaneLinkedWork.Issue]
+    let issueIDs: [String: String]
+    let pins: [PullRequestReference]
+    let unpin: (PullRequestReference) -> Void
+    let expanded: Set<String>
+    @Binding var hoveredIssueID: String?
+    let linearActions: InfoPaneLinearActions
+    let chip: (InfoPanePullRequestItem) -> LinkedRequestChip.Model
+    /// A pull request's full rows at an indent.
+    let requestRows: (InfoPanePullRequestItem, CGFloat) -> AnyView
+    let toggle: (String) -> Void
+}
+
 /// The tab branch's stack inside the pull request section, drawn the way
 /// `plume stack list` draws it: newest branches on top, a line through the
 /// branches' pull request glyphs, each fork one lane right, and the trunk at
@@ -158,8 +175,12 @@ struct PullRequestStackGroup: View, ThemedView {
     let stack: InfoPaneFacts.StackFacts
     /// The branch's own pull request, whose checks follow the current row.
     let branchItem: InfoPanePullRequestItem?
+    /// Nil draws every branch as its own row.
+    var issues: StackIssues?
     @Binding var checksPopoverItemID: String?
 
+    @Environment(\.chatLinkDirectory) private var linkDirectory
+    @Environment(\.openSettings) private var openSettings
     @State private var settings = AppSettings.shared
 
     var body: some View {
@@ -206,7 +227,11 @@ struct PullRequestStackGroup: View, ThemedView {
     }
 
     private var graph: some View {
-        let rows = stack.layout(openedBranches: settings.openedStackBranches(in: foldScope))
+        let rows = stack.layout(
+            openedBranches: settings.openedStackBranches(in: foldScope),
+            issueIDs: issues?.issueIDs ?? [:],
+            expandedIssues: issues?.expanded ?? []
+        )
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(rows) { row in
                 VStack(alignment: .leading, spacing: 0) {
@@ -215,7 +240,14 @@ struct PullRequestStackGroup: View, ThemedView {
                         checksRow(under: branch)
                             .padding(.leading, StackGraphLayout.nodeLeading(lane: row.lane))
                     }
+                    if let issueID = row.issueID, row.parentID == nil {
+                        ForEach(requestsOutsideStack(of: issueID, headedBy: rows.first { $0.lastBranchID == row.id }?.id)) {
+                            issues?.requestRows($0, StackGraphLayout.nodeLeading(lane: row.lane))
+                        }
+                    }
                 }
+                .environment(\.infoPaneSuppressesRowWash, row.issueID != nil && row.issueID == issues?.hoveredIssueID)
+                .overlay(alignment: .leading) { collapseLine(row) }
                 .transformAnchorPreference(key: StackGraphAnchors.self, value: .bounds) { anchors, block in
                     anchors[row.id, default: StackGraphAnchors.Entry()].block = block
                 }
@@ -238,7 +270,24 @@ struct PullRequestStackGroup: View, ThemedView {
     private func row(_ row: InfoPaneFacts.StackFacts.GraphRow) -> some View {
         switch row.kind {
         case .branch(let branch):
-            StackBranchRow(row: branch, graphRow: row, forge: stack.forge)
+            StackBranchRow(row: branch, graphRow: row, forge: stack.forge, unpin: unpin(branch))
+        case .issue(let issueID, let branches, let isExpanded):
+            if let issues, let linked = issues.issues[issueID] {
+                IssueRow(
+                    issue: linked.issue,
+                    showsBubble: false,
+                    actions: issues.linearActions,
+                    requestForge: linked.forge,
+                    otherRequests: linked.otherRequests,
+                    graphRow: row
+                )
+                if !isExpanded {
+                    LinkedRequestChips(
+                        chips: branches.map(chip) + requestsOutsideStack(of: issueID, headedBy: row.id).map(issues.chip),
+                        indent: StackGraphLayout.nodeLeading(lane: row.lane)
+                    ) { issues.toggle(issueID) }
+                }
+            }
         case .fold(let branches):
             foldRow(branches, graphRow: row)
         case .foldHeader(let branches):
@@ -264,6 +313,35 @@ struct PullRequestStackGroup: View, ThemedView {
                 label: name,
                 value: ((stack.isTrunkAhead ? ["trunk-ahead"] : []) + ["lane=\(row.lane)"]).joined(separator: " ")
             )
+        }
+    }
+
+    /// An issue heading several runs shows these under its first.
+    private func requestsOutsideStack(of issueID: String, headedBy headerID: String?) -> [InfoPanePullRequestItem] {
+        let first = stack.rows.first { issues?.issueIDs[$0.name] == issueID }
+        guard let first, headerID == "issue:\(issueID):\(first.name)" else { return [] }
+        return issues?.issues[issueID]?.pullRequests ?? []
+    }
+
+    private func chip(_ branch: InfoPaneFacts.StackFacts.Row) -> LinkedRequestChip.Model {
+        LinkedRequestChip.Model(branch, stack: stack, menuEntries: branch.url.map {
+            StackBranchRow.menuEntries(
+                url: $0, forge: stack.forge, unpin: unpin(branch), directory: linkDirectory, openSettings: openSettings
+            )
+        } ?? [])
+    }
+
+    private func unpin(_ branch: InfoPaneFacts.StackFacts.Row) -> (() -> Void)? {
+        guard let issues, let pin = issues.pins.first(where: { $0.matches(url: branch.pullRequest?.url) }) else { return nil }
+        return { issues.unpin(pin) }
+    }
+
+    /// Over the graph's own line beside an expanded issue's branches.
+    @ViewBuilder
+    private func collapseLine(_ row: InfoPaneFacts.StackFacts.GraphRow) -> some View {
+        if let issues, let issueID = row.issueID {
+            IssueIndentLine(issueID: issueID, draws: false, hoveredIssueID: issues.$hoveredIssueID) { issues.toggle(issueID) }
+                .padding(.leading, StackGraphLayout.nodeLeading(lane: row.lane - 1))
         }
     }
 
@@ -426,9 +504,10 @@ private struct StackGraphLines: View {
         let trunkID = rows.first { if case .trunk = $0.kind { true } else { false } }?.id
         var trunkLine: TrunkLine?
         if isTrunkAhead, let trunkID, let dot = anchors[trunkID]?.node,
-           let root = rows.first(where: { $0.parentID == trunkID }).flatMap({ anchors[$0.id] }),
-           let rootNode = root.node, let rootBlock = root.block {
-            let (dotRect, rootRect, rowRect) = (proxy[dot], proxy[rootNode], proxy[rootBlock])
+           let rootRow = rows.first(where: { $0.parentID == trunkID }),
+           let rootNode = anchors[rootRow.id]?.node, let rootBlock = anchors[rootRow.id]?.block {
+            let (dotRect, rowRect) = (proxy[dot], proxy[rootBlock])
+            let rootRect = bendNode(of: rootRow, node: proxy[rootNode], joinY: dotRect.minY)
             let top = StackGraphLayout.trunkContinuationTop(fromNode: dotRect, toRootNode: rootRect, rootRowTop: rowRect.minY)
             let bottom = StackGraphLayout.trunkContinuationStart(fromNode: dotRect, toRootNode: rootRect, rootRowTop: rowRect.minY)
             trunkLine = TrunkLine(
@@ -440,10 +519,15 @@ private struct StackGraphLines: View {
             guard let parentID = row.parentID,
                   let node = anchors[row.id]?.node,
                   let parentNode = anchors[parentID]?.node,
-                  let block = anchors[row.id]?.block
+                  let block = anchors[row.lastBranchID ?? row.id]?.block
             else { continue }
             let joinY = parentID == trunkID ? proxy[parentNode].minY : proxy[block].maxY
-            let edge = StackGraphLayout.edge(fromNode: proxy[node], toNode: proxy[parentNode], joinY: joinY)
+            let bendNode = bendNode(of: row, node: proxy[node], joinY: joinY)
+            var edge = StackGraphLayout.edge(fromNode: bendNode, toNode: proxy[parentNode], joinY: joinY)
+            if bendNode != proxy[node] {
+                edge.move(to: CGPoint(x: bendNode.midX, y: proxy[node].maxY + StackGraphLayout.nodeGap))
+                edge.addLine(to: CGPoint(x: bendNode.midX, y: bendNode.maxY + StackGraphLayout.nodeGap))
+            }
             if folds.contains(row.id) || folds.contains(parentID) {
                 dashed.addPath(edge)
             } else {
@@ -451,6 +535,14 @@ private struct StackGraphLines: View {
             }
         }
         return (solid, dashed, trunkLine)
+    }
+
+    /// An issue's line runs straight down past its chips or branches before
+    /// it bends, so the bend starts from a node stretched that far.
+    private func bendNode(of row: InfoPaneFacts.StackFacts.GraphRow, node: CGRect, joinY: CGFloat) -> CGRect {
+        guard case .issue = row.kind else { return node }
+        let bottom = joinY - StackGraphLayout.issueBendHeight - StackGraphLayout.nodeGap
+        return bottom > node.maxY ? CGRect(x: node.minX, y: node.minY, width: node.width, height: bottom - node.minY) : node
     }
 
     private struct TrunkLine {
@@ -466,7 +558,7 @@ private struct StackGraphLines: View {
 
 /// A row's node on its lane: empty lanes before it, then its glyph in a
 /// lane-wide column. The trunk's dot sits at the column's leading edge.
-private struct StackNode<Glyph: View>: View {
+struct StackNode<Glyph: View>: View {
     let graphRow: InfoPaneFacts.StackFacts.GraphRow
     @ViewBuilder let glyph: Glyph
 
@@ -488,6 +580,8 @@ private struct StackBranchRow: View {
     let row: InfoPaneFacts.StackFacts.Row
     let graphRow: InfoPaneFacts.StackFacts.GraphRow
     let forge: ForgeKind
+    /// Set when the user also pinned its pull request.
+    var unpin: (() -> Void)?
 
     @State private var isHoveringMenu = false
 
@@ -569,7 +663,26 @@ private struct StackBranchRow: View {
     }
 
     private func menuEntries(url: URL) -> [RowMenu.Entry] {
-        PullRequestMenuEntries.opening(url: url, reference: nil, forge: forge, directory: linkDirectory, openSettings: openSettings)
+        Self.menuEntries(url: url, forge: forge, unpin: unpin, directory: linkDirectory, openSettings: openSettings)
+    }
+
+    static func menuEntries(
+        url: URL,
+        forge: ForgeKind,
+        unpin: (() -> Void)?,
+        directory: URL?,
+        openSettings: OpenSettingsAction
+    ) -> [RowMenu.Entry] {
+        let entries = PullRequestMenuEntries.opening(
+            url: url, reference: nil, forge: forge, directory: directory, openSettings: openSettings
+        )
+        guard let unpin else { return entries }
+        return entries + [
+            .divider,
+            .action(
+                "Unpin from Conversation", AccessibilityID.infoPaneLinkedPullRequestUnpinButton, isEnabled: true, perform: unpin
+            ),
+        ]
     }
 
     private var stateWord: String? {
