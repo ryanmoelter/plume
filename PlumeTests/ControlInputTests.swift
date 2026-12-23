@@ -32,6 +32,41 @@ struct ControlInputTests {
         #expect(throws: ControlError.self) { try InProcessControlBackend.shortcut(from: KeyParams(key: "leftish")) }
     }
 
+    /// SwiftUI's main menu writes its items' actions in `menuNeedsUpdate`,
+    /// which AppKit skips for an in-process key event.
+    @Test func aChordRunsTheActionItsMenuDelegateLastWrote() throws {
+        let probe = MenuDelegateProbe()
+        let shortcut = MenuShortcut("j", modifiers: [.command, .control, .option])
+        let submenu = NSMenu(title: "Tab")
+        submenu.delegate = probe
+        let item = NSMenuItem(title: "Next Model", action: #selector(MenuDelegateProbe.runStale), keyEquivalent: "j")
+        item.keyEquivalentModifierMask = [.command, .control, .option]
+        item.target = probe
+        submenu.addItem(item)
+        let main = NSMenu()
+        main.addItem(withTitle: "Tab", action: nil, keyEquivalent: "").submenu = submenu
+
+        #expect(InProcessControlBackend.refreshedItem(matching: shortcut, in: main) === item)
+        let event = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.command, .control, .option], timestamp: 0,
+            windowNumber: 0, context: nil, characters: "j", charactersIgnoringModifiers: "j",
+            isARepeat: false, keyCode: SyntheticKey.keyCode(for: "j") ?? 0
+        ))
+        #expect(main.performKeyEquivalent(with: event))
+        #expect(probe.ran == ["current"])
+    }
+
+    private final class MenuDelegateProbe: NSObject, NSMenuDelegate {
+        private(set) var ran: [String] = []
+
+        func menuNeedsUpdate(_ menu: NSMenu) {
+            menu.items.first?.action = #selector(runCurrent)
+        }
+
+        @objc func runStale() { ran.append("stale") }
+        @objc func runCurrent() { ran.append("current") }
+    }
+
     @Test func resizeDecodesAndClamps() throws {
         let request = try JSONDecoder().decode(
             ControlServerRequest.self,
