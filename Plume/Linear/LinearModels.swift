@@ -324,6 +324,8 @@ nonisolated enum LinearLinkSource: Sendable, Equatable, Hashable, Comparable {
     case branch
     case promoted
     case agentStarted
+    /// Named by a pull request the info pane shows.
+    case pullRequest
     case agent
     /// Named in the conversation's prose, by URL or by identifier.
     case conversation

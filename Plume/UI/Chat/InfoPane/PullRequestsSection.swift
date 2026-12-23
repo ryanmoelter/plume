@@ -32,6 +32,7 @@ struct InfoPanePullRequestItem: Equatable, Identifiable {
     let forge: ForgeKind?
     /// What the title reads before the forge has answered.
     let placeholderTitle: String
+    var headBranch: String?
 
     var title: String { summary?.title ?? placeholderTitle }
     var numberLabel: String { (forge ?? .github).requestNumberLabel(number) }
@@ -51,7 +52,8 @@ struct InfoPanePullRequestItem: Equatable, Identifiable {
                 url: branch.url,
                 reference: nil,
                 forge: branch.forge,
-                placeholderTitle: (branch.forge ?? summary.forge).requestNumberLabel(summary.number)
+                placeholderTitle: (branch.forge ?? summary.forge).requestNumberLabel(summary.number),
+                headBranch: branch.headBranch
             ))
         }
         for role in [Role.pinned, .mentioned] {
@@ -67,7 +69,8 @@ struct InfoPanePullRequestItem: Equatable, Identifiable {
                     url: URL(string: reference.url),
                     reference: reference,
                     forge: reference.forge,
-                    placeholderTitle: "\(reference.owner)/\(reference.repo)"
+                    placeholderTitle: "\(reference.owner)/\(reference.repo)",
+                    headBranch: linked.pullRequest?.headBranch
                 ))
             }
         }
@@ -291,25 +294,14 @@ struct PullRequestsSection: View, ThemedView {
         }
     }
 
-    @ViewBuilder
     private func row(_ item: InfoPanePullRequestItem, isLone: Bool = false) -> some View {
-        PullRequestRow(item: item, isLone: isLone, actions: actions, pinAnother: isLone ? { showsPinPopover = true } : nil)
-        if let summary = item.summary, summary.state == .open, !summary.checkContexts.isEmpty {
-            PullRequestChecksRow(
-                item: item,
-                summary: summary,
-                showsPopover: Binding(
-                    get: { checksPopoverItemID == item.id },
-                    set: { shows in
-                        if shows {
-                            checksPopoverItemID = item.id
-                        } else if checksPopoverItemID == item.id {
-                            checksPopoverItemID = nil
-                        }
-                    }
-                )
-            )
-        }
+        PullRequestItemRows(
+            item: item,
+            isLone: isLone,
+            actions: actions,
+            pinAnother: isLone ? { showsPinPopover = true } : nil,
+            checksPopoverItemID: $checksPopoverItemID
+        )
     }
 
     private func header(_ groups: InfoPanePullRequestGroups, isExpanded: Bool, action: @escaping () -> Void) -> some View {
@@ -352,6 +344,43 @@ struct PullRequestsSection: View, ThemedView {
 
 }
 
+/// A pull request's row and, while it is open, its checks.
+struct PullRequestItemRows: View {
+    let item: InfoPanePullRequestItem
+    var isLone = false
+    /// No issue above it, so the forge's mark leads.
+    var leadsWithForge = false
+    var indent: CGFloat = 0
+    /// Collapsed chips show under these rows.
+    var aboveChips = false
+    let actions: InfoPanePullRequestActions
+    var pinAnother: (() -> Void)?
+    /// The item whose check list popover is showing.
+    @Binding var checksPopoverItemID: String?
+
+    var body: some View {
+        PullRequestRow(item: item, leadsWithForge: isLone || leadsWithForge, indent: indent, actions: actions, pinAnother: pinAnother)
+        if let summary = item.summary, summary.state == .open, !summary.checkContexts.isEmpty {
+            PullRequestChecksRow(
+                item: item,
+                summary: summary,
+                indent: indent,
+                aboveChips: aboveChips,
+                showsPopover: Binding(
+                    get: { checksPopoverItemID == item.id },
+                    set: { shows in
+                        if shows {
+                            checksPopoverItemID = item.id
+                        } else if checksPopoverItemID == item.id {
+                            checksPopoverItemID = nil
+                        }
+                    }
+                )
+            )
+        }
+    }
+}
+
 /// The open and copy actions every pull request row's menu offers.
 enum PullRequestMenuEntries {
     static func forgeName(_ forge: ForgeKind?) -> String {
@@ -364,6 +393,38 @@ enum PullRequestMenuEntries {
         guard forge != .gitlab else { return nil }
         if let reference { return reference.forge == .github ? reference : nil }
         return url.flatMap { PullRequestReference(parsing: $0.absoluteString) }
+    }
+
+    /// The branch's own pull request keeps a pinned one's menu, with Unpin
+    /// greyed out since the branch, not a pin, puts it here.
+    static func row(
+        _ item: InfoPanePullRequestItem,
+        actions: InfoPanePullRequestActions,
+        directory: URL?,
+        openSettings: OpenSettingsAction
+    ) -> [RowMenu.Entry] {
+        let reference = item.reference
+        var entries: [RowMenu.Entry] = []
+        if item.role == .mentioned, let reference {
+            entries.append(.action("Pin to Conversation", AccessibilityID.infoPaneLinkedPullRequestPinButton, isEnabled: true) {
+                actions.pin(reference)
+            })
+            entries.append(.divider)
+        }
+        entries += opening(
+            url: item.url,
+            reference: reference,
+            forge: item.forge,
+            directory: directory,
+            openSettings: openSettings
+        )
+        if item.role != .mentioned {
+            entries.append(.divider)
+            entries.append(.action("Unpin from Conversation", AccessibilityID.infoPaneLinkedPullRequestUnpinButton, isEnabled: reference != nil) {
+                if let reference { actions.unpin(reference) }
+            })
+        }
+        return entries
     }
 
     static func opening(
@@ -399,6 +460,50 @@ enum PullRequestMenuEntries {
     }
 }
 
+/// A pull request's lines under its title: its status, then its branch on
+/// a line of its own when known.
+struct PullRequestDetailLines: View {
+    let lines: [String]
+    /// Follows the status, for a row with no checks row of its own.
+    var statusGlyph: PullRequestGlyph?
+
+    var body: some View {
+        ForEach(Array(lines.enumerated()), id: \.offset) { offset, line in
+            HStack(spacing: 4) {
+                Text(line)
+                    .lineLimit(1)
+                    // A branch name's ends tell branches apart.
+                    .truncationMode(offset == 0 ? .tail : .middle)
+                    .emphasis(.subtle)
+                if offset == 0, let statusGlyph {
+                    PullRequestGlyphImage(glyph: statusGlyph)
+                        .imageScale(.small)
+                }
+            }
+        }
+    }
+
+    /// A stack branch's checks, which only the current branch gives a row.
+    static func checksGlyph(for row: InfoPaneFacts.StackFacts.Row, ignoredChecks: Set<String>) -> PullRequestGlyph? {
+        guard !row.isCurrent, let pullRequest = row.pullRequest, pullRequest.state == .open else { return nil }
+        return PullRequestChipContent.checkGlyph(PullRequestSummary(pullRequest, ignoredChecks: ignoredChecks).checkRollup)
+    }
+
+    static func lines(status: String, branch: String?) -> [String] {
+        [status] + [branch].compactMap { $0?.isEmpty == false ? $0 : nil }
+    }
+
+    /// Nil for a branch with no pull request. A pull request with no title
+    /// already shows the branch as its title.
+    static func lines(for row: InfoPaneFacts.StackFacts.Row) -> [String]? {
+        guard let pullRequest = row.pullRequest else { return nil }
+        return lines(
+            status: PullRequestRowContent.detail(PullRequestSummary(pullRequest)),
+            branch: pullRequest.title == nil ? nil : row.name
+        )
+    }
+}
+
 /// Clicking opens the pull request. The open mark tops the trailing edge
 /// and the actions menu sits under it. A mentioned one opens its menu
 /// instead, so the menu takes the open mark's place, and it reads dimmer
@@ -409,13 +514,15 @@ private struct PullRequestRow: View, ThemedView {
     @Environment(\.openSettings) private var openSettings
 
     let item: InfoPanePullRequestItem
-    /// A row with no header above it, which names its forge in the icon
-    /// column and moves its status beside the title.
-    let isLone: Bool
+    /// A row with no issue or header above it, which names its forge in
+    /// the icon column and moves its status beside the title.
+    let leadsWithForge: Bool
+    let indent: CGFloat
     let actions: InfoPanePullRequestActions
     /// Set on a lone row, which has no header to carry the pin button.
     var pinAnother: (() -> Void)?
 
+    @Environment(\.infoPaneRowsMovedAt) private var rowsMovedAt
     @State private var isHoveringMenu = false
     @State private var titleHeight: CGFloat?
 
@@ -427,11 +534,11 @@ private struct PullRequestRow: View, ThemedView {
         Button(action: activate) {
             HStack(alignment: .top, spacing: InfoPaneLayout.columnSpacing) {
                 InfoPaneIcon {
-                    if isLone { forgeMark } else { leadingGlyph }
+                    if leadsWithForge { forgeMark } else { leadingGlyph }
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
-                        if isLone { leadingGlyph }
+                        if leadsWithForge { leadingGlyph }
                         FadeWipeText(item.title) {
                             Text($0)
                                 .lineLimit(1)
@@ -440,16 +547,17 @@ private struct PullRequestRow: View, ThemedView {
                         }
                     }
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { titleHeight = $0 }
-                    Text(item.summary.map(PullRequestRowContent.detail) ?? label)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .emphasis(.subtle)
+                    PullRequestDetailLines(lines: PullRequestDetailLines.lines(
+                        status: item.summary.map(PullRequestRowContent.detail) ?? label,
+                        branch: item.headBranch
+                    ))
                 }
                 Spacer(minLength: 4)
                 LinkOpenIcon()
                     .frame(width: InfoPaneLayout.iconColumnWidth)
                     .opacity(opensPullRequest ? 1 : 0)
             }
+            .padding(.leading, indent)
         }
         .buttonStyle(InfoPaneRowButtonStyle(suppressesWash: isHoveringMenu))
         .contextMenu { menuItems }
@@ -468,6 +576,7 @@ private struct PullRequestRow: View, ThemedView {
     private var opensPullRequest: Bool { !menuIsPrimary && item.url != nil }
 
     private func activate() {
+        guard RowsMovedGuard.allowsActivation(rowsMovedAt: rowsMovedAt) else { return }
         if menuIsPrimary {
             RowMenu.popUp(menuEntries)
         } else {
@@ -526,30 +635,8 @@ private struct PullRequestRow: View, ThemedView {
 
     private var menuItems: some View { RowMenuItems(entries: menuEntries) }
 
-    /// The branch's own pull request keeps a pinned one's menu, with Unpin
-    /// greyed out since the branch, not a pin, puts it here.
     private var menuEntries: [RowMenu.Entry] {
-        let reference = item.reference
-        var entries: [RowMenu.Entry] = []
-        if item.role == .mentioned, let reference {
-            entries.append(.action("Pin to Conversation", AccessibilityID.infoPaneLinkedPullRequestPinButton, isEnabled: true) {
-                actions.pin(reference)
-            })
-            entries.append(.divider)
-        }
-        entries += PullRequestMenuEntries.opening(
-            url: item.url,
-            reference: reference,
-            forge: item.forge,
-            directory: linkDirectory,
-            openSettings: openSettings
-        )
-        if item.role != .mentioned {
-            entries.append(.divider)
-            entries.append(.action("Unpin from Conversation", AccessibilityID.infoPaneLinkedPullRequestUnpinButton, isEnabled: reference != nil) {
-                if let reference { actions.unpin(reference) }
-            })
-        }
+        var entries = PullRequestMenuEntries.row(item, actions: actions, directory: linkDirectory, openSettings: openSettings)
         if let pinAnother {
             entries.append(.divider)
             entries.append(.action("Pin Another Request…", AccessibilityID.infoPaneLinkedPullRequestPinAnotherButton, isEnabled: true) {
@@ -568,6 +655,8 @@ struct PullRequestChecksRow: View, ThemedView {
 
     let item: InfoPanePullRequestItem
     let summary: PullRequestSummary
+    var indent: CGFloat = 0
+    var aboveChips = false
     @Binding var showsPopover: Bool
 
     private var label: String { item.numberLabel }
@@ -576,9 +665,12 @@ struct PullRequestChecksRow: View, ThemedView {
         let entries = CheckListContent.entries(summary.checkContexts, ignored: summary.ignoredChecks)
         Button { showsPopover.toggle() } label: {
             HStack(spacing: InfoPaneLayout.columnSpacing) {
-                InfoPaneIcon { Image(systemName: "checklist").hidden() }
-                if let rollup = PullRequestChipContent.checkGlyph(summary.checkRollup) {
-                    PullRequestGlyphImage(glyph: rollup)
+                InfoPaneIcon {
+                    if let rollup = PullRequestChipContent.checkGlyph(summary.checkRollup) {
+                        PullRequestGlyphImage(glyph: rollup)
+                    } else {
+                        Image(systemName: "checklist").hidden()
+                    }
                 }
                 Text(CheckListContent.summary(entries))
                     .lineLimit(1)
@@ -590,6 +682,7 @@ struct PullRequestChecksRow: View, ThemedView {
                     .frame(width: InfoPaneLayout.iconColumnWidth)
             }
             .emphasis(.secondary)
+            .padding(.leading, indent + InfoPaneLayout.checksIndent(aboveChips: aboveChips))
         }
         .buttonStyle(InfoPaneRowButtonStyle())
         .help("Show every check")

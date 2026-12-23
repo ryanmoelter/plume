@@ -346,9 +346,15 @@ final class PullRequestStore {
     /// Force-publishes `state` for `directory` with no network call, for the
     /// DEBUG sidebar fixture catalog. Bypasses `watch(_:)` entirely, so a
     /// fixture directory needs no real git repository underneath it.
-    func seedFixture(directory: String, state: PullRequestFetchState) {
+    func seedFixture(directory: String, state: PullRequestFetchState, branch: String? = nil) {
         fixtureDirectories.insert(directory)
         states[directory] = state
+        if let branch, case .pullRequest(let pullRequest) = state {
+            let forge = ForgeKind.sniffing(originURL: pullRequest.url)
+            pullRequestSources[directory] = PullRequestSource(
+                branch: branch, repository: ForgeIdentity(originURL: pullRequest.url, forge: forge)
+            )
+        }
     }
 #endif
 }

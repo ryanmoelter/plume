@@ -68,6 +68,7 @@ final class AppSettings {
         static let infoPaneSubagentsExpanded = "infoPaneSubagentsExpanded"
         static let infoPaneWorkflowsExpanded = "infoPaneWorkflowsExpanded"
         static let infoPaneLinearExpanded = "infoPaneLinearExpanded"
+        static let infoPaneLinksExpanded = "infoPaneLinksExpanded"
         static let infoPaneBackgroundTasksExpanded = "infoPaneBackgroundTasksExpanded"
         static let infoPaneArtifactsExpanded = "infoPaneArtifactsExpanded"
         static let infoPaneSessionsExpanded = "infoPaneSessionsExpanded"
@@ -75,6 +76,7 @@ final class AppSettings {
         static let infoPaneLinkedPullRequestsExpanded = "infoPaneLinkedPullRequestsExpanded"
         static let infoPaneFoldersExpanded = "infoPaneFoldersExpanded"
         static let infoPaneStackExpanded = "infoPaneStackExpanded"
+        static let infoPaneOtherWorkExpanded = "infoPaneOtherWorkExpanded"
         static let openedStackFolds = "openedStackFolds"
         /// The retired Settings ▸ Integrations list, read only to migrate it.
         static let legacyIgnoredPendingChecks = "ignoredPendingChecks"
@@ -282,6 +284,9 @@ final class AppSettings {
         self.infoPaneLinearExpanded = defaults.object(forKey: Key.infoPaneLinearExpanded) == nil
             ? true
             : defaults.bool(forKey: Key.infoPaneLinearExpanded)
+        self.infoPaneLinksExpanded = defaults.object(forKey: Key.infoPaneLinksExpanded) == nil
+            ? true
+            : defaults.bool(forKey: Key.infoPaneLinksExpanded)
         self.infoPaneBackgroundTasksExpanded = defaults.object(forKey: Key.infoPaneBackgroundTasksExpanded) == nil
             ? true
             : defaults.bool(forKey: Key.infoPaneBackgroundTasksExpanded)
@@ -303,6 +308,9 @@ final class AppSettings {
         self.infoPaneStackExpanded = defaults.object(forKey: Key.infoPaneStackExpanded) == nil
             ? true
             : defaults.bool(forKey: Key.infoPaneStackExpanded)
+        self.infoPaneOtherWorkExpanded = defaults.object(forKey: Key.infoPaneOtherWorkExpanded) == nil
+            ? true
+            : defaults.bool(forKey: Key.infoPaneOtherWorkExpanded)
         self.openedStackFolds = (defaults.array(forKey: Key.openedStackFolds) as? [[String: String]] ?? [])
             .compactMap(OpenedStackFold.init(plist:))
 
@@ -917,6 +925,12 @@ final class AppSettings {
         }
     }
 
+    var infoPaneLinksExpanded: Bool {
+        didSet {
+            defaults.set(infoPaneLinksExpanded, forKey: Key.infoPaneLinksExpanded)
+        }
+    }
+
     /// Whether the info pane lists its background tasks when there is more
     /// than one; a single task always shows as its own row.
     var infoPaneBackgroundTasksExpanded: Bool {
@@ -958,6 +972,13 @@ final class AppSettings {
     var infoPaneStackExpanded: Bool {
         didSet {
             defaults.set(infoPaneStackExpanded, forKey: Key.infoPaneStackExpanded)
+        }
+    }
+
+    /// The Work section's subsection for work beside the stack.
+    var infoPaneOtherWorkExpanded: Bool {
+        didSet {
+            defaults.set(infoPaneOtherWorkExpanded, forKey: Key.infoPaneOtherWorkExpanded)
         }
     }
 

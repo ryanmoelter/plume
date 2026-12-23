@@ -1,0 +1,315 @@
+import SwiftUI
+
+/// A pull request as a chip under its issue: its status, its number, then
+/// the checks and review glyphs the status did not take.
+struct LinkedRequestChip: View, ThemedView {
+    struct Model: Identifiable {
+        let id: String
+        /// The number, or the branch's name while it has no pull request.
+        let label: String
+        let summary: PullRequestSummary?
+        let help: String
+        var hasPullRequest = true
+        /// The branch the conversation runs on.
+        var isCurrent = false
+        var needsRestack = false
+        var menuEntries: [RowMenu.Entry] = []
+    }
+
+    @Environment(\.theme) var theme
+
+    let model: Model
+    let expand: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: expand) {
+            HStack(spacing: 3) {
+                leading
+                Text(verbatim: model.label)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .fontWeight(model.isCurrent ? .semibold : nil)
+                    .emphasis(model.isCurrent ? .primary : .secondary)
+                if let summary = model.summary {
+                    ForEach(PullRequestRowContent.trailing(summary), id: \.role) { PullRequestGlyphImage(glyph: $0) }
+                }
+                if model.needsRestack {
+                    Image(systemName: StackGraphLayout.restackSymbol)
+                        .emphasis(.subtle)
+                        .help(StackGraphLayout.restackRowHelp)
+                }
+            }
+            .imageScale(.small)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(isHovering ? colors.selection.opacity(0.2) : colors.surfaceTint, in: .capsule)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .contextMenu { RowMenuItems(entries: model.menuEntries) }
+        .plumeHover { isHovering = $0 }
+        .help(model.help)
+        .plumeID(
+            AccessibilityID.infoPaneLinksRequestChip,
+            label: model.label,
+            value: ((model.isCurrent ? ["current"] : [])
+                + [model.summary.map(PullRequestRowContent.accessibilityText) ?? (model.hasPullRequest ? "loading" : "no-pr")]
+                + (model.needsRestack ? ["restack"] : [])).joined(separator: " "),
+            invoke: expand
+        )
+    }
+
+    @ViewBuilder
+    private var leading: some View {
+        if let summary = model.summary {
+            PullRequestGlyphImage(glyph: PullRequestRowContent.leading(summary))
+        } else if model.hasPullRequest {
+            Image(systemName: "arrow.triangle.pull").emphasis(.subtle)
+        } else {
+            Circle()
+                .fill(Emphasis.secondary.textHierarchy)
+                .frame(width: StackGraphLayout.trunkNodeDiameter, height: StackGraphLayout.trunkNodeDiameter)
+        }
+    }
+}
+
+extension LinkedRequestChip.Model {
+    init(_ item: InfoPanePullRequestItem, menuEntries: [RowMenu.Entry]) {
+        self.init(
+            id: item.id,
+            label: item.numberLabel,
+            summary: item.summary,
+            help: PullRequestRowContent.tooltip(
+                item.summary, number: item.number, forgeName: PullRequestMenuEntries.forgeName(item.forge)
+            ) + "\n" + Self.expandHint(item.forge ?? .github),
+            menuEntries: menuEntries
+        )
+    }
+
+    static func expandHint(_ forge: ForgeKind) -> String {
+        "Click to show the issue's \(forge.requestNoun)s"
+    }
+
+    init(_ row: InfoPaneFacts.StackFacts.Row, stack: InfoPaneFacts.StackFacts, menuEntries: [RowMenu.Entry]) {
+        let summary = row.pullRequest.map { PullRequestSummary($0, ignoredChecks: stack.ignoredChecks) }
+        self.init(
+            id: "branch:\(row.name)",
+            label: row.pullRequest.map { stack.forge.requestNumberLabel($0.number) } ?? row.name,
+            summary: summary,
+            help: (row.isCurrent ? "\(row.name) (this branch)" : row.name) + "\n" + (summary.map {
+                PullRequestRowContent.tooltip($0, number: $0.number, forgeName: PullRequestMenuEntries.forgeName(stack.forge))
+            } ?? "No \(stack.forge.requestNoun)") + "\n" + Self.expandHint(stack.forge),
+            hasPullRequest: summary != nil,
+            isCurrent: row.isCurrent,
+            needsRestack: row.needsRestack,
+            menuEntries: menuEntries
+        )
+    }
+}
+
+/// An issue's chips, wrapping under its text.
+struct LinkedRequestChips: View {
+    let chips: [LinkedRequestChip.Model]
+    /// Where the issue's own row starts.
+    var indent: CGFloat = 0
+    let expand: () -> Void
+
+    var body: some View {
+        FlowLayout(spacing: 4, lineSpacing: 4) {
+            ForEach(chips) { LinkedRequestChip(model: $0, expand: expand) }
+        }
+        .padding(.leading, indent + InfoPaneLayout.iconColumnWidth + InfoPaneLayout.columnSpacing)
+        .padding(.bottom, InfoPaneLayout.rowVerticalPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// One row's length of the line down from an expanded issue's icon, or a
+/// flipped pull request's. The lengths join into one line, and clicking any
+/// of it collapses what it hangs from. The click target is the indent's
+/// full width and the row's full height, not just the line.
+struct IssueIndentLine: View {
+    /// The issue's identifier, or the flipped pull request's expansion key.
+    let key: String
+    /// What a driver finds it by, when not `key`.
+    var label: String?
+    /// False where the stack's own line already runs here.
+    var draws = true
+    /// False where the stack's lines draw the highlight.
+    var highlights = true
+    let collapse: () -> Void
+
+    var body: some View {
+        Button(action: collapse) {
+            CollapseLineStroke(key: key, draws: draws, highlights: highlights)
+                .frame(width: InfoPaneLayout.nestedIndent)
+                .frame(maxHeight: .infinity)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .modifier(CollapseLineHoverTarget(key: key))
+        .help("Collapse")
+        .plumeID(AccessibilityID.infoPaneLinksIndentLine, label: label ?? key, invoke: collapse)
+        .padding(.leading, InfoPaneLayout.iconColumnWidth / 2 - InfoPaneLayout.nestedIndent / 2)
+    }
+}
+
+/// The line down from a row's icon to the rows nested under it. With
+/// `collapse`, the column under the icon collapses them, like an
+/// `IssueIndentLine`.
+struct ChildrenLine<Icon: View>: View {
+    let key: String
+    var draws = true
+    var highlights = true
+    /// What a driver finds the collapse target by, when not `key`.
+    var label: String?
+    var collapse: (() -> Void)?
+    @ViewBuilder let icon: Icon
+
+    var body: some View {
+        VStack(spacing: gap) {
+            InfoPaneIcon { icon }.hidden().allowsHitTesting(false)
+            if let collapse {
+                Button(action: collapse) {
+                    stroke
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .modifier(CollapseLineHoverTarget(key: key))
+                .help("Collapse")
+                .plumeID(AccessibilityID.infoPaneLinksIndentLine, label: label ?? key, invoke: collapse)
+            } else {
+                stroke
+            }
+        }
+        .frame(width: InfoPaneLayout.iconColumnWidth)
+    }
+
+    private var stroke: some View {
+        CollapseLineStroke(key: key, draws: draws, highlights: highlights)
+    }
+
+    private var gap: CGFloat { 2 }
+}
+
+/// An issue as a chip under the flipped pull request that names it: its
+/// status, then its identifier.
+struct LinkedIssueChip: View, ThemedView {
+    @Environment(\.theme) var theme
+
+    let issue: InfoPaneFacts.LinearIssueFacts
+    /// The pull request it sits under, which tells its repeats apart.
+    let requestLabel: String
+    /// Marks a mentioned issue lingering among the working ones.
+    var showsBubble = false
+    let actions: InfoPaneLinearActions
+    let expand: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: expand) {
+            HStack(spacing: 3) {
+                glyph
+                Text(verbatim: issue.identifier)
+                    .lineLimit(1)
+                    .emphasis(.secondary)
+            }
+            .imageScale(.small)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(isHovering ? colors.selection.opacity(0.2) : colors.surfaceTint, in: .capsule)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .contextMenu { RowMenuItems(entries: IssueRow.menuEntries(issue: issue, showsBubble: showsBubble, actions: actions)) }
+        .plumeHover { isHovering = $0 }
+        .help(issue.title.map { "\(issue.identifier) \($0)" } ?? issue.identifier)
+        .plumeID(
+            AccessibilityID.infoPaneLinksIssueChip,
+            label: Self.label(issue.identifier, under: requestLabel),
+            value: issue.statusWord ?? issue.stateName ?? "",
+            invoke: expand
+        )
+    }
+
+    static func label(_ identifier: String, under requestLabel: String) -> String {
+        "\(identifier) on \(requestLabel)"
+    }
+
+    @ViewBuilder
+    private var glyph: some View {
+        if let type = issue.stateType {
+            LinearIssueGlyph(stateType: type, progress: issue.startedProgress, colorHex: issue.stateColor, changeKey: issue.id)
+        } else {
+            Image(systemName: "circle.dotted").emphasis(.subtle)
+        }
+    }
+}
+
+/// A flipped pull request's issues, wrapping under its text.
+struct LinkedIssueChips: View {
+    let issues: [InfoPaneLinkedWork.Issue]
+    let requestLabel: String
+    /// Where the pull request's own row starts.
+    var indent: CGFloat = 0
+    var showsBubble = false
+    let actions: InfoPaneLinearActions
+    let expand: () -> Void
+
+    var body: some View {
+        FlowLayout(spacing: 4, lineSpacing: 4) {
+            ForEach(issues) {
+                LinkedIssueChip(issue: $0.issue, requestLabel: requestLabel, showsBubble: showsBubble, actions: actions, expand: expand)
+            }
+        }
+        .padding(.leading, indent + InfoPaneLayout.iconColumnWidth + InfoPaneLayout.columnSpacing)
+        .padding(.bottom, InfoPaneLayout.rowVerticalPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// The forge's mark under an issue's status glyph, tucked a little behind it
+/// with a gap cut around the glyph. It marks an issue that has a pull request.
+struct ForgeMarkBelow: ViewModifier {
+    let forge: ForgeKind?
+
+    private static let markSize: CGFloat = 12
+    /// How far the mark reaches past the glyph's bottom.
+    private static let drop: CGFloat = 12
+    private static let gap: CGFloat = 1
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                ZStack {
+                    if let markImageName = forge?.markImageName {
+                        Color.clear
+                            .overlay(alignment: .bottom) {
+                                Image(markImageName)
+                                    .renderingMode(.template)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(width: Self.markSize, height: Self.markSize)
+                                    .offset(y: Self.drop)
+                            }
+                            .overlay {
+                                Circle()
+                                    .fill(.black)
+                                    .padding(-Self.gap)
+                                    .blendMode(.destinationOut)
+                            }
+                            .compositingGroup()
+                            .emphasis(.secondary)
+                            .accessibilityHidden(true)
+                            .transition(.opacity)
+                    }
+                }
+                .animation(InfoPaneLayout.sectionAnimation, value: forge)
+            }
+            .padding(.bottom, forge?.markImageName == nil ? 0 : Self.drop)
+    }
+}

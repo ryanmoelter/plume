@@ -60,7 +60,7 @@ struct PullRequestLinkSourceTests {
     @Test func selfManagedLinksFetchOnlyFromConfiguredAuthorities() async throws {
         let known = PullRequestLinkSource.Key(owner: "group/team", repo: "app", number: 7, host: "code.example:8443")
         let other = PullRequestLinkSource.Key(owner: known.owner, repo: known.repo, number: 7, host: "code.example")
-        let data = Data(#"{"data":{"project":{"m7":{"iid":"7","state":"opened","title":"Review","draft":false,"webUrl":"https://code.example:8443/group/team/app/-/merge_requests/7","headPipeline":{"status":"SUCCESS","path":"/group/team/app/-/pipelines/9"}}}}}"#.utf8)
+        let data = Data(#"{"data":{"project":{"m7":{"iid":"7","state":"opened","title":"Review","draft":false,"sourceBranch":"app-7","webUrl":"https://code.example:8443/group/team/app/-/merge_requests/7","headPipeline":{"status":"SUCCESS","path":"/group/team/app/-/pipelines/9"}}}}}"#.utf8)
         let gitlab = Script([.success(data)])
         let source = PullRequestLinkSource(run: { _ in throw ForgeError(message: "unexpected gh invocation") },
                                            runGitLab: { try gitlab.run($0) }, allowsGitLabHost: { $0 == known.host })
@@ -74,6 +74,7 @@ struct PullRequestLinkSourceTests {
         #expect(call.contains { $0.contains("headPipeline { status path }") })
         let decoded = try GitLabLinkedRequests.decode(data, numbers: [7])
         #expect(decoded[7]?.mention.checkContexts.first?.url?.absoluteString == "https://code.example:8443/group/team/app/-/pipelines/9")
+        #expect(decoded[7]?.mention.headBranch == "app-7")
     }
 
     @Test func anAnswerCarriesItsAuthorAndReviewDecision() async throws {
