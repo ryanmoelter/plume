@@ -11,6 +11,7 @@ protocol ControlBackend {
     func invoke(_ target: ControlTarget) async throws -> InvokeResult
     func setValue(_ target: ControlTarget, value: String) throws
     func readText(_ target: ControlTarget) throws -> TextResult
+    func composerHistory(redo: Bool) throws -> TextResult
     func clickSpan(_ params: ClickSpanParams) async throws -> ClickResult
     func click(_ params: ClickParams) async throws -> ClickResult
     func pointerDrag(_ params: PointerDragParams) async throws -> ClickResult
@@ -187,6 +188,8 @@ enum ControlDispatcher {
             case .redoMarkdown(let params): result = .markdown(try ControlMarkdownCommands.undo(params, redo: true))
             case .zoomFile(let params): result = .markdown(try ControlMarkdownCommands.zoom(params))
             case .openReview(let params): result = .tab(try ControlReviewCommands.open(params))
+            case .undoComposer: result = .text(try backend.composerHistory(redo: false))
+            case .redoComposer: result = .text(try backend.composerHistory(redo: true))
             case .openWeb(let params): result = .web(try ControlWebCommands.open(params))
             case .webState(let params): result = .web(try ControlWebCommands.state(params))
             }

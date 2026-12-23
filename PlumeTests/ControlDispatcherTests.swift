@@ -125,6 +125,11 @@ final class FakeControlBackend: ControlBackend {
         return TextResult(text: "", rows: nil)
     }
 
+    func composerHistory(redo: Bool) throws -> TextResult {
+        try record(redo ? "composerRedo" : "composerUndo")
+        return TextResult(text: "", rows: nil)
+    }
+
     func clickSpan(_ params: ClickSpanParams) async throws -> ClickResult {
         try record("clickSpan")
         return ClickResult(rect: Rect(.zero), windowNumber: 0)

@@ -68,6 +68,17 @@ final class InProcessControlBackend: ControlBackend {
 
     // MARK: Text
 
+    /// Edit ▸ Undo and Redo need a key window, which a driven instance
+    /// never has, so this reaches the composer's undo manager directly.
+    func composerHistory(redo: Bool) throws -> TextResult {
+        guard let manager = try composerTextView().undoManager else { throw ControlError.notFound("an undo manager") }
+        guard redo ? manager.canRedo : manager.canUndo else {
+            throw ControlError.badParams(redo ? "nothing to redo" : "nothing to undo")
+        }
+        if redo { manager.redo() } else { manager.undo() }
+        return try readText(.composer)
+    }
+
     func readText(_ target: ControlTarget) throws -> TextResult {
         switch target {
         case .composer:

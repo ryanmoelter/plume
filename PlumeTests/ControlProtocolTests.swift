@@ -128,6 +128,13 @@ struct ControlProtocolTests {
         #expect(fitted == FileZoomParams(animated: true))
     }
 
+    @Test func composerUndoAndRedoDecode() throws {
+        guard case .undoComposer = try decode(#"{"id":"1","command":"composer.undo"}"#).command
+        else { Issue.record("not composer.undo"); return }
+        guard case .redoComposer = try decode(#"{"id":"2","command":"composer.redo"}"#).command
+        else { Issue.record("not composer.redo"); return }
+    }
+
     @Test func markdownAlertDecodesAReadAndAPress() throws {
         guard case .markdownAlert(let read) = try decode(#"{"id":"1","command":"markdown.alert"}"#).command
         else { Issue.record("not markdown.alert"); return }
