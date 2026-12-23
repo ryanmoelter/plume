@@ -279,9 +279,10 @@ struct CollapseLineStroke: View, ThemedView {
     @State private var length = UUID()
 
     var body: some View {
+        // A subsection bracket's bar at rest, since this line contains rows the same way.
         Rectangle()
-            .fill(colors.surface(.disabled))
-            .frame(width: 1)
+            .fill(colors.divider)
+            .frame(width: InfoPaneBracketStub(pointSize: typography.caption.size, centerX: 0).lineWidth)
             .opacity(draws ? 1 : 0)
             .overlay {
                 if highlights, let highlight = hover?.highlight {
