@@ -83,6 +83,7 @@ extension ComposerReferenceChip {
         palette: ReferenceChipPalette,
         textTint: NSColor = ThemeChrome.accentNSColor(),
         directory: String? = nil,
+        artifactTitle: (String) -> String? = { _ in nil },
         title: (ReferenceTarget) -> String?,
         icon: (ReferenceTarget) -> ReferenceChipIcon?
     ) -> [ComposerReferenceChip] {
@@ -93,7 +94,7 @@ extension ComposerReferenceChip {
             if caret.length == 0, caret.location > range.location, caret.location <= NSMaxRange(range) { return nil }
             if references.contains(where: { NSIntersectionRange($0.range, range).length > 0 }) { return nil }
             let named: String? = if case .artifact(let id) = link.target {
-                ArtifactChipTitles(messages: []).title(forArtifact: id, label: link.label, destination: link.destination)
+                artifactTitle(id) ?? ArtifactChipTitles.fallback(label: link.label, destination: link.destination)
             } else {
                 title(link.target)
             }
@@ -124,10 +125,12 @@ extension ComposerReferenceChip {
 final class ComposerLinkSource {
     var store: ReferenceChipStore = .shared
     var onTitlesChange: () -> Void = {}
+    var now: () -> Date = Date.init
     private let owner = UUID()
     private var parser = ComposerLink.Parser()
     private var targets: Set<ReferenceTarget> = []
     private var wanting: Task<Void, Never>?
+    private var wantedAt = Date.distantPast
     private var observation = 0
 
     func links(in text: String, directory: String?) -> [ComposerLink] {
@@ -137,9 +140,10 @@ final class ComposerLinkSource {
     /// Waits `delay` first, so a half-typed link never reaches the network,
     /// and so the store is never written during a view update.
     func want(_ targets: Set<ReferenceTarget>, after delay: Duration) {
-        guard targets != self.targets else { return }
+        guard targets != self.targets || isDueForRetry else { return }
         guard !targets.isEmpty else { return release() }
         self.targets = targets
+        wantedAt = now()
         wanting?.cancel()
         wanting = Task { [weak self] in
             try? await Task.sleep(for: delay)
@@ -148,6 +152,14 @@ final class ComposerLinkSource {
             observeTitles()
             // Another owner's lookup may have answered already, which bumps nothing.
             if targets.contains(where: { store.title(for: $0) != nil }) { onTitlesChange() }
+        }
+    }
+
+    /// The store asks about a failed target again only when wanted again.
+    private var isDueForRetry: Bool {
+        now().timeIntervalSince(wantedAt) >= ReferenceChipStore.retryInterval && targets.contains { target in
+            if case .artifact = target { return false }
+            return store.title(for: target) == nil
         }
     }
 
@@ -167,6 +179,8 @@ final class ComposerLinkSource {
         let current = observation
         withObservationTracking {
             _ = store.revision(for: owner)
+            // An icon can change under the same title, which bumps no revision.
+            for target in targets { _ = store.icon(for: target) }
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, observation == current else { return }

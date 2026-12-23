@@ -124,14 +124,40 @@ struct ComposerLinkChipTests {
         #expect(abs(try width(long) - width(issueURL)) < 5)
     }
 
-    @Test func aTitleArrivingLaterChipsTheLink() async {
+    @Test func anArtifactShowsTheConversationsTitleOverTheLabel() {
+        var parser = ComposerLink.Parser()
+        let chips = ComposerReferenceChip.chips(
+            for: parser.links(in: "[mine](\(artifactURL))", base: nil),
+            caret: NSRange(location: 0, length: 0),
+            palette: palette,
+            artifactTitle: { $0 == "abc-123" ? "Release plan" : nil },
+            title: { _ in nil },
+            icon: { _ in nil }
+        )
+        #expect(chips.map(\.title) == ["Release plan"])
+    }
+
+    // MARK: - Lookups
+
+    /// What the fake store's lookups answer, and its clock.
+    private final class Fake: @unchecked Sendable {
+        var now = Date()
+        var fileExists = false
+        var pullState = PullRequestState.open
+    }
+
+    private func composer(_ fake: Fake) -> (MarkdownComposerTextView.Coordinator, ComposerNSTextView, ReferenceChipStore) {
         let store = ReferenceChipStore(dependencies: .init(
             linearIssue: { _ in nil },
             wantLinear: { _, _ in },
-            pullRequests: { _ in [:] },
-            fileKinds: { paths in Dictionary(uniqueKeysWithValues: paths.map { ($0, false) }) },
+            pullRequests: { keys in
+                Dictionary(uniqueKeysWithValues: keys.map {
+                    ($0, .found(.init(number: $0.number, title: "Fix layout", state: fake.pullState, isDraft: false)))
+                })
+            },
+            fileKinds: { paths in fake.fileExists ? Dictionary(uniqueKeysWithValues: paths.map { ($0, false) }) : [:] },
             sleep: { _ in },
-            now: { Date() }
+            now: { fake.now }
         ))
         let coordinator = MarkdownComposerTextView.Coordinator(
             text: .constant(""),
@@ -141,17 +167,59 @@ struct ComposerLinkChipTests {
             onTextChange: { _ in }
         )
         coordinator.linkSource.store = store
+        coordinator.linkSource.now = { fake.now }
         coordinator.referenceResolver = ComposerReferenceResolver(tabID: UUID(), directory: "/repo")
         coordinator.referencePalette = palette
         coordinator.referenceLookupDelay = .zero
         let view = ComposerNSTextView()
         view.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
         coordinator.textView = view
+        return (coordinator, view, store)
+    }
+
+    @Test func aTitleArrivingLaterChipsTheLink() async {
+        let fake = Fake()
+        fake.fileExists = true
+        let (coordinator, view, _) = composer(fake)
 
         coordinator.apply(text: "[notes](Notes.md) now", fontSize: 13, to: view, caret: 21)
         #expect(view.referenceChips.isEmpty)
         await coordinator.linkSource.settled()
 
         #expect(view.referenceChips.map(\.title) == ["Notes.md"])
+    }
+
+    @Test func aFailedLookupIsAskedAgainOnceDue() async {
+        let fake = Fake()
+        let (coordinator, view, _) = composer(fake)
+        func type() async {
+            coordinator.apply(text: "[notes](Notes.md) now", fontSize: 13, to: view, caret: 21)
+            await coordinator.linkSource.settled()
+        }
+        await type()
+        fake.fileExists = true
+        await type()
+        #expect(view.referenceChips.isEmpty)
+
+        fake.now += ReferenceChipStore.retryInterval
+        await type()
+
+        #expect(view.referenceChips.map(\.title) == ["Notes.md"])
+    }
+
+    @Test func anIconChangingUnderTheSameTitleRedraws() async {
+        let fake = Fake()
+        let (coordinator, view, store) = composer(fake)
+        coordinator.apply(text: "\(pullURL) now", fontSize: 13, to: view, caret: 0)
+        await coordinator.linkSource.settled()
+        let open = view.referenceChips.first?.glyph
+
+        fake.pullState = .merged
+        fake.now += PullRequestLinkSource.openLifetime
+        store.lookUpDetail(of: .pullRequest(owner: "o", repo: "r", number: 7))
+        await coordinator.linkSource.settled()
+
+        #expect(open != nil)
+        #expect(view.referenceChips.first?.glyph != open)
     }
 }

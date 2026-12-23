@@ -277,6 +277,7 @@ struct MarkdownComposerTextView: NSViewRepresentable {
                 palette: referencePalette,
                 textTint: textTint,
                 directory: referenceResolver.directory,
+                artifactTitle: { ChatPieceCache.forTab(referenceResolver.tabID).artifactTitle(forArtifact: $0) },
                 title: linkSource.store.title,
                 icon: linkSource.store.icon
             )

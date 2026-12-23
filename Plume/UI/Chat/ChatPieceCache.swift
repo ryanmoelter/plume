@@ -29,6 +29,7 @@ final class ChatPieceCache {
     private var entries: [String: MessageEntry] = [:]
     private let sources = SourceTable()
     private var artifactTitles: ArtifactChipTitles?
+    func artifactTitle(forArtifact id: String) -> String? { artifactTitles?.title(forArtifact: id) }
     /// Each piece's outline weight, with the content it was computed from.
     private var outlineWeights: [String: (content: ChatPiece.Content, weight: CGFloat)] = [:]
 
