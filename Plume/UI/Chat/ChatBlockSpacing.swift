@@ -3,18 +3,18 @@ import Foundation
 /// Chooses the gap above a chat item from what sits above it.
 ///
 /// A run of tool calls should read as one list rather than as several
-/// separated statements, so consecutive calls sit tight, the rest of the
-/// agent's turn sits a block's gap apart, and a change of speaker takes the
-/// full gap. The gap follows what the two rows are, not where the transcript
-/// splits messages: a tool result ends the assistant's message there, so one
-/// turn arrives as many messages.
+/// separated statements, so consecutive one-line rows sit tight. The agent's
+/// text sits a block's gap from more text and a wider gap from a section of
+/// one-line rows, above and below it. A change of speaker takes the full gap.
+/// The gap follows what the two rows are, not where the transcript splits
+/// messages: a tool result ends the assistant's message there, so one turn
+/// arrives as many messages.
 enum ChatBlockSpacing {
     /// What an item is, as far as spacing is concerned.
     enum Kind: Equatable {
         case toolCall
-        /// A group row in a turn shown in two steps. Its run continues into
-        /// a call below it, and the agent's text after it sits a block's gap
-        /// below, even in the next message, so the turn reads as one column.
+        /// A group row in a turn shown in two steps. It spaces as a call
+        /// does, even against the next message.
         case turnGroup
         /// The end of a user's or notice message. What follows sits a
         /// message's gap below it, except a call continuing a run the
@@ -65,10 +65,18 @@ enum ChatBlockSpacing {
         previous: Kind?, current: Kind, role: ChatMessage.Role = .assistant, dimensions: Dimensions
     ) -> CGFloat {
         guard let previous else { return dimensions.verticalPadding }
-        if collapses(previous, current) { return dimensions.toolCallSpacing }
-        if role != .assistant { return dimensions.messageSpacing }
-        if case .userOrNotice = previous { return dimensions.messageSpacing }
-        return dimensions.messageBlockSpacing
+        if case .userOrNotice(let endsInRun) = previous {
+            return endsInRun && isOneLine(current) ? dimensions.toolCallSpacing : dimensions.messageSpacing
+        }
+        if role != .assistant, !(isOneLine(previous) && isOneLine(current)) { return dimensions.messageSpacing }
+        return blockTopInset(previous: previous, current: current, dimensions: dimensions)
+    }
+
+    /// Gap above the working or waiting indicator. The working one sits where
+    /// the next call or group will, so what replaces it lands in place.
+    static func indicatorTopInset(previous: Kind?, isWaitingOnSubagents: Bool, dimensions: Dimensions) -> CGFloat {
+        if isWaitingOnSubagents, previous == .other { return dimensions.workingIndicatorSpacing }
+        return rowTopInset(previous: previous, current: .toolCall, dimensions: dimensions)
     }
 
     /// Gap above each block of a message, in order.
@@ -92,7 +100,11 @@ enum ChatBlockSpacing {
     /// Gap above one block. `previous` is nil for a message's first block.
     static func blockTopInset(previous: Kind?, current: Kind, dimensions: Dimensions) -> CGFloat {
         guard let previous else { return 0 }
-        return collapses(previous, current) ? dimensions.toolCallSpacing : dimensions.messageBlockSpacing
+        return switch (isOneLine(previous), isOneLine(current)) {
+        case (true, true): dimensions.toolCallSpacing
+        case (false, false): dimensions.blockSpacing
+        default: dimensions.toolSectionSpacing
+        }
     }
 
     /// The last block a message actually draws, or nil when it draws none.
@@ -158,12 +170,8 @@ enum ChatBlockSpacing {
         return dimensions.blockSpacing + dimensions.headingTopSpacing(level: level)
     }
 
-    private static func collapses(_ previous: Kind, _ current: Kind) -> Bool {
-        guard current == .toolCall else { return false }
-        switch previous {
-        case .toolCall, .turnGroup, .userOrNotice(endsInRun: true): return true
-        case .userOrNotice(endsInRun: false), .other: return false
-        }
+    private static func isOneLine(_ kind: Kind) -> Bool {
+        kind == .toolCall || kind == .turnGroup
     }
 
     /// Whether a block draws anything.

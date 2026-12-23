@@ -86,7 +86,7 @@ struct AgentPeerMessageTests {
         #expect(result.map(\.id) == ["m/0/0", "m/1/0", "m/0/recipient"])
         #expect(recipients(result).count == 1)
         #expect(result.map(\.segment) == [.single, .single, .single])
-        #expect(result[1].topInset == dimensions.messageBlockSpacing)
+        #expect(result[1].topInset == dimensions.blockSpacing)
     }
 
     @Test func aSendWithoutAResultStaysAToolRow() {
@@ -227,7 +227,7 @@ struct AgentPeerMessageTests {
         #expect(kinds(result) == ["row", "bubble", "bubble"])
         #expect(result.map(\.id) == ["m/0/recipient", "m/0/0", "m/1/0"])
         #expect(result[1].topInset == 0)
-        #expect(result[2].topInset == dimensions.messageBlockSpacing)
+        #expect(result[2].topInset == dimensions.blockSpacing)
     }
 
     @Test func aChildsNoteSitsBelowItsText() {

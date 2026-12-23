@@ -71,9 +71,9 @@ struct ChatPieceSplitterTests {
 
         let hidden = pieces([message("m", .assistant, blocks)], hidden: ["t2"])
         #expect(hidden.map(\.id) == ["m/0", "m/2/0"])
-        // The prose still follows a tool call, so it keeps the block gap; the
+        // The prose still follows a tool call, so it keeps the section gap; the
         // hidden call in between neither takes space nor closes one up.
-        #expect(hidden[1].topInset == dimensions.messageBlockSpacing)
+        #expect(hidden[1].topInset == dimensions.toolSectionSpacing)
     }
 
     @Test func aToolResultLandingChangesOnlyItsOwnPiece() {
@@ -718,14 +718,22 @@ struct ChatPieceSplitterTests {
             [message("m", .assistant, [.markdown("hi")])],
             status: .working
         )
-        #expect(following.last?.topInset == dimensions.messageBlockSpacing)
+        #expect(following.last?.topInset == dimensions.toolSectionSpacing)
         let waiting = pieces([message("m", .assistant, [.markdown("hi")])], status: .waitingOnSubagents)
         #expect(waiting.last?.topInset == dimensions.workingIndicatorSpacing)
-        #expect(dimensions.workingIndicatorSpacing >= dimensions.messageSpacing)
+        #expect(dimensions.workingIndicatorSpacing > dimensions.toolSectionSpacing)
 
         let afterCall = pieces([message("m", .assistant, [toolCall("t1")])], status: .working)
         #expect(afterCall.map(\.id) == ["m/0", "working"])
-        #expect(afterCall.last?.topInset == dimensions.messageBlockSpacing)
+        #expect(afterCall.last?.topInset == dimensions.toolCallSpacing)
+        let waitingAfterCall = pieces([message("m", .assistant, [toolCall("t1")])], status: .waitingOnSubagents)
+        #expect(waitingAfterCall.last?.topInset == dimensions.toolCallSpacing)
+
+        let newMessage = pieces(
+            [message("m", .assistant, [toolCall("t1")]), message("n", .assistant, [])],
+            status: .working
+        )
+        #expect(newMessage.last?.topInset == dimensions.toolCallSpacing)
 
         let alone = pieces([message("m", .assistant, [])], status: .working)
         #expect(alone.map(\.id) == ["working"])
@@ -780,7 +788,7 @@ struct ChatPieceSplitterTests {
         )
         #expect(result.map(\.id) == ["m/0/0", "\(ChatStreamHandoff.unidentifiedLiveID)/0/0", "working"])
         #expect(result.map(\.segment) == [.single, .first, .last])
-        #expect(result[2].topInset == dimensions.messageBlockSpacing)
+        #expect(result[2].topInset == dimensions.toolSectionSpacing)
     }
 
     // MARK: - Reveal

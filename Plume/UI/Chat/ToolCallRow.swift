@@ -125,7 +125,12 @@ struct ToolCallRow: View, ThemedView {
             .font(typography.caption.font)
             .emphasis(.secondary)
         }
-        .disclosureGroupStyle(FirstLineChevronStyle(callID: call.id, accessibilityLabel: summaryText))
+        .disclosureGroupStyle(FirstLineChevronStyle(
+            controlID: AccessibilityID.toolCallRow,
+            key: call.id,
+            accessibilityLabel: summaryText,
+            accessibilityHint: "Shows or hides the call's input and result"
+        ))
         .listItemPadding(vertical: false)
     }
 
@@ -308,9 +313,11 @@ struct ToolCallRow: View, ThemedView {
 
 /// A disclosure whose chevron sits on the label's first line, so a label
 /// with a second line beneath it keeps the chevron beside the icon.
-private struct FirstLineChevronStyle: DisclosureGroupStyle {
-    let callID: String
+struct FirstLineChevronStyle: DisclosureGroupStyle {
+    let controlID: String
+    let key: String
     let accessibilityLabel: AttributedString
+    let accessibilityHint: String
 
     func makeBody(configuration: Configuration) -> some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -330,11 +337,11 @@ private struct FirstLineChevronStyle: DisclosureGroupStyle {
             .buttonStyle(.plain)
             .accessibilityLabel(Text(accessibilityLabel))
             .accessibilityValue(configuration.isExpanded ? "expanded" : "collapsed")
-            .accessibilityHint("Shows or hides the call's input and result")
+            .accessibilityHint(accessibilityHint)
             .accessibilityAddTraits(.isButton)
             .plumeID(
-                AccessibilityID.toolCallRow,
-                label: callID,
+                controlID,
+                label: key,
                 value: configuration.isExpanded ? "expanded" : "collapsed",
                 invoke: { configuration.isExpanded.toggle() }
             )

@@ -81,60 +81,57 @@ struct Dimensions: Equatable {
         ComposerPanelMetrics.concentricRadius(outer: panelCornerRadius, inset: composerFieldInset)
     }
 
-    /// Gap between blocks within one message — paragraph to paragraph, prose
-    /// to code.
-    let blockSpacing: CGFloat
+    /// The steps the chat list's vertical gaps come from. Its base is the
+    /// chat's font size, so the gaps grow with the text.
+    private let chatScale: SpacingScale
 
     // The chat list's vertical rhythm, which `ChatBlockSpacing` picks from.
-    // Each gap stays wider than the one before it.
+
+    /// Gap between consecutive one-line rows: tool calls, thinking, group
+    /// rows and the turn's toggle row. Tight enough that a run reads as one
+    /// list.
+    var toolCallSpacing: CGFloat { chatScale.xs }
+
+    /// Gap between two items of a markdown list, and between two pieces of
+    /// one split list.
+    var listItemSpacing: CGFloat { chatScale.xs }
+
+    /// Gap between two blocks of the agent's text, such as paragraph to
+    /// paragraph or prose to code, in one transcript message or two.
+    var blockSpacing: CGFloat { chatScale.base }
+
+    /// Gap between the agent's text and a section of one-line rows, on both
+    /// sides of the section.
+    var toolSectionSpacing: CGFloat { chatScale.xl }
 
     /// Gap where the speaker changes: between the user's message, a notice
     /// and the agent's turn. The rows carry no vertical inset of their own, so
     /// this is the whole of it.
-    let messageSpacing: CGFloat = 48
+    var messageSpacing: CGFloat { chatScale.xxl }
 
-    /// Gap between two blocks of the agent's turn, such as prose to a tool
-    /// call, whether they sit in one transcript message or two. It matches
-    /// the paragraph gap, so the turn reads as one column.
-    var messageBlockSpacing: CGFloat { blockSpacing }
-
-    /// Gap between consecutive one-line rows: tool calls, group rows and the
-    /// turn's toggle row. Tight enough that a run reads as one list.
-    let toolCallSpacing: CGFloat = 6
-
-    /// Gap between two items of a markdown list, and between two pieces of
-    /// one split list.
-    let listItemSpacing: CGFloat = 6
-
-    /// Gap above the waiting-on-subagents indicator when it follows prose in
-    /// the same message. Wider than `messageSpacing` so the indicator reads
-    /// as its own footer beneath the reply, never as more of it. The working
-    /// indicator takes `messageBlockSpacing`, where the group row that
-    /// replaces it will sit.
-    let workingIndicatorSpacing: CGFloat = 64
-
-    private let bodySize: CGFloat
+    /// Gap above the waiting-on-subagents indicator when it follows the
+    /// agent's text. Wider than `toolSectionSpacing` so the indicator reads as
+    /// its own footer beneath the reply, never as more of it.
+    var workingIndicatorSpacing: CGFloat { chatScale.xxl }
 
     init(bodySize: CGFloat) {
-        self.bodySize = bodySize
         contentWidth = bodySize * 40
         bleedWidth = bodySize * 50
         listBottomPadding = bodySize * 4.5
-        blockSpacing = bodySize * 1.15
+        chatScale = SpacingScale(base: bodySize)
     }
 
     /// Extra space above a heading, on top of `blockSpacing`. A heading
     /// belongs to the text below it, so the space goes above only, and it
     /// tapers with the level: an h1 opens a section, an h5 barely interrupts.
     func headingTopSpacing(level: Int) -> CGFloat {
-        let multiplier: CGFloat = switch level {
-        case 1: 1.4
-        case 2: 1.0
-        case 3: 0.65
-        case 4: 0.35
+        switch level {
+        case 1: chatScale.l
+        case 2: chatScale.base
+        case 3: chatScale.s
+        case 4: chatScale.xs
         default: 0
         }
-        return bodySize * multiplier
     }
 
     /// Between one statusline segment and the next. Wider than the panel's

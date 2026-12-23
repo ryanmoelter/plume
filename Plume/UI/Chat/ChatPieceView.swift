@@ -160,7 +160,7 @@ struct ChatPieceView: View, ThemedView {
         case let .listSegment(segment):
             ListSegmentView(segment: segment, isAgentVoice: piece.isAgentVoice)
         case let .thinking(text):
-            ThinkingRow(text: text)
+            ThinkingRow(text: text, key: piece.id)
         case let .toolCall(call, isPending):
             ToolCallRow(call: call, isPending: isPending, onOpenPlan: onOpenPlan)
         case let .injected(kind, text):

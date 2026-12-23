@@ -99,9 +99,9 @@ enum ChatPieceSplitter {
                 role: .assistant,
                 content: indicator,
                 wash: .none,
-                topInset: ChatBlockSpacing.rowTopInset(
+                topInset: ChatBlockSpacing.indicatorTopInset(
                     previous: previousMessageKind,
-                    current: .other,
+                    isWaitingOnSubagents: indicator == .waitingOnSubagents,
                     dimensions: dimensions
                 )
             ))
@@ -353,11 +353,11 @@ enum ChatPieceSplitter {
                 role: message.role,
                 content: activity,
                 wash: context.wash,
-                topInset: result.isEmpty
-                    ? context.leadingInset
-                    : previousBlockKind == .other && activity != .working
-                        ? context.dimensions.workingIndicatorSpacing
-                        : context.dimensions.messageBlockSpacing
+                topInset: ChatBlockSpacing.indicatorTopInset(
+                    previous: result.isEmpty ? context.previousMessageKind : previousBlockKind,
+                    isWaitingOnSubagents: activity == .waitingOnSubagents,
+                    dimensions: context.dimensions
+                )
             ))
         }
 
