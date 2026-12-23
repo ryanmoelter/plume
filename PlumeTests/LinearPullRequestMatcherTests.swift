@@ -52,4 +52,22 @@ struct LinearPullRequestMatcherTests {
         )
         #expect(links.map(\.role) == [.working])
     }
+
+    @Test func aMentionedRequestLeavesAPinnedIssueUnpinnable() {
+        let links = LinearPullRequestMatcher.adding(
+            [.init(branch: "plume-1", title: nil, isMentioned: true)],
+            to: [link("PLUME-1", .working, [.manual])],
+            teamKeys: ["PLUME"]
+        )
+        #expect(links == [link("PLUME-1", .working, [.manual])])
+    }
+
+    @Test func aLinkedRequestKeepsAPinnedIssuePinned() {
+        let links = LinearPullRequestMatcher.adding(
+            [.init(branch: "plume-1", title: nil)],
+            to: [link("PLUME-1", .working, [.manual])],
+            teamKeys: ["PLUME"]
+        )
+        #expect(links == [link("PLUME-1", .working, [.manual, .pullRequest])])
+    }
 }

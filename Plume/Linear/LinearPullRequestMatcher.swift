@@ -31,6 +31,10 @@ nonisolated enum LinearPullRequestMatcher {
 
     /// `links` plus every issue `requests` name, so no pull request shows
     /// without its issue. This overrides an unlinked issue.
+    ///
+    /// `.pullRequest` keeps an issue pinned, so a mentioned request adds it
+    /// only to an issue it leaves mentioned: it never stops a working issue
+    /// from being unpinned.
     static func adding(
         _ requests: [Request],
         to links: [LinkedLinearIssue],
@@ -44,10 +48,11 @@ nonisolated enum LinearPullRequestMatcher {
                 let role: LinearLinkRole = request.isMentioned ? .mentioned : .working
                 if let index = links.firstIndex(where: { $0.identifier == identifier }) {
                     let link = links[index]
+                    let merged = min(link.role, role)
                     links[index] = LinkedLinearIssue(
                         identifier: identifier,
-                        role: min(link.role, role),
-                        sources: link.sources.union([.pullRequest]),
+                        role: merged,
+                        sources: request.isMentioned && merged == .working ? link.sources : link.sources.union([.pullRequest]),
                         subagents: link.subagents,
                         touchedByMainAgent: link.touchedByMainAgent,
                         createdByAgent: link.createdByAgent
