@@ -65,7 +65,12 @@ struct ChatBlockSpacingTests {
             (.other, .turnGroup, dimensions.toolSectionSpacing),
             (.turnGroup, .toolCall, dimensions.toolCallSpacing),
             (.toolCall, .turnGroup, dimensions.toolCallSpacing),
-            (.other, .other, dimensions.blockSpacing)
+            (.other, .other, dimensions.blockSpacing),
+            (.other, .bubbleOrMove, dimensions.toolSectionSpacing),
+            (.bubbleOrMove, .other, dimensions.toolSectionSpacing),
+            (.toolCall, .bubbleOrMove, dimensions.toolSectionSpacing),
+            (.bubbleOrMove, .toolCall, dimensions.toolSectionSpacing),
+            (.bubbleOrMove, .bubbleOrMove, dimensions.blockSpacing)
         ] {
             #expect(ChatBlockSpacing.blockTopInset(
                 previous: previous,

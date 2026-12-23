@@ -20,19 +20,22 @@ enum ChatBlockSpacing {
         /// message's gap below it, except a call continuing a run the
         /// message ended in, such as a system note between two calls.
         case userOrNotice(endsInRun: Bool)
+        /// A message between agents or a move, in the agent's turn. It stands
+        /// clear of text and one-line rows alike.
+        case bubbleOrMove
         case other
     }
 
     /// Thinking, a skill body, a system note or a one-line note from another
     /// session draws as the same one-line disclosure as a call, so it joins
     /// the run rather than opening a wider gap in the middle of it. A message
-    /// between agents draws as a bubble, sent through a call or not, so it
-    /// keeps the full gap, and so does a move, which draws as a notice.
+    /// between agents draws as a bubble, sent through a call or not, and a move
+    /// draws as a notice, so neither joins the run.
     static func kind(of block: ChatBlock) -> Kind {
         switch block {
-        case .toolCall(let call): return call.deliveredSend != nil || call.directoryMove != nil ? .other : .toolCall
+        case .toolCall(let call): return call.deliveredSend != nil || call.directoryMove != nil ? .bubbleOrMove : .toolCall
         case .injected(.skill, _), .injected(.systemNote, _): return .toolCall
-        case .injected(.sideSessionEvent(let event), _): return event.kind == .other ? .toolCall : .other
+        case .injected(.sideSessionEvent(let event), _): return event.kind == .other ? .toolCall : .bubbleOrMove
         case .thinking: return .toolCall
         default: return .other
         }
@@ -75,7 +78,7 @@ enum ChatBlockSpacing {
     /// Gap above the working or waiting indicator. The working one sits where
     /// the next call or group will, so what replaces it lands in place.
     static func indicatorTopInset(previous: Kind?, isWaitingOnSubagents: Bool, dimensions: Dimensions) -> CGFloat {
-        if isWaitingOnSubagents, previous == .other { return dimensions.workingIndicatorSpacing }
+        if isWaitingOnSubagents, previous == .other || previous == .bubbleOrMove { return dimensions.workingIndicatorSpacing }
         return rowTopInset(previous: previous, current: .toolCall, dimensions: dimensions)
     }
 
@@ -100,11 +103,8 @@ enum ChatBlockSpacing {
     /// Gap above one block. `previous` is nil for a message's first block.
     static func blockTopInset(previous: Kind?, current: Kind, dimensions: Dimensions) -> CGFloat {
         guard let previous else { return 0 }
-        return switch (isOneLine(previous), isOneLine(current)) {
-        case (true, true): dimensions.toolCallSpacing
-        case (false, false): dimensions.blockSpacing
-        default: dimensions.toolSectionSpacing
-        }
+        if isOneLine(previous), isOneLine(current) { return dimensions.toolCallSpacing }
+        return previous == current ? dimensions.blockSpacing : dimensions.toolSectionSpacing
     }
 
     /// The last block a message actually draws, or nil when it draws none.

@@ -329,6 +329,7 @@ struct FirstLineChevronStyle: DisclosureGroupStyle {
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(.secondary)
                         .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0))
+                        .animation(.easeOut(duration: 0.2), value: configuration.isExpanded)
                         .frame(width: 12)
                     configuration.label
                 }

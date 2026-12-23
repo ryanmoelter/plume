@@ -392,8 +392,8 @@ struct AgentPeerMessageTests {
 
     @Test func aMessageBetweenAgentsTakesABubblesSpacing() {
         let note = SideSessionEvent(kind: .message, sessionID: "6F1C", name: "fix-login", text: "Hi")
-        #expect(ChatBlockSpacing.kind(of: .injected(.sideSessionEvent(note), text: note.footer)) == .other)
-        #expect(ChatBlockSpacing.kind(of: send("t1", to: "a1", "Re-run it.")) == .other)
+        #expect(ChatBlockSpacing.kind(of: .injected(.sideSessionEvent(note), text: note.footer)) == .bubbleOrMove)
+        #expect(ChatBlockSpacing.kind(of: send("t1", to: "a1", "Re-run it.")) == .bubbleOrMove)
         #expect(ChatBlockSpacing.kind(of: send("t1", to: "a1", "Re-run it.", didFail: true)) == .toolCall)
     }
 
