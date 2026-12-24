@@ -195,8 +195,17 @@ struct DevicesArgumentTests {
         #expect(run(["claim", "--kind=simulator", watch]).code == 0)
         #expect(run(["claim", "R5"]).code == 0)
         #expect(run(["rotate", watch, "left"], environment: socket).console.stderr.contains("doesn't rotate"))
-        #expect(run(["rotate", "R5", "left"], environment: socket).console.stderr.contains("turns by its own sensor"))
+        #expect(run(["rotate", "R5", "left"], environment: socket).console.stderr.contains("R5 is a physical device, which turns by its own sensor"))
         #expect(run.app.sent.isEmpty)
+    }
+
+    @Test func rotatingWithoutASocketAsksForARunningPlume() throws {
+        let run = try Run()
+        let phone = run.simulators.add(1)
+        #expect(run(["claim", "--kind=simulator", phone, "--owner=ci"]).code == 0)
+        let refused = run(["rotate", phone, "left", "--owner=ci"], environment: ["PLUME_TAB_ID": UUID().uuidString])
+        #expect(refused.code == 1)
+        #expect(refused.console.stderr.contains("rotating needs a running Plume"))
     }
 
     @Test func rotatingExplainsAnOlderPlume() throws {

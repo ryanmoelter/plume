@@ -38,8 +38,9 @@ nonisolated enum Devices {
           renew <serial> [--owner=<label>] [--ttl=<sec>]
                   Extend a lease you hold.
           rotate <serial> left|right [--owner=<label>]
-                  Turn a simulator or emulator you hold a quarter turn, and print the way it is
-                  now held. Left is counterclockwise. The running Plume does it; no device tab is needed.
+                  Turn a simulator or emulator you hold a quarter turn. Left is counterclockwise.
+                  Prints portrait, landscape, reverse-portrait or reverse-landscape.
+                  The running Plume does it; no device tab is needed.
           installed <serial> [<branch>]
                   Record which branch's build is on the device.
           list|ls [--kind=vm|simulator] [--json]
@@ -52,7 +53,8 @@ nonisolated enum Devices {
 
         Inside a Plume tab the tab owns the lease; elsewhere the git worktree does, or --owner.
         Leases expire after 1h unless renewed. Target a device with ANDROID_SERIAL.
-        release, renew and installed take a vm:<n> key or a simulator UDID too, and rotate a UDID.
+        release, renew and installed also take a vm:<n> key or a simulator UDID.
+        rotate also takes a simulator UDID.
         Target a simulator by its UDID: xcodebuild -destination 'id=<udid>'.
         A boot past a cap (Settings ▸ Integrations ▸ Devices: per kind, and a total)
         first shuts down the device Plume booted that has been idle longest.
@@ -545,7 +547,7 @@ nonisolated enum Devices {
             guard let lease = try pool.lease(key, owner: claimant.owner, force: false) else { throw CLIFailure(notLeased(serial)) }
             switch lease.kind {
             case .emulator: break
-            case .physical: throw CLIFailure("\(serial) is a phone, which turns by its own sensor; plume devices rotates only simulators and emulators")
+            case .physical: throw CLIFailure("\(serial) is a physical device, which turns by its own sensor; plume devices rotates only simulators and emulators")
             case .remote: throw CLIFailure("\(serial) is a remote device, which rotates only from its device tab")
             }
             console.print(try rotate(.init(serial: serial, clockwise: clockwise), environment: environment, app: app))
@@ -593,7 +595,7 @@ nonisolated enum Devices {
     /// The orientation the app left the device in.
     static func rotate(_ request: CLIRequest.RotateDevice, environment: [String: String], app: any DeviceAppClient) throws -> String {
         guard let socket = CLISocket.resolvedPath(environment: environment) else {
-            throw CLIFailure("this tab's Plume serves no socket, and only a running Plume can rotate a device")
+            throw CLIFailure("rotating needs a running Plume")
         }
         let response: CLIResponse
         do {
