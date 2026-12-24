@@ -345,6 +345,11 @@ final class ChatListController: NSObject {
     /// Stands in for Settings ▸ Debug in a test.
     var foldSpeedOverride: Double?
     private var foldSpeed: Double { foldSpeedOverride ?? ChatFoldRun.speed }
+    /// Stands in for the system's Reduce Motion setting in a test.
+    var reducesMotionOverride: Bool?
+    private var reducesMotion: Bool {
+        reducesMotionOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
     /// What each turn's row taking over from a group in this rebuild should
     /// wipe from.
     private var handedOverCaptions: [String: String] = [:]
@@ -1429,7 +1434,7 @@ final class ChatListController: NSObject {
 
     private var foldsMove: Bool {
         inputs.animate && model.viewportHeight > 0 && documentView.window != nil
-            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            && !reducesMotion
     }
 
     /// A working indicator that leaves while showing fades and collapses

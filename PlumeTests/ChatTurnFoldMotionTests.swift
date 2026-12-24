@@ -587,6 +587,22 @@ struct ChatTurnFoldMotionTests {
         #expect(!controller.realizedIDs.contains("a0/0"))
     }
 
+    @Test func reduceMotionFoldsWithoutMoving() throws {
+        let (controller, window) = makeList()
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+        controller.reducesMotionOverride = true
+        controller.update(ChatListInputs(pieces: [turnRow(isExpanded: true)] + said("a", 3)))
+        layOut(controller)
+        try #require(controller.realizedIDs.contains("a0/0"))
+        controller.update(ChatListInputs(pieces: [turnRow(isExpanded: false)]))
+        layOut(controller)
+        #expect(controller.heightEase(of: "a0/0") == nil)
+        #expect(!controller.realizedIDs.contains("a0/0"))
+    }
+
     /// Slowing folds stretches them, and nothing else about them.
     @Test func theSpeedSettingStretchesAFold() throws {
         var durations: [TimeInterval] = []
@@ -1430,6 +1446,7 @@ struct ChatTurnFoldMotionTests {
     private func makeList() -> (ChatListController, NSWindow) {
         let controller = ChatListController()
         controller.foldSpeedOverride = 1
+        controller.reducesMotionOverride = false
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 400, height: 600),
             styleMask: [.titled],
