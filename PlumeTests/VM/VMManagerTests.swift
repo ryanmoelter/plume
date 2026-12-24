@@ -318,6 +318,30 @@ struct VMManagerTests {
         #expect(manager.slot(1)?.lease == nil)
     }
 
+    @Test func aNamedClaimWaitsForItsStoppingSlotWithoutHoldingUpOthers() async throws {
+        _ = try await manager.claim(owner: .label("a"), worktree: nil, branch: nil)
+        _ = try await manager.claim(owner: .label("b"), worktree: nil, branch: nil)
+        await settle { state(1) == .ready && state(2) == .ready }
+        backend.holdStop = true
+        try manager.release("vm:2", owner: .label("b"), force: false)
+        await settle { backend.isStopHeld(2) }
+
+        let first = Task { try await manager.claim(owner: .label("c"), worktree: nil, branch: nil, preferred: 2) }
+        let second = Task { try await manager.claim(owner: .label("d"), worktree: nil, branch: nil, preferred: 2) }
+        await settle()
+        #expect(manager.slot(2)?.lease == nil)
+        #expect(try await manager.claim(owner: .label("a"), worktree: nil, branch: nil).reused)
+
+        backend.holdStop = false
+        backend.finishStop(2)
+        let outcomes = [await first.result, await second.result]
+        #expect(outcomes.compactMap { try? $0.get().slot } == [2])
+        let holder = try #require(manager.slot(2)?.lease?.owner.description)
+        #expect(outcomes.compactMap { result -> VMManager.Failure? in
+            if case .failure(let error) = result { error as? VMManager.Failure } else { nil }
+        } == [.notOwner(key: "vm:2", holder: holder)])
+    }
+
     @Test func aNamedSlotAnotherPlumeHoldsIsRefused() async {
         backend.heldElsewhere = [2]
         await #expect(throws: VMManager.Failure.heldElsewhere("vm:2")) {
@@ -701,7 +725,7 @@ struct VMManagerTests {
         await settle { backend.isDeleteHeld(2) }
         #expect(state(2) == .resetting)
         #expect(manager.runningCount == 0)
-        await #expect(throws: VMManager.Failure.slotTaken("vm:2")) {
+        await #expect(throws: VMManager.Failure.resetting("vm:2")) {
             try await manager.claim(owner: .label("a"), worktree: nil, branch: nil, preferred: 2)
         }
         backend.finishDelete(2)

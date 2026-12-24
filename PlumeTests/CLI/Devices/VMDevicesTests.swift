@@ -52,6 +52,10 @@ struct VMDevicesTests {
         #expect(try Devices.parse(["claim", "vm:2"]) == named)
     }
 
+    @Test(arguments: ["vm:02", "vm:+2"]) func aSlotNameParsesToItsCanonicalForm(name: String) throws {
+        #expect(try Devices.parse(["claim", name]) == .vm(.claim(worktree: nil, owner: nil, ttl: 3600, json: false, slot: "vm:2")))
+    }
+
     @Test func anUnknownSlotNameListsTheSlots() {
         for arguments in [["claim", "--kind=vm", "vm:9"], ["claim", "vm:9"], ["claim", "--kind=vm", "2"]] {
             #expect(throws: Devices.UsageError(message: "no VM slot \(arguments.last!); the slots are vm:1, vm:2"), "\(arguments)") {
@@ -148,6 +152,28 @@ struct VMDevicesTests {
         #expect(code == 1)
         #expect(console.stdout.isEmpty)
         #expect(run.requests.last == .releaseVM(.init(key: "vm:1", owner: .label("/repo/wt"), force: false)))
+    }
+
+    @Test func aFailedReleaseOfTheWrongSlotSaysToReleaseIt() throws {
+        let run = try Run()
+        run.app.reply = { request in
+            if case .releaseVM = request { return .failure("the app is busy") }
+            return VMDevicesTests.response(VMDevicesTests.slot(1, .reserved))
+        }
+        let (code, console) = run(["claim", "vm:2", "--owner=ci"])
+        #expect(code == 1)
+        #expect(console.stderr.contains("releasing that failed (the app is busy)"))
+        #expect(console.stderr.contains("run 'plume devices release vm:1 --owner=ci'"))
+    }
+
+    @Test func aLeaseAlreadyHeldOnAnotherSlotIsKept() throws {
+        let run = try Run()
+        run.app.reply = { _ in VMDevicesTests.response(VMDevicesTests.slot(1, .ready), created: false) }
+        let (code, console) = run(["claim", "vm:2"])
+        #expect(code == 1)
+        #expect(console.stdout.isEmpty)
+        #expect(console.stderr.contains("can't claim a named slot"))
+        #expect(run.requests.count == 1)
     }
 
     @Test func claimJSONNamesEverythingAnAgentNeeds() throws {

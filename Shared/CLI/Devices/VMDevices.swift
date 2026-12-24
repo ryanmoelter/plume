@@ -65,10 +65,19 @@ nonisolated extension Devices {
             guard let claimed = response.vm else { throw CLIFailure("Plume named no VM slot") }
             // A Plume older than named slots ignores the name and takes any free one.
             if let wanted, claimed.key != wanted {
+                let refusal = "the running Plume can't claim a named slot; update it, or claim without \(wanted)"
                 if response.created != false {
-                    _ = try? app.send(.releaseVM(.init(key: claimed.key, owner: claimant.owner, force: false)), to: socket)
+                    do {
+                        _ = try sendVM(.releaseVM(.init(key: claimed.key, owner: claimant.owner, force: false)), socket: socket, app: app)
+                    } catch {
+                        let ownerArgument = ownerFlag.map { " --owner=\($0)" } ?? ""
+                        throw CLIFailure(
+                            "\(refusal). It leased \(claimed.key) instead, and releasing that failed (\(describe(error))); "
+                                + "run 'plume devices release \(claimed.key)\(ownerArgument)'"
+                        )
+                    }
                 }
-                throw CLIFailure("the running Plume can't claim a named slot; update it, or claim without \(wanted)")
+                throw CLIFailure(refusal)
             }
             let reused = response.created == false
             if claimed.state != .ready { log("\(reused ? "renewed" : "claimed") \(claimed.key); booting \(claimed.clone)") }

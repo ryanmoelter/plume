@@ -67,6 +67,7 @@ final class VMManager {
         case busy(key: String, state: VMSlotState)
         case heldElsewhere(String)
         case slotTaken(String)
+        case resetting(String)
         case holdsOther(held: String, wanted: String)
         case ownerClosed
         case stillRunning(String)
@@ -96,6 +97,8 @@ final class VMManager {
                 "another Plume is running \(key)'s clone"
             case .slotTaken(let key):
                 "\(key) is in use"
+            case .resetting(let key):
+                "\(key) is being reset; claim it once the reset finishes"
             case .holdsOther(let held, let wanted):
                 "you already hold \(held), not \(wanted); release it first"
             case .ownerClosed:
@@ -198,6 +201,8 @@ final class VMManager {
         ttl: TimeInterval? = nil,
         preferred: Int? = nil
     ) async throws -> (slot: Int, reused: Bool) {
+        // Before admission, so the wait holds up no other claim.
+        if let preferred { await finishStopping(preferred) }
         await beginAdmission()
         defer { endAdmission() }
         guard isEnabled() else { throw Failure.labsDisabled }
@@ -238,11 +243,7 @@ final class VMManager {
         let free: Slot
         if let preferred {
             guard let wanted = slot(preferred) else { throw Failure.unknownKey(VMPaths.key(preferred)) }
-            guard isFree(wanted) else {
-                if let holder = wanted.lease?.owner { throw Failure.notOwner(key: wanted.key, holder: holder.description) }
-                if elsewhere.contains(wanted.number) { throw Failure.heldElsewhere(wanted.key) }
-                throw Failure.slotTaken(wanted.key)
-            }
+            guard isFree(wanted) else { throw refusal(of: wanted, elsewhere: elsewhere) }
             free = wanted
         } else {
             guard let first = slots.first(where: isFree) else { throw Failure.poolFull }
@@ -251,7 +252,7 @@ final class VMManager {
         try await admitBoot(free.number, retrying: true)
         guard isFree(slot(free.number)!) else {
             await releaseAdmission(free.number)
-            throw Failure.slotTaken(free.key)
+            throw refusal(of: slot(free.number)!, elsewhere: elsewhere)
         }
         if let tabID = owner.tabID, forgottenTabs.contains(tabID) {
             await releaseAdmission(free.number)
@@ -271,6 +272,20 @@ final class VMManager {
         }
         boot(free.number)
         return (free.number, false)
+    }
+
+    /// Waits out the stop of a released slot, which holds no lease but isn't claimable yet.
+    private func finishStopping(_ number: Int) async {
+        while let current = slot(number), current.lease == nil, current.state == .stopping, let pending = stopTasks[number] {
+            await pending.value
+        }
+    }
+
+    private func refusal(of slot: Slot, elsewhere: Set<Int>) -> Failure {
+        if let holder = slot.lease?.owner { return .notOwner(key: slot.key, holder: holder.description) }
+        if elsewhere.contains(slot.number) { return .heldElsewhere(slot.key) }
+        if slot.state == .resetting { return .resetting(slot.key) }
+        return .slotTaken(slot.key)
     }
 
     private func beginAdmission() async {

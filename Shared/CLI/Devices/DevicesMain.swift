@@ -248,7 +248,8 @@ nonisolated enum Devices {
                     let slots = (1...VMPaths.slotCount).map(VMPaths.key).joined(separator: ", ")
                     throw UsageError(message: "no VM slot \(serial); the slots are \(slots)")
                 }
-                return .vm(.claim(worktree: worktree, owner: owner, ttl: ttl, json: json, slot: serial))
+                let slot = serial.flatMap(VMPaths.slot(fromKey:)).map(VMPaths.key)
+                return .vm(.claim(worktree: worktree, owner: owner, ttl: ttl, json: json, slot: slot))
             }
             guard worktree == nil else { throw UsageError(message: "--worktree needs --kind=vm") }
             if remote {
