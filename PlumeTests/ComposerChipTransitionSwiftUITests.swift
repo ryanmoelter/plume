@@ -88,17 +88,17 @@ struct ComposerChipTransitionSwiftUITests {
         let content = NSHostingView(rootView: Host(draft: draft))
         window.contentView = content
         content.layoutSubtreeIfNeeded()
-        try await Task.sleep(for: .milliseconds(50))
+        try await wait { ViewFinder.first(ScrollableComposerTextView.self, in: content) != nil }
         let host = try #require(ViewFinder.first(ScrollableComposerTextView.self, in: content))
         window.makeFirstResponder(host.composerTextView)
         host.composerTextView.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
-        host.chipTransition.durationOverride = 1
+        host.chipTransition.durationOverride = 600
         try await Task.sleep(for: .milliseconds(50))
         return Harness(window: window, host: host, draft: draft)
     }
 
     private static func wait(until condition: () -> Bool) async throws {
-        for _ in 0..<100 where !condition() {
+        for _ in 0..<1000 where !condition() {
             try await Task.sleep(for: .milliseconds(10))
         }
     }
@@ -119,9 +119,9 @@ struct ComposerChipTransitionSwiftUITests {
         try harness.press(" ", keyCode: 49)
         harness.draft.activeMention = nil
         var hidden = false
-        for _ in 0..<30 {
+        try await Self.wait {
             hidden = hidden || harness.transition.hidesText || harness.transition.isRunning
-            try await Task.sleep(for: .milliseconds(10))
+            return harness.host.frame.height > height
         }
 
         #expect(harness.host.frame.height > height)
@@ -132,23 +132,44 @@ struct ComposerChipTransitionSwiftUITests {
         #expect(harness.transition.lastSlides == nil)
     }
 
-    @Test func aSlideRunsItsFullDuration() async throws {
+    /// SwiftUI updates and lays out the composer after the edit, and none of
+    /// that may end the slide.
+    @Test func aSlideOutlivesTheUpdatesItsEditCauses() async throws {
         let harness = try await Self.makeHarness(text: "See https://github.com/acme/widgets/pull/12")
         defer { harness.close() }
-        harness.transition.durationOverride = 0.5
+        harness.transition.durationOverride = 600
         // Placing the caret at the end turned the link back into text.
         harness.transition.finish()
         let height = harness.host.frame.height
 
         try harness.press(" ", keyCode: 49)
         try #require(harness.transition.lastSlides != nil)
-        try await Task.sleep(for: .milliseconds(350))
+        try await Self.wait { harness.draft.markdown.hasSuffix(" ") }
+        for _ in 0..<10 {
+            harness.window.contentView?.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(10))
+        }
 
         #expect(harness.host.frame.height == height)
         #expect(harness.transition.isRunning)
         #expect(harness.transition.hidesText)
+    }
+
+    /// Load can only make the slide end later, so only its earliest end is
+    /// checked.
+    @Test func aSlideRunsItsFullDurationThenShowsTheText() async throws {
+        let harness = try await Self.makeHarness(text: "See https://github.com/acme/widgets/pull/12")
+        defer { harness.close() }
+        harness.transition.durationOverride = 0.2
+        harness.transition.finish()
+
+        let start = CACurrentMediaTime()
+        try harness.press(" ", keyCode: 49)
+        try #require(harness.transition.isRunning)
         try await Self.wait { !harness.transition.isRunning }
+
         #expect(!harness.transition.isRunning)
+        #expect(CACurrentMediaTime() - start >= 0.2)
         #expect(!harness.transition.hidesText)
     }
 
