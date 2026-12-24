@@ -34,6 +34,16 @@ nonisolated struct ChatStartFailure: Equatable {
         )
     }
 
+    /// Checked before the spawn, whose own error names only the folder's last
+    /// component. The full path tells one worktree from another.
+    static func missingDirectory(path: String) -> ChatStartFailure {
+        ChatStartFailure(
+            title: "This chat's folder is missing",
+            detail: "\((path as NSString).abbreviatingWithTildeInPath) no longer exists. Restore the folder to continue this chat.",
+            remedy: .retry
+        )
+    }
+
     /// A fork that the CLI refused.
     ///
     /// `--resume-session-at` is undocumented, so a CLI upgrade can withdraw

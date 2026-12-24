@@ -728,6 +728,8 @@ A move emits `system/ui_invalidate` before the reply and `system/commands_change
 
 **A resume does not restore the move.** Resumed from the folder it was launched in, the CLI finds the session but starts there, and appends rows with the old `cwd`. Resumed from the moved-to folder, it starts there. Plume records the move on the tab (`TaskTab.movedDirectoryPath`, keyed by `movedDirectorySessionID`), and `AgentLauncher.claudeLaunchDirectory` resumes that session from the moved-to folder while it exists.
 
+**`--resume <id>` finds the session from any folder.** Measured against 2.1.346 and 2.1.355, with the launch folder deleted. A transcript under another folder's project directory is found by id, resumed in place and not moved. The session starts in the folder it is resumed from, unless `EnterWorktree` left it in a worktree: then it returns to that worktree, and resuming from inside the worktree works too. So when the launch folder is gone, `claudeLaunchDirectory` falls back to the tab's current folder. One case still fails: when the repository a worktree belongs to is deleted, the CLI refuses with `could not verify worktree <path> for this resume`.
+
 ## How a turn ended — `terminal_reason`, limits and denials
 
 Verified against 2.1.340. Every `result` carries these beside `subtype` and `is_error`; a plain completed turn reads:

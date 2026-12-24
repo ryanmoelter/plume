@@ -85,10 +85,10 @@ final class TabDirectoryStore {
     /// else where its task's other tabs are. A saved folder that has since
     /// been deleted is skipped, since a shell can't start there.
     func startingDirectory(for tab: TaskTab, in task: WorkTask) -> String? {
-        directories[tab.id] ?? existingFolder(tab.workingDirectoryPath) ?? startingDirectory(for: task, excluding: tab.id)
+        directories[tab.id] ?? Self.existingFolder(tab.workingDirectoryPath) ?? startingDirectory(for: task, excluding: tab.id)
     }
 
-    private func existingFolder(_ path: String?) -> String? {
+    static func existingFolder(_ path: String?) -> String? {
         guard let path else { return nil }
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else {
@@ -114,6 +114,6 @@ final class TabDirectoryStore {
             startingDirectory(for: task, excluding: reviewTab?.id),
             task.ownedWorktrees.last?.path,
         ].compactMap { $0 }
-        return candidates.first { existingFolder($0) != nil } ?? candidates.first
+        return candidates.first { Self.existingFolder($0) != nil } ?? candidates.first
     }
 }

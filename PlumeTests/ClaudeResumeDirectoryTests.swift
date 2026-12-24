@@ -4,8 +4,8 @@ import Testing
 
 /// A Claude Code resume runs from the directory the session was launched in,
 /// which the transcript's first `cwd` records, even after the tab has moved
-/// into a worktree. A fresh launch, or a resume with no transcript to read,
-/// runs from wherever the tab is now.
+/// into a worktree. A fresh launch, or a resume with no transcript to read or
+/// whose launch folder was deleted, runs from wherever the tab is now.
 @MainActor
 struct ClaudeResumeDirectoryTests {
     private let checkout = "/Users/me/Notability"
@@ -89,6 +89,55 @@ struct ClaudeResumeDirectoryTests {
             AgentLauncher.claudeLaunchDirectory(for: tab, resumeSessionID: "no-such-session-\(UUID())")
                 == worktree
         )
+    }
+
+    private func makeFolder() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appending(path: "resume-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    @Test func anExistingLaunchFolderWinsOverTheCurrentOne() throws {
+        let tab = makeTab()
+        let launched = try makeFolder(), current = try makeFolder()
+        let url = try writeTranscript([#"{"type":"user","cwd":"\#(launched.path)"}"#])
+        defer { for item in [launched, current, url] { try? FileManager.default.removeItem(at: item) } }
+        tab.sessionJSONLPath = url.path
+        tab.workingDirectoryPath = current.path
+
+        #expect(AgentLauncher.claudeLaunchDirectory(for: tab, resumeSessionID: "abc") == launched.path)
+    }
+
+    @Test func aDeletedLaunchFolderFallsBackToTheTabsCurrentOne() throws {
+        let tab = makeTab()
+        let current = try makeFolder()
+        let url = try writeTranscript([
+            #"{"type":"user","cwd":"\#(checkout)"}"#,
+            #"{"type":"user","toolUseResult":{"worktreePath":"\#(current.path)"}}"#,
+        ])
+        defer { for item in [current, url] { try? FileManager.default.removeItem(at: item) } }
+        tab.sessionJSONLPath = url.path
+        tab.workingDirectoryPath = current.path
+
+        #expect(AgentLauncher.claudeLaunchDirectory(for: tab, resumeSessionID: "abc") == current.path)
+    }
+
+    @Test func aResumeWithNoFolderLeftNamesTheMissingOneAndKeepsTheMessage() throws {
+        let tab = makeTab()
+        let task = try #require(tab.task)
+        let url = try writeTranscript([#"{"type":"user","cwd":"\#(checkout)"}"#])
+        defer {
+            AgentSessionManager.shared.closeSession(for: tab.id)
+            try? FileManager.default.removeItem(at: url)
+        }
+        tab.sessionJSONLPath = url.path
+
+        AgentLauncher.launch(message: "Hello", task: task, tab: tab, resumeSessionID: "abc")
+
+        let session = try #require(AgentSessionManager.shared.existingSession(for: tab.id) as? HeadlessSession)
+        #expect(session.startFailure == .missingDirectory(path: checkout))
+        #expect(session.startFailure?.detail?.contains(checkout) == true)
+        #expect(session.queuedMessages.map(\.plainText) == ["Hello"])
     }
 
     @Test func reportedErrorTakesTheLastErrorLine() {

@@ -202,6 +202,7 @@ enum AgentLauncher {
         persistLiveSettings(of: previous, to: tab)
         guard let sessionID = tab.agentSessionID, !sessionID.isEmpty,
               let workingDirectory = claudeLaunchDirectory(for: tab, resumeSessionID: sessionID),
+              TabDirectoryStore.existingFolder(workingDirectory) != nil,
               ClaudeTrustStore.isTrusted(workingDirectory),
               ClaudeCLILocator.isAvailable()
         else { return false }
@@ -358,6 +359,17 @@ enum AgentLauncher {
         // the trust flag here — that would grant the very trust the prompt
         // exists to ask for.
         guard let workingDirectory = claudeLaunchDirectory(for: tab, resumeSessionID: resumeSessionID) else { return }
+
+        guard TabDirectoryStore.existingFolder(workingDirectory) != nil else {
+            UntrustedDirectoryStore.shared.clear(tabID: tab.id)
+            let session = AgentSessionManager.shared.session(
+                for: tab.id, taskID: task.id, provider: .claudeCode,
+                initialEffort: tab.effort ?? AppSettings.shared.defaultEffort
+            ) as? HeadlessSession
+            session?.failToLaunch(failure: .missingDirectory(path: workingDirectory))
+            if blocks.hasContent { session?.requeue([QueuedMessage(parts: [.user(blocks)])]) }
+            return
+        }
 
         guard ClaudeTrustStore.isTrusted(workingDirectory) else {
             UntrustedDirectoryStore.shared.markUntrusted(tabID: tab.id, path: workingDirectory, message: blocks)
@@ -711,6 +723,10 @@ enum AgentLauncher {
     /// that worktree itself. A session `/cd` moved is the exception: a resume
     /// doesn't restore that move, so it runs from the folder moved to, unless
     /// that folder is inside such a worktree.
+    ///
+    /// The CLI finds a session by id from any folder, so a deleted launch
+    /// folder falls back to the tab's own. With neither left, this returns the
+    /// missing launch folder, for the caller to name.
     static func claudeLaunchDirectory(for tab: TaskTab, resumeSessionID: String?) -> String? {
         let current = TabDirectoryStore.shared.directory(for: tab)
         guard let resumeSessionID, !resumeSessionID.isEmpty else { return current }
@@ -722,6 +738,9 @@ enum AgentLauncher {
            !SessionJSONLReader.isInsideActiveWorktree(moved, transcriptPath: transcript) {
             return moved
         }
-        return transcript.flatMap(SessionJSONLReader.launchDirectory(atPath:)) ?? current
+        let launched = transcript.flatMap(SessionJSONLReader.launchDirectory(atPath:))
+        return TabDirectoryStore.existingFolder(launched)
+            ?? TabDirectoryStore.existingFolder(current)
+            ?? launched ?? current
     }
 }
