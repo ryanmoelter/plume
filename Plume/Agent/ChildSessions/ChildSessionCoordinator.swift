@@ -49,6 +49,8 @@ final class ChildSessionCoordinator {
     /// Turns each tab has finished, so a forced close can tell its
     /// interrupted turn ended even when a queued message starts the next one.
     private var finishedTurns: [UUID: Int] = [:]
+    /// Whether the messages a session hands back are ones the user removed.
+    private var isRemovingForUser = false
     /// Quota alerts `deliverQuotaAlert` has yet to place, by tab.
     var quotaAlertsBeingDelivered: [UUID: [QuotaAlertBeingDelivered]] = [:]
     /// Per parent, what cancels the wake check due when a waking message's
@@ -93,6 +95,10 @@ final class ChildSessionCoordinator {
         session.onHostMessagesReturned = { [weak self, weak tab] messages in
             guard let self, let tab, tab.isSessionOpen else { return }
             self.hostMessagesReturned(messages, by: tab)
+        }
+        session.onHostMessagesDiscarded = { [weak self, weak tab] messages in
+            guard let self, let tab, tab.isSessionOpen else { return }
+            self.hostMessagesDiscarded(messages, by: tab)
         }
         session.onHostMessagesMissedTurn = { [weak self, weak tab] messages in
             guard let self, let tab, tab.isSessionOpen else { return }
@@ -204,7 +210,7 @@ final class ChildSessionCoordinator {
             ?? []
         for case .fromParent(let text)? in unread.map(\.origin) {
             let note = ChildSessionFormats.messageRemovedNote(child: participant(child), text: text, .closed)
-            hold([.init(childID: child.id, text: note, kind: .message)], for: parent)
+            hold([.init(childID: child.id, text: note, kind: .message, waitingID: UUID())], for: parent)
         }
         recheckWake(of: parent, excluding: child.id)
     }
@@ -619,7 +625,10 @@ final class ChildSessionCoordinator {
                     let name = childNames[child.id] ?? WorkspaceProvisioner.slugify(request.title)
                     if withdrawn() {
                         let note = ChildSessionFormats.offerStartedNote(title: request.title, child: participant(child))
-                        deliver(.init(childID: child.id, text: note, kind: .message), to: parent, wakes: false)
+                        let started = ChildSessionWakePolicy.Note(
+                            childID: child.id, text: note, kind: .message, waitingID: UUID(), isRemovable: false
+                        )
+                        deliver(started, to: parent, wakes: false)
                     }
                     board.settle(toolUseID, .started(sessionID: Self.sessionID(of: child), name: name), result: text)
                     return .success(text)
@@ -708,7 +717,10 @@ final class ChildSessionCoordinator {
 
         if byUser {
             let note = ChildSessionFormats.proposalStartedNote(taskID: id, title: proposal.title, child: participant(child))
-            deliver(.init(childID: child.id, text: note, kind: .message), to: parent, wakes: request.wakeWhenDone)
+            let started = ChildSessionWakePolicy.Note(
+                childID: child.id, text: note, kind: .message, waitingID: UUID(), isRemovable: false
+            )
+            deliver(started, to: parent, wakes: request.wakeWhenDone)
         }
         return .success(startedText(for: child, request: request, parent: parent))
     }
@@ -788,7 +800,7 @@ final class ChildSessionCoordinator {
                 return .failure(.failed("The session that started this one is closed, so nothing can reach it."))
             }
             let text = ChildSessionFormats.messageFromChildNote(child: participant(sender), text: message)
-            let note = ChildSessionWakePolicy.Note(childID: sender.id, text: text, kind: .message)
+            let note = ChildSessionWakePolicy.Note(childID: sender.id, text: text, kind: .message, waitingID: UUID())
             let delivery = deliver(note, to: parent, wakes: true)
             return .success(ChildSessionFormats.delivered(to: TitleStore.shared.chipTitle(for: parent), delivery))
         }
@@ -893,7 +905,7 @@ final class ChildSessionCoordinator {
                     child: participant(tab), text: ChildSessionFormats.reportText(of: outcome)
                 )
                 let wakes = !outcome.wasInterrupted && !silentChildren.contains(tab.id)
-                deliver(.init(childID: tab.id, text: note, replyID: outcome.replyID), to: parent, wakes: wakes)
+                deliver(.init(childID: tab.id, text: note, replyID: outcome.replyID, waitingID: UUID()), to: parent, wakes: wakes)
             } else {
                 recheckWake(of: parent)
             }
@@ -945,10 +957,18 @@ final class ChildSessionCoordinator {
     }
 
     /// Drops messages the user removed, wherever they still wait.
-    func removeWaitingMessages(_ ids: Set<UUID>, from tabID: UUID) {
+    func removeWaitingMessages(_ ids: Set<UUID>, from tab: TaskTab) {
         guard !ids.isEmpty else { return }
-        policies[tabID]?.removeWaiting(ids)
-        rewriteUnreadHostMessages(for: tabID) { $0.without { $0.waitingID.map(ids.contains) ?? false } }
+        policies[tab.id]?.removeWaiting(ids)
+        rewriteUnreadHostMessages(for: tab.id) { $0.without { $0.isRemoved(by: ids) } }
+    }
+
+    /// Removes a queued message for the user, with every note in it that can
+    /// be removed.
+    func removeQueuedMessage(at index: Int, from session: any AgentSession) {
+        isRemovingForUser = true
+        defer { isRemovingForUser = false }
+        session.removeQueuedMessage(at: index)
     }
 
     private func rewriteUnreadHostMessages(for tabID: UUID, _ rewrite: (HostMessage) -> HostMessage?) {
@@ -1074,6 +1094,7 @@ final class ChildSessionCoordinator {
     /// parent's message taken off a child's queue goes back to the parent as
     /// a held note saying so.
     private func hostMessagesReturned(_ messages: [HostMessage], by tab: TaskTab) {
+        guard !isRemovingForUser else { return hostMessagesDiscarded(messages, by: tab) }
         recordReplies(in: messages, sent: false, toParent: tab)
         for message in messages {
             switch message.origin {
@@ -1082,13 +1103,36 @@ final class ChildSessionCoordinator {
             case .preamble(let taken):
                 putBack(taken, for: tab)
             case .fromParent(let text):
-                guard let parent = parent(of: tab) else { continue }
-                let note = ChildSessionFormats.messageRemovedNote(child: participant(tab), text: text)
-                hold([.init(childID: tab.id, text: note, kind: .message)], for: parent)
+                tellParent(text, removedFrom: tab)
             case nil:
                 break
             }
         }
+    }
+
+    /// Notes the user removed before `tab`'s agent read them are gone, but for
+    /// one that can't be removed, which waits for the next turn.
+    private func hostMessagesDiscarded(_ messages: [HostMessage], by tab: TaskTab) {
+        recordReplies(in: messages, sent: false, toParent: tab)
+        for message in messages {
+            switch message.origin {
+            case .notes(let notes), .outsideNotes(let notes, _):
+                let kept = notes.filter { !$0.isRemovable }
+                if !kept.isEmpty { hold(kept, for: tab) }
+            case .preamble(let taken):
+                putBack(taken, for: tab)
+            case .fromParent(let text):
+                tellParent(text, removedFrom: tab)
+            case nil:
+                break
+            }
+        }
+    }
+
+    private func tellParent(_ text: String, removedFrom tab: TaskTab) {
+        guard let parent = parent(of: tab) else { return }
+        let note = ChildSessionFormats.messageRemovedNote(child: participant(tab), text: text)
+        hold([.init(childID: tab.id, text: note, kind: .message, waitingID: UUID())], for: parent)
     }
 
     /// Notes `tab`'s turn ended without taking wait again as they were, so a

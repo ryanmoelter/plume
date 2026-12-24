@@ -34,9 +34,11 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
         var replyID: String?
         /// The quota windows an alert reports on. Empty for any other note.
         var quotaWindows: Set<String> = []
-        /// Set on a note the chat shows while it waits, for the user to
-        /// remove. Nil for a child session's.
+        /// Names the note while the chat shows it waiting.
         var waitingID: UUID?
+        /// False for the only word an agent gets that a session of its own is
+        /// running.
+        var isRemovable = true
 
         /// Whether it is an alert on none but `windows`, or any alert for nil.
         func isQuotaAlert(on windows: Set<String>?) -> Bool {
@@ -44,6 +46,9 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
         }
 
         func isQuotaAlert(onAnyOf windows: Set<String>) -> Bool { !quotaWindows.isDisjoint(with: windows) }
+
+        /// Whether it goes when the user removes the notes `ids` name.
+        func isRemoved(by ids: Set<UUID>) -> Bool { isRemovable && waitingID.map(ids.contains) ?? false }
     }
 
     /// What decides whether a batch may wake the parent now.
@@ -110,7 +115,7 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
 
     /// Drops the waiting notes `ids` name.
     mutating func removeWaiting(_ ids: Set<UUID>) {
-        drop { $0.waitingID.map(ids.contains) ?? false }
+        drop { $0.isRemoved(by: ids) }
     }
 
     private mutating func drop(where isDropped: (Note) -> Bool) {

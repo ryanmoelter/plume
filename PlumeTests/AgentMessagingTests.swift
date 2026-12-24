@@ -306,17 +306,77 @@ struct AgentMessagingTests {
         #expect(waiting(for: ben).map(\.timing) == [.withNextMessage])
     }
 
-    @Test func aChildSessionsNotesAreNotShown() async throws {
+    @Test func aChildsMessageShowsHoweverItIsSent() async throws {
         let ben = try agent("Ben")
         let child = try agent("Child", childOf: ben.tab)
         defer { forget(child, ben) }
         ben.session.submit(text: "busy")
         _ = await coordinator.simulateMessageToParent(from: child.tab, text: "Ready")
-        #expect(waiting(for: ben).isEmpty)
-
         _ = try send("From the command", from: child, to: "Ben").get()
-        _ = try send("Carry on", from: ben, to: "Child").get()
-        #expect(waiting(for: ben).map(\.kind) == [.message(sender: .init(name: "Child", relation: .childSession))])
+
+        #expect(waiting(for: ben).map(\.text) == ["Ready", "From the command"])
+        for message in waiting(for: ben) {
+            #expect(message.kind == .message(sender: .init(name: "Child", relation: .childSession)))
+            #expect(message.isRemovable)
+        }
+    }
+
+    @Test func aChildsReportShowsUntilTheOtherChildrenAreDone() throws {
+        let ben = try agent("Ben")
+        let (one, two) = (try agent("One", childOf: ben.tab), try agent("Two", childOf: ben.tab))
+        defer { forget(one, two, ben) }
+        two.session.submit(text: "busy")
+        coordinator.simulateTurnFinished(in: one.tab, text: "**Done**\n- tests pass", wakes: true)
+
+        let report = try #require(waiting(for: ben).first)
+        #expect(report.kind == .message(sender: .init(name: "One", relation: .childSession)))
+        #expect(report.text == "**Done**\n- tests pass")
+        #expect(report.timing.caption == "Sent when the agent and its child sessions are free")
+
+        coordinator.simulateTurnFinished(in: one.tab, text: "Also linted", wakes: true)
+        #expect(waiting(for: ben).map(\.text) == ["Also linted"])
+
+        finishTurn(two.session)
+        #expect(waiting(for: ben).isEmpty)
+        #expect(ben.lines.holding("Also linted").count == 1)
+    }
+
+    /// The other child's report must not wait for the one removed.
+    @Test func aRemovedReportHoldsNothingUp() throws {
+        let ben = try agent("Ben")
+        let (one, two) = (try agent("One", childOf: ben.tab), try agent("Two", childOf: ben.tab))
+        defer { forget(one, two, ben) }
+        HostMessageDelivery.submit(
+            [HostMessage(display: [.text("brief")], wire: [.text("brief")], origin: .fromParent(text: "brief"))], to: two.session
+        )
+        coordinator.simulateTurnFinished(in: one.tab, text: "First", wakes: true)
+        coordinator.removeWaitingMessages([try #require(waiting(for: ben).first).id], from: ben.tab)
+        #expect(waiting(for: ben).isEmpty)
+        #expect(one.lines.all.isEmpty)
+
+        finishTurn(two.session)
+        #expect(ben.lines.holding("turn_finished").count == 1)
+        #expect(ben.lines.holding("First").isEmpty)
+
+        finishTurn(ben.session)
+        coordinator.simulateTurnFinished(in: one.tab, text: "Second", wakes: true)
+        #expect(ben.lines.holding("Second").count == 1)
+    }
+
+    @Test func aRemovedReportTheCLIHeldLosesItsSentTag() throws {
+        let ben = try agent("Ben")
+        let child = try agent("Child", childOf: ben.tab)
+        defer { forget(child, ben) }
+        ben.session.submit(text: "busy")
+        ben.session.submit(.init(parts: [.host(HostMessage(notes: [
+            .init(childID: child.tab.id, text: "Done", replyID: "r1", waitingID: UUID())
+        ]))]))
+        ben.session.sendNow(appending: [])
+        #expect(child.tab.repliesSentToParentRaw == "r1")
+
+        ben.session.discardDeliveringMessage(id: try #require(ben.session.deliveringMessages.first).id)
+        ben.session.debugExit(status: 1, errorLine: nil)
+        #expect(child.tab.repliesSentToParentRaw.isEmpty)
     }
 
     @Test func aWaitingMessageFromTheParentSaysSo() throws {
@@ -366,9 +426,9 @@ struct AgentMessagingTests {
         let shown = waiting(for: ben)
         #expect(shown.count == 2)
 
-        coordinator.removeWaitingMessages([try #require(shown.first).id], from: ben.tab.id)
+        coordinator.removeWaitingMessages([try #require(shown.first).id], from: ben.tab)
         #expect(waiting(for: ben) == [shown[1]])
-        coordinator.removeWaitingMessages([shown[1].id], from: ben.tab.id)
+        coordinator.removeWaitingMessages([shown[1].id], from: ben.tab)
         #expect(waiting(for: ben).isEmpty)
 
         if ben.session.isWorking { finishTurn(ben.session) }
@@ -378,9 +438,9 @@ struct AgentMessagingTests {
         #expect(ben.lines.holding("Same").isEmpty)
     }
 
-    /// A child's note in the same message is only put off.
+    /// The word that a session started is only put off.
     @Test(arguments: AgentProviderKind.allCases)
-    func removingAQueuedMessageDropsOnlyWhatOtherAgentsSent(provider: AgentProviderKind) throws {
+    func removingAQueuedMessageKeepsWhatTheAgentNeeds(provider: AgentProviderKind) throws {
         let ben = try agent("Ben")
         defer { forget(ben) }
         let task = try #require(ben.tab.task)
@@ -406,15 +466,16 @@ struct AgentMessagingTests {
         }
         AgentSessionManager.shared.debugHold(session)
         submit(.init(parts: [.host(HostMessage(notes: [
-            .init(childID: UUID(), text: "from a child", kind: .message),
+            .init(childID: UUID(), text: "started", kind: .message, waitingID: UUID(), isRemovable: false),
+            .init(childID: UUID(), text: "a report", waitingID: UUID()),
             .init(childID: UUID(), text: "from another agent", kind: .fromOutside, waitingID: UUID())
         ]))]))
         #expect(session.queuedMessages.count == 1)
 
-        coordinator.removeQueuedMessage(at: 0, from: session, tabID: ben.tab.id)
+        coordinator.removeQueuedMessage(at: 0, from: session)
         #expect(session.queuedMessages.isEmpty)
-        #expect(waiting(for: ben).isEmpty)
-        #expect(preamble()?.wire.plainText == "from a child")
+        #expect(waiting(for: ben).map(\.text) == ["started"])
+        #expect(preamble()?.wire.plainText == "started")
     }
 
     @Test(arguments: [false, true])
@@ -428,7 +489,7 @@ struct AgentMessagingTests {
         ben.session.sendNow(appending: [])
         let message = try #require(ben.session.deliveringMessages.first)
 
-        coordinator.removeDeliveringMessage(message, from: ben.session, tabID: ben.tab.id)
+        ben.session.discardDeliveringMessage(id: message.id)
         let request = try #require(ben.lines.holding("cancel_async_message").last)
         #expect(ben.lines.holding("cancel_async_message").count == 1)
         if cliExits {

@@ -125,7 +125,7 @@ nonisolated struct AgentPeerLink: Equatable {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func eventText(_ kind: SideSessionEvent.Kind) -> String {
+    static func eventText(_ kind: SideSessionEvent.Kind) -> String {
         switch kind {
         case .turnFinished: "Finished a turn"
         case .message: "Message"

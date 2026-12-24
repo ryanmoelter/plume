@@ -979,20 +979,20 @@ struct ChatTabView: View, ThemedView {
                 onEdit: isEditable ? { editQueuedMessageIndex = currentIndex() } : nil,
                 onRemove: {
                     guard let index = currentIndex() else { return }
-                    ChildSessionCoordinator.shared.removeQueuedMessage(at: index, from: session, tabID: tab.id)
+                    ChildSessionCoordinator.shared.removeQueuedMessage(at: index, from: session)
                 }
             )
         }
     }
 
-    /// What other agents sent, which Plume keeps until this agent can read it.
+    /// What other agents and Plume left for this agent, until it can read it.
     private var waitingItems: [QueuedMessageItem] {
         let messages = ChildSessionCoordinator.shared.waitingMessages.byTab[tab.id] ?? []
         guard !messages.isEmpty else { return [] }
         let awaitsPlanAnswer = (headlessSession as? CodexSession).map { $0.planProposal != nil && !$0.isWorking } ?? false
         return messages.map { message in
             QueuedMessageItem(message, awaitingPlanAnswer: awaitsPlanAnswer) {
-                ChildSessionCoordinator.shared.removeWaitingMessages([message.id], from: tab.id)
+                ChildSessionCoordinator.shared.removeWaitingMessages([message.id], from: tab)
             }
         }
     }
@@ -1021,9 +1021,7 @@ struct ChatTabView: View, ThemedView {
                         if let blocks { withdrawnMessageToEdit = blocks }
                     }
                 } : nil,
-                onRemove: {
-                    ChildSessionCoordinator.shared.removeDeliveringMessage(message, from: session, tabID: tab.id)
-                }
+                onRemove: { session.discardDeliveringMessage(id: message.id) }
             )
         }
     }

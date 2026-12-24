@@ -39,13 +39,14 @@ struct WaitingAgentMessageTests {
             == [.whenAgentIsFree, .whenAgentIsFree])
     }
 
-    @Test func aChildsHiddenNoteTakesTheHeldOnesWithItToo() {
-        let report = Note(childID: UUID(), text: "report")
-        let childsMessage = Note(childID: UUID(), text: "message", kind: .message)
-        #expect(policy(held: [message("h")], waking: [report]).waitingMessages.map(\.timing) == [.withNextTurn])
-        #expect(policy(held: [message("h")], waking: [report, childsMessage]).waitingMessages.map(\.timing)
-            == [.whenAgentIsFree])
-        #expect(policy(held: [message("h"), report]).waitingMessages.map(\.timing) == [.withNextMessage])
+    /// A report waits for the other children, and a child's message doesn't.
+    @Test func aChildsReportWaitsLongerThanItsMessage() {
+        let report = Note(childID: UUID(), text: "report", waitingID: UUID())
+        let childsMessage = Note(childID: UUID(), text: "message", kind: .message, waitingID: UUID())
+        #expect(policy(held: [message("h")], waking: [report]).waitingMessages.map(\.timing)
+            == [.whenChildSessionsAreFree, .whenChildSessionsAreFree])
+        #expect(policy(waking: [report, childsMessage]).waitingMessages.map(\.timing) == [.whenAgentIsFree, .whenAgentIsFree])
+        #expect(policy(held: [report]).waitingMessages.map(\.timing) == [.withNextMessage])
     }
 
     @Test func afterAnInterruptEverythingWaitsForTheUser() {
@@ -73,7 +74,7 @@ struct WaitingAgentMessageTests {
     @Test func eachTimingHasItsCaption() {
         let captions: [(Timing, String)] = [
             (.whenAgentIsFree, "Sent when the agent is free"),
-            (.withNextTurn, "Sent with the agent's next turn"),
+            (.whenChildSessionsAreFree, "Sent when the agent and its child sessions are free"),
             (.withNextMessage, "Sent with your next message"),
             (.withPlanAnswer, "Sent with your answer to the plan")
         ]
@@ -103,6 +104,36 @@ struct WaitingAgentMessageTests {
         #expect(chip.symbol == "chart.pie")
         #expect(chip.symbolLabel == "Quota alert")
         #expect(chip.state.caption == "Sent with your next message")
+    }
+
+    private let child = ChildSessionFormats.Participant(sessionID: "6F1C", title: "Fix login", name: nil)
+
+    @MainActor
+    @Test(arguments: [true, false])
+    func aSessionStartingShowsAsAnEventTheAgentKeeps(fromProposal: Bool) throws {
+        let text = fromProposal
+            ? ChildSessionFormats.proposalStartedNote(taskID: "t1", title: "Fix login", child: child)
+            : ChildSessionFormats.offerStartedNote(title: "Fix login", child: child)
+        let note = Note(childID: UUID(), text: text, kind: .message, waitingID: UUID(), isRemovable: false)
+        let chip = try chip(note)
+        #expect(chip.text == (fromProposal ? "Started from its proposal" : "Started from its offer"))
+        #expect(chip.sender == .init(name: "Fix login", relation: .childSession))
+        #expect(chip.voice == .plume)
+        #expect(chip.onRemove == nil)
+
+        var policy = policy(held: [note])
+        policy.removeWaiting([try #require(note.waitingID)])
+        #expect(policy.waitingMessages.count == 1)
+    }
+
+    @MainActor
+    @Test func aClosedChildsNoteShowsItsChatLine() throws {
+        let text = ChildSessionFormats.messageRemovedNote(child: child, text: "Run the tests", .closed)
+        let chip = try chip(.init(childID: UUID(), text: text, kind: .message, waitingID: UUID()))
+        #expect(chip.text == "Fix login was closed before it read your message: Run the tests")
+        #expect(chip.sender == nil)
+        #expect(chip.voice == .plume)
+        #expect(chip.onRemove != nil)
     }
 
     @MainActor

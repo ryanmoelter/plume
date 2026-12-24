@@ -394,6 +394,9 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// Handed host messages the user took off the queue or withdrew, which
     /// never reach the composer.
     @ObservationIgnored var onHostMessagesReturned: (([HostMessage]) -> Void)?
+    /// Handed host messages `discardDeliveringMessage` dropped, once the
+    /// model can no longer read them.
+    @ObservationIgnored var onHostMessagesDiscarded: (([HostMessage]) -> Void)?
     /// Handed host messages the turn ended without taking, before
     /// `onTurnFinished`. The CLI never got them.
     @ObservationIgnored var onHostMessagesMissedTurn: (([HostMessage]) -> Void)?
@@ -951,8 +954,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         for message in deliveringMessages where message.state != .absorbed && message.isHostOnly {
             let hosts = message.turn.hosts.map(rewrite)
             if hosts.allSatisfy({ $0 == nil }) {
-                discardedMessageIDs.insert(message.id)
-                withdrawDeliveringMessage(id: message.id)
+                discardDeliveringMessage(id: message.id)
             } else if hosts.contains(where: { $0?.mayStartTurn == false }),
                       let index = deliveringMessages.firstIndex(where: { $0.id == message.id }) {
                 // The CLI has the text, so only what may follow from it changes.
@@ -1045,6 +1047,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
 
     private func requeue(delivering messages: [DeliveringMessage]) {
         var stopped: [HostMessage] = []
+        let discarded = messages.filter { discardedMessageIDs.contains($0.id) }
         for message in messages.reversed() where !discardedMessageIDs.contains(message.id) {
             if message.isStopped || !message.mayStartTurn {
                 stopped = message.turn.hosts + stopped
@@ -1059,7 +1062,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         }
         deliveringMessages = []
         discardedMessageIDs = []
-        returnToHost(stopped)
+        returnToHost(discarded.flatMap(\.turn.preamble) + stopped)
+        reportDiscarded(discarded.filter { $0.state != .absorbed }.flatMap(\.turn.hosts))
     }
 
     /// Asks the CLI to drop a delivering message before the model sees it.
@@ -1082,6 +1086,17 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             return
         }
         deliveringMessages[index].state = .withdrawing
+    }
+
+    /// Withdraws a message for good: what it holds never goes back to the
+    /// host or the queue, even when the process exits first.
+    func discardDeliveringMessage(id: String) {
+        discardedMessageIDs.insert(id)
+        withdrawDeliveringMessage(id: id)
+    }
+
+    private func reportDiscarded(_ messages: [HostMessage]) {
+        if !messages.isEmpty { onHostMessagesDiscarded?(messages) }
     }
 
     private func applyWithdrawal(
@@ -1113,7 +1128,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         let awaiting = HostMessageTally.min(withdrawn, hostMessagesAwaitingTurn)
         hostMessagesAwaitingTurn -= awaiting
         turnHostMessages -= withdrawn - awaiting
-        if !isDiscarded { returnToHost(message.turn.preamble + message.turn.hosts) }
+        returnToHost(message.turn.preamble + (isDiscarded ? [] : message.turn.hosts))
+        if isDiscarded { reportDiscarded(message.turn.hosts) }
         completion(message.turn.userBlocks)
         // Nothing is left for the CLI to run after the `result` it already sent.
         if deliveringMessages.isEmpty, let held = heldResult {

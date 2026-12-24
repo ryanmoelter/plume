@@ -1,12 +1,15 @@
 import Foundation
 import Observation
 
-/// A message from another agent, or a quota alert, that waits in Plume and
-/// has reached no session yet.
+/// A note from another agent, or from Plume, that waits in Plume and has
+/// reached no session yet.
 nonisolated struct WaitingAgentMessage: Identifiable, Equatable {
     enum Kind: Equatable {
+        /// What another agent wrote, a child session's turn report included.
         /// `sender` is nil when the message names none.
         case message(sender: Sender?)
+        /// What happened to another session, in Plume's words.
+        case event(sender: Sender?)
         case quotaAlert
     }
 
@@ -51,16 +54,16 @@ nonisolated struct WaitingAgentMessage: Identifiable, Equatable {
     /// What sends it.
     enum Timing: Equatable {
         case whenAgentIsFree
-        /// A child session's report wakes the agent once its other children
-        /// are done, which can be long after the agent is free.
-        case withNextTurn
+        /// A child session's report also waits for the other children, which
+        /// can be long after the agent is free.
+        case whenChildSessionsAreFree
         case withNextMessage
         case withPlanAnswer
 
         var caption: String {
             switch self {
             case .whenAgentIsFree: "Sent when the agent is free"
-            case .withNextTurn: "Sent with the agent's next turn"
+            case .whenChildSessionsAreFree: "Sent when the agent and its child sessions are free"
             case .withNextMessage: "Sent with your next message"
             case .withPlanAnswer: "Sent with your answer to the plan"
             }
@@ -72,6 +75,7 @@ nonisolated struct WaitingAgentMessage: Identifiable, Equatable {
     /// All of it, since removing the message discards all of it.
     let text: String
     let timing: Timing
+    var isRemovable = true
 
     /// Every waiting message goes with the user's answer to a plan.
     func timing(awaitingPlanAnswer: Bool) -> Timing {
@@ -79,8 +83,7 @@ nonisolated struct WaitingAgentMessage: Identifiable, Equatable {
     }
 }
 
-/// What waits for each tab, for its chat to show. A child session's notes are
-/// left out.
+/// What waits for each tab, for its chat to show.
 @MainActor
 @Observable
 final class WaitingAgentMessages {
@@ -104,62 +107,33 @@ nonisolated extension ChildSessionWakePolicy {
     /// The same for every note, because whatever starts the turn takes all.
     private var timing: WaitingAgentMessage.Timing {
         if isInterrupted || waking.isEmpty { return .withNextMessage }
-        return waking.contains { $0.kind != .turnReport } ? .whenAgentIsFree : .withNextTurn
+        return waking.contains { $0.kind != .turnReport } ? .whenAgentIsFree : .whenChildSessionsAreFree
     }
 }
 
 nonisolated extension WaitingAgentMessage {
-    /// Nil for a child session's note, which the chat doesn't show.
+    /// Nil for a note with no `waitingID`.
     init?(_ note: ChildSessionWakePolicy.Note, timing: Timing) {
         guard let id = note.waitingID else { return nil }
         self.id = id
         self.timing = timing
+        isRemovable = note.isRemovable
         guard let event = ChildSessionFormats.events(inNotes: note.text).first else {
             (kind, text) = (.message(sender: nil), note.text)
             return
         }
-        kind = event.kind == .quotaAlert ? .quotaAlert : .message(sender: Self.sender(of: event))
-        text = AgentPeerLink.messageText(of: event)
+        let text = AgentPeerLink.messageText(of: event)
+        self.text = text.isEmpty ? AgentPeerLink.eventText(event.kind) : text
+        kind = switch event.kind {
+        case .quotaAlert: .quotaAlert
+        case .turnFinished, .message: text.isEmpty ? .event(sender: Self.sender(of: event)) : .message(sender: Self.sender(of: event))
+        case .proposalStarted, .offerStarted, .other: .event(sender: Self.sender(of: event))
+        }
     }
 
     private static func sender(of event: SideSessionEvent) -> Sender? {
         guard event.isFromSession, let name = event.displayName else { return nil }
         let relation: Relation? = event.fromUnrelated ? nil : event.fromParent ? .parent : .childSession
         return Sender(name: name, relation: relation)
-    }
-}
-
-extension ChildSessionCoordinator {
-    /// Removes a queued message for the user. The messages from other agents
-    /// in it are gone for good, while a child session's notes go back to
-    /// being held.
-    func removeQueuedMessage(at index: Int, from session: any AgentSession, tabID: UUID) {
-        let queue = AgentLauncher.queue(of: session)
-        guard queue.indices.contains(index) else { return }
-        let ids = queue[index].parts.hosts.waitingIDs
-        session.removeQueuedMessage(at: index)
-        removeWaitingMessages(ids, from: tabID)
-    }
-
-    /// `removeQueuedMessage(at:from:tabID:)` for one the CLI holds unread.
-    func removeDeliveringMessage(_ message: DeliveringMessage, from session: HeadlessSession, tabID: UUID) {
-        let ids = message.turn.hosts.waitingIDs
-        // First, so an exit before the CLI answers can't bring them back.
-        removeWaitingMessages(ids, from: tabID)
-        session.withdrawDeliveringMessage(id: message.id) { [weak self] _ in
-            self?.removeWaitingMessages(ids, from: tabID)
-        }
-    }
-}
-
-private extension [HostMessage] {
-    /// The messages these show the user. A preamble's are not shown.
-    var waitingIDs: Set<UUID> {
-        Set(flatMap { host -> [UUID] in
-            switch host.origin {
-            case .notes(let notes), .outsideNotes(let notes, _): notes.compactMap(\.waitingID)
-            case .preamble, .fromParent, nil: []
-            }
-        })
     }
 }

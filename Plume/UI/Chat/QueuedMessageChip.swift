@@ -4,7 +4,7 @@ import SwiftUI
 struct QueuedMessageItem: Identifiable {
     enum State: Equatable {
         case queued
-        /// Another agent's message or a quota alert, which waits in Plume.
+        /// A note from another agent or from Plume, which waits in Plume.
         case waiting(WaitingAgentMessage.Timing)
         /// Sent into the running turn. Edit and remove withdraw it, which
         /// only works until the model reads it.
@@ -39,7 +39,8 @@ struct QueuedMessageItem: Identifiable {
         var help: String {
             switch self {
             case .queued: "Queued — not sent yet"
-            case .waiting(.whenAgentIsFree), .waiting(.withNextTurn): "Waiting for the agent — it starts a turn on its own"
+            case .waiting(.whenAgentIsFree): "Waiting for the agent — it starts a turn on its own"
+            case .waiting(.whenChildSessionsAreFree): "Waiting for the agent and its child sessions — it starts a turn on its own"
             case .waiting(.withNextMessage), .waiting(.withPlanAnswer): "Waiting for you — it doesn't start a turn"
             case .delivering: "Sent — Claude reads it after its current step"
             case .withdrawing: "Withdrawing…"
@@ -63,7 +64,7 @@ struct QueuedMessageItem: Identifiable {
     enum Voice {
         case user
         case agent
-        /// Plume's own line, such as a quota alert.
+        /// Plume's own line, such as a quota alert or a session starting.
         case plume
     }
 
@@ -79,7 +80,8 @@ struct QueuedMessageItem: Identifiable {
     /// Who sent it, on a line of its own. Nil for the user's own message.
     var sender: WaitingAgentMessage.Sender?
     var voice = Voice.user
-    var isQuotaAlert = false
+    /// Drawn instead of the state's.
+    var icon: Icon?
     var imageCount = 0
     let state: State
     let control: Control
@@ -87,34 +89,46 @@ struct QueuedMessageItem: Identifiable {
     var onSendNow: (() -> Void)?
     /// Nil for a message Plume wrote, which only the user's own text can replace.
     var onEdit: (() -> Void)?
-    let onRemove: () -> Void
+    /// Nil for a note the agent can't do without.
+    let onRemove: (() -> Void)?
 }
 
 extension QueuedMessageItem {
     init(_ message: WaitingAgentMessage, awaitingPlanAnswer: Bool, onRemove: @escaping () -> Void) {
         let state = State.waiting(message.timing(awaitingPlanAnswer: awaitingPlanAnswer))
-        var sender: WaitingAgentMessage.Sender?
-        if case .message(let from) = message.kind { sender = from }
-        let isQuotaAlert = message.kind == .quotaAlert
+        let (sender, voice, icon): (WaitingAgentMessage.Sender?, Voice, Icon?) = switch message.kind {
+        case .message(let sender): (sender, .agent, nil)
+        case .event(let sender): (sender, .plume, .init(event: .other, label: "Update"))
+        case .quotaAlert: (nil, .plume, .init(event: .quotaAlert, label: "Quota alert"))
+        }
         self.init(
             id: message.id.uuidString,
             text: message.text,
             sender: sender,
-            voice: isQuotaAlert ? .plume : .agent,
-            isQuotaAlert: isQuotaAlert,
+            voice: voice,
+            icon: icon,
             state: state,
             control: .init(id: AccessibilityID.waitingAgentMessage, label: message.text, value: state.controlValue),
-            removeHelp: isQuotaAlert ? "Remove alert" : "Remove message",
-            onRemove: onRemove
+            removeHelp: message.kind == .quotaAlert ? "Remove alert" : "Remove message",
+            onRemove: message.isRemovable ? onRemove : nil
         )
     }
 
-    var symbol: String { isQuotaAlert ? Self.quotaAlertSymbol : state.symbol }
+    /// The symbol the chat gives the same line once it is sent.
+    struct Icon {
+        let symbol: String
+        /// What it says, for VoiceOver.
+        let label: String
 
-    var symbolLabel: String { isQuotaAlert ? "Quota alert" : state.symbolLabel }
+        init(event: SideSessionEvent.Kind, label: String) {
+            symbol = InjectedContent.sideSessionEvent(SideSessionEvent(kind: event, text: "")).markerSymbol
+            self.label = label
+        }
+    }
 
-    private static let quotaAlertSymbol =
-        InjectedContent.sideSessionEvent(SideSessionEvent(kind: .quotaAlert, text: "")).markerSymbol
+    var symbol: String { icon?.symbol ?? state.symbol }
+
+    var symbolLabel: String { icon?.label ?? state.symbolLabel }
 }
 
 /// The messages waiting above the composer. The user's own end at the
@@ -528,9 +542,17 @@ private struct QueuedMessageChip: View, ThemedView {
     }
 
     private var styledText: some View {
-        Text(item.text)
+        Text(item.voice == .agent ? agentText : AttributedString(item.text))
             .font(textStyle.font)
             .lineSpacing(textStyle.lineSpacing)
+    }
+
+    /// Emphasis and code as the chat draws them. A link is plain text here,
+    /// where a click opens the chip.
+    private var agentText: AttributedString {
+        var text = MarkdownCache.inline(item.text)
+        text.link = nil
+        return text
     }
 
     /// The style the chat gives the same words.
@@ -564,8 +586,10 @@ private struct QueuedMessageChip: View, ThemedView {
                 ChipButton(symbol: "pencil.circle.fill", help: "Edit", label: "Edit message", action: onEdit)
                     .plumeID(AccessibilityID.queuedMessageEditButton, label: item.text, invoke: onEdit)
             }
-            ChipButton(symbol: "xmark.circle.fill", help: item.removeHelp, label: item.removeHelp, action: item.onRemove)
-                .plumeID(AccessibilityID.queuedMessageRemoveButton, label: item.text, invoke: item.onRemove)
+            if let onRemove = item.onRemove {
+                ChipButton(symbol: "xmark.circle.fill", help: item.removeHelp, label: item.removeHelp, action: onRemove)
+                    .plumeID(AccessibilityID.queuedMessageRemoveButton, label: item.text, invoke: onRemove)
+            }
         }
     }
 
