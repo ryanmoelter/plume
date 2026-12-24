@@ -77,7 +77,8 @@ nonisolated extension Devices {
                         )
                     }
                 }
-                throw CLIFailure(refusal)
+                guard response.created == false else { throw CLIFailure(refusal) }
+                throw CLIFailure("\(refusal). You already hold \(claimed.key), and its lease was renewed for \(Int(ttl))s")
             }
             let reused = response.created == false
             if claimed.state != .ready { log("\(reused ? "renewed" : "claimed") \(claimed.key); booting \(claimed.clone)") }

@@ -169,10 +169,11 @@ struct VMDevicesTests {
     @Test func aLeaseAlreadyHeldOnAnotherSlotIsKept() throws {
         let run = try Run()
         run.app.reply = { _ in VMDevicesTests.response(VMDevicesTests.slot(1, .ready), created: false) }
-        let (code, console) = run(["claim", "vm:2"])
+        let (code, console) = run(["claim", "vm:2", "--ttl=60"])
         #expect(code == 1)
         #expect(console.stdout.isEmpty)
         #expect(console.stderr.contains("can't claim a named slot"))
+        #expect(console.stderr.contains("You already hold vm:1, and its lease was renewed for 60s"))
         #expect(run.requests.count == 1)
     }
 
