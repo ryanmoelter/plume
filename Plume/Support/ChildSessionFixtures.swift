@@ -77,13 +77,23 @@ enum ChildSessionFixtures {
     private static let linkDelay = ProcessInfo.processInfo.environment["PLUME_FIXTURE_LINK_DELAY"]
         .flatMap(TimeInterval.init).flatMap { $0 > 0 ? $0 : nil }
 
+    private static var delayedSeeds: [@MainActor () -> Void] = []
+
     /// Runs `seed` now, or after `PLUME_FIXTURE_LINK_DELAY` with `loading`
-    /// standing in until then.
+    /// standing in until then. Delayed ones all run in one go.
     private static func seedPullRequests(_ seed: @escaping @MainActor () -> Void, loading: () -> Void) {
         guard let linkDelay else { return seed() }
         loading()
-        DispatchQueue.main.asyncAfter(deadline: .now() + linkDelay) { MainActor.assumeIsolated(seed) }
+        delayedSeeds.append(seed)
+        guard delayedSeeds.count == 1 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + linkDelay) {
+            MainActor.assumeIsolated {
+                for seed in delayedSeeds { seed() }
+                delayedSeeds = []
+            }
+        }
     }
+
     private static let project = "\(root)/Plume"
 
     private struct Folder {
