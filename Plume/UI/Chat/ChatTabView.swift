@@ -148,7 +148,7 @@ struct ChatTabView: View, ThemedView {
 
     private var contentBranch: ChatContentBranch {
         .pick(
-            forkFailedToStart: headlessSession?.startFailure?.remedy == .redoInstead,
+            forkFailedToStart: headlessSession?.startFailure?.replacesInheritedHistory == true,
             hasTranscriptMessages: !transcriptMessages.isEmpty,
             hasConversationMessages: !conversationMessages.isEmpty,
             hasPlan: hasPlan
@@ -882,12 +882,13 @@ struct ChatTabView: View, ThemedView {
                 HStack(alignment: .top) {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .textSelection(.enabled)
+                        .plumeID(AccessibilityID.chatErrorBanner, value: error)
                     if case let .trustDirectory(path) = headlessSession?.startFailure?.remedy {
                         TrustFolderActions(
                             path: path, layout: .inline,
                             onTrusted: relaunchAfterTrust, onOpenTerminal: openTerminalTab
                         )
-                    } else if headlessSession?.hasExited == true {
+                    } else if headlessSession?.hasExited == true, headlessSession?.startFailure?.remedy != .closeTab {
                         Button("Reconnect") { reconnectAgent() }
                             .plumeID(AccessibilityID.chatStartFailureRetry, invoke: reconnectAgent)
                     }
@@ -906,6 +907,8 @@ struct ChatTabView: View, ThemedView {
             RemoteControlToast(tabID: tab.id)
                 .listItemPadding(vertical: false)
             RewindFailureToast(tabID: tab.id)
+                .listItemPadding(vertical: false)
+            RestartRefusalToast(tabID: tab.id)
                 .listItemPadding(vertical: false)
             TurnRecoveryBanner(tabID: tab.id, onSwitchToManual: switchToManualMode)
                 .listItemPadding(vertical: false)
@@ -1709,7 +1712,13 @@ struct ChatTabView: View, ThemedView {
         // padding makes the content taller than the viewport by the
         // composer's height, and the screen then scrolls with room to spare.
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if surfaceStage.mountsComposer { emptyStateComposer(isComposerEnabled: isComposerEnabled) }
+            if surfaceStage.mountsComposer {
+                VStack(spacing: dimensions.panelContentInset) {
+                    RestartRefusalToast(tabID: tab.id)
+                        .listItemPadding(vertical: false)
+                    emptyStateComposer(isComposerEnabled: isComposerEnabled)
+                }
+            }
         }
     }
 
@@ -1880,9 +1889,9 @@ struct ChatTabView: View, ThemedView {
                     .frame(maxWidth: 360)
             }
             HStack(spacing: 12) {
-                // A retry would re-run the same refused flags, so this
-                // offers to drop the empty fork tab instead.
-                if failure.remedy == .redoInstead {
+                // A retry can't start a fork that failed, so this offers to
+                // drop the empty fork tab instead.
+                if failure.replacesInheritedHistory {
                     Button("Close This Tab") {
                         TaskStore.closeTab(tab, in: modelContext)
                     }

@@ -1,5 +1,6 @@
 import AppKit
 import GhosttyTerminal
+import SwiftData
 import SwiftUI
 
 /// Hosts every tab's terminal at once, showing each pane's selected tab.
@@ -381,17 +382,33 @@ private struct HeadlessAgentTabContent: View {
         let reaper = OrphanedAgentReaper.shared
         reaper.start()
         guard reaper.hasFinished else { return }
-        guard AgentAutoResume.shouldResume(
+        guard let directory = TabDirectoryStore.shared.directory(for: tab), canResume else { return }
+        guard !FileManager.default.fileExists(atPath: directory) else { return resume() }
+        // With no folder left, the launch starts nothing and reports which one is missing.
+        let sessionID = tab.agentSessionID
+        Task {
+            guard await AgentLauncher.hasNoFolderToResumeFrom(tab),
+                  !tab.isDeleted, tab.task != nil, tab.agentSessionID == sessionID,
+                  !hasResumed, canResume
+            else { return }
+            resume()
+        }
+    }
+
+    private func resume() {
+        hasResumed = true
+        AgentLauncher.launch(message: nil, task: task, tab: tab, resumeSessionID: tab.agentSessionID, isOpening: true)
+    }
+
+    /// Whether anything but a missing folder stops a resume.
+    private var canResume: Bool {
+        AgentAutoResume.shouldResume(
             agentSessionID: tab.agentSessionID,
             workingDirectoryPath: TabDirectoryStore.shared.directory(for: tab),
             hasExistingSurfaceSession: AgentSessionManager.shared.existingSession(for: tab.id) != nil,
             isSessionWrittenElsewhere: isSessionWrittenElsewhere(),
-
-            directoryExists: { FileManager.default.fileExists(atPath: $0) }
-        ) else { return }
-
-        hasResumed = true
-        AgentLauncher.launch(message: nil, task: task, tab: tab, resumeSessionID: tab.agentSessionID)
+            directoryExists: { _ in true }
+        )
     }
 
     /// True when an agent orphaned by a previous run is still appending to

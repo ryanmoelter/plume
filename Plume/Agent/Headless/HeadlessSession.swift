@@ -188,6 +188,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// `startFailure` reports it rather than classifying a stderr line there
     /// is none of.
     private var preflightFailure: ChatStartFailure?
+    /// Whether no process has started for this session.
+    private(set) var neverLaunched = true
     /// Whether this launch asked the CLI to fork. Kept because the stderr
     /// line a refused fork dies with is only interpretable as a fork refusal
     /// by a launch that asked for one.
@@ -262,6 +264,10 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
 
     /// Why the last rewind did not happen, until the user dismisses it.
     private(set) var rewindFailure: String?
+
+    /// Why the last restart the user asked for did not happen, until the user
+    /// dismisses it.
+    private(set) var restartRefusal: HeadlessRestart.Refusal?
 
     /// The message the last successful rewind cut before. The transcript
     /// cannot say this itself: the CLI writes no uuid'd row at the new tip
@@ -560,6 +566,9 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             return false
         }
         process = handler
+        neverLaunched = false
+        // A failed launch's error would otherwise stay until the next turn.
+        if statusEngine.ownStatus(forTab: tabID) == .error { reportStatus(.awaitingReply, notifiable: false) }
         // A new process runs nothing yet, whatever a resumed transcript says
         // the last one left running.
         backgroundTasks.replaceLive(tabID: tabID, entries: [])
@@ -650,18 +659,18 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// Records a failure found before any process was spawned — a failed
     /// pre-flight — in the same fields a died-on-launch process writes, so
     /// the chat has one path for reporting a chat that never started.
-    func failToLaunch(reason: String) {
+    func failToLaunch(reason: String, reportsStatus: Bool = true) {
         lastError = reason
         hasExited = true
         exitStatus = nil
-        reportStatus(.error, notifiable: hasUserSubmitted)
+        if reportsStatus { reportStatus(.error, notifiable: hasUserSubmitted) }
     }
 
     /// A pre-flight failure the caller has already worded, for a refusal no
     /// stderr line describes.
-    func failToLaunch(failure: ChatStartFailure) {
+    func failToLaunch(failure: ChatStartFailure, reportsStatus: Bool = true) {
         preflightFailure = failure
-        failToLaunch(reason: failure.detail ?? failure.title)
+        failToLaunch(reason: failure.detail ?? failure.title, reportsStatus: reportsStatus)
     }
 
     /// Why this conversation never started, or nil while it is healthy. Only
@@ -768,16 +777,23 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     private func startTurn(carrying messages: [QueuedMessage], requeueAtFront: Bool = true) -> Bool {
         // The previous turn's reply may still be unread, and `beginTurn` forgets it.
         let liveMessageID = streamingMessageID
-        turnRecovery.messageSent(isContinue: messages.allSatisfy(\.isRecoveryContinue))
-        beginTurn()
+        // No turn can start after an exit, so the reason for it, the recovery
+        // banner and the cut-off turn all wait with the message.
+        if !hasExited {
+            turnRecovery.messageSent(isContinue: messages.allSatisfy(\.isRecoveryContinue))
+            beginTurn()
+        }
         let turn = outgoing(messages)
         // The CLI writes the prompt row under this uuid, which is how a fork learns it.
         let uuid = UUID().uuidString.lowercased()
         guard send(StreamJSONEncoder.userTurn(blocks: turn.wire, uuid: uuid)) else {
             requeue(turn, atFront: requeueAtFront)
             isWorking = false
-            turnRecovery.recordTurnInFlight(nil)
-            if hasExited { reportStatus(.error, notifiable: false) }
+            if hasExited {
+                reportStatus(.error, notifiable: false)
+            } else {
+                turnRecovery.recordTurnInFlight(nil)
+            }
             return false
         }
         // A slash command may write no row under the uuid.
@@ -1331,6 +1347,14 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
 
     func dismissRewindFailure() {
         rewindFailure = nil
+    }
+
+    func refuseRestart(_ refusal: HeadlessRestart.Refusal) {
+        restartRefusal = refusal
+    }
+
+    func dismissRestartRefusal() {
+        restartRefusal = nil
     }
 
     private func applyRewind(in response: ControlResponse, targetID: String) {
@@ -2125,6 +2149,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
 
     private func handleExit(status: Int32, errorLine: String?) {
         hasExited = true
+        restartRefusal = nil
         let unfinished = isWorking && !isClosed
         let carried = turnHostMessages
         turnHostMessages = HostMessageTally()

@@ -22,7 +22,13 @@ nonisolated struct ChatStartFailure: Equatable {
         /// message in place instead — which rides the documented control
         /// plane and needs no flag.
         case redoInstead
+        /// Nothing can start this tab: a fork that never launched has no
+        /// conversation to reconnect to.
+        case closeTab
     }
+
+    /// Whether the chat shows this in place of the history a fork inherited.
+    var replacesInheritedHistory: Bool { remedy == .redoInstead || remedy == .closeTab }
 
     /// The refusal `AgentLauncher` reports when it will not spawn into a
     /// directory Claude Code has no record of trusting.
@@ -31,6 +37,24 @@ nonisolated struct ChatStartFailure: Equatable {
             title: "This directory isn't trusted",
             detail: "Claude Code needs to ask about \((path as NSString).lastPathComponent) before it can run there, and this chat can't show that prompt.",
             remedy: .trustDirectory(path: path)
+        )
+    }
+
+    /// Checked before the spawn, whose own error names only the folder's last
+    /// component. The full path tells one worktree from another.
+    static func missingDirectory(path: String, isFork: Bool = false) -> ChatStartFailure {
+        let missing = "\((path as NSString).abbreviatingWithTildeInPath) no longer exists."
+        guard !isFork else {
+            return ChatStartFailure(
+                title: "This conversation couldn't be forked",
+                detail: "\(missing) Restore the folder, then fork again.",
+                remedy: .closeTab
+            )
+        }
+        return ChatStartFailure(
+            title: "This chat's folder is missing",
+            detail: "\(missing) Restore the folder to continue this chat.",
+            remedy: .retry
         )
     }
 

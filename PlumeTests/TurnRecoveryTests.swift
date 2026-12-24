@@ -567,6 +567,24 @@ struct TurnCutOffTests {
         #expect(second.turnRecovery.reason == nil)
     }
 
+    @Test func aFailedLaunchLeavesTheCutOffTurnForTheNextOne() async {
+        let tab = TaskTab(kind: .agent, orderIndex: 0)
+        markers.record(Date().addingTimeInterval(-60), tabID: tab.id)
+        let failed = makeSession(tab: tab)
+        failed.debugLineSink = nil
+        failed.turnRecovery.autoContinuesStoppedReplies = { true }
+        failed.failToLaunch(reason: "missing")
+
+        #expect(TurnCutOff.attach(to: failed, tab: tab, isResuming: true, markers: markers) == nil)
+        #expect(failed.turnRecovery.reason == nil)
+        #expect(failed.turnRecovery.autoContinueTask == nil)
+        failed.submit(text: "waiting")
+
+        let started = makeSession(tab: tab)
+        await TurnCutOff.attach(to: started, tab: tab, isResuming: true, markers: markers)?.value
+        #expect(started.turnRecovery.reason == .stoppedEarly(.cutOffByRelaunch))
+    }
+
     @Test func aLaunchCarryingAMessageShowsNothing() {
         let tab = TaskTab(kind: .agent, orderIndex: 0)
         markers.record(Date().addingTimeInterval(-60), tabID: tab.id)
