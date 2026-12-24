@@ -5,6 +5,7 @@ import Testing
 /// A working indicator that departs fades its host to zero alpha before the
 /// host returns to the pool. The piece that dequeues it next must draw.
 @MainActor
+@Suite(.hangGuard)
 struct ChatListHostPoolTests {
     @Test func aHostFreedByADepartingWorkingIndicatorDrawsWhenReused() async throws {
         let controller = ChatListController()
@@ -135,11 +136,12 @@ struct ChatListHostPoolTests {
         }
     }
 
+    /// Returns once `condition` holds, or fails when the time limit cancels
+    /// the test.
     private func waitUntil(_ condition: () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(10)
-        while !condition() {
-            try #require(Date() < deadline, "The working indicator never finished departing")
-            try await Task.sleep(for: .milliseconds(20))
+        while !condition(), !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(20))
         }
+        try #require(condition(), "The working indicator never finished departing")
     }
 }
