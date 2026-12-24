@@ -465,7 +465,8 @@ final class InProcessControlBackend: ControlBackend {
                    MenuShortcut.deviceIndependentFlags(mask) == wanted {
                     return item
                 }
-                if let submenu = item.submenu, let found = search(submenu) { return found }
+                // A service can share a chord with one of the app's own items.
+                if let submenu = item.submenu, submenu !== NSApp.servicesMenu, let found = search(submenu) { return found }
             }
             return nil
         }
