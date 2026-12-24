@@ -11,7 +11,7 @@ nonisolated enum SplitSnapping {
     /// Onto a snap point. Leaving one is slower, so the point reads as a
     /// notch the divider has to be pulled out of.
     static let snapIn = Spring(duration: 0.2, bounce: 0)
-    static let snapOut = Spring(duration: 0.6, bounce: 0)
+    static let snapOut = Spring(duration: 0.45, bounce: 0)
 
     /// Where a divider dragged to `leading` settles: the snap point whose
     /// region holds it, or `leading` itself.
@@ -47,10 +47,10 @@ nonisolated enum SplitSnapping {
 /// A divider drag in progress, and the spring that moves what is drawn.
 ///
 /// Entering a snap region pins the divider: the spring runs on its position,
-/// toward the snap point, starting with the drag's velocity, and the pointer
-/// moving inside the region doesn't move it. Leaving the region springs the
-/// gap between the divider and the pointer back to zero, so the divider
-/// catches up. Velocity carries across both hand-overs, so nothing jerks.
+/// toward the snap point, and the pointer moving inside the region doesn't
+/// move it. Leaving the region springs the gap between the divider and the
+/// pointer back to zero, so the divider catches up. Each hand-over starts
+/// the spring from rest, so it never overshoots the snap point.
 @MainActor
 @Observable
 final class SplitDividerDrag {
@@ -65,6 +65,10 @@ final class SplitDividerDrag {
     /// The leading width the offset is measured from: the pointer's during a
     /// drag, the committed one after it.
     private(set) var base: CGFloat = 0
+    /// Where the pointer had the divider at the last move, which is where
+    /// it is drawn now. A snap starts from there, not from the new pointer
+    /// position, which can already be past the snap point.
+    private var previousRaw: CGFloat?
 
     /// What to move the divider by from where the pointer, or the committed
     /// fraction, puts it.
@@ -77,27 +81,27 @@ final class SplitDividerDrag {
     func begin(in task: WorkTask) {
         taskID = task.id
         pinned = nil
+        previousRaw = nil
         spring.stop()
     }
 
-    /// `layout` supplies only the width and pane floors. `velocity` is the
-    /// pointer's, in points per second.
-    func move(toDividerX x: CGFloat, velocity: CGFloat, in layout: SplitLayout) {
+    /// `layout` supplies only the width and pane floors.
+    func move(toDividerX x: CGFloat, in layout: SplitLayout) {
         rawFraction = layout.fraction(forDividerAt: x.rounded())
         guard let (raw, point) = leadingWidths(in: layout) else { return }
-        let drawn = pinned == nil ? raw + spring.value : spring.value
-        let pointerVelocity = Double(velocity.clamped(to: -Self.maximumEntryVelocity...Self.maximumEntryVelocity))
+        let drawn = pinned == nil ? (previousRaw ?? raw) + spring.value : spring.value
         base = raw
+        previousRaw = raw
         switch (pinned, point) {
         case (nil, let point?):
             pinned = point
-            spring.start(from: drawn, velocity: spring.velocity + pointerVelocity, to: point, with: SplitSnapping.snapIn)
+            spring.start(from: drawn, velocity: 0, to: point, with: SplitSnapping.snapIn)
         case (_?, nil):
             pinned = nil
-            spring.start(from: drawn - raw, velocity: spring.velocity - pointerVelocity, to: 0, with: SplitSnapping.snapOut)
+            spring.start(from: drawn - raw, velocity: 0, to: 0, with: SplitSnapping.snapOut)
         case (let old?, let point?) where old != point:
             pinned = point
-            spring.start(from: drawn, velocity: spring.velocity, to: point, with: SplitSnapping.snapIn)
+            spring.start(from: drawn, velocity: 0, to: point, with: SplitSnapping.snapIn)
         default:
             break
         }
@@ -125,6 +129,7 @@ final class SplitDividerDrag {
     func cancel() {
         rawFraction = nil
         pinned = nil
+        previousRaw = nil
         spring.stop()
     }
 
@@ -138,9 +143,6 @@ final class SplitDividerDrag {
         taskID = nil
         cancel()
     }
-
-    /// A flick shouldn't fling the divider far past the snap point.
-    private static let maximumEntryVelocity: CGFloat = 3000
 
     /// Measured against `layout`'s current width, so a resize mid-drag
     /// still commits a snap point of the new width.
@@ -219,11 +221,5 @@ struct SnapSpringClock: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-    }
-}
-
-private extension Comparable {
-    func clamped(to range: ClosedRange<Self>) -> Self {
-        min(max(self, range.lowerBound), range.upperBound)
     }
 }
