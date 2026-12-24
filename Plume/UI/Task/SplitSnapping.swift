@@ -8,7 +8,10 @@ nonisolated enum SplitSnapping {
     static let ratios: [Double] = [1.0 / 3, 1.0 / 2, 2.0 / 3]
     /// The full width of each snap region, centered on its snap point.
     static let regionWidth: CGFloat = 48
-    static let spring = Spring(duration: 0.2, bounce: 0)
+    /// Onto a snap point. Leaving one is slower, so the point reads as a
+    /// notch the divider has to be pulled out of.
+    static let snapIn = Spring(duration: 0.2, bounce: 0)
+    static let snapOut = Spring(duration: 0.6, bounce: 0)
 
     /// Where a divider dragged to `leading` settles: the snap point whose
     /// region holds it, or `leading` itself.
@@ -88,13 +91,13 @@ final class SplitDividerDrag {
         switch (pinned, point) {
         case (nil, let point?):
             pinned = point
-            spring.start(from: drawn, velocity: spring.velocity + pointerVelocity, to: point)
+            spring.start(from: drawn, velocity: spring.velocity + pointerVelocity, to: point, with: SplitSnapping.snapIn)
         case (_?, nil):
             pinned = nil
-            spring.start(from: drawn - raw, velocity: spring.velocity - pointerVelocity, to: 0)
+            spring.start(from: drawn - raw, velocity: spring.velocity - pointerVelocity, to: 0, with: SplitSnapping.snapOut)
         case (let old?, let point?) where old != point:
             pinned = point
-            spring.start(from: drawn, velocity: spring.velocity, to: point)
+            spring.start(from: drawn, velocity: spring.velocity, to: point, with: SplitSnapping.snapIn)
         default:
             break
         }
@@ -108,9 +111,9 @@ final class SplitDividerDrag {
         TaskStore.setSplitFraction(layout.fraction(forDividerAt: committed), in: task)
         rawFraction = nil
         if pinned != nil {
-            spring.start(from: spring.value - committed, velocity: spring.velocity, to: 0)
+            spring.start(from: spring.value - committed, velocity: spring.velocity, to: 0, with: SplitSnapping.snapIn)
         } else {
-            spring.start(from: raw + spring.value - committed, velocity: spring.velocity, to: 0)
+            spring.start(from: raw + spring.value - committed, velocity: spring.velocity, to: 0, with: SplitSnapping.snapOut)
         }
         pinned = nil
         base = committed
@@ -162,8 +165,10 @@ final class SnapSpring {
 
     @ObservationIgnored private var target: CGFloat = 0
     @ObservationIgnored private var lastStep: Date?
+    @ObservationIgnored private var spring = SplitSnapping.snapIn
 
-    func start(from newValue: CGFloat, velocity newVelocity: Double, to newTarget: CGFloat) {
+    func start(from newValue: CGFloat, velocity newVelocity: Double, to newTarget: CGFloat, with newSpring: Spring) {
+        spring = newSpring
         value = newValue
         velocity = newVelocity
         target = newTarget
@@ -188,7 +193,7 @@ final class SnapSpring {
         let delta = min(date.timeIntervalSince(lastStep), 0.1)
         guard delta > 0 else { return }
         var next = Double(value)
-        SplitSnapping.spring.update(value: &next, velocity: &velocity, target: Double(target), deltaTime: delta)
+        spring.update(value: &next, velocity: &velocity, target: Double(target), deltaTime: delta)
         if abs(next - Double(target)) < 0.25, abs(velocity) < 2 {
             finish()
         } else {

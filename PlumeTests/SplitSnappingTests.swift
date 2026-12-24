@@ -174,6 +174,25 @@ struct SplitDividerDragTests {
     }
 
     @Test(.enabled(if: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion))
+    func leavingARegionSpringsSlowerThanEntering() {
+        func remainingGapAfterATenthOfASecond(_ drag: SplitDividerDrag) -> CGFloat {
+            let gap = abs(drag.pinned.map { $0 - (drag.base + drag.offset) } ?? drag.offset)
+            let start = Date()
+            drag.spring.step(to: start)
+            drag.spring.step(to: start.addingTimeInterval(0.1))
+            return abs(drag.pinned.map { drag.spring.value - $0 } ?? drag.offset) / gap
+        }
+        let entering = SplitDividerDrag()
+        entering.move(toDividerX: 800, velocity: 0, in: layout(0.5))
+        entering.move(toDividerX: 770, velocity: 0, in: layout(0.5))
+        let leaving = SplitDividerDrag()
+        leaving.move(toDividerX: 770, velocity: 0, in: layout(0.5))
+        settle(leaving)
+        leaving.move(toDividerX: 800, velocity: 0, in: layout(0.5))
+        #expect(remainingGapAfterATenthOfASecond(leaving) > remainingGapAfterATenthOfASecond(entering))
+    }
+
+    @Test(.enabled(if: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion))
     func enteringARegionCarriesTheDragsVelocity() {
         func drawnAfterOneFrame(velocity: CGFloat) -> CGFloat {
             let drag = SplitDividerDrag()
