@@ -444,7 +444,7 @@ struct IssuesStateTests {
 
         await fixture.setFailure("detail")
         session.draft = ""
-        session.draft = "Once only"
+        session.draft = "Once only\n"
         session.post()
         await session.request?.value
         #expect(session.saveError == nil)

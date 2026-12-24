@@ -76,9 +76,9 @@ The label menu combines team and workspace labels by ID. It includes child label
 
 Plume sends each change by issue ID to the selected workspace. It merges detail and update responses into the sync cache and shows new comments after Linear accepts them. The cache stores the description summary only. Comments and full descriptions stay in memory.
 
-A write can succeed even though its reply never arrives, so Plume reads the issue again after a failed write too. Each comment carries an ID that Plume generates. Posting the same text again after a failure reuses the ID, so Linear can't store the comment twice. Linear documents no error code for an ID already in use. When Linear refuses a comment, Plume looks the ID up and treats a match as success.
+A write can succeed even though its reply never arrives, so Plume reads the issue again after a failed write too. Each comment carries an ID that Plume generates. Posting the same text again after a failure reuses the ID, so Linear can't store the comment twice. Changed text gets a new ID, because Linear would keep the old text under the old one. Linear documents no error code for an ID already in use. When Linear refuses a comment, Plume looks the ID up and treats a match as success.
 
-`DraftStore` keeps an unsent comment, with the ID of its last attempt, per workspace, Linear user and issue. The draft outlives the issue's tab, its window and the app. Removing the account or connecting a different Linear user deletes it. Replacing the key of the same user keeps drafts and reloads the list and open issues.
+`DraftStore` keeps an unsent comment, with the ID of its last attempt, per workspace, Linear user and issue. The draft outlives the issue's tab, its window and the app. Removing the account or connecting a different Linear user deletes it. Replacing the key of the same user keeps drafts and reloads the list and open issues. An account saved without a viewer ID gains one with its next key, and Plume then deletes its drafts, because it can't tell whether the user is the same.
 
 Read access is enough to browse. To edit properties or post a comment, use a key that permits the operation on that team. An HTTP 403 on a write leaves sync and reads available.
 

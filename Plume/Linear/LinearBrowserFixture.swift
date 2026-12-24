@@ -208,7 +208,7 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
             self.remoteComment = nil
             _ = try appendComment(issueID: issueID, body: remoteComment, author: Self.users[1])
         }
-        let rich = issue.number == 123
+        let rich = issueID == "APP-123"
         var activity = [
             LinearBrowserActivity(
                 id: "created", author: Self.users[0].name, action: "created this issue",

@@ -449,9 +449,12 @@ final class IssueDetailState {
 
     func post() {
         let body = draft
-        guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        let earlier = savedDraft.attempt.flatMap { $0.body == body ? $0 : nil }
-        let attempt = earlier ?? IssueDraft.Attempt(id: UUID().uuidString.lowercased(), body: body)
+        let words = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else { return }
+        let earlier = savedDraft.attempt.flatMap {
+            $0.body.trimmingCharacters(in: .whitespacesAndNewlines) == words ? $0.id : nil
+        }
+        let attempt = IssueDraft.Attempt(id: earlier ?? UUID().uuidString.lowercased(), body: body)
         save(commentID: attempt.id) {
             self.savedDraft.attempt = attempt
             let comment = try await self.store.browserComment(
