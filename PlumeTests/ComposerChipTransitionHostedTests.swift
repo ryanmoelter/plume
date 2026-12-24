@@ -104,7 +104,7 @@ struct ComposerChipTransitionHostedTests {
         #expect(harness.transition.captureCount == 2)
         #expect(harness.transition.lastPlan != nil)
         #expect(harness.transition.isRunning)
-        #expect(harness.view.alphaValue == 0)
+        #expect(harness.transition.hidesText)
         #expect(!harness.overlay.isEmpty)
         #expect(harness.view.textLayoutManager != nil)
     }
@@ -115,10 +115,7 @@ struct ComposerChipTransitionHostedTests {
         let view = harness.view
         let rect = view.visibleRect
         let expected = try #require(view.bitmapImageRepForCachingDisplay(in: rect))
-        // A capture honors the view's alpha, which the transition holds at 0.
-        view.alphaValue = 1
         view.cacheDisplay(in: rect, to: expected)
-        view.alphaValue = 0
 
         let overlay = harness.overlay
         let rendered = try #require(NSBitmapImageRep(
@@ -194,7 +191,7 @@ struct ComposerChipTransitionHostedTests {
         harness.host.layoutSubtreeIfNeeded()
 
         #expect(harness.transition.isRunning)
-        #expect(harness.view.alphaValue == 0)
+        #expect(harness.transition.hidesText)
         #expect(harness.transition.captureCount == captures + 1)
         let (inked, mismatched) = try compareOverlay(harness)
         #expect(inked > 50)
@@ -251,7 +248,7 @@ struct ComposerChipTransitionHostedTests {
         harness.type("x")
 
         #expect(!harness.transition.isRunning)
-        #expect(harness.view.alphaValue == 1)
+        #expect(!harness.transition.hidesText)
         #expect(harness.overlay.isEmpty)
         let expected = (Self.text as NSString).replacingCharacters(in: NSRange(location: caret, length: 0), with: "x")
         #expect(harness.view.string == expected)
@@ -283,7 +280,7 @@ struct ComposerChipTransitionHostedTests {
         harness.type("Some plain prose, typed a key at a time.")
 
         #expect(harness.transition.captureCount == 0)
-        #expect(harness.view.alphaValue == 1)
+        #expect(!harness.transition.hidesText)
     }
 
     @Test func theMarkdownTabHasNoTransition() {

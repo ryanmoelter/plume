@@ -14,6 +14,8 @@ protocol ComposerChipTransitioning: AnyObject {
     /// Called before a restyle applies new chips, while the old ones still
     /// show.
     func chipsWillChange(from old: [ComposerReferenceChip], to new: [ComposerReferenceChip], in textView: MarkdownTextView)
+    /// Called before a restyle that doesn't animate applies new chips.
+    func chipsWillChangeAtOnce(from old: [ComposerReferenceChip], to new: [ComposerReferenceChip])
     /// Called once a restyle's chips are styled, laid out and fitted.
     func chipsDidSettle(in textView: MarkdownTextView)
     func selectionDidChange(_ ranges: [NSValue])
@@ -43,6 +45,16 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
     var durationOverride: CFTimeInterval?
     private(set) var captureCount = 0
     private(set) var lastPlan: ComposerChipTransition.Plan?
+    /// Who ended each transition, innermost frame first.
+    private(set) var finishCallers: [String] = []
+    /// Whether the before image hid the text at each after capture.
+    private(set) var coveredAtCapture: [Bool] = []
+
+    private static func symbolName(_ frame: String) -> String {
+        let fields = frame.split(separator: " ", omittingEmptySubsequences: true)
+        guard fields.count > 3 else { return frame }
+        return String(fields[3])
+    }
     #endif
 
     var isEnabled: Bool {
@@ -130,6 +142,14 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         armed = captureBefore(spans: spans, edit: nil, in: textView)
     }
 
+    /// Chips also compare unequal when only their accent color was rebuilt,
+    /// which `ThemeChrome.accentNSColor` does on every call, so only a change
+    /// in what they lay out ends the transition.
+    func chipsWillChangeAtOnce(from old: [ComposerReferenceChip], to new: [ComposerReferenceChip]) {
+        guard old.map({ Self.key($0) }) != new.map({ Self.key($0) }) else { return }
+        finish()
+    }
+
     func chipsDidSettle(in textView: MarkdownTextView) {
         if let editVersion, textView.textVersion != editVersion {
             self.editVersion = nil
@@ -149,13 +169,28 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
     func finish() {
         armed = nil
         guard running != nil else { return }
+        #if DEBUG
+        let caller = Thread.callStackSymbols.dropFirst().prefix(3).map(Self.symbolName).joined(separator: " < ")
+        finishCallers.append(caller)
+        Log.app.debug("chip-transition finish caller=\(caller, privacy: .public)")
+        #endif
         running = nil
+        reveal()
+    }
+
+    private func reveal() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         overlay.clear()
-        textView?.alphaValue = 1
+        hiddenView?.alphaValue = 1
         CATransaction.commit()
     }
+
+    /// The clip view rather than the text view, because a capture of the
+    /// text view honors its own alpha.
+    private var hiddenView: NSView? { textView?.enclosingScrollView?.contentView }
+
+    var hidesText: Bool { hiddenView?.alphaValue == 0 }
 
     private func finish(token: Int) {
         if running?.token == token { finish() }
@@ -194,13 +229,9 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
 
     private func capture(_ textView: NSView, _ rect: CGRect) -> Capture? {
         guard let rep = textView.bitmapImageRepForCachingDisplay(in: rect) else { return nil }
-        // A capture honors the view's alpha, which a running transition holds at 0.
-        let alpha = textView.alphaValue
-        textView.alphaValue = 1
         textView.effectiveAppearance.performAsCurrentDrawingAppearance {
             textView.cacheDisplay(in: rect, to: rep)
         }
-        textView.alphaValue = alpha
         #if DEBUG
         captureCount += 1
         #endif
@@ -291,6 +322,38 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         ), in: textView)
     }
 
+    /// The text view already shows the new chips, and capturing them can
+    /// commit a frame. Until the pieces go up, that frame shows the before
+    /// image over the hidden text instead. A rebuild keeps its pieces.
+    private func coverWithBefore(_ before: Capture) {
+        guard overlay.isEmpty else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        updateOffset()
+        let layer = CALayer()
+        layer.contents = before.image
+        layer.contentsScale = before.scale
+        layer.frame = before.rect
+        overlay.content.addSublayer(layer)
+        hiddenView?.alphaValue = 0
+        CATransaction.commit()
+    }
+
+    private func captureAfter(_ textView: MarkdownTextView, _ rect: CGRect) -> Capture? {
+        #if DEBUG
+        coveredAtCapture.append(hidesText && !overlay.isEmpty)
+        #endif
+        return capture(textView, rect)
+    }
+
+    private func abandon() {
+        #if DEBUG
+        Log.app.debug("chip-transition abandon running=\(self.running != nil, privacy: .public)")
+        #endif
+        running = nil
+        reveal()
+    }
+
     /// Re-takes the after image when the composer grows or shrinks
     /// mid-transition, and carries on from the same moment.
     func composerDidResize() {
@@ -302,7 +365,8 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         let clock = ContinuousClock()
         let started = clock.now
         let visible = textView.visibleRect
-        guard visible.width > 0, visible.height > 0 else { return finish() }
+        guard visible.width > 0, visible.height > 0 else { return abandon() }
+        coverWithBefore(state.before.capture)
         let geometry = readGeometry(in: textView, rect: visible, ranges: state.before.spans.map(\.new))
         guard let plan = ComposerChipTransition.plan(
             old: state.before.geometry,
@@ -312,7 +376,7 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
             allowsMotion: state.allowsMotion,
             visibleRect: visible,
             columnEnd: ComposerDecorations.columnEnd(of: textView)
-        ), let after = capture(textView, visible) else { return finish() }
+        ), let after = captureAfter(textView, visible) else { return abandon() }
         #if DEBUG
         lastPlan = plan
         let elapsed = (clock.now - started).components
@@ -351,7 +415,6 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         case .crossfade(let region):
             animator.crossfade(region)
         }
-        textView.alphaValue = 0
         CATransaction.commit()
         running = state
         // The completion block may never run if the window stops drawing, and
@@ -454,6 +517,20 @@ private struct PieceAnimator {
         return clip
     }
 
+    /// The composer shrank below the old text, which then ends at its
+    /// bottom edge. A fade there reads as the text leaving, where a hard
+    /// edge reads as a line cut in half.
+    private func fadeBottom(of piece: CALayer) {
+        let mask = CAGradientLayer()
+        mask.frame = piece.bounds
+        let fade = min(Self.overflowFade, piece.bounds.height / 2) / max(piece.bounds.height, 1)
+        mask.colors = [CGColor(gray: 0, alpha: 1), CGColor(gray: 0, alpha: 1), CGColor(gray: 0, alpha: 0)]
+        mask.locations = [0, NSNumber(value: 1 - fade), 1]
+        piece.mask = mask
+    }
+
+    static let overflowFade: CGFloat = 12
+
     func slide(_ run: ComposerChipTransition.RunSlide) {
         guard let piece = piece(after, run.source) else { return }
         animate(piece, "transform.translation.x", from: -run.dx, to: 0)
@@ -462,6 +539,9 @@ private struct PieceAnimator {
 
     func crossfade(_ region: CGRect) {
         if let old = piece(before, region) {
+            if before.rect.maxY > region.maxY + 0.5, region.maxY >= after.rect.maxY - 0.5 {
+                fadeBottom(of: old)
+            }
             old.opacity = 0
             animate(old, "opacity", from: 1, to: 0, timing: Self.fadeOut)
             add(old)

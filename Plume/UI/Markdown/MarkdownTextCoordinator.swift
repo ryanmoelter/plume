@@ -148,7 +148,7 @@ class MarkdownTextCoordinator: NSObject, NSTextViewDelegate {
             if animatesChips {
                 transition.chipsWillChange(from: markdown.referenceChips, to: chips, in: markdown)
             } else {
-                transition.finish()
+                transition.chipsWillChangeAtOnce(from: markdown.referenceChips, to: chips)
             }
         }
         let unchanged = (textView as? MarkdownTextView)?.takeUnchangedEnds()
