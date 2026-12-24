@@ -50,11 +50,13 @@ nonisolated enum ComposerChipTransition {
         var new: NSRange
         /// The edit writes inside the span, so its text changes too.
         var touchesEdit: Bool
+        /// One chip before and after, so its wash stays through the change.
+        var keepsChip = false
     }
 
     static func changedSpans(old: [Chip], new: [Chip], edit: Edit?) -> [ChangedSpan] {
         var remainingNew = new
-        var items: [(old: NSRange?, new: NSRange?, touches: Bool)] = []
+        var items: [(old: NSRange?, new: NSRange?, touches: Bool, keepsChip: Bool)] = []
         for chip in old {
             let mapped = edit.map { $0.mapping(chip.range) } ?? chip.range
             if let mapped, let index = remainingNew.firstIndex(where: { $0.range == mapped }) {
@@ -64,15 +66,15 @@ nonisolated enum ComposerChipTransition {
                     remainingNew.remove(at: index)
                     continue
                 }
-                items.append((chip.range, remainingNew[index].range, false))
+                items.append((chip.range, remainingNew[index].range, false, true))
                 remainingNew.remove(at: index)
                 continue
             }
-            items.append((chip.range, mapped, mapped == nil))
+            items.append((chip.range, mapped, mapped == nil, false))
         }
         for chip in remainingNew {
             let unmapped = edit.map { $0.unmapping(chip.range) } ?? chip.range
-            items.append((unmapped, chip.range, unmapped == nil))
+            items.append((unmapped, chip.range, unmapped == nil, false))
         }
         guard !items.isEmpty else { return [] }
 
@@ -83,7 +85,7 @@ nonisolated enum ComposerChipTransition {
             if let edit {
                 touches = touches || intersects(edit.range, old) || intersects(edit.newRange, new)
             }
-            return ChangedSpan(old: old, new: new, touchesEdit: touches)
+            return ChangedSpan(old: old, new: new, touchesEdit: touches, keepsChip: item.keepsChip)
         }
         spans.sort { $0.new.location < $1.new.location }
         var merged: [ChangedSpan] = []
@@ -161,10 +163,12 @@ nonisolated enum ComposerChipTransition {
         /// geometry's lines, or nil when it isn't among them.
         var startLine: Int?
         var endLine: Int?
-        /// Just left of the chip's wash, where the text before it ends.
+        /// `washInset` left of the chip's wash, where the text before it ends.
         var left: CGFloat
         /// Where the text after the span starts.
         var end: CGFloat
+
+        static let washInset: CGFloat = 1
     }
 
     struct Geometry: Equatable, Sendable {
@@ -178,6 +182,14 @@ nonisolated enum ComposerChipTransition {
         /// The chip's region in the old image.
         var old: CGRect
         /// The chip's region in the new image.
+        var new: CGRect
+        /// Set when a chip shows on both sides.
+        var wash: WashSlide?
+    }
+
+    /// A chip's wash, resized from its old rect to its new one.
+    struct WashSlide: Equatable, Sendable {
+        var old: CGRect
         var new: CGRect
     }
 
@@ -197,21 +209,23 @@ nonisolated enum ComposerChipTransition {
     }
 
     /// Nil when the change can't slide, or no changed span is on screen
-    /// before or after.
+    /// before or after. `overhang` is how far descenders draw below a line's
+    /// rect, which the pieces take along.
     static func slides(
         old: Geometry,
         new: Geometry,
         spans: [ChangedSpan],
         edit: Edit?,
         visibleRect: CGRect,
-        columnEnd: CGFloat
+        columnEnd: CGFloat,
+        overhang: CGFloat = 0
     ) -> [LineSlide]? {
         let isVisible = zip(old.spans, new.spans).contains { o, n in
             o.startLine != nil || o.endLine != nil || n.startLine != nil || n.endLine != nil
         }
         guard isVisible, old.spans.count == spans.count, new.spans.count == spans.count else { return nil }
         guard !spans.contains(where: \.touchesEdit), sameLineBreaks(old, new, edit: edit) else { return nil }
-        return lineSlides(old: old, new: new, columnEnd: columnEnd, visibleRect: visibleRect)
+        return lineSlides(old: old, new: new, spans: spans, columnEnd: columnEnd, visibleRect: visibleRect, overhang: overhang)
     }
 
     private static func sameLine(_ old: LineGeometry, _ new: LineGeometry, edit: Edit?) -> Bool {
@@ -225,15 +239,29 @@ nonisolated enum ComposerChipTransition {
         old.lines.count == new.lines.count && zip(old.lines, new.lines).allSatisfy { sameLine($0, $1, edit: edit) }
     }
 
-    private static func lineSlides(old: Geometry, new: Geometry, columnEnd: CGFloat, visibleRect: CGRect) -> [LineSlide]? {
-        var byLine: [Int: [(old: SpanGeometry, new: SpanGeometry)]] = [:]
-        for (o, n) in zip(old.spans, new.spans) {
+    private static func lineSlides(
+        old: Geometry,
+        new: Geometry,
+        spans: [ChangedSpan],
+        columnEnd: CGFloat,
+        visibleRect: CGRect,
+        overhang: CGFloat
+    ) -> [LineSlide]? {
+        var byLine: [Int: [(old: SpanGeometry, new: SpanGeometry, keepsChip: Bool)]] = [:]
+        for ((o, n), span) in zip(zip(old.spans, new.spans), spans) {
             guard let line = n.startLine, o.startLine == line, o.endLine == line, n.endLine == line else { return nil }
-            byLine[line, default: []].append((o, n))
+            byLine[line, default: []].append((o, n, span.keepsChip))
         }
         var slides: [LineSlide] = []
         for line in byLine.keys.sorted() {
-            let rect = new.lines[line].rect
+            let lineRect = new.lines[line].rect
+            // Below the overhang of a changed line above, so no row is in two holes.
+            let top = max(lineRect.minY, slides.last?.hole.maxY ?? lineRect.minY)
+            let rect = CGRect(x: lineRect.minX, y: top, width: lineRect.width, height: lineRect.maxY + overhang - top)
+            func wash(_ span: SpanGeometry) -> CGRect {
+                let left = span.left + SpanGeometry.washInset
+                return CGRect(x: left, y: lineRect.minY, width: max(0, min(span.end, columnEnd) - left), height: lineRect.height)
+            }
             let items = byLine[line]!.sorted { $0.new.left < $1.new.left }
             let first = min(items[0].old.left, items[0].new.left)
             var chips: [ChipSlide] = []
@@ -245,7 +273,8 @@ nonisolated enum ComposerChipTransition {
                 guard item.old.end >= oldLeft, item.new.end >= newLeft else { return nil }
                 chips.append(ChipSlide(
                     old: CGRect(x: oldLeft, y: rect.minY, width: item.old.end - oldLeft, height: rect.height),
-                    new: CGRect(x: newLeft, y: rect.minY, width: item.new.end - newLeft, height: rect.height)
+                    new: CGRect(x: newLeft, y: rect.minY, width: item.new.end - newLeft, height: rect.height),
+                    wash: item.keepsChip ? WashSlide(old: wash(item.old), new: wash(item.new)) : nil
                 ))
                 right = max(right, item.old.end, item.new.end)
                 let runEnd = index + 1 < items.count ? items[index + 1].new.left : columnEnd

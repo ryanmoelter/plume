@@ -26,7 +26,7 @@ struct ComposerChipTransitionTests {
 
     @Test func aTitleArrivingIsOneSpan() {
         let spans = T.changedSpans(old: [chip(4, 8)], new: [chip(4, 8, title: "Add chips")], edit: nil)
-        #expect(spans == [T.ChangedSpan(old: NSRange(location: 4, length: 8), new: NSRange(location: 4, length: 8), touchesEdit: false)])
+        #expect(spans == [T.ChangedSpan(old: NSRange(location: 4, length: 8), new: NSRange(location: 4, length: 8), touchesEdit: false, keepsChip: true)])
     }
 
     @Test func theCaretEnteringAChipTurnsItToText() {
@@ -136,6 +136,50 @@ struct ComposerChipTransitionTests {
 
     @Test func anEditInsideASpanDoesNotSlide() {
         #expect(slides(old: [span(50, 80)], new: [span(50, 120)], touches: true) == nil)
+    }
+
+    @Test func aChipOnBothSidesKeepsOneWash() throws {
+        var spans = changed(1)
+        spans[0].keepsChip = true
+        let lines = try #require(T.slides(
+            old: T.Geometry(lines: threeLines, spans: [span(50, 80)]),
+            new: T.Geometry(lines: threeLines, spans: [span(50, 320)]),
+            spans: spans,
+            edit: nil,
+            visibleRect: visible,
+            columnEnd: columnEnd
+        ))
+        #expect(lines[0].chips.first?.wash == T.WashSlide(
+            old: CGRect(x: 51, y: 0, width: 29, height: 16),
+            new: CGRect(x: 51, y: 0, width: columnEnd - 51, height: 16)
+        ))
+    }
+
+    /// The first line's descenders reach into the second, so the second's
+    /// pieces start below them and no row is drawn twice.
+    @Test func twoChangedLinesInARowShareNoRow() throws {
+        let lines = try #require(T.slides(
+            old: T.Geometry(lines: threeLines, spans: [span(50, 80), span(20, 40, line: 1)]),
+            new: T.Geometry(lines: threeLines, spans: [span(50, 120), span(20, 90, line: 1)]),
+            spans: changed(2),
+            edit: nil,
+            visibleRect: visible,
+            columnEnd: columnEnd,
+            overhang: 0.5
+        ))
+        #expect(lines.map(\.hole.minY) == [0, 16.5])
+        #expect(lines.map(\.hole.maxY) == [16.5, 32.5])
+        for line in lines {
+            for rect in line.chips.flatMap({ [$0.old, $0.new] }) + line.runs.map(\.source) {
+                #expect(rect.minY == line.hole.minY)
+                #expect(rect.maxY == line.hole.maxY)
+            }
+        }
+        let base = T.baseRects(in: visible, excluding: lines.map(\.hole))
+        let pieces = base + lines.map(\.hole)
+        for (index, piece) in pieces.enumerated() {
+            #expect(!pieces.dropFirst(index + 1).contains { !$0.intersection(piece).isEmpty })
+        }
     }
 
     @Test func baseRectsLeaveTheHolesOut() {

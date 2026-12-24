@@ -32,6 +32,9 @@ class MarkdownTextView: NSTextView {
         }
     }
 
+    /// Off only while a chip transition captures what a chip draws over its wash.
+    var drawsChipWashes = true
+
     private let referenceToolTips = ComposerReferenceToolTips()
 
     /// What the last draw spent finding decoration rects, in a debug build.
@@ -167,7 +170,7 @@ class MarkdownTextView: NSTextView {
             decorations = markdownMetrics.map { self.decorations(metrics: $0, in: rect.union(visibleRect)) }
         }
         if let decorations, let markdownMetrics {
-            ComposerDecorations.draw(decorations, in: rect, metrics: markdownMetrics)
+            ComposerDecorations.draw(decorations, in: rect, metrics: markdownMetrics, drawsChipWashes: drawsChipWashes)
         }
         referenceToolTips.update(decorations?.referenceChips ?? [], in: self)
         guard let placeholderText, let font = self.font else { return }

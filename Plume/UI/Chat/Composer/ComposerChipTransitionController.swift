@@ -63,6 +63,8 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
 
     private struct Before {
         var capture: Capture
+        /// `capture` with no chip washes, when a chip stays through the change.
+        var unwashed: Capture?
         var geometry: ComposerChipTransition.Geometry
         var spans: [ComposerChipTransition.ChangedSpan]
         var edit: ComposerChipTransition.Edit?
@@ -220,7 +222,8 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         guard geometry.spans.contains(where: { $0.startLine != nil || $0.endLine != nil }),
               let capture = capture(textView, rect)
         else { return nil }
-        return Before(capture: capture, geometry: geometry, spans: spans, edit: edit, contentHeight: contentHeight(of: textView))
+        let unwashed = spans.contains(where: \.keepsChip) ? captureUnwashed(textView, rect) : nil
+        return Before(capture: capture, unwashed: unwashed, geometry: geometry, spans: spans, edit: edit, contentHeight: contentHeight(of: textView))
     }
 
     private func contentHeight(of textView: NSTextView) -> CGFloat {
@@ -239,6 +242,12 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         #endif
         guard let image = rep.cgImage, rect.width > 0 else { return nil }
         return Capture(image: image, rect: rect, scale: CGFloat(image.width) / rect.width)
+    }
+
+    private func captureUnwashed(_ textView: MarkdownTextView, _ rect: CGRect) -> Capture? {
+        textView.drawsChipWashes = false
+        defer { textView.drawsChipWashes = true }
+        return capture(textView, rect)
     }
 
     // MARK: Geometry
@@ -295,7 +304,7 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
             let endLine = range.length > 0 ? lineIndex(containing: NSMaxRange(range) - 1) : startLine
             // The layout splits a kern evenly between the carets on its two
             // sides, so a glyph edge sits half the kern from its caret.
-            let left = startLine.map { x(at: range.location, on: $0) - kern(at: range.location - 1) / 2 - 1 } ?? 0
+            let left = startLine.map { x(at: range.location, on: $0) - kern(at: range.location - 1) / 2 - ComposerChipTransition.SpanGeometry.washInset } ?? 0
             let end = endLine.map { x(at: NSMaxRange(range), on: $0) + kern(at: NSMaxRange(range) - 1) / 2 } ?? 0
             return .init(startLine: startLine, endLine: endLine, left: left, end: end)
         }
@@ -316,11 +325,14 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
                   spans: before.spans,
                   edit: before.edit,
                   visibleRect: visible,
-                  columnEnd: ComposerDecorations.columnEnd(of: textView)
+                  columnEnd: ComposerDecorations.columnEnd(of: textView),
+                  // Descenders draw one device pixel below the line.
+                  overhang: 1 / before.capture.scale
               )
         else { return }
         cover(textView, with: before.capture)
         guard let after = captureAfter(textView, visible) else { return reveal() }
+        let afterUnwashed = before.unwashed == nil ? nil : captureUnwashed(textView, visible)
         var duration = Self.duration * SwitchTransitionStyle.slowFactor
         #if DEBUG
         if let durationOverride { duration = durationOverride }
@@ -340,7 +352,10 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
             beginTime: overlay.content.convertTime(startTime, from: nil),
             layer: overlay.content,
             before: before.capture,
-            after: after
+            after: after,
+            unwashed: before.unwashed.flatMap { before in afterUnwashed.map { (before, $0) } },
+            washColors: washColors(of: textView),
+            washCornerRadius: textView.markdownMetrics?.chipCornerRadius ?? 0
         )
         for base in ComposerChipTransition.baseRects(in: after.rect, excluding: lines.map(\.hole)) {
             animator.add(animator.piece(after, base))
@@ -362,6 +377,15 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.25) { [weak self] in
             self?.finish(token: token)
         }
+    }
+
+    /// Bottom to top.
+    private func washColors(of textView: MarkdownTextView) -> [CGColor] {
+        var colors: [CGColor] = []
+        textView.effectiveAppearance.performAsCurrentDrawingAppearance {
+            colors = [ComposerMarkdownMetrics.codeBackground, textView.referenceChips.first?.wash].compactMap { $0?.cgColor }
+        }
+        return colors
     }
 
     /// The text view already shows the new chips, and capturing them can
@@ -405,6 +429,10 @@ private struct PieceAnimator {
     let layer: CALayer
     let before: Capture
     let after: Capture
+    /// Both captures with no chip washes, when a chip stays through the change.
+    let unwashed: (before: Capture, after: Capture)?
+    let washColors: [CGColor]
+    let washCornerRadius: CGFloat
 
     static let motion = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
     /// A fade-out that lags the fade-in, so text both sides share never
@@ -453,8 +481,14 @@ private struct PieceAnimator {
 
     /// Both crops sit in a clip that moves and resizes from the chip's old
     /// region to its new one, so neither draws over the text sliding beside
-    /// it.
+    /// it. A chip on both sides keeps one wash under them, since two fading
+    /// washes would overlap brighter than either.
     func slide(_ chip: ComposerChipTransition.ChipSlide) {
+        var (before, after) = (before, after)
+        if let wash = chip.wash, let unwashed {
+            slide(wash)
+            (before, after) = unwashed
+        }
         if let old = piece(before, chip.old) {
             let clip = self.clip(old, from: chip.old, chip: chip)
             clip.opacity = 0
@@ -466,6 +500,23 @@ private struct PieceAnimator {
             animate(clip, "opacity", from: 0, to: 1)
             add(clip)
         }
+    }
+
+    private func slide(_ wash: ComposerChipTransition.WashSlide) {
+        let layer = CALayer()
+        layer.masksToBounds = true
+        layer.cornerRadius = washCornerRadius
+        layer.anchorPoint = .zero
+        layer.frame = wash.new
+        for color in washColors {
+            let fill = CALayer()
+            fill.backgroundColor = color
+            fill.frame = CGRect(x: 0, y: 0, width: max(wash.old.width, wash.new.width), height: wash.new.height)
+            layer.addSublayer(fill)
+        }
+        animate(layer, "bounds.size.width", from: wash.old.width, to: wash.new.width)
+        animate(layer, "transform.translation.x", from: wash.old.minX - wash.new.minX, to: 0)
+        add(layer)
     }
 
     /// `piece`, cropped from `source`, in a clip that ends on the chip's new
