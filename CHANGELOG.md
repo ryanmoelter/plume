@@ -1,5 +1,76 @@
 # Changelog
 
+## 0.22.0 (54)
+
+- Collapse agents' work between turns
+  - Summarize a finished turn using Apple Intelligence on your Mac (Settings > Visuals > Collapsed turn summaries)
+- Search your conversations
+  - Search a single conversation with ⌘F
+  - Search all conversations from the sidebar with ⌘⇧F
+- Switch tasks and tabs faster, with smoother transitions
+- View and edit markdown files in their own tab
+  - Find, open, and create markdown files with ⌘O
+  - Let agents open a file with `plume open <file.md>`
+- Offer to continue automatically
+  - When a Claude usage limit resets
+  - When a reply gets stopped early
+- Support Opus 5.6 and Sonnet 5.6
+- Start subagents in from any supported provider from any other provider
+  - Similar to child sessions
+- Antigravity support (Beta)
+  - Chat with Antigravity in Plume, with its quota in the sidebar and statusline
+- Better Codex support
+  - Bring Codex chats roughly up to parity with Claude chats
+- Show iOS Simulators in a device tab, similar to Android devices
+- Show branch/PR stacks in the info pane
+  - Show the stacked PRs related to the current branch
+  - Show which branches need a restack
+- Nest child sessions under their parent
+- Better show what's running in the background
+  - Show when an agent is waiting on background work, like a build or test run
+  - Show tabs that only have monitors running as Monitoring
+  - Show what a running subagent is doing in its row
+  - Show a background task's output
+- Better Remote Control controls
+  - Turn it on for every new session in Settings > Agents
+  - Turn it on or off for an agent and all its children at once
+  - Reconnect when resuming a conversation
+- Clean up the chat's spacing
+- Move a chat to another folder with `/cd`
+- Labs: Open Claude artifacts and other web pages in a tab beside the chat
+  - Turn on in Settings > Labs
+  - Import your Claude sign-in from Firefox, since Google sign-in doesn't work in Plume
+  - Let agents open a page with `plume open <url>`
+- Show images, videos and collapsible sections in pull requests
+- Show when auto mode blocked an action, and offer Manual mode when it blocks too many
+- Trust a folder for Claude Code right from the error screen
+- Let agents check your Claude usage with `plume quota`
+- Misc fixes
+  - Put new tasks at the top of their group
+  - Fix "approve with feedback" not sending the feedback immediately
+  - Show sent messages optimistically, immediately
+  - Fix Claude child sessions starting on older Opus or Sonnet model versions
+  - Fold long messages you send after 10 lines
+  - Keep quota bars untinted when usage is behind pace
+  - Highlight the selected agent in a task's sidebar row instead of the whole task
+  - Show artifact links as chips with their titles, and list them in the info pane
+  - Better size reference chips (e.g. PR or issue chip) in the composer and chat
+  - Turn an accepted mention into a chip right away, without another keystroke
+  - Match `@` file mentions fuzzily, so `@frst` finds `first.md`
+  - Keep a draft's group, project and folder when you leave Home and come back
+  - Open Home from a group's + button, instead of creating an empty task
+  - Reset Home's model, effort and permission mode to the provider's defaults after starting a chat
+  - Open the model menu more quickly
+  - Keep the plan panel open and its feedback text when you switch tabs
+  - Keep subagents working through a compaction
+  - Show every tool call when an agent runs several at once
+  - Find conversations in folders whose path has a space or accent
+  - Close a device tab when its lease is released
+  - Keep one `plume devices` lease per Android phone, whether it's on USB or Wi-Fi
+  - Support bare repositories under any name in `plume wt`
+  - Fix "No Folder" in the Review tab (Labs)
+  - Use more consistent language and title case in menus
+
 ## 0.22.0-beta.5 (53)
 
 - Tweak turn folding to show more info while an agent works
