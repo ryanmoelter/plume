@@ -175,6 +175,9 @@ struct QueuedMessageStack: View, ThemedView {
             .padding(.bottom, items.isEmpty ? 0 : bottomSpacing)
             .frame(maxWidth: .infinity, minHeight: viewportHeight)
             .animation(animation, value: items.map(\.id))
+            // Masks the chips and not the scroll view, or the scroll bar
+            // would fade too.
+            .mask { ScrollEdgeMask() }
         }
         .scrollPosition($position)
         // The newest stays in view until the user scrolls away from it. A
@@ -221,6 +224,10 @@ struct QueuedMessageStack: View, ThemedView {
         return heights.reduce(bottomSpacing + spacing * CGFloat(heights.count - 1), +)
     }
 
+    private func contentHeight(above chipID: String) -> CGFloat {
+        items.prefix { $0.id != chipID }.reduce(0) { $0 + (chipSizes[$1.id]?.height ?? 0) + spacing }
+    }
+
     private var isOverflowing: Bool { contentHeight > viewportHeight + 0.5 }
 
     // MARK: - Opening and closing a chip
@@ -265,9 +272,11 @@ struct QueuedMessageStack: View, ThemedView {
         isAtBottom = new.isAtBottom || staysAtBottom
 
         if isResize, let toggle {
-            // As near the top as the chips below it allow, so an opened
-            // message reads from its start and a closed one stays in view.
-            position.scrollTo(id: toggle.chipID, anchor: .top)
+            // As near the top as the fade there and the chips below it allow,
+            // so an opened message reads from its start and a closed one
+            // stays in view.
+            let start = contentHeight(above: toggle.chipID)
+            position.scrollTo(y: max(0, start - ScrollEdgeFade.height(inViewportOf: viewportHeight)))
         } else if staysAtBottom, !new.isAtBottom {
             position.scrollTo(edge: .bottom)
         }
@@ -342,6 +351,57 @@ struct QueuedMessageStack: View, ThemedView {
                 bottom -= height
             }
             return path
+        }
+    }
+}
+
+/// How far the chips fade at each edge of their viewport. An edge fades only
+/// by what it hides, so a fade grows from nothing as the user scrolls away.
+nonisolated struct ScrollEdgeFade: Equatable {
+    let top: CGFloat
+    let bottom: CGFloat
+
+    init(hiddenAbove: CGFloat, hiddenBelow: CGFloat, viewportHeight: CGFloat) {
+        let height = Self.height(inViewportOf: viewportHeight)
+        top = min(max(0, hiddenAbove), height)
+        bottom = min(max(0, hiddenBelow), height)
+    }
+
+    /// The edges that fade, for the debug control server.
+    var controlValue: String {
+        switch (top > 0, bottom > 0) {
+        case (false, false): "none"
+        case (true, false): "top"
+        case (false, true): "bottom"
+        case (true, true): "top and bottom"
+        }
+    }
+
+    static func height(inViewportOf viewportHeight: CGFloat) -> CGFloat { min(24, viewportHeight / 4) }
+}
+
+/// Fades the content of the scroll view it is in at the edges of the viewport.
+private struct ScrollEdgeMask: View {
+    /// Room for the shadows the chips cast past the content.
+    private let overhang: CGFloat = 40
+
+    var body: some View {
+        GeometryReader { proxy in
+            let viewport = proxy.bounds(of: .scrollView) ?? CGRect(origin: .zero, size: proxy.size)
+            let fade = ScrollEdgeFade(
+                hiddenAbove: viewport.minY, hiddenBelow: proxy.size.height - viewport.maxY,
+                viewportHeight: viewport.height
+            )
+            VStack(spacing: 0) {
+                Color.black.frame(height: overhang)
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: fade.top)
+                Color.black
+                    .plumeID(AccessibilityID.waitingMessagesFade, value: fade.controlValue)
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: fade.bottom)
+                Color.black.frame(height: overhang)
+            }
+            .frame(width: viewport.width + 2 * overhang, height: viewport.height + 2 * overhang)
+            .offset(x: viewport.minX - overhang, y: viewport.minY - overhang)
         }
     }
 }

@@ -110,9 +110,11 @@ struct QueuedMessageStackTests {
         return window.contentView.map(find)?.first { $0.frame.height == maxHeight }
     }
 
-    private func scrollToTop() throws {
+    private func scrollToTop() throws { try scroll(to: 0) }
+
+    private func scroll(to y: CGFloat) throws {
         let scrollView = try #require(stackScrollView)
-        scrollView.contentView.scroll(to: .zero)
+        scrollView.contentView.scroll(to: CGPoint(x: 0, y: y))
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
@@ -134,10 +136,12 @@ struct QueuedMessageStackTests {
 
     private func expectLongChipAtItsStart(sourceLocation: SourceLocation = #_sourceLocation) throws {
         let chip = try #require(longChip)
-        #expect((0...6).contains(chip.frame.minY - viewport.minY), sourceLocation: sourceLocation)
+        // Clear of the fade over the chips above it, and with nothing above, at the edge.
+        let start = chips.first?.label == chip.label ? 0 : ScrollEdgeFade.height(inViewportOf: maxHeight)
+        #expect((start...start + 6).contains(chip.frame.minY - viewport.minY), sourceLocation: sourceLocation)
         let above = chips.prefix { $0.label != chip.label }.map { $0.frame.height + 6 }.reduce(0, +)
         let offset = try #require(stackScrollView).documentVisibleRect.minY
-        #expect((0...6).contains(above - offset), sourceLocation: sourceLocation)
+        #expect((start...start + 6).contains(above - offset), sourceLocation: sourceLocation)
     }
 
     private var longText: String { (1...40).map { "Line \($0)" }.joined(separator: "\n") }
@@ -357,6 +361,50 @@ struct QueuedMessageStackTests {
         model.items += (1...12).map { item("Message \($0)") }
         try await settle()
         try expectNewestInView()
+    }
+
+    // MARK: - Fading at the edges
+
+    /// The unfaded part of the viewport, and the edges that fade.
+    private func expectFade(_ edges: String, sourceLocation: SourceLocation = #_sourceLocation) throws {
+        let entry = try #require(
+            ControlRegistry.shared.entries(id: AccessibilityID.waitingMessagesFade).map(\.entry).first { $0.window === window }
+        )
+        let height = ScrollEdgeFade.height(inViewportOf: maxHeight)
+        #expect(entry.value == edges, sourceLocation: sourceLocation)
+        #expect(entry.frame.minY == viewport.minY + (edges.contains("top") ? height : 0), sourceLocation: sourceLocation)
+        #expect(entry.frame.maxY == viewport.maxY - (edges.contains("bottom") ? height : 0), sourceLocation: sourceLocation)
+    }
+
+    @Test func onlyAnEdgeThatHidesChipsFades() async throws {
+        defer { window.contentView = nil }
+        model.items = [item("One")]
+        try await settle()
+        try expectFade("none")
+
+        model.items = (1...8).map { item("Message \($0)") }
+        try await settle()
+        try expectFade("top")
+        try scroll(to: 60)
+        try await settle()
+        try expectFade("top and bottom")
+        try scroll(to: 0)
+        try await settle()
+        try expectFade("bottom")
+    }
+
+    @Test func aFadeGrowsWithWhatItsEdgeHides() {
+        func fade(_ above: CGFloat, _ below: CGFloat, in height: CGFloat = 200) -> [CGFloat] {
+            let fade = ScrollEdgeFade(hiddenAbove: above, hiddenBelow: below, viewportHeight: height)
+            return [fade.top, fade.bottom]
+        }
+        #expect(fade(0, 0) == [0, 0])
+        #expect(fade(5, 300) == [5, 24])
+        #expect(fade(300, 5) == [24, 5])
+        // Past the end while the scroll view bounces.
+        #expect(fade(-30, 300) == [0, 24])
+        // A short viewport keeps half of itself clear.
+        #expect(fade(300, 300, in: 80) == [20, 20])
     }
 
     @Test func theChatKeepsItsClicksAroundTheChips() async throws {

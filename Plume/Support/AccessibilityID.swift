@@ -850,6 +850,9 @@ enum AccessibilityID {
     /// Another agent's message, or a quota alert, waiting in Plume, labelled
     /// with its text. Its value is `queued`, `held` or `held for plan`.
     static let waitingAgentMessage = "waiting-agent-message"
+    /// The part of the chips' viewport that isn't faded. Its value names the
+    /// edges that are.
+    static let waitingMessagesFade = "waiting-messages-fade"
     /// A sent message the transcript does not carry yet, labelled with its
     /// row's message id.
     static let optimisticMessage = "optimistic-message"
