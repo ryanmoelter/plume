@@ -219,7 +219,8 @@ final class SnapSpring {
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || (value == target && (velocity == 0 || stopsAtTarget)) {
             finish()
         } else if !isMoving {
-            lastStep = nil
+            // From now, so the first frame already moves rather than holding still.
+            lastStep = Date()
             isMoving = true
         }
     }
