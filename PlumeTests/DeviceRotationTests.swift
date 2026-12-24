@@ -1,6 +1,7 @@
 import AppKit
 import EmulatorControl
 import IOSurface
+import os
 import Testing
 
 @testable import Plume
@@ -129,8 +130,58 @@ struct SimulatorFrameRotationTests {
     }
 
     @Test func theDeviceCountsFromTheInterfaceUntilItIsFirstTurned() {
-        #expect(SimulatorDisplayConnection.rotation(physical: nil, interface: .landscape) == .landscape)
-        #expect(SimulatorDisplayConnection.rotation(physical: .portrait, interface: .landscape) == .portrait)
+        var orientation = SimulatorDisplayOrientation()
+        orientation.update(interface: .landscape)
+        #expect(orientation.rotation == .landscape)
+        orientation.update(physical: .portrait)
+        #expect(orientation.rotation == .portrait)
+    }
+
+    /// Home swipes from the interface's edge, so a late turn of the interface alone must count.
+    @Test func anInterfaceThatTurnsAfterTheDeviceIsAChange() {
+        var orientation = SimulatorDisplayOrientation(physical: .portrait)
+        let deviceTurned = orientation.update(physical: .landscape, interface: .portrait)
+        #expect(deviceTurned)
+        let interfaceTurned = orientation.update(physical: .landscape, interface: .landscape)
+        #expect(interfaceTurned)
+        #expect(orientation.interface == .landscape)
+        let again = orientation.update(physical: .landscape, interface: .landscape)
+        #expect(!again)
+    }
+
+    @Test func anUnreadableOrientationKeepsTheLast() {
+        var orientation = SimulatorDisplayOrientation(physical: .landscape)
+        orientation.update(interface: .landscape)
+        let unread = orientation.update(physical: nil, interface: nil)
+        #expect(!unread)
+        #expect(orientation.rotation == .landscape)
+        #expect(orientation.interface == .landscape)
+    }
+}
+
+struct SimulatorTurnQueueTests {
+    @Test func turnsRunInOrderAndSkipTheReplacedOne() async throws {
+        let turns = SimulatorTurnQueue()
+        let ran = OSAllocatedUnfairLock(initialState: [Int]())
+        let gate = DispatchSemaphore(value: 0)
+        let (started, start) = AsyncStream.makeStream(of: Void.self)
+        let first = Task {
+            try await turns.run {
+                start.finish()
+                gate.wait()
+                ran.withLock { $0.append(1) }
+            }
+        }
+        for await _ in started {}
+        let second = Task { try await turns.run { ran.withLock { $0.append(2) } } }
+        second.cancel()
+        let third = Task { try await turns.run { ran.withLock { $0.append(3) } } }
+        gate.signal()
+
+        try await first.value
+        try await third.value
+        await #expect(throws: CancellationError.self) { try await second.value }
+        #expect(ran.withLock { $0 } == [1, 3])
     }
 }
 

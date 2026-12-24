@@ -19,6 +19,29 @@ nonisolated struct SimulatorFrame: @unchecked Sendable {
     let interfaceRotation: DeviceRotation
 }
 
+/// The two orientations a display last read. A reading of nil keeps the last one.
+nonisolated struct SimulatorDisplayOrientation: Equatable, Sendable {
+    /// Nil from the guest's boot until its first turn.
+    private(set) var physical: DeviceRotation?
+    private(set) var interface: DeviceRotation = .portrait
+
+    init(physical: DeviceRotation? = nil) {
+        self.physical = physical
+    }
+
+    /// The way the device is held.
+    var rotation: DeviceRotation { physical ?? interface }
+
+    /// Whether either one changed.
+    @discardableResult
+    mutating func update(physical: DeviceRotation? = nil, interface: DeviceRotation? = nil) -> Bool {
+        let last = self
+        self.physical = physical ?? self.physical
+        self.interface = interface ?? self.interface
+        return self != last
+    }
+}
+
 /// Captures a booted simulator's main screen through SimulatorKit's screen callbacks, which fire
 /// when the guest renders, so an idle screen sends nothing after its first frame.
 ///
@@ -49,9 +72,7 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
     private var onFrame: (@Sendable (SimulatorFrame) -> Void)?
     private var onEnded: (@Sendable (any Error) -> Void)?
     private var deliveredFrame = false
-    /// Nil until the guest publishes one, as when the device lies flat.
-    private var physicalRotation: DeviceRotation?
-    private var interfaceRotation: DeviceRotation = .portrait
+    private var orientation = SimulatorDisplayOrientation()
     private var rotationObservation: SimulatorObservation?
 
     init(device: SimulatorDevice) {
@@ -84,15 +105,10 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
             self.onEnded = onEnded
             nativeSizes = device.nativeScreenSizes
             rotationObservation = device.observePhysicalRotation(on: queue) { [weak self] in self?.updateRotation() }
-            physicalRotation = device.physicalRotation
+            orientation = SimulatorDisplayOrientation(physical: device.physicalRotation)
             try wireUp()
             scheduleCheck()
         }
-    }
-
-    /// A guest publishes no physical orientation from its boot until its first turn.
-    static func rotation(physical: DeviceRotation?, interface: DeviceRotation) -> DeviceRotation {
-        physical ?? interface
     }
 
     /// How the device is held, as a stream's first frame reports it. Blocks for up to `timeLimit`.
@@ -243,7 +259,7 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
         }
         let resolved = Source(descriptor: descriptors[index], surface: surface, resolvedAt: now())
         source = resolved
-        interfaceRotation = Self.interfaceRotation(of: resolved.descriptor) ?? interfaceRotation
+        orientation.update(interface: Self.interfaceRotation(of: resolved.descriptor))
         return resolved
     }
 
@@ -261,10 +277,11 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
     }
 
     /// An app that doesn't turn with the device draws nothing new, so a turn sends a frame itself.
+    /// The interface turns after the device, and no callback is sure to follow it.
     private func updateRotation() {
-        guard let turned = device.physicalRotation, turned != physicalRotation else { return }
-        physicalRotation = turned
-        capture()
+        let changed = orientation.update(
+            physical: device.physicalRotation, interface: source.flatMap { Self.interfaceRotation(of: $0.descriptor) })
+        if changed { capture() }
     }
 
     private func capture() {
@@ -276,7 +293,7 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
         deliveredFrame = true
         onFrame(SimulatorFrame(
             surface: surface, pixelSize: CGSize(width: width, height: height),
-            rotation: Self.rotation(physical: physicalRotation, interface: interfaceRotation), interfaceRotation: interfaceRotation))
+            rotation: orientation.rotation, interfaceRotation: orientation.interface))
     }
 
     /// Ends the display once the simulator leaves Booted. Right after a boot the descriptors can

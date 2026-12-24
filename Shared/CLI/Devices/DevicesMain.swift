@@ -39,7 +39,7 @@ nonisolated enum Devices {
                   Extend a lease you hold.
           rotate <serial> left|right [--owner=<label>]
                   Turn a simulator or emulator you hold a quarter turn, and print the way it is
-                  now held. The running Plume does it; no device tab is needed.
+                  now held. Left is counterclockwise. The running Plume does it; no device tab is needed.
           installed <serial> [<branch>]
                   Record which branch's build is on the device.
           list|ls [--kind=vm|simulator] [--json]

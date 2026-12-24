@@ -449,6 +449,25 @@ struct DeviceSessionTests {
         #expect(h.fake.rotations == [.landscape, .reversePortrait])
     }
 
+    @Test func aReconnectForgetsAPendingTurn() async {
+        let h = Harness()
+        await h.connected()
+        // A connection torn down mid-turn may never answer it.
+        let (stuck, release) = AsyncStream.makeStream(of: Void.self)
+        h.fake.onRotate = { _ in await Task.detached { for await _ in stuck {} }.value }
+        h.session.rotate(clockwise: false)
+        await waitUntil { h.fake.rotations.count == 1 }
+        #expect(h.session.pendingTurn != nil)
+
+        h.session.attach(makeRunning())
+        await waitUntil { h.fake.connectCount == 2 && h.session.state == .connected }
+        #expect(h.session.pendingTurn == nil)
+        h.session.rotate(clockwise: false)
+        await waitUntil { h.fake.rotations.count == 2 }
+        #expect(h.fake.rotations == [.landscape, .landscape])
+        release.finish()
+    }
+
     @Test func aFailedTurnDropsBackToTheRealRotation() async {
         let h = Harness()
         await h.connected()

@@ -15,6 +15,7 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
     private let udid: String
     private let developerDirectory: String
     private let form: SimulatorForm?
+    private let turns = SimulatorTurnQueue()
     private let lock = NSLock()
     private var device: SimulatorDevice?
     private var hid: SimulatorHIDClient?
@@ -180,7 +181,7 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
         guard let device = lock.withLock({ device }) else {
             throw DeviceConnectionError(message: "The simulator isn't connected.")
         }
-        try await Self.offMain { try device.rotate(to: rotation) }
+        try await turns.run { try device.rotate(to: rotation) }
     }
 
     func autoRotate() async -> Bool? { nil }
@@ -208,6 +209,28 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
             DispatchQueue.global(qos: .userInitiated).async {
                 continuation.resume(with: Result(catching: work))
             }
+        }
+    }
+}
+
+/// Runs one connection's turns in order, off the main actor. A turn cancelled before it starts is
+/// skipped, so a caller that cancels each turn before asking for the next ends on the last one.
+nonisolated final class SimulatorTurnQueue: Sendable {
+    private let queue = DispatchQueue(label: "com.ryanmoelter.Plume.simulator-turns", qos: .userInitiated)
+
+    func run(_ turn: @escaping @Sendable () throws -> Void) async throws {
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                queue.async {
+                    continuation.resume(with: Result {
+                        if cancelled.withLock({ $0 }) { throw CancellationError() }
+                        try turn()
+                    })
+                }
+            }
+        } onCancel: {
+            cancelled.withLock { $0 = true }
         }
     }
 }
