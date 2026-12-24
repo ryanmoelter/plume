@@ -28,6 +28,7 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
         LinearWorkflowState(id: "canceled", name: "Canceled", type: .canceled, color: "#95999C", position: 3)
     ]
 
+    static let pageSize = 100
     private static let start = Date(timeIntervalSince1970: 1_798_000_000)
     private static let cycles = [
         LinearBrowserOption(id: "c24", name: "Cycle 24"),
@@ -46,6 +47,7 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
 
     private struct Issue {
         let number: Int
+        var teamKey = "APP"
         let title: String
         var priority: Int
         var state: LinearWorkflowState
@@ -60,11 +62,11 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
         var history: [LinearBrowserActivity] = []
 
         var row: LinearBrowserIssue {
-            let key = "APP-\(number)"
+            let key = "\(teamKey)-\(number)"
             let issue = LinearIssue(
                 identifier: key, title: title, url: "https://linear.app/studio/issue/\(key)",
                 stateName: state.name, stateType: state.type, stateColor: state.color, statePosition: state.position,
-                assigneeName: assignee?.name, teamKey: "APP", dueDate: dueDate
+                assigneeName: assignee?.name, teamKey: teamKey, dueDate: dueDate
             )
             let snapshot = LinearIssueSnapshot(
                 id: key, updatedAt: updatedAt, archivedAt: nil, isTrashed: false,
@@ -78,7 +80,7 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
     }
 
     private var records: [String: Issue]
-    private let failure: String?
+    private var failures: Set<String>
     private let delay: UInt64
     private let readOnly: Bool
     private let referenceDate: Date
@@ -89,7 +91,7 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
         account = LinearAccount(
             orgID: "sample", orgName: "Studio", urlKey: "studio", viewerName: "Alex Chen", viewerID: viewerID
         )
-        self.failure = scenario == "error" ? "list" : failure
+        failures = Self.failures(scenario == "error" ? "list" : failure)
         self.delay = delay
         self.remoteComment = remoteComment
         readOnly = scenario == "read-only"
@@ -129,16 +131,56 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
                 )
             }
         }
+        if scenario == "assigned-history" {
+            issues += (1000..<1450).map { number in
+                Issue(
+                    number: number, title: "Archive finished work \(number - 999)", priority: 3, state: Self.states[3],
+                    assignee: Self.users[0], cycle: nil, updatedAt: referenceDate.addingTimeInterval(-3_600 * Double(number - 999))
+                )
+            }
+        }
         records = scenario == "empty" ? [:] : Dictionary(uniqueKeysWithValues: issues.map { ($0.row.id, $0) })
     }
 
     private func check(_ operation: String) async throws {
         if delay > 0 { try await Task.sleep(for: .milliseconds(delay)) }
         try Task.checkCancellation()
-        if failure == operation { throw LinearError.failed("The Linear \(operation) request failed.") }
+        if failures.contains(operation) { throw LinearError.failed("The Linear \(operation) request failed.") }
         if readOnly && (operation == "update" || operation == "comment") {
             throw LinearError.failed("Linear denied this change. Check the API key’s write permissions and team access.")
         }
+    }
+
+    /// The write has landed, but its answer never arrives.
+    private func loseReply(_ operation: String) throws {
+        if failures.contains(operation + "-reply") { throw LinearError.failed("The request timed out.") }
+    }
+
+    func setFailure(_ operations: String?) { failures = Self.failures(operations) }
+
+    private nonisolated static func failures(_ operations: String?) -> Set<String> {
+        Set((operations ?? "").split(separator: ",").map(String.init))
+    }
+
+    nonisolated static func linkedSnapshot(_ issue: LinearIssue) -> LinearIssueSnapshot? {
+        linked(issue)?.row.snapshot
+    }
+
+    /// An issue another Debug fixture links, outside both lists.
+    private nonisolated static func linked(_ issue: LinearIssue) -> Issue? {
+        guard let number = issue.identifier.split(separator: "-").last.flatMap({ Int($0) }) else { return nil }
+        let state = LinearWorkflowState(
+            id: issue.stateName, name: issue.stateName, type: issue.stateType, color: issue.stateColor
+        )
+        return Issue(
+            number: number, teamKey: issue.teamKey, title: issue.title, priority: 0, state: state,
+            assignee: nil, cycle: nil, project: nil, estimate: nil, dueDate: nil
+        )
+    }
+
+    func addLinked(_ issue: LinearIssue) {
+        guard let record = Self.linked(issue) else { return }
+        records[record.row.id] = record
     }
 
     private func record(_ id: String) throws -> Issue {
@@ -146,14 +188,17 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
         return issue
     }
 
-    func issues(filter: LinearBrowserFilter) async throws -> [LinearBrowserIssue] {
+    func issues(filter: LinearBrowserFilter, cursor: String?) async throws -> LinearBrowserPage {
         try await check("list")
-        return records.values.filter {
+        let rows = records.values.filter {
             switch filter {
             case .currentCycle: $0.row.inCurrentCycle
             case .assignedToMe: $0.assignee == Self.users[0]
             }
         }.sorted { ($0.updatedAt, $0.number) > ($1.updatedAt, $1.number) }.map(\.row)
+        let start = cursor.flatMap { Int($0) } ?? 0
+        let end = min(start + Self.pageSize, rows.count)
+        return LinearBrowserPage(issues: Array(rows[start..<end]), nextCursor: end < rows.count ? String(end) : nil)
     }
 
     func detail(issueID: String) async throws -> LinearBrowserDetail {
@@ -163,7 +208,7 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
             self.remoteComment = nil
             _ = try appendComment(issueID: issueID, body: remoteComment, author: Self.users[1])
         }
-        let rich = issue.number == 123
+        let rich = issueID == "APP-123"
         var activity = [
             LinearBrowserActivity(
                 id: "created", author: Self.users[0].name, action: "created this issue",
@@ -256,22 +301,26 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
         ))
         nextID += 1
         records[issueID] = issue
+        try loseReply("update")
         return issue.row
     }
 
-    func comment(issueID: String, body: String) async throws -> LinearBrowserComment {
+    func comment(issueID: String, id: String, body: String) async throws -> LinearBrowserComment {
         try await check("comment")
-        return try appendComment(issueID: issueID, body: body, author: Self.users[0])
+        if let existing = try record(issueID).comments.first(where: { $0.id == id }) { return existing }
+        let comment = try appendComment(issueID: issueID, id: id, body: body, author: Self.users[0])
+        try loseReply("comment")
+        return comment
     }
 
     @discardableResult
-    func appendComment(issueID: String, body: String, author: LinearUser) throws -> LinearBrowserComment {
+    func appendComment(issueID: String, id: String? = nil, body: String, author: LinearUser) throws -> LinearBrowserComment {
         var issue = try record(issueID)
         guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw LinearError.failed("Enter a comment.")
         }
         let comment = LinearBrowserComment(
-            id: "comment-\(nextID)", author: author.name, body: body,
+            id: id ?? "comment-\(nextID)", author: author.name, body: body,
             createdAt: referenceDate.addingTimeInterval(Double(nextID))
         )
         nextID += 1

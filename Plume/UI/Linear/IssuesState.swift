@@ -29,7 +29,11 @@ enum IssueSort: String, CaseIterable {
 @MainActor
 @Observable
 final class IssuesState {
+    /// Pages one visit or one Load More reads, at 100 issues each.
+    static let pagesPerLoad = 3
+
     private let store: LinearStore
+    private let drafts: DraftStore
     private(set) var account: LinearAccount?
     private(set) var filter = LinearBrowserFilter.currentCycle
     private(set) var listError: String?
@@ -49,38 +53,71 @@ final class IssuesState {
         let id: String
     }
 
+    private struct IssueList {
+        /// Where the unread pages start. They hold only issues last updated before `before`.
+        struct Rest {
+            let cursor: String
+            let before: Date
+        }
+
+        var rows: [LinearBrowserIssue] = []
+        var rest: Rest?
+    }
+
     private var workflows: [LinearAccount: [String: [LinearWorkflowState]]] = [:]
     private var inferredViewerIDs: [LinearAccount: String] = [:]
-    private var lists: [ListKey: [LinearBrowserIssue]] = [:]
+    private var lists: [ListKey: IssueList] = [:]
     private var details: [DetailKey: IssueDetailState] = [:]
     @ObservationIgnored private(set) var request: Task<Void, Never>?
+    private var loadingMore = false
+    @ObservationIgnored private var seenKeyRevisions: [String: Int]
 
-    init(store: LinearStore = .shared) {
+    init(store: LinearStore = .shared, drafts: DraftStore = .shared) {
         self.store = store
+        self.drafts = drafts
+        seenKeyRevisions = store.keyRevisions
     }
 
     var accounts: [LinearAccount] { store.browserAccounts }
+    var keyRevisions: [String: Int] { store.keyRevisions }
+
+    private var list: IssueList? {
+        account.flatMap { lists[ListKey(account: $0, filter: filter)] }
+    }
+
+    var hasMore: Bool { list?.rest != nil }
+    var loadMoreError: String? { loadingMore ? listError : nil }
 
     var loadingFirstPage: Bool {
-        guard let account else { return !accounts.isEmpty }
-        return loading && lists[ListKey(account: account, filter: filter)] == nil
+        guard account != nil else { return !accounts.isEmpty }
+        return loading && list == nil
     }
 
     var rows: [LinearBrowserIssue] {
-        guard let account, let rows = lists[ListKey(account: account, filter: filter)] else { return [] }
+        guard let rows = list?.rows else { return [] }
         let sort = sort
         let descending = descending
         return rows.sorted { descending ? sort.precedes($1, $0) : sort.precedes($0, $1) }
     }
 
     var listValue: String {
-        guard let account else { return accounts.isEmpty ? "no accounts" : "loading" }
+        guard account != nil else { return accounts.isEmpty ? "no accounts" : "loading" }
         if loading { return "loading" }
         if listError != nil { return "failed" }
-        return "\(filter.title) · \(lists[ListKey(account: account, filter: filter)]?.count ?? 0)"
+        return "\(filter.title) · \(list?.rows.count ?? 0)\(hasMore ? "+" : "")"
+    }
+
+    /// A new key for the same Linear user leaves `accounts` as it was, but what the old key failed to load may load now.
+    func reloadAfterKeyChange() {
+        let revisions = keyRevisions
+        let changed = accounts.filter { revisions[$0.orgID] != seenKeyRevisions[$0.orgID] }
+        seenKeyRevisions = revisions
+        for (key, session) in details where changed.contains(key.account) { session.reloadAfterKeyChange() }
+        if let account, changed.contains(account) { reload() }
     }
 
     func discardDisconnectedAccounts(_ accounts: [LinearAccount]) {
+        drafts.keepIssueDrafts(of: accounts)
         workflows = workflows.filter { accounts.contains($0.key) }
         inferredViewerIDs = inferredViewerIDs.filter { accounts.contains($0.key) }
         lists = lists.filter { accounts.contains($0.key.account) }
@@ -97,8 +134,8 @@ final class IssuesState {
     }
 
     func keepOpen(_ targets: [IssueTabTarget]) {
-        details = details.filter { key, _ in
-            targets.contains { $0.orgID == key.account.id && $0.issueID == key.id }
+        details = details.filter { key, session in
+            session.saving || targets.contains { $0.orgID == key.account.id && $0.issueID == key.id }
         }
     }
 
@@ -120,28 +157,75 @@ final class IssuesState {
         reload()
     }
 
-    func reload() {
+    func reload() { load(after: nil) }
+
+    func loadMore() {
+        guard !loading, let rest = list?.rest else { return }
+        load(after: rest.cursor)
+    }
+
+    private func load(after start: String?) {
         guard let account else { return }
         let key = ListKey(account: account, filter: filter)
+        let showsEachPage = start != nil || lists[key] == nil
         request?.cancel()
         loading = true
+        loadingMore = start != nil
         listError = nil
         request = Task {
             do {
-                let results = try await store.browserIssues(orgID: account.id, filter: key.filter)
-                guard !Task.isCancelled, accounts.contains(account) else { return }
-                if account.viewerID == nil, key.filter == .assignedToMe, let viewerID = results.first?.assigneeID {
-                    inferredViewerIDs[account] = viewerID
+                var pages: [LinearBrowserPage] = []
+                var cursor = start
+                for _ in 0..<Self.pagesPerLoad {
+                    let page = try await store.browserIssues(orgID: account.id, filter: key.filter, cursor: cursor)
+                    guard !Task.isCancelled, accounts.contains(account) else { return }
+                    if account.viewerID == nil, key.filter == .assignedToMe, let viewerID = page.issues.first?.assigneeID {
+                        inferredViewerIDs[account] = viewerID
+                    }
+                    if showsEachPage {
+                        append(page, to: &lists[key, default: IssueList()], for: key)
+                    } else {
+                        pages.append(page)
+                    }
+                    for row in page.issues {
+                        details[DetailKey(account: account, id: row.id)]?.accept(row)
+                    }
+                    cursor = page.nextCursor
+                    if cursor == nil { break }
                 }
-                lists[key] = results
-                for row in results {
-                    details[DetailKey(account: account, id: row.id)]?.accept(row)
+                if !showsEachPage {
+                    // Built only now, so it has what open issues read meanwhile.
+                    var list = IssueList()
+                    for page in pages { append(page, to: &list, for: key) }
+                    lists[key] = list
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                listError = error.localizedDescription
+                listError = error.issuesMessage
             }
             loading = false
+        }
+    }
+
+    /// Prefers an open issue's own row when its read is newer than the page.
+    private func append(_ page: LinearBrowserPage, to list: inout IssueList, for key: ListKey) {
+        var held = Set(list.rows.map(\.id))
+        for row in page.issues where held.insert(row.id).inserted {
+            if let opened = session(for: key.account, issueID: row.id)?.detail?.row, opened.updatedAt > row.updatedAt {
+                if belongs(opened, to: key) { list.rows.append(opened) }
+            } else {
+                list.rows.append(row)
+            }
+        }
+        list.rest = page.nextCursor.map {
+            IssueList.Rest(cursor: $0, before: page.issues.last?.updatedAt ?? list.rest?.before ?? .distantFuture)
+        }
+    }
+
+    private func belongs(_ row: LinearBrowserIssue, to key: ListKey) -> Bool {
+        switch key.filter {
+        case .assignedToMe: row.assigneeID != nil && row.assigneeID == key.account.viewerID ?? inferredViewerIDs[key.account]
+        case .currentCycle: row.inCurrentCycle
         }
     }
 
@@ -187,36 +271,44 @@ final class IssuesState {
             existing.reload()
             return existing
         }
-        let session = IssueDetailState(store: store, account: account, issueID: issueID) { [weak self] row in
-            self?.reconcile(row, in: account)
+        let session = IssueDetailState(store: store, drafts: drafts, account: account, issueID: issueID) { [weak self] row, saved in
+            self?.reconcile(row, saved: saved, in: account)
         }
         details[key] = session
         session.reload()
         return session
     }
 
-    private func reconcile(_ row: LinearBrowserIssue, in account: LinearAccount) {
+    private func reconcile(_ row: LinearBrowserIssue, saved: Bool, in account: LinearAccount) {
         if let detail = session(for: account, issueID: row.id)?.detail, detail.row.snapshot.teamID == row.snapshot.teamID {
             workflows[account, default: [:]][row.snapshot.teamID] = detail.states
         }
-        let viewerID = account.viewerID ?? inferredViewerIDs[account]
-        for (key, rows) in lists where key.account == account {
-            let index = rows.firstIndex { $0.id == row.id }
-            if let index, rows[index].updatedAt > row.updatedAt { continue }
-            let belongs = switch key.filter {
-            case .assignedToMe: row.assigneeID != nil && row.assigneeID == viewerID
-            case .currentCycle: row.inCurrentCycle
-            }
-            if !belongs {
-                if let index { lists[key]?.remove(at: index) }
+        var membershipChanged = false
+        for (key, list) in lists where key.account == account {
+            let index = list.rows.firstIndex { $0.id == row.id }
+            if let index, list.rows[index].updatedAt > row.updatedAt { continue }
+            if !belongs(row, to: key) {
+                guard let index else { continue }
+                lists[key]?.rows.remove(at: index)
+                if key.filter == filter { membershipChanged = true }
             } else if let index {
-                if rows[index] != row { lists[key]?[index] = row }
+                if list.rows[index] != row { lists[key]?.rows[index] = row }
             } else {
-                lists[key]?.append(row)
+                lists[key]?.rows.append(row)
+                let isOnUnreadPage = list.rest.map { row.updatedAt <= $0.before } ?? false
+                if key.filter == filter, !isOnUnreadPage { membershipChanged = true }
             }
         }
         // An in-flight list may have captured membership before a reassignment.
-        if loading, self.account == account { reload() }
+        // Load More only adds rows, so nothing it reads can undo this change.
+        if loading, !loadingMore, self.account == account, saved || membershipChanged { reload() }
+    }
+}
+
+private extension Error {
+    /// `LinearStore` throws a bare `CancellationError` when the key changes under a request.
+    var issuesMessage: String {
+        self is CancellationError ? "The Linear API key changed. Try again." : localizedDescription
     }
 }
 
@@ -228,20 +320,27 @@ final class IssueDetailState {
     }
 
     private let store: LinearStore
+    private let drafts: DraftStore
     let account: LinearAccount
     private let issueID: String
-    private let reconcile: (LinearBrowserIssue) -> Void
+    /// The issue's latest row, and whether a save from here returned it.
+    private let reconcile: (LinearBrowserIssue, Bool) -> Void
     private(set) var detail: LinearBrowserDetail?
     private(set) var detailError: String?
     private(set) var saveError: String?
     private var fetchPhase: FetchPhase?
     private var pendingListUpdate: Date?
     private(set) var saving = false
-    var draft = ""
+    /// The comment `saveError` is about, if a post failed.
+    @ObservationIgnored private var failedCommentID: String?
     @ObservationIgnored private(set) var request: Task<Void, Never>?
 
-    init(store: LinearStore, account: LinearAccount, issueID: String, reconcile: @escaping (LinearBrowserIssue) -> Void) {
+    init(
+        store: LinearStore, drafts: DraftStore, account: LinearAccount, issueID: String,
+        reconcile: @escaping (LinearBrowserIssue, Bool) -> Void
+    ) {
         self.store = store
+        self.drafts = drafts
         self.account = account
         self.issueID = issueID
         self.reconcile = reconcile
@@ -252,12 +351,31 @@ final class IssueDetailState {
     var refreshing: Bool { fetchPhase == .refresh }
     private var connected: Bool { store.browserAccounts.contains(account) }
 
+    private var savedDraft: IssueDraft {
+        get { drafts.issueDraft(for: .init(orgID: account.orgID, viewerID: account.viewerID, issueID: issueID)) }
+        set { drafts.setIssueDraft(newValue) }
+    }
+
+    var draft: String {
+        get { savedDraft.text }
+        set {
+            // A field losing its account may still write its text back.
+            guard connected else { return }
+            savedDraft.text = newValue
+        }
+    }
+
     func disconnect() {
         request?.cancel()
         fetchPhase = nil
         pendingListUpdate = nil
         detail = nil
-        draft = ""
+    }
+
+    func reloadAfterKeyChange() {
+        guard !saving, connected else { return }
+        saveError = nil
+        startFetch(detail == nil ? .initial : .background)
     }
 
     func accept(_ row: LinearBrowserIssue) {
@@ -307,10 +425,15 @@ final class IssueDetailState {
             pendingListUpdate = nil
             detailError = nil
             detail = result
-            reconcile(result.row)
+            reconcile(result.row, false)
+            if let attempt = savedDraft.attempt, result.comments.contains(where: { $0.id == attempt.id }) {
+                finishPost(attempt)
+                if failedCommentID == attempt.id { saveError = nil }
+            }
         } catch {
             guard !Task.isCancelled else { return }
-            detailError = error.localizedDescription
+            let message = error.issuesMessage
+            if message != saveError { detailError = message }
         }
     }
 
@@ -320,23 +443,38 @@ final class IssueDetailState {
             guard !Task.isCancelled, self.connected else { return }
             if let pendingListUpdate = self.pendingListUpdate, pendingListUpdate > row.updatedAt { return }
             self.detail?.row = row
-            self.reconcile(row)
+            self.reconcile(row, true)
         }
     }
 
     func post() {
         let body = draft
         guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        save {
-            let comment = try await self.store.browserComment(orgID: self.account.id, issueID: self.issueID, body: body)
+        let earlier = savedDraft.attempt.flatMap { $0.matches(body) ? $0.id : nil }
+        let attempt = IssueDraft.Attempt(id: earlier ?? UUID().uuidString.lowercased(), body: body)
+        save(commentID: attempt.id) {
+            self.savedDraft.attempt = attempt
+            let comment = try await self.store.browserComment(
+                orgID: self.account.id, issueID: self.issueID, id: attempt.id, body: body
+            )
             guard !Task.isCancelled, self.connected else { return }
-            self.detail?.comments.append(comment)
-            if self.draft == body { self.draft = "" }
+            if self.detail?.comments.contains(where: { $0.id == comment.id }) == false {
+                self.detail?.comments.append(comment)
+            }
+            self.finishPost(attempt)
         }
     }
 
-    private func save(_ action: @escaping () async throws -> Void) {
+    private func finishPost(_ attempt: IssueDraft.Attempt) {
+        var draft = savedDraft
+        if attempt.matches(draft.text) { draft.text = "" }
+        if draft.attempt == attempt { draft.attempt = nil }
+        savedDraft = draft
+    }
+
+    private func save(commentID: String? = nil, _ action: @escaping () async throws -> Void) {
         guard detail != nil, !saving, connected else { return }
+        failedCommentID = commentID
         request?.cancel()
         fetchPhase = nil
         saving = true
@@ -346,14 +484,13 @@ final class IssueDetailState {
             do {
                 try await action()
             } catch {
-                if !Task.isCancelled { saveError = error.localizedDescription }
+                if !Task.isCancelled { saveError = error.issuesMessage }
             }
             guard !Task.isCancelled else { return }
             saving = false
-            if saveError == nil || pendingListUpdate != nil {
-                fetchPhase = .background
-                await fetch()
-            }
+            // A failed write may still have landed.
+            fetchPhase = .background
+            await fetch()
         }
     }
 }

@@ -212,3 +212,20 @@ nonisolated enum LinearTestFixtures {
         ScratchDefaults.make(suiteName: "LinearTests-\(UUID().uuidString)")!
     }
 }
+
+nonisolated extension LinearIssueBrowsing {
+    func issues(filter: LinearBrowserFilter) async throws -> [LinearBrowserIssue] {
+        var rows: [LinearBrowserIssue] = []
+        var cursor: String?
+        repeat {
+            let page = try await issues(filter: filter, cursor: cursor)
+            rows += page.issues
+            cursor = page.nextCursor
+        } while cursor != nil
+        return rows
+    }
+
+    func comment(issueID: String, body: String) async throws -> LinearBrowserComment {
+        try await comment(issueID: issueID, id: UUID().uuidString.lowercased(), body: body)
+    }
+}

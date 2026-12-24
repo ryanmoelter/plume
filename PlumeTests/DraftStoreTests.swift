@@ -82,6 +82,30 @@ struct DraftStoreTests {
         #expect(await loaded(file).planFeedback(forTab: tab) == "")
     }
 
+    @Test func anIssueDraftSurvivesARelaunchWithoutATab() async {
+        let file = scratchFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        func owner(_ viewer: String) -> IssueDraft.Owner { .init(orgID: "org", viewerID: viewer, issueID: "APP-1") }
+        let draft = IssueDraft(owner: owner("alex"), text: "Half a comment", attempt: .init(id: "c", body: "Half a comment"))
+        let store = DraftStore(file: file, writeDelay: .seconds(60))
+        store.setIssueDraft(draft)
+        store.flush()
+
+        let relaunched = await loaded(file)
+        relaunched.pruneRestored(keeping: [])
+        #expect(relaunched.issueDraft(for: owner("alex")) == draft)
+        #expect(relaunched.issueDraft(for: owner("sam")).text.isEmpty)
+
+        let sam = LinearAccount(orgID: "org", orgName: "Org", urlKey: "org", viewerName: "Sam", viewerID: "sam")
+        let loading = DraftStore(file: file, writeDelay: .seconds(60))
+        loading.keepIssueDrafts(of: [sam])
+        await loading.waitForLoad()
+        #expect(loading.issueDraft(for: owner("alex")).text.isEmpty)
+
+        relaunched.keepIssueDrafts(of: [sam])
+        #expect(relaunched.issueDraft(for: owner("alex")).text.isEmpty)
+    }
+
     private func scratchFile() -> URL {
         FileManager.default.temporaryDirectory
             .appending(path: "DraftStoreTests-\(UUID().uuidString)")
