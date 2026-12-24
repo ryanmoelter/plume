@@ -195,7 +195,16 @@ nonisolated enum ComposerInlineFormatting {
     /// Pasting a URL over selected text links the text to it, with the caret
     /// after the link. Nil when the paste is not a lone URL, the selection
     /// spans lines or is itself a URL, or it touches code.
-    static func pasteLink(_ pasted: String, in text: String, selection: NSRange) -> ComposerMarkdownEditing.Result? {
+    ///
+    /// Unless `nestsInLinks`, a selection of a link's whole label gives that
+    /// link the new target, and any other selection that ends inside a link
+    /// is nil.
+    static func pasteLink(
+        _ pasted: String,
+        in text: String,
+        selection: NSRange,
+        nestsInLinks: Bool = true
+    ) -> ComposerMarkdownEditing.Result? {
         let ns = text as NSString
         guard selection.length > 0, NSMaxRange(selection) <= ns.length else { return nil }
         let url = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -203,6 +212,21 @@ nonisolated enum ComposerInlineFormatting {
         guard isLinkTarget(url), !isLinkTarget(label), !label.contains(where: \.isNewline),
               !touchesCode(selection, in: text)
         else { return nil }
+        if !nestsInLinks {
+            let line = ns.lineRange(for: selection)
+            let lineText = ns.substring(with: line)
+            let selected = NSRange(location: selection.location - line.location, length: selection.length)
+            let links = MarkdownHighlighter.linkRanges(in: lineText)
+            if let link = links.first(where: { $0.label == selected && !$0.isImage }) {
+                let destination = NSRange(location: link.destination.location + line.location, length: link.destination.length)
+                return .init(
+                    text: ns.replacingCharacters(in: destination, with: url),
+                    selection: NSRange(location: destination.location + (url as NSString).length + 1, length: 0)
+                )
+            }
+            let wholes = links.map(\.whole) + MarkdownHighlighter.bareLinkRanges(in: lineText).map(\.range)
+            if wholes.contains(where: { ComposerReferenceChip.isBeingEdited($0, selection: selected) }) { return nil }
+        }
         let link = "[\(label)](\(url))"
         return .init(
             text: ns.replacingCharacters(in: selection, with: link),

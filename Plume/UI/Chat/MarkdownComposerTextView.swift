@@ -460,6 +460,8 @@ final class ComposerNSTextView: MarkdownTextView {
         return true
     }
 
+    override var nestsPastedLinks: Bool { false }
+
     /// Images are intercepted before `NSTextView` turns them into an
     /// attachment inside the text storage — the composer's `String` binding
     /// has no way to carry one.

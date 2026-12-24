@@ -268,12 +268,15 @@ class MarkdownTextView: NSTextView {
     /// links it rather than replacing it.
     override func readSelection(from pasteboard: NSPasteboard) -> Bool {
         if editsMarkdown, let pasted = pasteboard.string(forType: .string),
-           let result = ComposerInlineFormatting.pasteLink(pasted, in: string, selection: selectedRange()) {
+           let result = ComposerInlineFormatting.pasteLink(pasted, in: string, selection: selectedRange(), nestsInLinks: nestsPastedLinks) {
             apply(result)
             return true
         }
         return readSelectionWithoutLinkPaste(from: pasteboard)
     }
+
+    /// Whether a URL pasted over part of a link makes a link inside it.
+    var nestsPastedLinks: Bool { true }
 
     /// What ⌘V does when it isn't linking selected text.
     func readSelectionWithoutLinkPaste(from pasteboard: NSPasteboard) -> Bool {

@@ -164,6 +164,43 @@ struct ComposerShortcutTransformTests {
         #expect(pasteLink("https://a.dev", over: "```\n[code]\n```") == nil)
     }
 
+    /// Pastes over `part` of `text`, as the composer does.
+    private func pasteInComposer(over part: String, of text: String) -> String? {
+        let selection = (text as NSString).range(of: part)
+        return ComposerInlineFormatting.pasteLink("https://b.dev/x", in: text, selection: selection, nestsInLinks: false).map(render)
+    }
+
+    @Test(arguments: [
+        ("Notes.md", "see [my plan](Notes.md)"),
+        ("plan", "see [my plan](Notes.md)"),
+        ("plan](Not", "see [my plan](Notes.md)"),
+        ("see [my", "see [my plan](Notes.md)"),
+        ("plan](Notes.md) now", "see [my plan](Notes.md) now"),
+        ("a.dev", "see https://a.dev/docs now"),
+        ("docs now", "see https://a.dev/docs now"),
+        ("a.dev", "see <https://a.dev/docs> now"),
+        ("alt", "![alt](shot.png)"),
+    ])
+    func pastingAURLInsideALinkReplacesTheSelectionInTheComposer(part: String, text: String) {
+        #expect(pasteInComposer(over: part, of: text) == nil)
+    }
+
+    @Test func pastingAURLOverALinksWholeLabelRetargetsItInTheComposer() {
+        #expect(pasteInComposer(over: "my plan", of: "see [my plan](Notes.md) now") == "see [my plan](https://b.dev/x)| now")
+        #expect(pasteInComposer(over: "plan", of: "[plan](<My Notes.md>)") == "[plan](https://b.dev/x)|")
+    }
+
+    @Test func pastingAURLBesideALinkStillLinksInTheComposer() {
+        #expect(pasteInComposer(over: "see", of: "see [plan](Notes.md)") == "[see](https://b.dev/x)| [plan](Notes.md)")
+    }
+
+    @Test func pastingAURLInsideALinkNestsItInAMarkdownTab() {
+        let text = "[plan](Notes.md)"
+        let selection = (text as NSString).range(of: "Notes.md")
+        #expect(ComposerInlineFormatting.pasteLink("https://b.dev/x", in: text, selection: selection).map(render)
+            == "[plan]([Notes.md](https://b.dev/x)|)")
+    }
+
     // MARK: - Fence
 
     private func closeFence(_ marked: String) -> String? {
