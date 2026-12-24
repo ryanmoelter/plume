@@ -94,8 +94,8 @@ nonisolated final class EmulatorDeviceConnection: DeviceConnecting {
     private static func turn(_ connection: EmulatorConnection, to rotation: DeviceRotation) async throws {
         try await EmulatorTurn.run(
             to: rotation.emulatorRotation,
-            set: { try await connection.rotate(to: $0) },
-            zDegrees: { try await connection.rotationZDegrees() }
+            set: { rotation in try await EmulatorTurn.answer { try await connection.rotate(to: rotation) } },
+            zDegrees: { try await EmulatorTurn.answer { try await connection.rotationZDegrees() } }
         )
     }
 
@@ -103,17 +103,14 @@ nonisolated final class EmulatorDeviceConnection: DeviceConnecting {
     static func rotate(_ emulator: RunningEmulator, clockwise: Bool) async throws -> DeviceRotation {
         let connection = EmulatorConnection(endpoint: EmulatorEndpoint(port: emulator.grpcPort, token: emulator.grpcToken))
         do {
-            let held = EmulatorRotation(zDegrees: try await connection.rotationZDegrees())
+            let held = EmulatorRotation(zDegrees: try await EmulatorTurn.answer { try await connection.rotationZDegrees() })
             let next = DeviceRotation(held).rotated(clockwise: clockwise)
             try await turn(connection, to: next)
             await connection.close()
             return next
-        } catch let error as DeviceConnectionError {
-            await connection.close()
-            throw error
         } catch {
             await connection.close()
-            throw DeviceConnectionError(message: "The emulator didn't answer: \(error)")
+            throw error
         }
     }
 

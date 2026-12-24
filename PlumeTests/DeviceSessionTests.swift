@@ -144,6 +144,13 @@ private func waitUntil(_ condition: () -> Bool) async {
     }
 }
 
+/// SwiftUI renders between run loop turns, which yielding alone may not reach.
+@MainActor
+private func waitUntilRendered(_ condition: () -> Bool) async {
+    let deadline = ContinuousClock.now + .seconds(30)
+    while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(5)) }
+}
+
 private func makeImage() -> CGImage {
     let context = CGContext(
         data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
@@ -174,11 +181,13 @@ private struct Harness {
     let adb: ListingBox
     let physicalDiscovery: PhysicalDeviceDiscovery
     let sleeper = ManualSleeper()
+    let turnFailureSleeper = ManualSleeper()
 
     init(
         target: DeviceTarget? = .emulator(avdID: "Pixel_8"),
         devices: [PhysicalDevice] = [],
-        fake: FakeConnection = FakeConnection()
+        fake: FakeConnection = FakeConnection(),
+        turnFailureSleep: ((Duration) async -> Void)? = nil
     ) {
         self.fake = fake
         let adb = ListingBox(ADBListing(adbURL: adbURL, devices: devices))
@@ -186,6 +195,7 @@ private struct Harness {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("emulator-session-\(UUID().uuidString)", isDirectory: true)
         let sleeper = sleeper
+        let turnFailureSleeper = turnFailureSleeper
         let physicalDiscovery = PhysicalDeviceDiscovery { adb.list() }
         self.physicalDiscovery = physicalDiscovery
         session = DeviceSession(
@@ -193,13 +203,20 @@ private struct Harness {
             discovery: EmulatorDiscovery(directories: [directory]),
             physicalDiscovery: physicalDiscovery,
             makeConnection: { _ in fake },
-            idleSleep: { await sleeper.sleep($0) }
+            idleSleep: { await sleeper.sleep($0) },
+            turnFailureSleep: turnFailureSleep ?? { await turnFailureSleeper.sleep($0) }
         )
     }
 
     func connected() async {
         session.attach(makeRunning())
         await waitUntil { session.state == .connected }
+    }
+
+    func failATurn(_ message: String = "stuck") async {
+        fake.onRotate = { _ in throw DeviceConnectionError(message: message) }
+        session.rotate(clockwise: false)
+        await waitUntil { session.turnFailure?.message == message && turnFailureSleeper.pending == 1 }
     }
 
     /// Lists adb first, as the picker does before offering the device.
@@ -513,6 +530,87 @@ struct DeviceSessionTests {
         #expect(h.session.turnFailure == nil)
     }
 
+    @Test func aTurnFailureExpiresWhileTheTabIsHidden() async {
+        let h = Harness()
+        await h.connected()
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 700), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        func notices() -> Int {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return ControlRegistry.shared.entries(id: AccessibilityID.deviceTurnFailureNotice, windowNumber: window.windowNumber).count
+        }
+        func mount() { window.contentView = NSHostingView(rootView: AndroidDeviceView(session: h.session)) }
+        func toolbarIsShown() -> Bool {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return !ControlRegistry.shared.entries(id: AccessibilityID.deviceRotateLeftButton, windowNumber: window.windowNumber).isEmpty
+        }
+
+        mount()
+        await h.failATurn()
+        await waitUntilRendered { notices() == 1 }
+        #expect(notices() == 1)
+
+        window.contentView = nil
+        #expect(h.session.turnFailure != nil)
+        h.turnFailureSleeper.fire()
+        await waitUntil { h.session.turnFailure == nil }
+        #expect(h.session.turnFailure == nil)
+
+        mount()
+        await waitUntilRendered { toolbarIsShown() }
+        #expect(toolbarIsShown())
+        #expect(notices() == 0)
+    }
+
+    /// The first turn's timer ignores its cancellation, as one already past its sleep would.
+    @Test func anOldExpiryLeavesANewerFailure() async {
+        let (gate, open) = AsyncStream.makeStream(of: Void.self)
+        var expiries = 0
+        var firstWoke = false
+        let h = Harness(turnFailureSleep: { _ in
+            expiries += 1
+            guard expiries == 1 else { return (try? await Task.sleep(for: .seconds(60))) ?? () }
+            await Task.detached { for await _ in gate {} }.value
+            firstWoke = true
+        })
+        await h.connected()
+        for (index, message) in ["first", "second"].enumerated() {
+            h.fake.onRotate = { _ in throw DeviceConnectionError(message: message) }
+            h.session.rotate(clockwise: false)
+            await waitUntil { h.session.turnFailure?.message == message && expiries == index + 1 }
+        }
+        open.finish()
+        await waitUntil { firstWoke }
+        for _ in 0..<100 { await Task.yield() }
+        #expect(firstWoke)
+        #expect(h.session.turnFailure?.message == "second")
+        h.session.dismissTurnFailure()
+    }
+
+    @Test func leavingTheDeviceClearsATurnFailure() async {
+        let changed = Harness()
+        await changed.connected()
+        await changed.failATurn()
+        changed.session.changeDevice()
+        #expect(changed.session.turnFailure == nil)
+
+        let lost = Harness()
+        await lost.connected()
+        lost.session.addSink(FakeSink(size: CGSize(width: 100, height: 100)))
+        await lost.failATurn()
+        lost.fake.failFrames(StreamError())
+        await waitUntil { lost.session.turnFailure == nil }
+        #expect(lost.session.turnFailure == nil)
+
+        let replaced = Harness()
+        await replaced.connected()
+        await replaced.failATurn()
+        replaced.session.attach(makeRunning(avdID: "Pixel_9", name: "Pixel 9"))
+        #expect(replaced.session.turnFailure == nil)
+        await waitUntil { replaced.turnFailureSleeper.pending == 0 }
+        #expect(replaced.turnFailureSleeper.pending == 0)
+    }
+
     /// A rebuilt surface would drop the keyboard focus.
     @Test func aTurnKeepsTheSurfaceAndTheToolbarPlacement() async throws {
         let h = Harness()
@@ -527,15 +625,17 @@ struct DeviceSessionTests {
         let origin = surface.convert(surface.bounds, to: nil)
         #expect(window.makeFirstResponder(surface))
 
-        h.session.rotate(clockwise: false)
-        await waitUntil { h.session.rotation == .landscape }
         let sink = FakeSink(size: CGSize(width: 100, height: 100))
         h.session.addSink(sink)
         // The swapped size is what a physical device sends.
         h.fake.push(makeFrame(rotation: .landscape, deviceSize: CGSize(width: 2400, height: 1080)))
-        await waitUntil { h.session.deviceSize?.width == 2400 }
-        try await Task.sleep(for: .milliseconds(50))
-        host.layoutSubtreeIfNeeded()
+        func shownOrientation() -> String? {
+            host.layoutSubtreeIfNeeded()
+            return ControlRegistry.shared.entries(id: AccessibilityID.deviceRotateLeftButton, windowNumber: window.windowNumber)
+                .first?.entry.currentValue
+        }
+        await waitUntilRendered { shownOrientation() == "landscape" }
+        #expect(shownOrientation() == "landscape")
         #expect(h.session.deviceSize?.width == 2400)
         #expect(Self.surface(in: host) === surface)
         #expect(window.firstResponder === surface)

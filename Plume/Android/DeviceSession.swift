@@ -61,6 +61,7 @@ final class DeviceSession {
     /// Past the local expiry the service may not have ended the reservation yet, so the monitor keeps asking, no faster than this.
     static let reservationMinimumPoll: TimeInterval = 15
     static let extendMinutes = 15
+    static let turnFailureDuration: Duration = .seconds(6)
 
     let tabID: UUID
     private(set) var target: DeviceTarget?
@@ -121,6 +122,8 @@ final class DeviceSession {
     @ObservationIgnored private let simulatorBootSleep: (Duration) async -> Void
     @ObservationIgnored private let simulatorCapsLock: SimulatorGuestCapsLock
     @ObservationIgnored private let idleSleep: (Duration) async -> Void
+    @ObservationIgnored private let turnFailureSleep: (Duration) async -> Void
+    @ObservationIgnored private var turnFailureExpiry: Task<Void, Never>?
     @ObservationIgnored private let mdnsAvailable: @Sendable (_ adb: URL) async -> Bool
     @ObservationIgnored private var connection: DeviceConnecting?
     /// What `connection` was made for, so a suspended session can reconnect without a fresh lookup.
@@ -150,6 +153,7 @@ final class DeviceSession {
         physicalDiscovery: PhysicalDeviceDiscovery = .shared,
         makeConnection: @escaping (ResolvedDevice) -> DeviceConnecting = DeviceSession.liveConnection,
         idleSleep: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+        turnFailureSleep: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) },
         mdnsAvailable: @escaping @Sendable (_ adb: URL) async -> Bool = { await ADBWireless.mdnsAvailable(adb: $0) },
         remoteCLI: AndroidCLIRunning = AndroidCLI.shared,
         ledger: RemoteReservationLedger = .shared,
@@ -167,6 +171,7 @@ final class DeviceSession {
         self.physicalDiscovery = physicalDiscovery
         self.makeConnection = makeConnection
         self.idleSleep = idleSleep
+        self.turnFailureSleep = turnFailureSleep
         self.mdnsAvailable = mdnsAvailable
         self.remoteCLI = remoteCLI
         self.ledger = ledger
@@ -753,6 +758,7 @@ final class DeviceSession {
         EmulatorLog.info("\(logPrefix) shutting down the emulator")
         workTask?.cancel()
         workTask = nil
+        dismissTurnFailure()
         stopStreaming()
         self.connection = nil
         state = .notRunning
@@ -831,7 +837,7 @@ final class DeviceSession {
         guard isConnected, let connection else { return }
         let turn = PendingTurn(target: (pendingTurn?.target ?? rotation).rotated(clockwise: clockwise))
         pendingTurn = turn
-        turnFailure = nil
+        dismissTurnFailure()
         runWork { [weak self] in
             // A later click replaces this turn, and then answers for the rotation itself.
             defer { if self?.pendingTurn?.id == turn.id { self?.pendingTurn = nil } }
@@ -840,7 +846,7 @@ final class DeviceSession {
             } catch {
                 guard let self, self.connection === connection, self.pendingTurn?.id == turn.id, !Task.isCancelled else { return }
                 EmulatorLog.error("rotating the device failed: \(error.localizedDescription)")
-                turnFailure = TurnFailure(message: error.localizedDescription)
+                showTurnFailure(error.localizedDescription)
                 return
             }
             guard let self, self.connection === connection else { return }
@@ -850,8 +856,22 @@ final class DeviceSession {
         }
     }
 
+    /// The session times it, not the view, since a hidden tab unmounts.
+    private func showTurnFailure(_ message: String) {
+        dismissTurnFailure()
+        let failure = TurnFailure(message: message)
+        turnFailure = failure
+        turnFailureExpiry = Task { [weak self, turnFailureSleep] in
+            await turnFailureSleep(Self.turnFailureDuration)
+            guard let self, turnFailure?.id == failure.id else { return }
+            dismissTurnFailure()
+        }
+    }
+
     func dismissTurnFailure() {
-        turnFailure = nil
+        turnFailureExpiry?.cancel()
+        turnFailureExpiry = nil
+        if turnFailure != nil { turnFailure = nil }
     }
 
     func setAutoRotate(_ enabled: Bool) {
@@ -897,6 +917,7 @@ final class DeviceSession {
         if target != self.target {
             resetVideoQuality(ceiling: nil)
             toolbarAspect = nil
+            dismissTurnFailure()
         }
         self.target = target
         self.displayName = displayName
@@ -905,7 +926,6 @@ final class DeviceSession {
 
     private func connect(to device: ResolvedDevice) {
         disconnect()
-        turnFailure = nil
         state = .connecting
         let connection = makeConnection(applyingVideoQuality(to: device))
         self.connection = connection
@@ -955,6 +975,7 @@ final class DeviceSession {
     }
 
     private func disconnect() {
+        dismissTurnFailure()
         stopStreaming()
         guard let connection else { return }
         self.connection = nil

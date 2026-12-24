@@ -8,7 +8,6 @@ struct AndroidDeviceView: View, ThemedView {
     let session: DeviceSession
     @State private var confirmingShutDown = false
     @State private var confirmingEndReservation = false
-    private static let turnFailureDuration: Duration = .seconds(6)
 
     /// A live reservation's identity row and buttons need the width of a top bar.
     private func placement(for size: CGSize) -> DeviceToolbarPlacement {
@@ -33,10 +32,6 @@ struct AndroidDeviceView: View, ThemedView {
                     .plumeID(AccessibilityID.deviceTurnFailureNotice, value: failure.message, invoke: session.dismissTurnFailure)
                     .padding(8)
                     .transition(.opacity)
-                    .task(id: failure.id) {
-                        try? await Task.sleep(for: Self.turnFailureDuration)
-                        if !Task.isCancelled { session.dismissTurnFailure() }
-                    }
             }
         }
         .animation(.easeInOut(duration: 0.25), value: session.turnFailure?.id)

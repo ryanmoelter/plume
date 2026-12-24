@@ -8,9 +8,10 @@ nonisolated enum DeviceToolbarPlacement: Equatable {
     static let topThickness: CGFloat = 36
     static let leadingThickness: CGFloat = 40
 
-    /// `deviceAspect` is width over height with the device upright, so turning it never moves a button
-    /// from under the pointer. Nil or non-positive means unknown, which keeps the toolbar on top. A tie
-    /// also stays on top.
+    /// `deviceAspect` is width over height, and stays the same when the device turns, so a turn never
+    /// moves a button from under the pointer. It is the upright shape, or for a physical device the shape
+    /// it connected in. Nil or non-positive means unknown, which keeps the toolbar on top. A tie also
+    /// stays on top.
     static func choose(tabSize: CGSize, deviceAspect: CGFloat?) -> DeviceToolbarPlacement {
         guard let aspect = deviceAspect, aspect > 0, tabSize.width > 0, tabSize.height > 0 else { return .top }
         let top = fittedArea(aspect: aspect, in: CGSize(width: tabSize.width, height: tabSize.height - topThickness))

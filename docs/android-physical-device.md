@@ -98,6 +98,7 @@ Reconnecting costs about a second and a visible stall, which a quick tab switch 
 ## Input
 
 - **Coordinates.** A touch is in current video pixels, sent with that video size (`ScrcpyPosition`). The server drops any event whose size differs from its current one, so a touch that races a rotation vanishes instead of landing in the wrong place. The session sets `deviceSize` from each frame's video size, and the surface sends the size it mapped the point against, so `DeviceCoordinateMapper` needs nothing physical-specific.
+- **Toolbar placement.** The video arrives already rotated, so nothing says which way up the device is. The toolbar's placement comes from the shape the device connected in and stays there when it turns. A device that connects in landscape is therefore placed as a landscape one until its display changes shape or the tab changes device.
 - **Touches** go as `injectTouch` with the generic finger pointer id: down, moves, up; pressure 1, then 0 on up.
 - **Scroll** goes as `injectScroll` at the pointer, one unit per notch (`WheelAccumulator`'s 120 units divided by 120). A wheel off the screen is dropped, since the server scrolls at a position.
 - **Keys.** Plume follows the scrcpy client's default keyboard exactly where AppKit allows: the SDK keyboard with "mixed" key injection (`keyboard_input_mode` resolves from `AUTO` to `SDK` in `app/src/cli.c`, `key_inject_mode` defaults to `MIXED` in `app/src/options.c`; the mapping is `convert_keycode` and `sc_key_processor_process_text` in `app/src/keyboard_sdk.c`).

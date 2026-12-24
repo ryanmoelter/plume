@@ -22,6 +22,19 @@ nonisolated enum EmulatorTurn {
             try await Task.sleep(for: pollInterval)
         }
     }
+
+    /// Says what a failed call means, since gRPC's own error describes itself only as a number.
+    static func answer<Value: Sendable>(_ call: () async throws -> Value) async throws -> Value {
+        do {
+            return try await call()
+        } catch let error as DeviceConnectionError {
+            throw error
+        } catch let error as CancellationError {
+            throw error
+        } catch {
+            throw DeviceConnectionError(message: "The emulator didn't answer: \(error)")
+        }
+    }
 }
 
 private nonisolated extension EmulatorRotation {

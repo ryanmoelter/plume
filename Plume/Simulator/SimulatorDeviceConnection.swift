@@ -217,6 +217,11 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
 /// skipped, so a caller that cancels each turn before asking for the next ends on the last one.
 nonisolated final class SimulatorTurnQueue: Sendable {
     private let queue = DispatchQueue(label: "com.ryanmoelter.Plume.simulator-turns", qos: .userInitiated)
+    private let didQueue: @Sendable () -> Void
+
+    init(didQueue: @escaping @Sendable () -> Void = {}) {
+        self.didQueue = didQueue
+    }
 
     func run(_ turn: @escaping @Sendable () throws -> Void) async throws {
         let cancelled = OSAllocatedUnfairLock(initialState: false)
@@ -228,6 +233,7 @@ nonisolated final class SimulatorTurnQueue: Sendable {
                         try turn()
                     })
                 }
+                didQueue()
             }
         } onCancel: {
             cancelled.withLock { $0 = true }

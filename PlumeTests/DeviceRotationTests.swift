@@ -98,6 +98,17 @@ struct EmulatorTurnTests {
         }
     }
 
+    @Test func anUnansweredCallSaysSo() async throws {
+        struct RPCFailure: Error, CustomStringConvertible { let description = "unavailable" }
+        await #expect(performing: { try await EmulatorTurn.answer { throw RPCFailure() } }, throws: {
+            $0.localizedDescription == "The emulator didn't answer: unavailable"
+        })
+        await #expect(performing: { try await EmulatorTurn.answer { throw DeviceConnectionError(message: "stuck") } }, throws: {
+            $0.localizedDescription == "stuck"
+        })
+        await #expect(throws: CancellationError.self) { try await EmulatorTurn.answer { throw CancellationError() } }
+    }
+
     @Test(arguments: [(EmulatorRotation.reverseLandscape, Float(270)), (.reversePortrait, -180), (.portrait, 359.9)])
     func theSameAngleCountsHoweverItIsWritten(rotation: EmulatorRotation, degrees: Float) async throws {
         try await EmulatorTurn.run(to: rotation, timeLimit: .zero, set: { _ in }, zDegrees: { degrees })
@@ -161,7 +172,11 @@ struct SimulatorFrameRotationTests {
 
 struct SimulatorTurnQueueTests {
     @Test func turnsRunInOrderAndSkipTheReplacedOne() async throws {
-        let turns = SimulatorTurnQueue()
+        let queued = OSAllocatedUnfairLock(initialState: 0)
+        let turns = SimulatorTurnQueue(didQueue: { queued.withLock { $0 += 1 } })
+        func waitUntilQueued(_ count: Int) async throws {
+            while queued.withLock({ $0 }) < count { try await Task.sleep(for: .milliseconds(1)) }
+        }
         let ran = OSAllocatedUnfairLock(initialState: [Int]())
         let gate = DispatchSemaphore(value: 0)
         let (started, start) = AsyncStream.makeStream(of: Void.self)
@@ -174,8 +189,13 @@ struct SimulatorTurnQueueTests {
         }
         for await _ in started {}
         let second = Task { try await turns.run { ran.withLock { $0.append(2) } } }
+        try await waitUntilQueued(2)
         second.cancel()
         let third = Task { try await turns.run { ran.withLock { $0.append(3) } } }
+        try await waitUntilQueued(3)
+        // Time for a queue that ran turns side by side to start one.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(ran.withLock { $0 }.isEmpty)
         gate.signal()
 
         try await first.value
