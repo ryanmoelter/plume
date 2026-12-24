@@ -41,7 +41,7 @@ struct TabContentView: View {
                 }
                 if let dividerX = layout.dividerX {
                     SplitDivider(x: dividerX) { start in
-                        dividerDrag?.begin(in: task, atDividerX: start)
+                        dividerDrag?.begin(taskID: task.id, atDividerX: start)
                     } onChanged: { x, velocity in
                         dividerDrag?.move(toDividerX: x, velocity: velocity, in: layout)
                     } onEnded: {

@@ -76,12 +76,29 @@ struct SplitDividerDragTests {
         SplitLayout(paneCount: 2, fraction: fraction, width: 1501, minimumPaneWidth: 360)
     }
 
+    private func grab(at dividerX: CGFloat) -> SplitDividerDrag {
+        let drag = SplitDividerDrag()
+        drag.begin(taskID: UUID(), atDividerX: dividerX)
+        return drag
+    }
+
+    private func drawn(_ drag: SplitDividerDrag) -> CGFloat { drag.base + drag.offset }
+
+    /// Where the divider is drawn on each of `count` frames.
+    private func frames(_ drag: SplitDividerDrag, count: Int = 120) -> [CGFloat] {
+        let start = Date()
+        return (0..<count).map { frame in
+            drag.spring.step(to: start.addingTimeInterval(Double(frame) / 60))
+            return drawn(drag)
+        }
+    }
+
     private var reducesMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     @Test func releaseCommitsTheSnappedPosition() throws {
         let (task, context) = try makeTask()
         _ = context
-        let drag = SplitDividerDrag()
+        let drag = grab(at: 700)
         drag.move(toDividerX: 760, velocity: 0, in: layout(0.5))
         #expect(drag.rawFraction == 760.0 / 1500)
         drag.end(in: task, layout: layout(0.5))
@@ -92,7 +109,7 @@ struct SplitDividerDragTests {
     @Test func releaseKeepsTheDividerWhereItIsDrawn() throws {
         let (task, context) = try makeTask()
         _ = context
-        let drag = SplitDividerDrag()
+        let drag = grab(at: 700)
         drag.move(toDividerX: 760, velocity: 0, in: layout(0.5))
         let start = Date()
         drag.spring.step(to: start)
@@ -105,21 +122,16 @@ struct SplitDividerDragTests {
     }
 
     @Test func springSettlesOnItsTarget() {
-        let drag = SplitDividerDrag()
+        let drag = grab(at: 700)
         drag.move(toDividerX: 760, velocity: 0, in: layout(0.5))
-        var date = Date()
-        for _ in 0..<120 {
-            drag.spring.step(to: date)
-            date.addTimeInterval(1.0 / 60)
-        }
-        #expect(drag.offset == -10)
+        #expect(frames(drag).last == 750)
         #expect(!drag.spring.isMoving)
     }
 
     @Test func cancelReturnsToTheCommittedPositionAtOnce() throws {
         let (task, context) = try makeTask()
         _ = context
-        let drag = SplitDividerDrag()
+        let drag = grab(at: 700)
         drag.move(toDividerX: 760, velocity: 0, in: layout(task.splitFraction))
         drag.cancel()
         #expect(drag.rawFraction == nil)
@@ -130,131 +142,136 @@ struct SplitDividerDragTests {
     @Test func aGrabDuringTheSettleStartsWhereTheDividerIsDrawn() throws {
         let (task, context) = try makeTask()
         _ = context
-        let drag = SplitDividerDrag()
-        drag.begin(in: task, atDividerX: 750)
+        let drag = grab(at: 700)
         drag.move(toDividerX: 760, velocity: 0, in: layout(0.5))
         let start = Date()
         drag.spring.step(to: start)
         drag.spring.step(to: start.addingTimeInterval(1.0 / 60))
         drag.end(in: task, layout: layout(0.5))
         let drawn = try #require(layout(task.splitFraction).movingDivider(by: drag.offset).dividerX)
-        drag.begin(in: task, atDividerX: drawn)
+        drag.begin(taskID: task.id, atDividerX: drawn)
         #expect(drag.offset == 0)
         drag.move(toDividerX: drawn + 5, velocity: 0, in: layout(task.splitFraction))
         #expect(drag.rawFraction == Double(drawn + 5) / 1500)
     }
 
-    private func settle(_ drag: SplitDividerDrag) {
-        var date = Date()
-        for _ in 0..<120 {
-            drag.spring.step(to: date)
-            date.addTimeInterval(1.0 / 60)
-        }
+    /// A drag pinned to the half point, at rest.
+    private func pinnedAtHalf() -> SplitDividerDrag {
+        let drag = grab(at: 750)
+        drag.move(toDividerX: 760, velocity: 0, in: layout(0.5))
+        return drag
     }
 
     @Test func movingInsideARegionLeavesThePinnedDividerAlone() {
-        let drag = SplitDividerDrag()
-        drag.move(toDividerX: 760, velocity: 0, in: layout(0.5))
-        settle(drag)
-        drag.move(toDividerX: 768, velocity: 0, in: layout(0.5))
-        #expect(drag.offset == -18)
+        let drag = pinnedAtHalf()
+        drag.move(toDividerX: 768, velocity: 1000, in: layout(0.5))
+        #expect(drawn(drag) == 750)
         #expect(!drag.spring.isMoving)
-    }
-
-    @Test(.enabled(if: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion))
-    func leavingARegionCatchesUpFromThePinnedPosition() {
-        let drag = SplitDividerDrag()
-        drag.move(toDividerX: 760, velocity: 0, in: layout(0.5))
-        settle(drag)
-        drag.move(toDividerX: 800, velocity: 0, in: layout(0.5))
-        #expect(drag.pinned == nil)
-        #expect(drag.offset == -50)
-        settle(drag)
-        #expect(drag.offset == 0)
-    }
-
-    @Test(.enabled(if: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion))
-    func leavingARegionSpringsSlowerThanEntering() {
-        func remainingGapAfterATenthOfASecond(_ drag: SplitDividerDrag) -> CGFloat {
-            let gap = abs(drag.pinned.map { $0 - (drag.base + drag.offset) } ?? drag.offset)
-            let start = Date()
-            drag.spring.step(to: start)
-            drag.spring.step(to: start.addingTimeInterval(0.1))
-            return abs(drag.pinned.map { drag.spring.value - $0 } ?? drag.offset) / gap
-        }
-        let entering = SplitDividerDrag()
-        entering.move(toDividerX: 800, velocity: 0, in: layout(0.5))
-        entering.move(toDividerX: 770, velocity: 0, in: layout(0.5))
-        let leaving = SplitDividerDrag()
-        leaving.move(toDividerX: 770, velocity: 0, in: layout(0.5))
-        settle(leaving)
-        leaving.move(toDividerX: 800, velocity: 0, in: layout(0.5))
-        #expect(remainingGapAfterATenthOfASecond(leaving) > remainingGapAfterATenthOfASecond(entering))
     }
 
     @Test(.enabled(if: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion))
     func enteringARegionFastStopsDeadOnTheSnapPoint() {
-        let drag = SplitDividerDrag()
-        drag.move(toDividerX: 800, velocity: 0, in: layout(0.5))
+        let drag = grab(at: 800)
         drag.move(toDividerX: 774, velocity: -3000, in: layout(0.5))
-        var date = Date()
-        var drawn: [CGFloat] = []
-        for _ in 0..<60 {
-            drag.spring.step(to: date)
-            drawn.append(drag.spring.value)
-            date.addTimeInterval(1.0 / 60)
-        }
-        #expect(drawn.allSatisfy { $0 >= 750 })
-        #expect(drawn.last == 750)
+        #expect(drawn(drag) == 800)
+        let positions = frames(drag)
+        #expect(positions.allSatisfy { $0 >= 750 })
+        #expect(positions.last == 750)
     }
 
     @Test(.enabled(if: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion))
     func jumpingPastTheSnapPointSnapsFromWhereTheDividerWasDrawn() {
-        let drag = SplitDividerDrag()
-        drag.move(toDividerX: 700, velocity: 0, in: layout(0.5))
+        let drag = grab(at: 700)
         drag.move(toDividerX: 770, velocity: 0, in: layout(0.5))
-        #expect(drag.spring.value == 700)
-        var date = Date()
-        var drawn: [CGFloat] = []
-        for _ in 0..<60 {
-            drag.spring.step(to: date)
-            drawn.append(drag.spring.value)
-            date.addTimeInterval(1.0 / 60)
-        }
-        #expect(drawn.allSatisfy { $0 <= 750 })
-        #expect(drawn.last == 750)
-    }
-
-    @Test func grabbingADividerOnASnapPointKeepsItThere() throws {
-        let (task, context) = try makeTask()
-        _ = context
-        let drag = SplitDividerDrag()
-        drag.begin(in: task, atDividerX: 750)
-        drag.move(toDividerX: 756, velocity: 1000, in: layout(0.5))
-        #expect(drag.pinned == 750)
-        #expect(drag.spring.value == 750)
-        #expect(!drag.spring.isMoving)
+        #expect(drawn(drag) == 700)
+        let positions = frames(drag)
+        #expect(positions.allSatisfy { $0 <= 750 })
+        #expect(positions.last == 750)
     }
 
     @Test(.enabled(if: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion))
-    func catchingUpNeverMovesTheDividerBackward() {
-        let drag = SplitDividerDrag()
-        drag.move(toDividerX: 760, velocity: 0, in: layout(0.5))
-        settle(drag)
+    func leavingARegionEasesOutToThePointer() {
+        let drag = pinnedAtHalf()
         drag.move(toDividerX: 800, velocity: 3000, in: layout(0.5))
-        var date = Date()
-        var drawn: [CGFloat] = []
-        for _ in 0..<60 {
-            drag.spring.step(to: date)
-            drawn.append(drag.base + drag.offset)
-            date.addTimeInterval(1.0 / 60)
-        }
-        #expect(zip(drawn, drawn.dropFirst()).allSatisfy { $0 <= $1 })
-        #expect(drawn.last == 800)
+        #expect(drawn(drag) == 750)
+        let positions = frames(drag)
+        #expect(zip(positions, positions.dropFirst()).allSatisfy { $0 <= $1 })
+        #expect(positions[1] - positions[0] < positions[3] - positions[2])
+        #expect(positions.last == 800)
+    }
+
+    @Test(.enabled(if: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion))
+    func leavingARegionSpringsSlowerThanEntering() {
+        let entering = grab(at: 800)
+        entering.move(toDividerX: 770, velocity: 0, in: layout(0.5))
+        let leaving = pinnedAtHalf()
+        leaving.move(toDividerX: 800, velocity: 0, in: layout(0.5))
+        let left = 800 - frames(leaving, count: 7)[6]
+        let entered = frames(entering, count: 7)[6] - 750
+        #expect(left > entered)
+    }
+
+    @Test(.enabled(if: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion), arguments: [890, 800, 700, 600] as [CGFloat])
+    func aPointerReversingDuringCatchUpKeepsTheDividerBetweenItAndTheSnapPoint(pointer: CGFloat) {
+        let drag = pinnedAtHalf()
+        drag.move(toDividerX: 900, velocity: 600, in: layout(0.5))
+        _ = frames(drag, count: 10)
+        drag.move(toDividerX: pointer, velocity: -3000, in: layout(0.5))
+        let range = min(750, pointer)...max(750, pointer)
+        #expect(range.contains(drawn(drag)))
+        let positions = frames(drag)
+        #expect(positions.allSatisfy(range.contains))
+        #expect(positions.last == pointer)
+    }
+
+    @Test(.enabled(if: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion), arguments: [0, 1, 10])
+    func releasingDuringCatchUpCarriesOnToThePointer(framesBeforeRelease: Int) throws {
+        let (task, context) = try makeTask()
+        _ = context
+        let drag = pinnedAtHalf()
+        drag.move(toDividerX: 800, velocity: 3000, in: layout(0.5))
+        _ = frames(drag, count: framesBeforeRelease)
+        let before = drawn(drag)
+        drag.end(in: task, layout: layout(0.5))
+        #expect(drawn(drag) == before)
+        let positions = frames(drag)
+        #expect(zip([before] + positions, positions).allSatisfy { $0 <= $1 })
+        #expect(positions.last == 800)
+    }
+
+    @Test(.enabled(if: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion))
+    func reenteringARegionDuringCatchUpSnapsFromWhereTheDividerIsDrawn() {
+        let drag = pinnedAtHalf()
+        drag.move(toDividerX: 900, velocity: 600, in: layout(0.5))
+        _ = frames(drag, count: 10)
+        drag.move(toDividerX: 790, velocity: -600, in: layout(0.5))
+        let before = drawn(drag)
+        drag.move(toDividerX: 780, velocity: -600, in: layout(0.5))
+        #expect(drawn(drag) == before)
+        let positions = frames(drag)
+        #expect(positions.allSatisfy { (750...before).contains($0) })
+        #expect(positions.last == 750)
+    }
+
+    @Test func releasingAfterAResizeCommitsTheNewSnapPoint() throws {
+        let (task, context) = try makeTask()
+        _ = context
+        let drag = pinnedAtHalf()
+        let wider = SplitLayout(paneCount: 2, fraction: 0.5, width: 1701, minimumPaneWidth: 360)
+        drag.end(in: task, layout: wider)
+        #expect(task.splitFraction == 0.5)
+        #expect(drag.offset == 0)
+    }
+
+    @Test func grabbingADividerOnASnapPointKeepsItThere() {
+        let drag = grab(at: 750)
+        drag.move(toDividerX: 756, velocity: 1000, in: layout(0.5))
+        #expect(drawn(drag) == 750)
+        #expect(!drag.spring.isMoving)
     }
 
     @Test func clearDropsTheOffsetAtOnce() {
-        let drag = SplitDividerDrag()
+        let drag = grab(at: 700)
         drag.move(toDividerX: 760, velocity: 0, in: layout(0.5))
         drag.clear()
         #expect(drag.rawFraction == nil)
