@@ -1311,6 +1311,21 @@ final class ChildSessionCoordinator {
         return preamble.wire.plainText
     }
 
+    /// The note a finished turn of `child` leaves its parent.
+    func simulatedReport(_ text: String, from child: TaskTab) -> ChildSessionWakePolicy.Note {
+        .init(
+            childID: child.id, text: ChildSessionFormats.turnFinishedNote(child: participant(child), text: text),
+            waitingID: UUID()
+        )
+    }
+
+    /// The note that the user started `child` from its parent's proposal.
+    func simulatedStart(of child: TaskTab) -> ChildSessionWakePolicy.Note {
+        let title = TitleStore.shared.chipTitle(for: child)
+        let text = ChildSessionFormats.proposalStartedNote(taskID: "task_00000000", title: title, child: participant(child))
+        return .init(childID: child.id, text: text, kind: .message, waitingID: UUID(), isRemovable: false)
+    }
+
     /// Leaves `note` waiting as if `tab` were working, until its next turn
     /// ends or its user sends a message, for the control server.
     func simulateWaiting(_ note: ChildSessionWakePolicy.Note, for tab: TaskTab, isQuiet: Bool) {

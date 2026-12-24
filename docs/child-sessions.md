@@ -278,7 +278,18 @@ Held notes live in memory, so quitting Plume loses them.
 
 The debug control server has `child-session.list`, `child-session.start`, `child-session.report`, `child-session.propose`, `child-session.proposals`, `child-session.proposal.start`, `child-session.proposal.dismiss`, `child-session.offer`, `child-session.offers`, `child-session.offer.answer`, `child-session.close`, `child-session.message` and `child-session.take-held`; `docs/control-server.md` has the parameters. `child-session.start`, `child-session.proposal.start` and an offer answered `new_session` launch the chosen provider. Pass `presentation: "subagent"` to `child-session.start`, `.propose` or `.offer` to exercise a subagent. Use `child-session.list` to check its ID and activity. `child-session.report` exercises the wake policy without a model, the proposal commands exercise the store, the offer commands exercise the board, and `child-session.close` closes a child as `close_session` does.
 
-`agent-message.wait` shows a message, or with `alert` a quota alert, as waiting or held in the recipient's chat with no turn running. Call it again for more chips. For a real delivery, messages between any agents need no command of their own: run the built `plume` against the debug build's CLI socket, as one of its tabs. `PLUME_TAB_ID` picks the sender.
+`agent-message.wait` shows a message, or with `alert` a quota alert, as waiting or held in the recipient's chat with no turn running. Call it again for more chips. `kind` picks a child session's report or its start instead of a message.
+
+To see a removal notice with no model, seed two tasks with a scratch transcript each, leave a message from one to the other with a fake agent behind the sender, and remove it. Two seconds later the sender's chat shows the notice:
+
+```
+PLUME_SEED_TASKS=2 PLUME_SEED_TRANSCRIPT_PATH=<copy 1>,<copy 2> PLUME_SEED_CHILD_TRANSCRIPT_PATH=<copy 3>
+agent-message.wait from=<task 2's tab> to=<task 1's tab> text="Schema is final" fake_sender=true
+agent-message.wait from=Child to=<task 1's tab> text="All tests pass" kind=report
+invoke target='{"id":"queued-message-remove-button","label":"Schema is final"}'
+```
+
+For a real delivery, messages between any agents need no command of their own: run the built `plume` against the debug build's CLI socket, as one of its tabs. `PLUME_TAB_ID` picks the sender.
 
 ```
 PLUME_SOCKET=<app support>/run/cli.sock PLUME_TAB_ID=<sender tab id> \

@@ -115,6 +115,69 @@ struct ControlChildSessionCommandsTests {
         #expect(alert == AgentMessageWaitParams(to: "Lead", alert: true))
     }
 
+    @Test func theWireNamesTheKindAndTheFakeSender() throws {
+        guard case .waitAgentMessage(let wait) = try decode(
+            #"{"id":"8","command":"agent-message.wait","from":"Fix","to":"Lead","kind":"report","fake_sender":true}"#
+        ) else {
+            Issue.record("expected agent-message.wait")
+            return
+        }
+        #expect(wait == AgentMessageWaitParams(from: "Fix", to: "Lead", kind: .report, fakeSender: true))
+    }
+
+    @Test func aChildsNotesWaitOnCommand() throws {
+        let task = TaskStore.createTask(in: context, title: "Task", siblings: [])
+        let parent = try #require(task.tabs.first)
+        let child = TaskStore.addChildTab(to: task, parent: parent, in: context)
+        try context.save()
+        defer { ChildSessionCoordinator.shared.tabForgotten(parent.id) }
+        let (from, to) = (child.id.uuidString, parent.id.uuidString)
+
+        _ = try ControlChildSessionCommands.waitAgentMessage(.init(from: from, to: to, text: "All green", kind: .report), in: context)
+        var waiting = ChildSessionCoordinator.shared.waitingMessages.byTab[parent.id] ?? []
+        #expect(waiting.map(\.text) == ["All green"])
+        #expect(waiting.map(\.timing) == [.whenChildSessionsAreFree])
+
+        _ = try ControlChildSessionCommands.waitAgentMessage(.init(from: from, to: to, kind: .started), in: context)
+        waiting = ChildSessionCoordinator.shared.waitingMessages.byTab[parent.id] ?? []
+        #expect(waiting.map(\.isRemovable) == [true, false])
+
+        #expect(throws: ControlError.self) {
+            try ControlChildSessionCommands.waitAgentMessage(.init(from: to, to: from, text: "Hi", kind: .report), in: context)
+        }
+    }
+
+    @Test func aFakeAgentWritesTheRemovalNoticeToItsTranscript() async throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).jsonl").path
+        FileManager.default.createFile(atPath: path, contents: nil)
+        try SyntheticTurn(parentUUID: nil, index: 0, withReply: true).append(toFileAt: path)
+        let sender = try #require(TaskStore.createTask(in: context, title: "One", siblings: []).tabs.first)
+        let recipient = try #require(TaskStore.createTask(in: context, title: "Two", siblings: []).tabs.first)
+        sender.transport = .headless
+        try context.save()
+        TranscriptStore.shared.watch(tabID: sender.id, transcriptPath: path)
+        defer {
+            TaskStore.closeTab(sender, in: context)
+            ChildSessionCoordinator.shared.tabForgotten(recipient.id)
+            try? FileManager.default.removeItem(atPath: path)
+        }
+
+        _ = try ControlChildSessionCommands.waitAgentMessage(
+            .init(from: sender.id.uuidString, to: recipient.id.uuidString, text: "Schema is final", quiet: true, fakeSender: true),
+            in: context
+        )
+        let waiting = ChildSessionCoordinator.shared.waitingMessages.byTab[recipient.id] ?? []
+        ChildSessionCoordinator.shared.removeWaitingMessages(Set(waiting.map(\.id)), from: recipient)
+        let session = try #require(AgentSessionManager.shared.existingSession(for: sender.id) as? HeadlessSession)
+        session.submit(text: "What next?")
+        while session.isWorking { await Task.yield() }
+
+        let transcript = try String(contentsOfFile: path, encoding: .utf8)
+        #expect(transcript.contains("removed before it was read: Schema is final"))
+        #expect(transcript.contains("What next?"))
+        #expect(transcript.split(separator: "\n").count == 3)
+    }
+
     @Test func aReportedMessageAnswersAsSendMessageDoes() async throws {
         let task = TaskStore.createTask(in: context, title: "Task", siblings: [])
         let parent = try #require(task.tabs.first)
