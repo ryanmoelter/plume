@@ -41,14 +41,18 @@ enum SyntheticClick {
         for step in 1...count {
             let fraction = CGFloat(step) / CGFloat(count)
             let point = NSPoint(x: start.x + (end.x - start.x) * fraction, y: start.y + (end.y - start.y) * fraction)
-            let dragged = event(.leftMouseDragged, at: point, in: window, clickCount: clickCount)
+            // Each event is made when it is posted, so its timestamp and a
+            // gesture's measured velocity follow the real step timing.
             followUps.append(FollowUp(delay: step == 1 ? releaseDelay : dragStepDelay) {
                 SyntheticHover.move(to: point, in: window)
-                if let dragged { NSApp.postEvent(dragged, atStart: false) }
+                if let dragged = event(.leftMouseDragged, at: point, in: window, clickCount: clickCount) {
+                    NSApp.postEvent(dragged, atStart: false)
+                }
             })
         }
-        let up = event(.leftMouseUp, at: end, in: window, clickCount: clickCount)
-        followUps.append(FollowUp(delay: dragStepDelay) { if let up { NSApp.postEvent(up, atStart: false) } })
+        followUps.append(FollowUp(delay: dragStepDelay) {
+            if let up = event(.leftMouseUp, at: end, in: window, clickCount: clickCount) { NSApp.postEvent(up, atStart: false) }
+        })
         await deliver(down, at: start, in: window, then: followUps)
     }
 

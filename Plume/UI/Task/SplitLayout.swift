@@ -17,15 +17,21 @@ struct SplitLayout: Equatable {
     let minimumPaneWidth: CGFloat
 
     init(paneCount: Int, fraction: Double, width: CGFloat, minimumPaneWidth: CGFloat) {
+        self.init(
+            paneCount: paneCount,
+            leadingWidth: Self.leadingWidth(fraction: fraction, width: width, minimumPaneWidth: minimumPaneWidth),
+            width: width,
+            minimumPaneWidth: minimumPaneWidth
+        )
+    }
+
+    private init(paneCount: Int, leadingWidth leading: CGFloat, width: CGFloat, minimumPaneWidth: CGFloat) {
         self.width = width
         self.minimumPaneWidth = minimumPaneWidth
         guard paneCount == 2 else {
             panes = [Pane(x: 0, width: width)]
             return
         }
-        let leading = Self.leadingWidth(
-            fraction: fraction, width: width, minimumPaneWidth: minimumPaneWidth
-        )
         let trailingX = leading + Self.dividerWidth
         panes = [
             Pane(x: 0, width: leading),
@@ -43,12 +49,26 @@ struct SplitLayout: Equatable {
         panes.indices.contains(index) ? panes[index] : nil
     }
 
+    var availableWidth: CGFloat { max(0, width - Self.dividerWidth) }
+
     /// The fraction that puts the divider at `x`, held to each pane's floor.
     func fraction(forDividerAt x: CGFloat) -> Double {
-        let available = width - Self.dividerWidth
-        guard available > 0 else { return 0.5 }
-        let leading = Self.clampedLeadingWidth(x, available: available, minimumPaneWidth: minimumPaneWidth)
-        return Double(leading / available)
+        guard availableWidth > 0 else { return 0.5 }
+        return Double(clampedDividerX(x) / availableWidth)
+    }
+
+    func clampedDividerX(_ x: CGFloat) -> CGFloat {
+        Self.clampedLeadingWidth(x, available: availableWidth, minimumPaneWidth: minimumPaneWidth)
+    }
+
+    /// This layout with the divider moved `offset` points, to whole points
+    /// and held to each pane's floor.
+    func movingDivider(by offset: CGFloat) -> SplitLayout {
+        guard let dividerX, offset != 0 else { return self }
+        return SplitLayout(
+            paneCount: 2, leadingWidth: clampedDividerX((dividerX + offset).rounded()),
+            width: width, minimumPaneWidth: minimumPaneWidth
+        )
     }
 
     /// The side a drop at `x` lands on: the pane under it while split,

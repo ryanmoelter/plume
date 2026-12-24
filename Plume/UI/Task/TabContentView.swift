@@ -16,7 +16,7 @@ struct TabContentView: View {
     /// resize of a terminal is a SIGWINCH and a redraw.
     let layout: SplitLayout
     let committedLayout: SplitLayout
-    @Binding var draggedFraction: Double?
+    let dividerDrag: SplitDividerDrag?
     @Environment(\.colorScheme) private var colorScheme
 
     @State private var dropSide: TaskStore.SplitSide?
@@ -40,14 +40,16 @@ struct TabContentView: View {
                     pane(for: tab, size: proxy.size)
                 }
                 if let dividerX = layout.dividerX {
-                    SplitDivider(x: dividerX) { x in
-                        draggedFraction = layout.fraction(forDividerAt: x)
+                    SplitDivider(x: dividerX) { start in
+                        dividerDrag?.begin(taskID: task.id, atDividerX: start)
+                    } onChanged: { x, velocity in
+                        dividerDrag?.move(toDividerX: x, velocity: velocity, in: layout)
                     } onEnded: {
-                        if let draggedFraction { TaskStore.setSplitFraction(draggedFraction, in: task) }
-                        draggedFraction = nil
+                        dividerDrag?.end(in: task, layout: layout)
+                    } onCancelled: {
+                        dividerDrag?.cancel()
                     } onReset: {
-                        draggedFraction = nil
-                        TaskStore.setSplitFraction(0.5, in: task)
+                        dividerDrag?.resetToEven(in: task)
                     }
                     .frame(height: proxy.size.height)
                     .offset(x: dividerX - SplitDivider.hitWidth / 2)
@@ -242,12 +244,17 @@ private struct SplitDivider: View {
     static let hitWidth: CGFloat = 9
 
     let x: CGFloat
-    let onChanged: (CGFloat) -> Void
+    /// Where the divider is drawn when the drag starts.
+    let onBegan: (CGFloat) -> Void
+    /// The divider's position and the pointer's velocity, in points per second.
+    let onChanged: (CGFloat, CGFloat) -> Void
     let onEnded: () -> Void
+    let onCancelled: () -> Void
     let onReset: () -> Void
 
     @State private var isHovering = false
     @State private var dragStartX: CGFloat?
+    @GestureState private var isDragging = false
 
     var body: some View {
         ZStack {
@@ -262,24 +269,42 @@ private struct SplitDivider: View {
             // Measured in the content's space, not the divider's own: the
             // divider moves with the drag, so a local translation feeds back.
             DragGesture(minimumDistance: 3, coordinateSpace: .named(TabContentView.coordinateSpace))
+                .updating($isDragging) { _, dragging, _ in dragging = true }
                 .onChanged { value in
+                    if dragStartX == nil {
+                        SplitDividerCursor.shared.set(.drag, held: true)
+                        onBegan(x)
+                    }
                     let start = dragStartX ?? x
                     dragStartX = start
-                    onChanged(start + value.translation.width)
+                    onChanged(start + value.translation.width, value.velocity.width)
                 }
                 .onEnded { _ in
                     dragStartX = nil
+                    SplitDividerCursor.shared.set(.drag, held: false)
                     onEnded()
                 }
         )
         .simultaneousGesture(TapGesture(count: 2).onEnded(onReset))
+        // A cancelled gesture resets its state without calling onEnded.
+        .onChange(of: isDragging) { _, dragging in
+            guard !dragging, dragStartX != nil else { return }
+            dragStartX = nil
+            SplitDividerCursor.shared.set(.drag, held: false)
+            onCancelled()
+        }
         .plumeHover { hovering in
             guard hovering != isHovering else { return }
             isHovering = hovering
-            if hovering { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+            SplitDividerCursor.shared.set(.hover, held: hovering)
         }
         .onDisappear {
-            if isHovering { NSCursor.pop() }
+            if isHovering { SplitDividerCursor.shared.set(.hover, held: false) }
+            if dragStartX != nil {
+                dragStartX = nil
+                SplitDividerCursor.shared.set(.drag, held: false)
+                onCancelled()
+            }
         }
         .plumeID(AccessibilityID.splitDivider, invoke: onReset)
     }
