@@ -336,13 +336,13 @@ struct TaskRowLinearLinesTests {
         SidebarLinkedWork.lines(issues: issues, states: states, pinned: [], details: { _ in nil }, checkouts: []).lines
     }
 
-    @Test func issuesCapAtSixWithAnOverflowCount() {
-        let lines = lines((1...7).map { linked("PLUME-\($0)") }, states: { _ in nil })
-        #expect(lines == (1...6).map { .linearIssue(identifier: "PLUME-\($0)", state: nil) } + [.linkOverflow(1, mark: .linear)])
+    @Test func issuesCapAtFourWithAnOverflowCount() {
+        let lines = lines((1...5).map { linked("PLUME-\($0)") }, states: { _ in nil })
+        #expect(lines == (1...4).map { .linearIssue(identifier: "PLUME-\($0)", state: nil) } + [.linkOverflow(1)])
     }
 
-    @Test func exactlySixIssuesHaveNoOverflowLine() {
-        #expect(lines((1...6).map { linked("PLUME-\($0)") }, states: { _ in nil }).count == 6)
+    @Test func exactlyFourIssuesHaveNoOverflowLine() {
+        #expect(lines((1...4).map { linked("PLUME-\($0)") }, states: { _ in nil }).count == 4)
     }
 
     @Test func mentionedIssuesTakeNoLine() {
@@ -403,7 +403,7 @@ struct TaskRowLinearLinesTests {
             == "Linear PLUME-102, offline")
         #expect(TaskRowDetails.accessibilityText(.linearIssue(identifier: "PLUME-102", state: .noWorkspace))
             == "Linear PLUME-102, no workspace")
-        #expect(TaskRowDetails.accessibilityText(.linkOverflow(3, mark: .linear)) == "3 more Linear issues")
+        #expect(TaskRowDetails.accessibilityText(.linkOverflow(3)) == "3 more linked items")
     }
 
     @Test func eachFailureHasItsOwnWord() {
@@ -450,9 +450,9 @@ struct TaskRowPinnedPullRequestLinesTests {
         SidebarLinkedWork.lines(issues: [], states: { _ in nil }, pinned: pinned, details: details, checkouts: checkouts, cap: cap).lines
     }
 
-    @Test func pinnedPullRequestsCapAtSixWithAnOverflowCount() {
-        let lines = lines((1...7).map(ref), details: { _ in nil })
-        #expect(lines == (1...6).map { .pinnedPullRequest(ref($0), detail: nil) } + [.linkOverflow(1, mark: .requests(.github))])
+    @Test func pinnedPullRequestsCapAtFourWithAnOverflowCount() {
+        let lines = lines((1...5).map(ref), details: { _ in nil })
+        #expect(lines == (1...4).map { .pinnedPullRequest(ref($0), detail: nil) } + [.linkOverflow(1)])
     }
 
     /// A merged pull request pinned first still drops behind open ones
@@ -530,14 +530,6 @@ struct TaskRowPinnedPullRequestLinesTests {
         #expect(keys[1].contains(gitlab.id))
     }
 
-    @Test func pinOverflowNamesTheOmittedRequests() throws {
-        let gitlab = PullRequestReference(owner: "a", repo: "b", number: 1, host: "gitlab.com")
-        let gitlabLine = try #require(lines([gitlab], details: { _ in nil }, cap: 0).last)
-        let mixedLine = try #require(lines([gitlab, ref(1)], details: { _ in nil }, cap: 0).last)
-        #expect(TaskRowDetails.accessibilityText(gitlabLine) == "1 more merge request")
-        #expect(TaskRowDetails.accessibilityText(mixedLine) == "2 more requests")
-    }
-
     @Test func pinnedPullRequestAccessibilityText() {
         let entry = MentionCandidate.PullRequestEntry(
             number: 4, title: "Fix it", url: ref(4).url, state: .open, isDraft: false, updatedAt: nil
@@ -545,7 +537,6 @@ struct TaskRowPinnedPullRequestLinesTests {
         #expect(TaskRowDetails.accessibilityText(.pinnedPullRequest(ref(4), detail: .pullRequest(entry)))
             == "Pull request 4, Fix it")
         #expect(TaskRowDetails.accessibilityText(.pinnedPullRequest(ref(4), detail: nil)) == "Pull request 4")
-        #expect(TaskRowDetails.accessibilityText(.linkOverflow(2, mark: .requests(.github))) == "2 more pull requests")
     }
 }
 
@@ -826,7 +817,6 @@ struct TaskRowAgentLinesTests {
         let line: CGFloat = 1
         let hovered = AgentGroupBar.width(of: .hovered, lineWidth: line)
         #expect(line / 2 + hovered / 2 < AgentGroupBar.indent)
-        #expect(hovered / 2 - line / 2 <= AgentGroupBar.drawingOutset)
     }
 
     @Test func anAgentTitleDimsOnlyWhileInactiveAndUnhovered() {

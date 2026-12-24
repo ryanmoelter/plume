@@ -31,35 +31,28 @@ enum TaskRowDetails {
             identifier: String,
             state: LinearIssueFetchState?,
             requests: [InfoPanePullRequestItem] = [],
-            inStack: Bool = false
+            stack: SidebarStackPlace? = nil
         )
         /// A pull request with a line of its own and its issues as chips:
         /// one that names several issues, or a stack's.
-        case linkedPullRequest(InfoPanePullRequestItem, issues: [InfoPaneFacts.LinearIssueFacts] = [], inStack: Bool = false)
-        /// Heads a stack's lines, which follow it marked `inStack`.
-        case stack(trunk: String, count: Int)
+        case linkedPullRequest(InfoPanePullRequestItem, issues: [InfoPaneFacts.LinearIssueFacts] = [], stack: SidebarStackPlace? = nil)
         /// A pull request pinned to the task that names none of its issues;
         /// a nil detail means GitHub has not answered yet.
         case pinnedPullRequest(PullRequestReference, detail: LinkedPullRequestStore.Detail?)
         /// How many lines of linked work the cap left out.
-        case linkOverflow(Int, mark: OverflowMark = .mixed)
+        case linkOverflow(Int)
         /// An agent tab's subagents and background tasks, inside its group.
         case activity(tabID: UUID)
 
-        var isInStack: Bool {
+        /// Set for a line of the checkout's stack.
+        var stackPlace: SidebarStackPlace? {
             switch self {
-            case .linearIssue(_, _, _, let inStack), .linkedPullRequest(_, _, let inStack): inStack
-            default: false
+            case .linearIssue(_, _, _, let place), .linkedPullRequest(_, _, let place): place
+            default: nil
             }
         }
-    }
 
-    /// What the overflow line leads with: what it counts.
-    enum OverflowMark: Equatable {
-        case linear
-        /// Nil when the pull requests come from several forges.
-        case requests(ForgeKind?)
-        case mixed
+        var isInStack: Bool { stackPlace != nil }
     }
 
     /// One open directory of a task: where it is, what it is on, and its pull
@@ -648,7 +641,7 @@ enum TaskRowDetails {
             case .agentHeader(let header):
                 owner = header.label
                 return nil
-            case .project, .branch, .pullRequest, .linearIssue, .pinnedPullRequest, .linkedPullRequest, .stack:
+            case .project, .branch, .pullRequest, .linearIssue, .pinnedPullRequest, .linkedPullRequest:
                 return owner
             default:
                 return nil
@@ -682,14 +675,53 @@ enum TaskRowDetails {
             case .project: kind = "project"
             case .branch: kind = "branch"
             case .pullRequest: kind = "pullRequest"
-            case .stack: kind = "stack"
-            case .linkOverflow, .activity: kind = "other"
+            case .linkOverflow: kind = "linkOverflow"
+            case .activity: kind = "activity"
             }
             let slot = "\(owner) \(kind)"
             let ordinal = seen[slot, default: 0]
             seen[slot] = ordinal + 1
             return "\(slot) \(ordinal)"
         }
+    }
+
+    /// For each line, an identity that outlives its place in the row and what
+    /// it says, so the row can tell an arriving line from a changed one.
+    static func lineIDs(_ lines: [Line]) -> [String] {
+        var seen: [String: Int] = [:]
+        return wipeKeys(lines).map { key in
+            let repeats = seen[key, default: 0]
+            seen[key] = repeats + 1
+            return repeats == 0 ? key : "\(key) repeat \(repeats)"
+        }
+    }
+
+    /// The forge mark tucked behind each line's status glyph.
+    static func forgeMark(_ line: Line, forgeForDirectory: (String?) -> ForgeKind? = { _ in nil }) -> ForgeKind? {
+        let forge: ForgeKind? = switch line {
+        case .linearIssue(_, _, let requests, _): requests.first.map { $0.forge ?? .github }
+        case .linkedPullRequest(let item, _, _): item.forge ?? .github
+        case .pinnedPullRequest(let reference, _): reference.forge
+        case .pullRequest(let directory, .pullRequest(let pull)): forgeForDirectory(directory) ?? .forRequestURL(pull.url)
+        default: nil
+        }
+        return forge?.markImageName == nil ? nil : forge
+    }
+
+    /// Whether each line leaves room for a forge mark: a line beside one that
+    /// has it does, so their titles share an edge.
+    static func reservesForgeMark(_ lines: [Line], forgeForDirectory: (String?) -> ForgeKind? = { _ in nil }) -> [Bool] {
+        func isLinked(_ line: Line) -> Bool {
+            switch line {
+            case .linearIssue, .linkedPullRequest, .pinnedPullRequest, .linkOverflow, .pullRequest(_, .pullRequest): true
+            default: false
+            }
+        }
+        var result = lines.map { _ in false }
+        for run in lines.indices.split(whereSeparator: { !isLinked(lines[$0]) }) where run.contains(where: { forgeMark(lines[$0], forgeForDirectory: forgeForDirectory) != nil }) {
+            for index in run { result[index] = true }
+        }
+        return result
     }
 
     /// For each line, the agent groups it sits in, outermost first, each named
@@ -704,7 +736,7 @@ enum TaskRowDetails {
                 open.removeAll { $0.depth >= header.depth }
                 open.append((index, header.depth))
             case .project, .branch, .pullRequest, .activity,
-                 .linearIssue, .linkedPullRequest, .stack, .pinnedPullRequest, .linkOverflow:
+                 .linearIssue, .linkedPullRequest, .pinnedPullRequest, .linkOverflow:
                 break
             default:
                 open = []
@@ -792,6 +824,11 @@ enum TaskRowDetails {
         return "Linear \(identifier)"
     }
 
+    private static func stackAccessibilityText(_ place: SidebarStackPlace?) -> [String] {
+        guard let place else { return [] }
+        return ["in a stack"] + (place.isCurrent ? ["checked out"] : [])
+    }
+
     static func accessibilityText(_ line: Line, forgeForDirectory: (String?) -> ForgeKind? = { _ in nil }) -> String? {
         switch line {
         case .text(let text): text
@@ -807,25 +844,22 @@ enum TaskRowDetails {
                 .compactMap { $0 }.joined(separator: " ")
         case .pullRequest(let directory, let state):
             PullRequestChipContent.accessibilityText(for: state, forge: forgeForDirectory(directory))
-        case .linearIssue(let identifier, let state, let requests, _):
+        case .linearIssue(let identifier, let state, let requests, let place):
             ([linearIssueAccessibilityText(identifier, state: state)]
+                + stackAccessibilityText(place)
                 + requests.map { request in
-                    [request.numberLabel, request.summary.map(PullRequestRowContent.accessibilityText)].compactMap { $0 }.joined(separator: " ")
+                    [request.numberLabel, request.summary.map(PullRequestRowContent.accessibilityText), request.isCurrent ? "checked out" : nil]
+                        .compactMap { $0 }.joined(separator: " ")
                 })
                 .joined(separator: ", ")
-        case .linkedPullRequest(let item, let issues, _):
-            ([(item.forge == .gitlab ? "Merge request" : "Pull request") + " \(item.number)", item.summary?.title]
-                + (issues.isEmpty ? [] : ["for " + issues.map(\.identifier).joined(separator: " and ")]))
-                .compactMap { $0 }.joined(separator: ", ")
-        case .stack(_, let count): "Stack of \(count)"
+        case .linkedPullRequest(let item, let issues, let place):
+            ([(item.forge == .gitlab ? "Merge request" : "Pull request") + " \(item.number)", item.summary?.title].compactMap { $0 }
+                + (issues.isEmpty ? [] : ["for " + issues.map(\.identifier).joined(separator: " and ")])
+                + stackAccessibilityText(place))
+                .joined(separator: ", ")
         case .pinnedPullRequest(let reference, let detail):
             pinnedRequestAccessibilityText(reference, detail: detail)
-        case .linkOverflow(let count, let mark):
-            switch mark {
-            case .linear: "\(count) more Linear issues"
-            case .requests(let forge): "\(count) more \(forge?.requestNoun ?? "request")\(count == 1 ? "" : "s")"
-            case .mixed: "\(count) more"
-            }
+        case .linkOverflow(let count): "\(count) more linked item\(count == 1 ? "" : "s")"
         // The row's label speaks for every tab's activity at once.
         case .activity: nil
         }

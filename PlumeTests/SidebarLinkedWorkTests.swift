@@ -4,8 +4,8 @@ import Testing
 
 /// The sidebar pairs issues and pull requests the info pane's way: chips on
 /// an issue's line, a line of its own for a pull request with no issue or
-/// several, a stack's pull requests under one stack line, and one cap of six
-/// across issues and pull requests.
+/// several, a stack's lines together, each with its place in the graph, and
+/// one hard cap of four across issues and pull requests.
 @MainActor
 struct SidebarLinkedWorkTests {
     private func linked(_ id: String, sources: Set<LinearLinkSource> = [.manual]) -> LinkedLinearIssue {
@@ -74,19 +74,18 @@ struct SidebarLinkedWorkTests {
     }
 
     /// `P-1(#1 #2)` is an issue with chips, `^#3{P-1 P-2}` a pull request
-    /// line with issue chips, `pin#4` a pinned line, `[stack 3]` a stack
-    /// line, `  ` a line inside it and `+2` the overflow.
+    /// line with issue chips, `pin#4` a pinned line, `| ` a line of the stack
+    /// and `+2` the overflow.
     private func outline(_ lines: [TaskRowDetails.Line]) -> [String] {
         lines.map { line in
-            let indent = line.isInStack ? "  " : ""
+            let indent = line.isInStack ? "| " : ""
             switch line {
             case .linearIssue(let id, _, let requests, _):
                 return indent + id + (requests.isEmpty ? "" : "(\(requests.map(\.numberLabel).joined(separator: " ")))")
             case .linkedPullRequest(let item, let issues, _):
                 return indent + "^" + item.numberLabel + (issues.isEmpty ? "" : "{\(issues.map(\.identifier).joined(separator: " "))}")
             case .pinnedPullRequest(let reference, _): return "pin" + reference.numberLabel
-            case .stack(_, let count): return "[stack \(count)]"
-            case .linkOverflow(let count, _): return "+\(count)"
+            case .linkOverflow(let count): return "+\(count)"
             default: return "?"
             }
         }
@@ -135,14 +134,15 @@ struct SidebarLinkedWorkTests {
             checkouts: [checkout(number: 1, branch: "p-1-model", stack: stack)]
         )
         // Graph order is top first, but the checkout's own chip leads.
-        #expect(outline(result.lines) == ["[stack 5]", "  P-4", "  ^#4", "  ^#3{P-2 P-3}", "  P-1(#1 #2)", "P-5"])
+        // #4 is for no issue, so it folds into the graph's dots.
+        #expect(outline(result.lines) == ["| P-4", "| ^#3{P-2 P-3}", "| P-1(#1 #2)", "P-5"])
         #expect(result.shownDirectories == ["/a"])
     }
 
-    @Test func aStackOfOnePullRequestDoesNotGroup() throws {
+    @Test func aStackWithOnePullRequestStillShowsItsPlace() throws {
         let stack = try stack([("p-1-model", 1), ("p-1-view", nil)])
         let result = work([linked("P-1")], checkouts: [checkout(number: 1, branch: "p-1-model", stack: stack)])
-        #expect(outline(result.lines) == ["P-1(#1)"])
+        #expect(outline(result.lines) == ["| P-1(#1)"])
     }
 
     @Test func anotherCheckoutsPullRequestKeepsTheStackOut() throws {
@@ -157,25 +157,38 @@ struct SidebarLinkedWorkTests {
 
     @Test func theCapCountsIssuesAndPullRequestsTogether() {
         let result = work(
-            (1...5).map { linked("P-\($0)", sources: [.manual]) } + [linked("P-6", sources: [.agent]), linked("P-7", sources: [.agent])],
+            [linked("P-1", sources: [.agent]), linked("P-2", sources: [.agent])] + (3...5).map { linked("P-\($0)") },
             pinned: [ref(20)],
             details: [20: entry(20, branch: "other")]
         )
         // The pin and the user's issues keep their places; the agent's fold.
-        #expect(outline(result.lines) == ["P-1", "P-2", "P-3", "P-4", "P-5", "pin#20", "+2"])
-        #expect(result.lines.last == .linkOverflow(2, mark: .linear))
+        #expect(outline(result.lines) == ["P-3", "P-4", "P-5", "pin#20", "+2"])
     }
 
-    @Test func mixedOverflowNamesNeitherKind() {
-        let result = SidebarLinkedWork.lines(
-            issues: [linked("P-1", sources: [.agent])],
-            states: { _ in nil },
-            pinned: [ref(20)],
-            details: { _ in nil },
-            checkouts: [],
-            cap: 0
+    @Test func whatTheInfoPaneNeverFoldsComesBeforeTheRest() {
+        let result = work(
+            (1...4).map { linked("P-\($0)") },
+            pinned: [ref(3), ref(20)],
+            details: [3: entry(3, branch: "p-4-x"), 20: entry(20, branch: "other")],
+            checkouts: [checkout(number: 1, branch: "p-3-x")]
         )
-        #expect(result.lines == [.linkOverflow(2, mark: .mixed)])
+        #expect(outline(result.lines) == ["P-1", "P-3(#1)", "P-4(#3)", "pin#20", "+1"])
+    }
+
+    @Test func anUnlinkedStackBranchFoldsBeforeALinkedOne() throws {
+        let stack = try stack([("p-1-a", 1), ("tidy", 2), ("p-2-b", 3), ("p-3-c", 4), ("p-4-d", 5)])
+        let result = work((1...4).map { linked("P-\($0)") }, checkouts: [checkout(number: 1, branch: "p-1-a", stack: stack)])
+        // The dots stand for the hidden branch, so nothing counts it.
+        #expect(outline(result.lines) == ["| P-4(#5)", "| P-3(#4)", "| P-2(#3)", "| P-1(#1)"])
+        #expect(result.lines[2].stackPlace?.edge?.isDotted == true)
+        #expect(result.lines[1].stackPlace?.edge?.isDotted == false)
+    }
+
+    @Test func anUnpushedBranchForNoIssueShowsOnlyAsDots() throws {
+        let stack = try stack([("p-1-a", 1), ("wip", nil)])
+        let result = work([linked("P-1")], checkouts: [checkout(number: 1, branch: "p-1-a", stack: stack)])
+        #expect(outline(result.lines) == ["| P-1(#1)"])
+        #expect(result.lines[0].stackPlace?.hasHiddenAbove == true)
     }
 
     @Test func drawnPullRequestsBringTheIssuesTheyName() throws {
@@ -187,7 +200,7 @@ struct SidebarLinkedWorkTests {
             checkouts: [checkout(number: 1, branch: "p-7-root", stack: stack)],
             teamKeys: ["P"]
         )
-        #expect(outline(result.lines) == ["[stack 2]", "  P-8(#2)", "  P-7(#1)", "P-1", "P-9(#3)"])
+        #expect(outline(result.lines) == ["| P-8(#2)", "| P-7(#1)", "P-1", "P-9(#3)"])
         #expect(result.issueIDs == ["P-1", "P-7", "P-8", "P-9"])
     }
 
@@ -197,20 +210,24 @@ struct SidebarLinkedWorkTests {
             [linked("P-1"), linked("P-2"), linked("P-3")],
             checkouts: [checkout(number: 1, branch: "p-1-model", stack: stack)]
         )
-        #expect(outline(result.lines).contains("  P-2"))
+        #expect(outline(result.lines).contains("| P-2"))
     }
 
-    @Test func theCheckoutsOwnPullRequestNeverFolds() {
-        let result = SidebarLinkedWork.lines(
-            issues: [linked("P-1"), linked("P-2")],
-            states: { _ in nil },
-            pinned: [],
-            details: { _ in nil },
-            checkouts: [checkout(number: 1, branch: "p-2-x")],
-            cap: 0
-        )
-        #expect(outline(result.lines) == ["P-2(#1)", "+1"])
-        #expect(result.shownDirectories == ["/a"])
+    @Test func aCheckoutsOwnPullRequestThatFoldsReturnsToItsDirectoryLine() {
+        func lines(cap: Int) -> SidebarLinkedWork.Result {
+            SidebarLinkedWork.lines(
+                issues: [linked("P-1"), linked("P-2")],
+                states: { _ in nil },
+                pinned: [],
+                details: { _ in nil },
+                checkouts: [checkout(number: 1, branch: "p-2-x")],
+                cap: cap
+            )
+        }
+        #expect(outline(lines(cap: 1).lines) == ["P-2(#1)", "+1"])
+        #expect(lines(cap: 1).shownDirectories == ["/a"])
+        #expect(outline(lines(cap: 0).lines) == ["+2"])
+        #expect(lines(cap: 0).shownDirectories.isEmpty)
     }
 
     @Test func aStackLeftOutNamesNoIssues() throws {
@@ -264,7 +281,7 @@ struct SidebarLinkedWorkTests {
     @Test func theCheckoutsOwnPullRequestIsTheFirstChip() throws {
         let stack = try stack([("p-1-a", 1), ("p-1-b", 2), ("p-1-c", 3)])
         let result = work([linked("P-1")], checkouts: [checkout(number: 1, branch: "p-1-a", stack: stack)])
-        #expect(outline(result.lines) == ["[stack 3]", "  P-1(#1 #3 #2)"])
+        #expect(outline(result.lines) == ["| P-1(#1 #3 #2)"])
     }
 
     @Test func aChildInItsParentsFolderRepeatsNoIssueTheBranchNames() {
@@ -275,30 +292,47 @@ struct SidebarLinkedWorkTests {
         #expect(outline(task.lines) == ["P-1", "P-2(#1)"])
     }
 
-    @Test func onlyTheCheckoutsOwnChipIsCurrent() throws {
-        let result = work(
+    @Test func onlyAStackMarksTheCheckedOutChip() throws {
+        func chips(_ result: SidebarLinkedWork.Result) throws -> [Bool] {
+            guard case .linearIssue(_, _, let requests, _) = try #require(result.lines.first) else {
+                Issue.record("Expected an issue line")
+                return []
+            }
+            return requests.map(\.isCurrent)
+        }
+        let alone = work(
             [linked("P-1")],
             pinned: [ref(2)],
             details: [2: entry(2, branch: "p-1-more")],
             checkouts: [checkout(number: 1, branch: "p-1-x")]
         )
-        guard case .linearIssue(_, _, let requests, _) = try #require(result.lines.first) else {
-            Issue.record("Expected an issue line")
-            return
-        }
-        #expect(requests.map(\.isCurrent) == [true, false])
+        #expect(try chips(alone) == [false, false])
+        let stack = try stack([("p-1-a", 1), ("p-1-b", 2)])
+        let stacked = work([linked("P-1")], checkouts: [checkout(number: 1, branch: "p-1-a", stack: stack)])
+        #expect(try chips(stacked) == [true, false])
+        #expect(stacked.lines[0].stackPlace?.isCurrent == false, "The chip marks it")
     }
 
-    @Test func narrowLinesTryFewerChipsDownToNone() {
-        #expect(SidebarLinkedWork.chipCounts(5) == [2, 1, 0])
-        #expect(SidebarLinkedWork.chipCounts(1) == [1, 0])
-        #expect(SidebarLinkedWork.chipCounts(0) == [0])
+    @Test func aCheckedOutBranchWithoutAChipMarksItsLine() throws {
+        let unlinked = try stack([("tidy", 1), ("p-1-b", 2)])
+        let own = work([linked("P-1")], checkouts: [checkout(number: 1, branch: "tidy", stack: unlinked)])
+        #expect(outline(own.lines) == ["| P-1(#2)", "| ^#1"])
+        #expect(own.lines.map { $0.stackPlace?.isCurrent } == [false, true])
+
+        let unpushed = try stack([("p-1-a", nil), ("p-2-b", 2)])
+        let issue = work([linked("P-1"), linked("P-2")], checkouts: [checkout(branch: "p-1-a", stack: unpushed)])
+        #expect(outline(issue.lines) == ["| P-2(#2)", "| P-1"])
+        #expect(issue.lines.map { $0.stackPlace?.isCurrent } == [false, true])
+        #expect(TaskRowDetails.accessibilityText(issue.lines[1])?.contains("in a stack, checked out") == true)
     }
 
-    @Test func aStackCountsItsBranchesAsTheInfoPaneDoes() throws {
-        let stack = try stack([("p-1-a", 1), ("p-1-b", 2), ("p-1-c", nil)])
-        let result = work([linked("P-1")], checkouts: [checkout(number: 1, branch: "p-1-a", stack: stack)])
-        #expect(result.lines.first == .stack(trunk: "main", count: 3))
+    @Test func aRunOfLinkedLinesReservesTheForgeMarkTogether() {
+        let result = work(
+            [linked("P-1"), linked("P-2")],
+            checkouts: [checkout(number: 1, branch: "p-2-x")]
+        )
+        #expect(TaskRowDetails.reservesForgeMark([.project("a")] + result.lines) == [false, true, true])
+        #expect(TaskRowDetails.reservesForgeMark(work([linked("P-1")]).lines) == [false])
     }
 
     @Test func theTaskPairsTheFolderEveryTopLevelAgentShares() {

@@ -12,10 +12,10 @@ struct TaskRowView: View {
     /// set releases the watch it took rather than whatever the task points at
     /// now.
     @State private var watched = DirectoryWatchSet()
-    /// Indices of the detail lines under the pointer. A set, not one index,
+    /// IDs of the detail lines under the pointer. A set, not one line,
     /// so moving between two lines of a group never drops its hover when the
     /// exit lands after the enter.
-    @State private var hoveredLines: Set<Int> = []
+    @State private var hoveredLines: Set<String> = []
     @State private var isHoveringCapToggle = false
     /// Whether the left button is down over the hovered group.
     @State private var isPressingGroup = false
@@ -239,6 +239,23 @@ struct TaskRowView: View {
         return (lines, agentWork.reduce(taskWork.issueIDs) { $0.union($1.issueIDs) })
     }
 
+    private func linkedLooks(_ lines: [TaskRowDetails.Line]) -> [LinkedLineLook] {
+        let reserves = TaskRowDetails.reservesForgeMark(lines, forgeForDirectory: PullRequestStore.shared.forge(for:))
+        return lines.indices.map { index in
+            LinkedLineLook(
+                stack: lines[index].stackPlace,
+                mark: TaskRowDetails.forgeMark(lines[index], forgeForDirectory: PullRequestStore.shared.forge(for:)),
+                reservesMark: reserves[index]
+            )
+        }
+    }
+
+    private struct DrawnLine: Identifiable {
+        let id: String
+        let index: Int
+        let line: TaskRowDetails.Line
+    }
+
     /// The remote-control and device icons of a task with one agent tab. Its
     /// project header repeats per directory, and the icons belong to the task
     /// rather than to any one of them, so they ride on the first, or on the
@@ -308,17 +325,20 @@ struct TaskRowView: View {
         let folded = AgentRowCap.fold(allLines, isExpanded: showsAllAgents, focusedTabID: focusedAgentTabID)
         let cap = folded.layout
         let rawLines = folded.lines
-        let lines = Array(rawLines.enumerated())
+        let lineIDs = TaskRowDetails.lineIDs(rawLines)
+        let lines = rawLines.indices.map { DrawnLine(id: lineIDs[$0], index: $0, line: rawLines[$0]) }
         let badgeLineCount = Self.badgeLineCount(of: rawLines)
         let icons = hasSeveralAgents ? taskAgentIcons(in: rawLines) : projectLineIcons(in: rawLines, agentTabIDs: agentTabIDs)
         let titleIcons = icons?.lineIndex == nil ? icons : nil
         let firstDrawnLine = rawLines.firstIndex(where: TaskRowDetails.isDrawn)
         let owners = TaskRowDetails.owningAgentLabels(rawLines)
         let wipeKeys = TaskRowDetails.wipeKeys(rawLines)
+        let looks = linkedLooks(rawLines)
         let nesting = TaskRowDetails.agentGroupNesting(rawLines)
         let focused = hasSeveralAgents && isSelected
             ? TaskRowDetails.focusedAgentGroup(rawLines, focusedTabID: task.selectedTabID) : nil
-        let hovered = hasSeveralAgents ? TaskRowDetails.hoveredAgentGroup(hoveredLines: hoveredLines, nesting: nesting) : nil
+        let hoveredIndices = Set(lineIDs.indices.filter { hoveredLines.contains(lineIDs[$0]) })
+        let hovered = hasSeveralAgents ? TaskRowDetails.hoveredAgentGroup(hoveredLines: hoveredIndices, nesting: nesting) : nil
         let groups = AgentGroupState(
             nesting: hasSeveralAgents ? nesting : rawLines.map { _ in [] },
             targets: TaskRowDetails.agentTabTargets(rawLines, nesting: nesting),
@@ -357,8 +377,9 @@ struct TaskRowView: View {
                         isInactive: isInactive
                     )
                     descriptionLine
-                    ForEach(Array(lines.prefix(badgeLineCount)).filter { TaskRowDetails.isDrawn($0.element) }, id: \.offset) { index, line in
-                        groupedDetailLine(line, at: index, owner: owners[index], wipeKey: wipeKeys[index], icons: icons, groups: groups, firstDrawnLine: firstDrawnLine)
+                    ForEach(lines.prefix(badgeLineCount).filter { TaskRowDetails.isDrawn($0.line) }) { drawn in
+                        let index = drawn.index
+                        groupedDetailLine(drawn, look: looks[index], owner: owners[index], wipeKey: wipeKeys[index], icons: icons, groups: groups, firstDrawnLine: firstDrawnLine)
                     }
                 }
                 Spacer(minLength: 4)
@@ -373,8 +394,9 @@ struct TaskRowView: View {
             // On the line rather than the badge, which draws no view while blank.
             .plumeID(AccessibilityID.taskStatusBadge, label: TitleStore.shared.displayTitle(for: task), value: status.rawValue)
 
-            ForEach(Array(lines.dropFirst(badgeLineCount)).filter { TaskRowDetails.isDrawn($0.element) }, id: \.offset) { index, line in
-                groupedDetailLine(line, at: index, owner: owners[index], wipeKey: wipeKeys[index], icons: icons, groups: groups, firstDrawnLine: firstDrawnLine)
+            ForEach(lines.dropFirst(badgeLineCount).filter { TaskRowDetails.isDrawn($0.line) }) { drawn in
+                let index = drawn.index
+                groupedDetailLine(drawn, look: looks[index], owner: owners[index], wipeKey: wipeKeys[index], icons: icons, groups: groups, firstDrawnLine: firstDrawnLine)
             }
 
             if let title = cap.toggleTitle, let symbol = cap.toggleSymbol {
@@ -396,6 +418,7 @@ struct TaskRowView: View {
                 tabIDs: (hasSeveralAgents ? [] : agentTabIDs) + folded.hiddenTabIDs
             )
         }
+        .sidebarStackLines()
         .agentGroupBars(isEnabled: hasSeveralAgents, style: barStyle(groups))
         .padding(.vertical, 2)
         .contentShape(.rect)
@@ -446,9 +469,9 @@ struct TaskRowView: View {
         .onChange(of: TaskRowDetails.headerCount(allLines) > AgentRowCap.limit) { _, isOverCap in
             if !isOverCap { showsAllAgents = false }
         }
-        // Hovered lines are indices, which a re-fold points at other lines.
-        .onChange(of: folded.hiddenTabIDs) { _, _ in
-            hoveredLines = []
+        // A line that leaves under the pointer reports no exit.
+        .onChange(of: lineIDs) { _, ids in
+            hoveredLines.formIntersection(ids)
         }
         .onDisappear {
             watch([])
@@ -672,15 +695,17 @@ struct TaskRowView: View {
     /// still see the mouse.
     @ViewBuilder
     private func groupedDetailLine(
-        _ line: TaskRowDetails.Line,
-        at index: Int,
+        _ drawn: DrawnLine,
+        look: LinkedLineLook,
         owner: String?,
         wipeKey: String,
         icons: ProjectLineIcons?,
         groups: AgentGroupState,
         firstDrawnLine: Int?
     ) -> some View {
-        let member = detailLine(line, at: index, owner: owner, wipeKey: wipeKey, icons: icons, groups: groups)
+        let (line, index) = (drawn.line, drawn.index)
+        let member = detailLine(line, at: index, look: look, owner: owner, wipeKey: wipeKey, icons: icons, groups: groups)
+            .sidebarStackMember(look.stack, at: index)
             .animation(AgentGroupBar.fade, value: groups.isEmphasized(index))
             .agentGroupMember(groups.nesting[index])
             .sidebarSelectionWashMember(groups.isWashed(index), group: groups.washed)
@@ -698,9 +723,9 @@ struct TaskRowView: View {
                 }
                 .plumeHover { hovering in
                     if hovering {
-                        hoveredLines.insert(index)
+                        hoveredLines.insert(drawn.id)
                     } else {
-                        hoveredLines.remove(index)
+                        hoveredLines.remove(drawn.id)
                     }
                 }
                 .padding(.vertical, -Self.lineSpacing / 2)
@@ -837,6 +862,7 @@ struct TaskRowView: View {
     private func detailLine(
         _ line: TaskRowDetails.Line,
         at index: Int,
+        look: LinkedLineLook,
         owner: String?,
         wipeKey: String,
         icons: ProjectLineIcons?,
@@ -911,27 +937,29 @@ struct TaskRowView: View {
                 label: TaskRowDetails.controlLabel(line),
                 value: TaskRowDetails.controlValue(line, owner: owner)
             )
-        case .linearIssue(let identifier, let state, let requests, let inStack):
-            LinearIssueLine(identifier: identifier, state: state, requests: requests, owner: owner)
-                .padding(.leading, inStack ? SidebarStackLine.indent : 0)
-        case .linkedPullRequest(let item, let issues, let inStack):
-            LinkedPullRequestLine(item: item, issues: issues, inStack: inStack, owner: owner)
-                .padding(.leading, inStack ? SidebarStackLine.indent : 0)
-        case .stack(let trunk, let count):
-            SidebarStackLine(trunk: trunk, count: count, owner: owner)
-        case .linkOverflow(let count, let mark):
-            LinkOverflowLine(count: count, mark: mark)
+        case .linearIssue(let identifier, let state, let requests, _):
+            LinearIssueLine(identifier: identifier, state: state, requests: requests, look: look, owner: owner)
+        case .linkedPullRequest(let item, let issues, _):
+            LinkedPullRequestLine(item: item, issues: issues, look: look, owner: owner)
+        case .linkOverflow(let count):
+            LinkOverflowLine(count: count, look: look)
         case .pinnedPullRequest(let reference, let detail):
-            PinnedPullRequestLine(reference: reference, detail: detail, owner: owner)
+            PinnedPullRequestLine(reference: reference, detail: detail, look: look, owner: owner)
         case .activity(let tabID):
             TaskActivityRow(tabIDs: [tabID])
         case .pullRequest(let directory, let state):
             Group {
                 if case .pullRequest(let pullRequest) = state {
-                    PullRequestLine(summary: PullRequestSummary(
+                    let summary = PullRequestSummary(
                         pullRequest,
                         ignoredChecks: PullRequestStore.shared.ignoredPendingChecks(for: directory)
-                    ), titleKey: wipeKey, forge: PullRequestStore.shared.forge(for: directory))
+                    )
+                    PullRequestLine(
+                        summary: summary,
+                        numberLabel: (PullRequestStore.shared.forge(for: directory) ?? summary.forge).requestNumberLabel(summary.number),
+                        titleKey: wipeKey,
+                        look: look
+                    )
                 } else {
                     PullRequestChip(
                         state: state,

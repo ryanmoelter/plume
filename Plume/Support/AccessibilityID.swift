@@ -63,7 +63,6 @@ enum AccessibilityID {
     static let taskLinearIssueLine = "task-linear-issue-line"
     static let taskPinnedPullRequestLine = "task-pinned-pull-request-line"
     static let taskLinkedPullRequestLine = "task-linked-pull-request-line"
-    static let taskStackLine = "task-stack-line"
     static let taskLinkOverflowLine = "task-link-overflow-line"
     static let taskRequestChip = "task-request-chip"
     static let taskIssueChip = "task-issue-chip"

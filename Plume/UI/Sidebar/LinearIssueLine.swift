@@ -1,60 +1,58 @@
 import SwiftUI
 
-/// A working Linear issue under a task's name: logo, state glyph, title,
-/// identifier, then its pull requests as chips. The title gives way first,
-/// down to a floor, then the chips fold into a count.
+/// A working Linear issue under a task's name: its status, title and
+/// identifier, then its pull requests as chips.
 struct LinearIssueLine: View {
     let identifier: String
     let state: LinearIssueFetchState?
     var requests: [InfoPanePullRequestItem] = []
+    var look = LinkedLineLook()
     /// The agent header the line sits under, which tells a driver apart the
     /// same issue under two agents.
     var owner: String? = nil
 
     var body: some View {
-        HStack(spacing: 4) {
-            LinearLogo().font(.caption).imageScale(.small)
-                .emphasis(.secondary)
+        LinkedLine(look: look) {
             if let issue = state?.issue {
                 LinearIssueGlyph(issue, changeKey: identifier)
-                    .font(.caption)
-                    .imageScale(.small)
-                TitleFloor {
-                    FadeWipeText(issue.title, key: identifier) {
-                        Text($0)
-                            .font(.caption)
-                            .emphasis(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-                }
+            } else {
+                Image(systemName: "circle.dotted").emphasis(.subtle)
+            }
+        } content: {
+            if let issue = state?.issue {
+                LinkedLineTitle(title: issue.title, key: identifier, emphasis: look.isCurrent ? .primary : .secondary)
             }
             Text(identifier)
-                .font(.caption)
-                .emphasis(.secondary)
+                .emphasis(look.isCurrent && state?.issue == nil ? .primary : .secondary)
                 .lineLimit(1)
-                .fixedSize()
+                .foldablePart(.identifier)
             if state?.issue == nil, let word = TaskRowDetails.linearStatusWord(state) {
                 Text(word)
-                    .font(.caption)
                     .emphasis(.subtle)
                     .lineLimit(1)
             }
             if case .stale(_, let reason) = state {
                 Image(systemName: "exclamationmark.circle")
-                    .font(.caption)
-                    .imageScale(.small)
                     .emphasis(.secondary)
                     .help(reason)
             }
             SidebarRequestChips(requests: requests, issue: identifier)
-                .layoutPriority(1)
         }
-        .help(state?.issue.map { "\($0.stateName): \($0.title)" } ?? "")
+        .help(look.help(help))
         .plumeID(
             AccessibilityID.taskLinearIssueLine,
             label: owner.map { "\(identifier) · \($0)" } ?? identifier,
-            value: owner.map { "agent: \($0)" }
+            value: controlValue
         )
+    }
+
+    /// Names the issue, whose identifier may be hidden.
+    private var help: String {
+        state?.issue.map { "\(identifier) \($0.title)\n\($0.stateName)" } ?? identifier
+    }
+
+    private var controlValue: String? {
+        let values = look.controlValues + (owner.map { ["agent: \($0)"] } ?? [])
+        return values.isEmpty ? nil : values.joined(separator: "; ")
     }
 }
