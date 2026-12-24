@@ -99,7 +99,7 @@ struct ChatPageList: View, ThemedView {
     /// Holds the reader on the row that changes least, as the main list does.
     private func toggleAgentMessage(_ key: String) {
         if expandedAgentMessages.contains(key) {
-            commands.hold(pieceID: ChatPieceSplitter.agentMessageToggleID(key), overridingFollow: false)
+            commands.holdClosing(rowID: ChatPieceSplitter.agentMessageToggleID(key))
         } else if let tail = pieces.last(where: { $0.agentMessageKey == key && $0.collapsedTail != nil }) {
             commands.hold(pieceID: tail.id, overridingFollow: true)
         }
@@ -109,7 +109,7 @@ struct ChatPageList: View, ThemedView {
 
     private func toggleUserMessage(_ messageID: String) {
         if expandedUserMessages.contains(messageID) {
-            commands.hold(pieceID: ChatPieceSplitter.userMessageToggleID(messageID), overridingFollow: false)
+            commands.holdClosing(rowID: ChatPieceSplitter.userMessageToggleID(messageID))
         } else if let tail = pieces.last(where: { $0.messageID == messageID && $0.collapsedTail != nil }) {
             commands.hold(pieceID: tail.id, overridingFollow: false)
         }

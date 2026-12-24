@@ -298,7 +298,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     /// long message from its foot leaves its title in view.
     private func toggleAgentMessage(_ key: String) {
         if expandedAgentMessages.contains(key) {
-            commands.hold(pieceID: ChatPieceSplitter.agentMessageToggleID(key), overridingFollow: false)
+            commands.holdClosing(rowID: ChatPieceSplitter.agentMessageToggleID(key))
         } else if let tail = pieces.last(where: { $0.agentMessageKey == key && $0.collapsedTail != nil }) {
             commands.hold(pieceID: tail.id, overridingFollow: true)
         }
@@ -308,7 +308,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
 
     private func toggleUserMessage(_ messageID: String) {
         if expandedUserMessages.contains(messageID) {
-            commands.hold(pieceID: ChatPieceSplitter.userMessageToggleID(messageID), overridingFollow: false)
+            commands.holdClosing(rowID: ChatPieceSplitter.userMessageToggleID(messageID))
         } else if let tail = pieces.last(where: { $0.messageID == messageID && $0.collapsedTail != nil }) {
             commands.hold(pieceID: tail.id, overridingFollow: false)
         }

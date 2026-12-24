@@ -143,6 +143,14 @@ struct ChatPiece: Identifiable, Equatable {
             }
         }
 
+        /// Whether the message this row toggles is open, nil for any other row.
+        var isExpandedMessage: Bool? {
+            switch self {
+            case .agentMessageToggle(let isExpanded), .userMessageToggle(let isExpanded): isExpanded
+            default: nil
+            }
+        }
+
         var isExpandedFoldSummary: Bool {
             switch self {
             case .turnToggle(let toggle): toggle.isExpanded
