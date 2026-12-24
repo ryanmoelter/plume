@@ -612,7 +612,9 @@ struct DeviceSessionTests {
     }
 
     /// A rebuilt surface would drop the keyboard focus.
-    @Test func aTurnKeepsTheSurfaceAndTheToolbarPlacement() async throws {
+    /// Only a physical device swaps the size when it turns, and a frame may carry none.
+    @Test(arguments: [CGSize(width: 2400, height: 1080), CGSize(width: 1080, height: 2400), nil])
+    func aTurnKeepsTheSurfaceAndTheToolbarPlacement(frameDeviceSize: CGSize?) async throws {
         let h = Harness()
         await h.connected()
         let host = NSHostingView(rootView: AndroidDeviceView(session: h.session))
@@ -627,8 +629,7 @@ struct DeviceSessionTests {
 
         let sink = FakeSink(size: CGSize(width: 100, height: 100))
         h.session.addSink(sink)
-        // The swapped size is what a physical device sends.
-        h.fake.push(makeFrame(rotation: .landscape, deviceSize: CGSize(width: 2400, height: 1080)))
+        h.fake.push(makeFrame(rotation: .landscape, deviceSize: frameDeviceSize))
         func shownOrientation() -> String? {
             host.layoutSubtreeIfNeeded()
             return ControlRegistry.shared.entries(id: AccessibilityID.deviceRotateLeftButton, windowNumber: window.windowNumber)
@@ -636,7 +637,7 @@ struct DeviceSessionTests {
         }
         await waitUntilRendered { shownOrientation() == "landscape" }
         #expect(shownOrientation() == "landscape")
-        #expect(h.session.deviceSize?.width == 2400)
+        #expect(h.session.deviceSize == frameDeviceSize ?? CGSize(width: 1080, height: 2400))
         #expect(Self.surface(in: host) === surface)
         #expect(window.firstResponder === surface)
         #expect(surface.convert(surface.bounds, to: nil) == origin)

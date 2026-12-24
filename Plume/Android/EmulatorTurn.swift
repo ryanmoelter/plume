@@ -17,7 +17,7 @@ nonisolated enum EmulatorTurn {
         let deadline = ContinuousClock.now + timeLimit
         while try await !rotation.isReached(at: zDegrees()) {
             guard ContinuousClock.now < deadline else {
-                throw DeviceConnectionError(message: "The emulator didn't turn to \(DeviceRotation(rotation).orientationName).")
+                throw DeviceConnectionError(message: "The emulator didn't turn.")
             }
             try await Task.sleep(for: pollInterval)
         }

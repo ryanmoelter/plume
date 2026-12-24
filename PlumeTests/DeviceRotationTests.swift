@@ -7,6 +7,19 @@ import Testing
 @testable import Plume
 
 struct DeviceRotationTests {
+    @Test func aWideDeviceIsNamedForWhatItsScreenShows() {
+        let wide = CGSize(width: 2560, height: 1600)
+        for rotation in DeviceRotation.allCases {
+            let shown = rotation.oriented(wide)
+            #expect(rotation.orientationName(naturalSize: wide).hasSuffix("landscape") == (shown.width > shown.height))
+            #expect(rotation.orientationName(naturalSize: CGSize(width: 1080, height: 2400)) == rotation.orientationName)
+            #expect(rotation.orientationName(naturalSize: nil) == rotation.orientationName)
+        }
+        #expect(DeviceRotation.portrait.orientationName(naturalSize: wide) == "landscape")
+        #expect(DeviceRotation.reverseLandscape.orientationName(naturalSize: wide) == "portrait")
+        #expect(Set(DeviceRotation.allCases.map { $0.orientationName(naturalSize: wide) }).count == 4)
+    }
+
     @Test func fourTurnsEitherWayVisitEveryOrientation() {
         #expect(DeviceRotation.portrait.rotated(clockwise: false) == .landscape)
         #expect(DeviceRotation.portrait.rotated(clockwise: true) == .reverseLandscape)

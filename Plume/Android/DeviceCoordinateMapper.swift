@@ -34,6 +34,13 @@ nonisolated enum DeviceRotation: Sendable, Equatable, CaseIterable {
         case .reverseLandscape: "reverse-landscape"
         }
     }
+
+    /// The name for what the screen shows. A naturally wide device is `landscape` at `.portrait`, and
+    /// Android calls its clockwise quarter turn `portrait`.
+    func orientationName(naturalSize: CGSize?) -> String {
+        guard let naturalSize, naturalSize.width > naturalSize.height else { return orientationName }
+        return rotated(clockwise: false).orientationName
+    }
 }
 
 nonisolated enum DeviceCoordinateMapper {

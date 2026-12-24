@@ -48,7 +48,7 @@ final class CLICommandHandler {
     var simulatorCatalog: () async -> SimulatorCatalog.Listing = { await SimulatorCatalog.list() }
 
     var rotateSimulator: (_ udid: String, _ clockwise: Bool) async throws -> DeviceRotation = SimulatorCatalog.rotate
-    var rotateEmulator: (_ serial: String, _ clockwise: Bool) async throws -> DeviceRotation = { serial, clockwise in
+    var rotateEmulator: (_ serial: String, _ clockwise: Bool) async throws -> String = { serial, clockwise in
         let running = await Task.detached { EmulatorScanner.scanAll(directories: EmulatorScanner.runningDirectories()) }.value
         guard let emulator = running.first(where: { $0.adbSerial == serial }) else {
             throw DeviceConnectionError(message: "no running emulator is \(serial)")
@@ -448,14 +448,14 @@ final class CLICommandHandler {
 
     private func rotateDevice(_ params: CLIRequest.RotateDevice) async -> CLIResponse {
         do {
-            let rotation: DeviceRotation
+            let orientation: String
             switch (params.udid, params.serial) {
-            case (let udid?, nil): rotation = try await rotateSimulator(udid, params.clockwise)
-            case (nil, let serial?): rotation = try await rotateEmulator(serial, params.clockwise)
+            case (let udid?, nil): orientation = try await rotateSimulator(udid, params.clockwise).orientationName
+            case (nil, let serial?): orientation = try await rotateEmulator(serial, params.clockwise)
             default: return .failure("devices.rotate needs a udid for a simulator or a serial for an emulator")
             }
             var response = CLIResponse.success
-            response.orientation = rotation.orientationName
+            response.orientation = orientation
             return response
         } catch {
             return .failure(Devices.describe(error))
