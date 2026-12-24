@@ -16,6 +16,7 @@ final class ComposerResizeProbe {
     private var started = false
     private var link: CADisplayLink?
     private var turnStart: CFTimeInterval = 0
+    private var turnStartCPU: UInt64 = 0
     private var tick = 0
     private var panelUpdates = 0
     private weak var host: ScrollableComposerTextView?
@@ -29,7 +30,7 @@ final class ComposerResizeProbe {
         }
         FileManager.default.createFile(atPath: path, contents: nil)
         file = FileHandle(forWritingAtPath: path)
-        write("#S\ttime\ttick\tbusyMs\tclipY\tline1Top\tfieldTop\tfieldHeight\thostTop\thostHeight\tdocHeight\tpanelTop\tpanelHeight\tpanelUpdates\tcaretTop\tcaretBottom\tshownLine1Top")
+        write("#S\ttime\ttick\tbusyMs\tclipY\tline1Top\tfieldTop\tfieldHeight\thostTop\thostHeight\tdocHeight\tpanelTop\tpanelHeight\tpanelUpdates\tcaretTop\tcaretBottom\tshownLine1Top\tcpuMs")
     }
 
     var isEnabled: Bool { file != nil }
@@ -53,7 +54,10 @@ final class ComposerResizeProbe {
         link = view.window?.displayLink(target: self, selector: #selector(linkDidFire))
         link?.add(to: .main, forMode: .common)
         let wake = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.afterWaiting.rawValue, true, .min) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.turnStart = CACurrentMediaTime() }
+            MainActor.assumeIsolated {
+                self?.turnStart = CACurrentMediaTime()
+                self?.turnStartCPU = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+            }
         }
         // Core Animation commits from an observer of order 2,000,000.
         let sleep = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_000_001) { [weak self] _, _ in
@@ -71,6 +75,7 @@ final class ComposerResizeProbe {
     private func sample() {
         let now = CACurrentMediaTime()
         let busy = (now - turnStart) * 1000
+        let cpu = CGFloat(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - turnStartCPU) / 1_000_000
         guard let fieldEdge, let root = fieldEdge.window?.contentView else { return }
         if host?.window == nil { host = Self.findHost(in: root) }
         guard let host else { return }
@@ -104,7 +109,7 @@ final class ComposerResizeProbe {
             busy, scrollView.contentView.bounds.minY, top(textView, lineY), top(fieldEdge), fieldEdge.bounds.height,
             top(host), host.bounds.height, textView.frame.height,
             panelEdge.map { top($0) } ?? .nan, panelEdge?.bounds.height ?? .nan, CGFloat(panelUpdates),
-            caret.minY, caret.maxY, shown,
+            caret.minY, caret.maxY, shown, cpu,
         ]
         write("S\t\(now)\t\(tick)\t" + values.map { String(format: "%.3f", $0) }.joined(separator: "\t"))
     }
