@@ -491,6 +491,29 @@ struct CLICommandHandlerTests {
         #expect(task.tabs.count == 1)
     }
 
+    // MARK: devices.rotate
+
+    @Test func rotatingReachesTheNamedKindOfDevice() async {
+        let handler = CLICommandHandler()
+        var turned: [String] = []
+        handler.rotateSimulator = { udid, clockwise in
+            turned.append("\(udid) \(clockwise)")
+            return .landscape
+        }
+        handler.rotateEmulator = { serial, clockwise in
+            turned.append("\(serial) \(clockwise)")
+            throw DeviceConnectionError(message: "no running emulator is \(serial)")
+        }
+
+        let simulator = await handler.handle(.rotateDevice(.init(udid: "PHONE", clockwise: false)))
+        #expect(simulator.ok)
+        #expect(simulator.orientation == "landscape")
+        let emulator = await handler.handle(.rotateDevice(.init(serial: "emulator-5554", clockwise: true)))
+        #expect(emulator.error == "no running emulator is emulator-5554")
+        #expect(await !handler.handle(.rotateDevice(.init(clockwise: true))).ok)
+        #expect(turned == ["PHONE false", "emulator-5554 true"])
+    }
+
     // MARK: devices.reserve and devices.release
 
     private final class Reservations {

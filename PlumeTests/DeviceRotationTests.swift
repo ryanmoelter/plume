@@ -1,0 +1,120 @@
+import AppKit
+import Testing
+
+@testable import Plume
+
+struct DeviceRotationTests {
+    @Test func fourTurnsEitherWayVisitEveryOrientation() {
+        #expect(DeviceRotation.portrait.rotated(clockwise: false) == .landscape)
+        #expect(DeviceRotation.portrait.rotated(clockwise: true) == .reverseLandscape)
+        for clockwise in [true, false] {
+            let turns = sequence(first: DeviceRotation.portrait) { $0.rotated(clockwise: clockwise) }.prefix(5)
+            #expect(Set(turns.map(\.orientationName)).count == 4)
+            #expect(turns.map { $0 }.last == .portrait)
+        }
+    }
+
+    @Test func onlyAQuarterTurnSwapsTheSides() {
+        let phone = CGSize(width: 1206, height: 2622)
+        let turned = CGSize(width: 2622, height: 1206)
+        #expect(DeviceRotation.portrait.oriented(phone) == phone)
+        #expect(DeviceRotation.reversePortrait.oriented(phone) == phone)
+        #expect(DeviceRotation.landscape.oriented(phone) == turned)
+        #expect(DeviceRotation.reverseLandscape.oriented(phone) == turned)
+    }
+
+    @Test func deviceOrientationsRoundTrip() {
+        for rotation in DeviceRotation.allCases {
+            #expect(DeviceRotation(deviceOrientation: UInt64(rotation.deviceOrientation)) == rotation)
+        }
+        for unknownOrFlat: UInt64 in [0, 5, 6, 99] {
+            #expect(DeviceRotation(deviceOrientation: unknownOrFlat) == nil)
+        }
+    }
+
+    /// UIKit's `UIInterfaceOrientation.landscapeLeft` is `UIDeviceOrientation.landscapeRight`.
+    @Test func interfaceLandscapesAreNamedTheOtherWayRound() {
+        #expect(DeviceRotation(interfaceOrientation: 1) == .portrait)
+        #expect(DeviceRotation(interfaceOrientation: 2) == .reversePortrait)
+        #expect(DeviceRotation(interfaceOrientation: 3) == DeviceRotation(deviceOrientation: 4))
+        #expect(DeviceRotation(interfaceOrientation: 4) == DeviceRotation(deviceOrientation: 3))
+        #expect(DeviceRotation(interfaceOrientation: 0) == nil)
+    }
+
+    /// The Home swipe must start at the natural edge its Indigo edge value names.
+    @Test func theInterfaceBottomMatchesItsTouchEdge() {
+        for (rotation, edge, start) in [
+            (DeviceRotation.portrait, SimulatorTouchEdge.bottom, CGPoint(x: 0.5, y: 1)),
+            (.landscape, .left, CGPoint(x: 0, y: 0.5)),
+            (.reversePortrait, .top, CGPoint(x: 0.5, y: 0)),
+            (.reverseLandscape, .right, CGPoint(x: 1, y: 0.5)),
+        ] {
+            #expect(SimulatorTouchEdge(bottomOf: rotation) == edge)
+            #expect(DeviceCoordinateMapper.naturalPoint(for: CGPoint(x: 0.5, y: 1), rotation: rotation) == start)
+        }
+        #expect([SimulatorTouchEdge.none, .top, .left, .bottom, .right].map(\.rawValue) == [0, 1, 2, 3, 4])
+    }
+
+    @Test func theOrientationMessageCarriesTheDeviceOrientation() {
+        let body = SimulatorOrientationMessage.body(.reverseLandscape)
+        func word(_ offset: Int) -> UInt32 { body.withUnsafeBytes { $0.load(fromByteOffset: offset, as: UInt32.self) } }
+        #expect(body.count == 108)
+        #expect(word(0x18) == 0x20032)
+        #expect(word(0x48) == 4)
+        #expect(word(0x4C) == 4)
+    }
+}
+
+/// Draws a frame whose natural corners are red, green, blue and yellow, clockwise from the top left,
+/// and reads the corners the view shows.
+@MainActor
+struct DeviceSurfaceRotationTests {
+    private static let corners = [(1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0)].map {
+        NSColor(srgbRed: $0.0, green: $0.1, blue: $0.2, alpha: 1)
+    }
+
+    @Test(arguments: [
+        (DeviceRotation.portrait, [0, 1, 2, 3]),
+        (.landscape, [1, 2, 3, 0]),
+        (.reversePortrait, [2, 3, 0, 1]),
+        (.reverseLandscape, [3, 0, 1, 2]),
+    ])
+    func aTurnedFrameShowsItsCornersTurned(rotation: DeviceRotation, expected: [Int]) throws {
+        let natural = CGSize(width: 60, height: 120)
+        let view = DeviceSurfaceView(frame: CGRect(origin: .zero, size: rotation.oriented(natural)))
+        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        view.present(DeviceFrame(
+            contents: .image(try Self.image(natural)), pixelSize: rotation.oriented(natural), rotation: rotation,
+            deviceSize: natural, contentsRotation: rotation
+        ))
+        let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+
+        let (width, height) = (bitmap.pixelsWide, bitmap.pixelsHigh)
+        let points = [(5, 5), (width - 6, 5), (width - 6, height - 6), (5, height - 6)]
+        let shown = points.map { point in bitmap.colorAt(x: point.0, y: point.1).flatMap(Self.corner) }
+        #expect(shown == expected)
+    }
+
+    private static func corner(_ color: NSColor) -> Int? {
+        func channels(_ color: NSColor) -> [Bool]? {
+            color.usingColorSpace(.sRGB).map { [$0.redComponent, $0.greenComponent, $0.blueComponent].map { $0 > 0.6 } }
+        }
+        return corners.firstIndex { channels($0) == channels(color) }
+    }
+
+    private static func image(_ size: CGSize) throws -> CGImage {
+        let context = try #require(CGContext(
+            data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let half = CGSize(width: size.width / 2, height: size.height / 2)
+        // Core Graphics puts the origin at the bottom left.
+        for (color, origin) in zip(corners, [CGPoint(x: 0, y: half.height), CGPoint(x: half.width, y: half.height), CGPoint(x: half.width, y: 0), .zero]) {
+            context.setFillColor(color.cgColor)
+            context.fill(CGRect(origin: origin, size: half))
+        }
+        return try #require(context.makeImage())
+    }
+}
