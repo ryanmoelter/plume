@@ -5,6 +5,7 @@ import CoreGraphics
 import Foundation
 import IOSurface
 import ObjectiveC
+import Synchronization
 
 /// The simulator's live framebuffer, not a copy: the guest keeps drawing into it, so set it as
 /// layer contents rather than reading its pixels later.
@@ -87,6 +88,28 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
             try wireUp()
             scheduleCheck()
         }
+    }
+
+    /// A guest publishes no physical orientation from its boot until its first turn.
+    static func rotation(physical: DeviceRotation?, interface: DeviceRotation) -> DeviceRotation {
+        physical ?? interface
+    }
+
+    /// How the device is held, as a stream's first frame reports it. Blocks for up to `timeLimit`.
+    static func currentRotation(of device: SimulatorDevice, timeLimit: DispatchTimeInterval = .seconds(2)) throws -> DeviceRotation {
+        if let held = device.physicalRotation { return held }
+        let display = SimulatorDisplayConnection(device: device)
+        defer { display.stop() }
+        let first = Mutex<DeviceRotation?>(nil)
+        let arrived = DispatchSemaphore(value: 0)
+        try display.start(onFrame: { frame in
+            first.withLock { $0 = $0 ?? frame.rotation }
+            arrived.signal()
+        })
+        guard arrived.wait(timeout: .now() + timeLimit) == .success, let rotation = first.withLock({ $0 }) else {
+            throw SimulatorNativeError("\(device.name) hasn't drawn its screen yet")
+        }
+        return rotation
     }
 
     /// Unregisters every screen callback on the display queue, without waiting for it, so a caller
@@ -253,7 +276,7 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
         deliveredFrame = true
         onFrame(SimulatorFrame(
             surface: surface, pixelSize: CGSize(width: width, height: height),
-            rotation: physicalRotation ?? interfaceRotation, interfaceRotation: interfaceRotation))
+            rotation: Self.rotation(physical: physicalRotation, interface: interfaceRotation), interfaceRotation: interfaceRotation))
     }
 
     /// Ends the display once the simulator leaves Booted. Right after a boot the descriptors can

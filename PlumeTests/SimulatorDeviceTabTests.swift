@@ -306,9 +306,10 @@ struct SimulatorSessionTests {
         #expect(connection.rotations == [.reversePortrait, .reverseLandscape])
     }
 
-    @Test func aWatchDoesNotRotate() async {
-        let watch = Simulator(udid: udid, name: "Apple Watch Series 11 (46mm)", runtime: "watchOS 26.2", state: "Booted")
-        let session = session(listing: .listed(developerDirectory: "/Xcode", simulators: [watch]))
+    @Test(arguments: ["Apple Watch Series 11 (46mm)", "Something new"])
+    func onlyAPhoneOrTabletRotates(name: String) async {
+        let simulator = Simulator(udid: udid, name: name, runtime: "iOS 27.0", state: "Booted")
+        let session = session(listing: .listed(developerDirectory: "/Xcode", simulators: [simulator]))
         session.start()
         await waitUntil { session.state == .connected }
         #expect(!session.rotatesBothWays)

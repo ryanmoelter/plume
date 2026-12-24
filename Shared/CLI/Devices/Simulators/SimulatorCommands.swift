@@ -60,7 +60,7 @@ nonisolated extension Devices {
         case .rotate(let udid, let clockwise, let ownerFlag):
             let owner = try claimant(ownerFlag: ownerFlag, environment: environment, devices: devices).owner
             guard let lease = try pool.lease(udid, owner: owner) else { throw CLIFailure(notLeased(udid)) }
-            guard lease.form == .phone || lease.form == .tablet else {
+            guard lease.form?.rotates == true else {
                 throw CLIFailure("\(lease.name) doesn't rotate; only an iPhone or iPad simulator does")
             }
             console.print(try rotate(.init(udid: udid, clockwise: clockwise), environment: environment, app: app))

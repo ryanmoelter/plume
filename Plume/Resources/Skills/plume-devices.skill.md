@@ -54,5 +54,6 @@ Claim a simulator before any `simctl` or `xcodebuild -destination` use, and targ
 - A simulator booted by hand is never picked. `plume devices claim --kind=simulator <udid>` leases one by name, and only when the user says to use it.
 - Target it with `xcodebuild -destination "id=$UDID"` or `xcrun simctl <command> "$UDID"`.
 - `plume devices rotate "$UDID" left|right` turns it and prints the new orientation, such as `landscape`. simctl can't rotate. It needs your lease and a running Plume, and works for an Android emulator's serial too. An app that supports only portrait stays portrait.
+- A device you claim, simulator or emulator, may already be turned: a release doesn't reset it, and a `simctl` screenshot doesn't show it. If your test needs portrait, run `rotate` until it prints `portrait`.
 - `release`, `renew` and `installed` take the UDID. Release it when you finish; Plume shuts down a simulator it booted five minutes later.
 - Exit code 3 can mean the simulator or total cap is reached and no eligible device Plume booted is idle. The message names each. Tell the user who holds them, then wait or ask. Never shut down a simulator you didn't claim.

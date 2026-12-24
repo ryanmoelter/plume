@@ -1,4 +1,6 @@
 import AppKit
+import EmulatorControl
+import IOSurface
 import Testing
 
 @testable import Plume
@@ -62,6 +64,73 @@ struct DeviceRotationTests {
         #expect(word(0x18) == 0x20032)
         #expect(word(0x48) == 4)
         #expect(word(0x4C) == 4)
+    }
+}
+
+struct EmulatorTurnTests {
+    /// Reads the next of `angles` each time, then keeps the last.
+    private actor Emulator {
+        private(set) var target: EmulatorRotation?
+        private var angles: [Float]
+        private(set) var reads = 0
+        init(_ angles: [Float]) { self.angles = angles }
+        func turn(to rotation: EmulatorRotation) { target = rotation }
+        func read() -> Float {
+            reads += 1
+            return angles.count > 1 ? angles.removeFirst() : angles[0]
+        }
+    }
+
+    @Test func aTurnReturnsOnlyOnceTheEmulatorIsThere() async throws {
+        // 80 already rounds to landscape.
+        let emulator = Emulator([0, 40, 80, 90])
+        try await EmulatorTurn.run(to: .landscape, set: { await emulator.turn(to: $0) }, zDegrees: { await emulator.read() })
+        #expect(await emulator.target == .landscape)
+        #expect(await emulator.reads == 4)
+    }
+
+    @Test func anEmulatorThatNeverTurnsFails() async {
+        let emulator = Emulator([0])
+        await #expect(throws: DeviceConnectionError.self) {
+            try await EmulatorTurn.run(
+                to: .landscape, timeLimit: .milliseconds(60), set: { await emulator.turn(to: $0) }, zDegrees: { await emulator.read() })
+        }
+    }
+
+    @Test(arguments: [(EmulatorRotation.reverseLandscape, Float(270)), (.reversePortrait, -180), (.portrait, 359.9)])
+    func theSameAngleCountsHoweverItIsWritten(rotation: EmulatorRotation, degrees: Float) async throws {
+        try await EmulatorTurn.run(to: rotation, timeLimit: .zero, set: { _ in }, zDegrees: { degrees })
+    }
+
+    @Test func anglesReadAsTheNearestQuarterTurn() {
+        for (degrees, rotation) in [
+            (Float(0), EmulatorRotation.portrait), (44, .portrait), (46, .landscape), (90, .landscape), (180, .reversePortrait),
+            (-180, .reversePortrait), (-90, .reverseLandscape), (270, .reverseLandscape), (450, .landscape), (.nan, .portrait),
+        ] {
+            #expect(EmulatorRotation(zDegrees: degrees) == rotation, "\(degrees)")
+        }
+    }
+}
+
+struct SimulatorFrameRotationTests {
+    @Test func aQuarterTurnSwapsTheFramesSidesButNotTheTouchSpace() throws {
+        let natural = CGSize(width: 60, height: 120)
+        let surface = try #require(IOSurfaceCreate([
+            kIOSurfaceWidth: 60, kIOSurfaceHeight: 120, kIOSurfaceBytesPerElement: 4, kIOSurfacePixelFormat: kCVPixelFormatType_32BGRA,
+        ] as CFDictionary))
+        for (rotation, size) in [(DeviceRotation.portrait, natural), (.landscape, CGSize(width: 120, height: 60))] {
+            let frame = SimulatorFrame(surface: surface, pixelSize: natural, rotation: rotation, interfaceRotation: .portrait)
+            let shown = try #require(SimulatorDeviceConnection.deviceFrame(frame, cache: .init()))
+            #expect(shown.pixelSize == size)
+            #expect(shown.deviceSize == natural)
+            #expect(shown.rotation == rotation)
+            #expect(shown.contentsRotation == rotation)
+        }
+    }
+
+    @Test func theDeviceCountsFromTheInterfaceUntilItIsFirstTurned() {
+        #expect(SimulatorDisplayConnection.rotation(physical: nil, interface: .landscape) == .landscape)
+        #expect(SimulatorDisplayConnection.rotation(physical: .portrait, interface: .landscape) == .portrait)
     }
 }
 

@@ -95,7 +95,7 @@ nonisolated extension SimulatorDevice {
     static func rotate(udid: String, clockwise: Bool, developerDirectory: String) throws -> DeviceRotation {
         let device = try find(udid: udid, developerDirectory: developerDirectory)
         guard device.isBooted else { throw SimulatorNativeError("\(device.name) isn't booted") }
-        let next = (device.physicalRotation ?? .portrait).rotated(clockwise: clockwise)
+        let next = try SimulatorDisplayConnection.currentRotation(of: device).rotated(clockwise: clockwise)
         try device.rotate(to: next)
         return next
     }
@@ -148,6 +148,8 @@ nonisolated enum SimulatorOrientationMessage {
         let result = mach_msg(
             header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, mach_msg_size_t(size), 0, mach_port_name_t(MACH_PORT_NULL),
             sendTimeout, mach_port_name_t(MACH_PORT_NULL))
+        // A message that times out comes back with another send right on the port.
+        if result == MACH_SEND_TIMED_OUT { mach_msg_destroy(header) }
         guard result == KERN_SUCCESS else {
             throw SimulatorNativeError("Couldn't send the orientation: mach error \(result)")
         }

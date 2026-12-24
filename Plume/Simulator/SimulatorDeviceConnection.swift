@@ -69,7 +69,7 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
             display.stop()
             self?.forgetStream(streamID)
         }
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             do {
                 try display.start(
                     onFrame: { [weak self] frame in
@@ -103,7 +103,7 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
 
     /// Wraps one IOSurface, reused while the display keeps handing back the same one. Touched only
     /// from the display queue, which delivers frames one at a time.
-    private final class PixelBufferCache: @unchecked Sendable {
+    final class PixelBufferCache: @unchecked Sendable {
         var surface: IOSurfaceRef?
         var buffer: CVPixelBuffer?
 
@@ -120,7 +120,7 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
 
     /// The frame is the simulator's live framebuffer, which the guest keeps drawing into, so every
     /// frame is yielded even when its surface is the last one.
-    private static func deviceFrame(_ frame: SimulatorFrame, cache: PixelBufferCache) -> DeviceFrame? {
+    static func deviceFrame(_ frame: SimulatorFrame, cache: PixelBufferCache) -> DeviceFrame? {
         guard let owner = cache.buffer(for: frame.surface) else { return nil }
         return DeviceFrame(
             contents: .surface(frame.surface, owner: owner),

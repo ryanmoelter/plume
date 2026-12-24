@@ -74,6 +74,7 @@ final class DeviceSession {
     /// Natural-orientation device pixels, the space touches are sent in.
     private(set) var deviceSize: CGSize?
     private(set) var rotation: DeviceRotation = .portrait
+    @ObservationIgnored private(set) var pendingTurn: PendingTurn?
     private(set) var isStreaming = false
     /// The remote device's reservation, kept after it ends so the view can still read it.
     private(set) var reservation: RemoteReservation?
@@ -198,8 +199,8 @@ final class DeviceSession {
     private(set) var adbFound = true
     var isPhysical: Bool { target?.isPhysical == true || isRemote }
     var isSimulator: Bool { target?.isSimulator == true }
-    /// A phone follows its own sensor, a remote device only toggles, and a watch doesn't turn.
-    var rotatesBothWays: Bool { target?.isEmulator == true || (isSimulator && simulatorForm != .watch) }
+    /// A phone follows its own sensor, a remote device only toggles, and `SimulatorForm.rotates` says which simulators turn.
+    var rotatesBothWays: Bool { target?.isEmulator == true || (isSimulator && simulatorForm?.rotates == true) }
     var isRemote: Bool {
         if case .remote = target { return true }
         return state == .reserving || remoteDetails != nil
@@ -821,17 +822,22 @@ final class DeviceSession {
 
     func rotate(clockwise: Bool) {
         guard isConnected, let connection else { return }
-        let next = rotation.rotated(clockwise: clockwise)
+        let turn = PendingTurn(target: (pendingTurn?.target ?? rotation).rotated(clockwise: clockwise))
+        pendingTurn = turn
         runWork { [weak self] in
+            // A later click replaces this turn, and then answers for the rotation itself.
+            defer { if self?.pendingTurn?.id == turn.id { self?.pendingTurn = nil } }
             do {
-                try await connection.rotate(to: next)
+                try await connection.rotate(to: turn.target)
             } catch {
-                EmulatorLog.error("rotating the device failed: \(error.localizedDescription)")
+                if self?.pendingTurn?.id == turn.id {
+                    EmulatorLog.error("rotating the device failed: \(error.localizedDescription)")
+                }
                 return
             }
             guard let self, self.connection === connection else { return }
-            // Frames carry it too, but only while a surface is showing.
-            if self.isSimulator { self.rotation = next }
+            // Frames carry it too, but may arrive later, or not at all without a surface.
+            if self.rotatesBothWays, self.pendingTurn?.id == turn.id { self.rotation = turn.target }
             if self.isRemote { await self.refreshAutoRotate(from: connection) }
         }
     }
@@ -912,6 +918,7 @@ final class DeviceSession {
                 guard let self, self.connection === connection else { return }
                 deviceSize = info.deviceSize
                 postures = info.postures
+                pendingTurn = nil
                 // Physical frames arrive already rotated; an emulator's rotation is real and outlives a reconnect.
                 switch device {
                 case .physical: rotation = .portrait
@@ -1113,6 +1120,12 @@ final class DeviceSession {
         workTask?.cancel()
         workTask = Task { await operation() }
     }
+}
+
+/// A turn the device hasn't confirmed, which the next click turns on from.
+struct PendingTurn {
+    let id = UUID()
+    let target: DeviceRotation
 }
 
 private struct WeakSink {

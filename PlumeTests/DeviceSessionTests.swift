@@ -12,6 +12,7 @@ nonisolated final class FakeConnection: DeviceConnecting, @unchecked Sendable {
     private var _presses: [(DeviceButton, DeviceKeyPhase)] = []
     private var _pastes: [String] = []
     private var _rotations: [DeviceRotation] = []
+    var onRotate: (@Sendable (DeviceRotation) async throws -> Void)?
     private var _shutDownCount = 0
     private var _autoRotate: Bool? = true
     private var _closeCount = 0
@@ -54,7 +55,10 @@ nonisolated final class FakeConnection: DeviceConnecting, @unchecked Sendable {
     func send(_ input: DeviceInput) { lock.withLock { _inputs.append(input) } }
     func press(_ button: DeviceButton, phase: DeviceKeyPhase) { lock.withLock { _presses.append((button, phase)) } }
     func paste(text: String) { lock.withLock { _pastes.append(text) } }
-    func rotate(to rotation: DeviceRotation) async throws { lock.withLock { _rotations.append(rotation) } }
+    func rotate(to rotation: DeviceRotation) async throws {
+        lock.withLock { _rotations.append(rotation) }
+        try await onRotate?(rotation)
+    }
     func autoRotate() async -> Bool? { lock.withLock { _autoRotate } }
     func setAutoRotate(_ enabled: Bool) async -> Bool {
         lock.withLock { _autoRotate = enabled }
@@ -431,7 +435,30 @@ struct DeviceSessionTests {
 
         h.session.rotate(clockwise: false)
         await waitUntil { h.fake.rotations.count == 2 }
-        #expect(h.fake.rotations.last == .landscape)
+        #expect(h.fake.rotations.last == .portrait)
+    }
+
+    @Test func aClickDuringATurnTurnsOnFromIt() async {
+        let h = Harness()
+        await h.connected()
+        h.fake.onRotate = { if $0 == .landscape { try await Task.sleep(for: .seconds(60)) } }
+        h.session.rotate(clockwise: false)
+        await waitUntil { h.fake.rotations.count == 1 }
+        h.session.rotate(clockwise: false)
+        await waitUntil { h.session.rotation == .reversePortrait }
+        #expect(h.fake.rotations == [.landscape, .reversePortrait])
+    }
+
+    @Test func aFailedTurnDropsBackToTheRealRotation() async {
+        let h = Harness()
+        await h.connected()
+        h.fake.onRotate = { _ in throw DeviceConnectionError(message: "stuck") }
+        h.session.rotate(clockwise: false)
+        await waitUntil { h.session.pendingTurn == nil }
+        #expect(h.session.rotation == .portrait)
+        h.session.rotate(clockwise: false)
+        await waitUntil { h.fake.rotations.count == 2 }
+        #expect(h.fake.rotations == [.landscape, .landscape])
     }
 
     // MARK: Physical devices
