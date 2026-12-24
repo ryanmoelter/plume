@@ -59,6 +59,14 @@ struct QueuedMessageItem: Identifiable {
         var allowsChanges: Bool { self != .withdrawing && self != .absorbed }
     }
 
+    /// Whose words it shows, which decides its edge and its font.
+    enum Voice {
+        case user
+        case agent
+        /// Plume's own line, such as a quota alert.
+        case plume
+    }
+
     /// How the debug control server finds the chip.
     struct Control {
         var id: String
@@ -70,6 +78,7 @@ struct QueuedMessageItem: Identifiable {
     let text: String
     /// Who sent it, on a line of its own. Nil for the user's own message.
     var sender: WaitingAgentMessage.Sender?
+    var voice = Voice.user
     var isQuotaAlert = false
     var imageCount = 0
     let state: State
@@ -91,6 +100,7 @@ extension QueuedMessageItem {
             id: message.id.uuidString,
             text: message.text,
             sender: sender,
+            voice: isQuotaAlert ? .plume : .agent,
             isQuotaAlert: isQuotaAlert,
             state: state,
             control: .init(id: AccessibilityID.waitingAgentMessage, label: message.text, value: state.controlValue),
@@ -107,8 +117,10 @@ extension QueuedMessageItem {
         InjectedContent.sideSessionEvent(SideSessionEvent(kind: .quotaAlert, text: "")).markerSymbol
 }
 
-/// The messages waiting above the composer. It scrolls within `maxHeight`,
-/// so they never crowd out the chat.
+/// The messages waiting above the composer. The user's own end at the
+/// composer's trailing edge, and any other starts at the leading edge its
+/// bubble takes in the chat. It scrolls within `maxHeight`, so they never
+/// crowd out the chat.
 ///
 /// It stays mounted while empty, or the last chip could not fade out. Its
 /// height changes in one step even while the chips animate, because the chat
@@ -150,8 +162,8 @@ struct QueuedMessageStack: View, ThemedView {
                         toggleChip(item.id, hiddenHeight: hiddenHeight)
                     }
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { chipSizes[item.id] = $0 }
-                    .frame(maxWidth: dimensions.contentWidth, alignment: .trailing)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .frame(maxWidth: dimensions.contentWidth, alignment: item.voice == .user ? .trailing : .leading)
+                    .frame(maxWidth: .infinity, alignment: item.voice == .user ? .center : .leading)
                     .padding(.top, item.id == items.first?.id ? 0 : spacing)
                     .transition(.opacity)
                     .onDisappear {
@@ -177,9 +189,14 @@ struct QueuedMessageStack: View, ThemedView {
         .scrollClipDisabled(!isOverflowing)
         .frame(height: viewportHeight)
         // The chat keeps its clicks and scrolling beside and above the chips.
-        .contentShape(BottomTrailingArea(
-            size: CGSize(width: items.compactMap { chipSizes[$0.id]?.width }.max() ?? 0, height: contentHeight)
-        ))
+        .modifier(ChipHitArea(area: ChipArea(
+            rows: items.compactMap { item in
+                chipSizes[item.id].map { .init(size: $0, isTrailing: item.voice == .user) }
+            },
+            spacing: spacing,
+            bottomInset: bottomSpacing,
+            trailingColumnWidth: dimensions.contentWidth
+        )))
         .allowsHitTesting(!items.isEmpty)
     }
 
@@ -274,12 +291,57 @@ struct QueuedMessageStack: View, ThemedView {
         }
     }
 
-    private nonisolated struct BottomTrailingArea: Shape {
-        let size: CGSize
+    /// Keeps the scroll position to itself: the stack updating on every step
+    /// of a scroll would disturb the place it is keeping.
+    private struct ChipHitArea: ViewModifier {
+        var area: ChipArea
+        @State private var hiddenBelow: CGFloat = 0
+
+        func body(content: Content) -> some View {
+            content
+                .onScrollGeometryChange(for: CGFloat.self) {
+                    max(0, $0.contentSize.height - $0.containerSize.height - $0.contentOffset.y)
+                } action: { _, hidden in
+                    hiddenBelow = hidden
+                }
+                .contentShape(scrolledArea)
+        }
+
+        private var scrolledArea: ChipArea {
+            var area = area
+            area.bottomInset -= hiddenBelow
+            return area
+        }
+    }
+
+    /// The chips and the gaps between them, and nothing beside them.
+    private nonisolated struct ChipArea: Shape {
+        struct Row {
+            let size: CGSize
+            let isTrailing: Bool
+        }
+
+        /// Top to bottom.
+        let rows: [Row]
+        let spacing: CGFloat
+        /// From the bottom edge up to the last chip, negative when that chip
+        /// is scrolled past the edge.
+        var bottomInset: CGFloat
+        /// The width of the centered column whose end the trailing chips take.
+        let trailingColumnWidth: CGFloat
 
         func path(in rect: CGRect) -> Path {
-            Path(CGRect(x: rect.maxX - size.width, y: rect.maxY - size.height, width: size.width, height: size.height)
-                .intersection(rect))
+            let trailingEdge = rect.maxX - max(0, rect.width - trailingColumnWidth) / 2
+            var bottom = rect.maxY - bottomInset
+            var path = Path()
+            for (index, row) in rows.enumerated().reversed() {
+                let height = row.size.height + (index == 0 ? 0 : spacing)
+                let x = row.isTrailing ? trailingEdge - row.size.width : rect.minX
+                let area = CGRect(x: x, y: bottom - height, width: row.size.width, height: height).intersection(rect)
+                if !area.isNull { path.addRect(area) }
+                bottom -= height
+            }
+            return path
         }
     }
 }
@@ -400,15 +462,24 @@ private struct QueuedMessageChip: View, ThemedView {
             VStack(spacing: 0) {
                 Color.black
                 LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: isTruncated && !isExpanded ? typography.body.lineHeight : 0)
+                    .frame(height: isTruncated && !isExpanded ? textStyle.lineHeight : 0)
             }
         }
     }
 
     private var styledText: some View {
         Text(item.text)
-            .font(typography.body.font)
-            .lineSpacing(typography.body.lineSpacing)
+            .font(textStyle.font)
+            .lineSpacing(textStyle.lineSpacing)
+    }
+
+    /// The style the chat gives the same words.
+    private var textStyle: Typography.Style {
+        switch item.voice {
+        case .user: typography.body
+        case .agent: proseTypography.body
+        case .plume: typography.caption
+        }
     }
 
     private var isTruncated: Bool { fullTextHeight > shortTextHeight + 1 }

@@ -934,7 +934,7 @@ struct ChatTabView: View, ThemedView {
                     maxHeight: QueuedMessageStack.maxHeight(inChatOfHeight: chatHeight),
                     bottomSpacing: dimensions.panelContentInset
                 )
-                .listItemPadding(vertical: false)
+                .listItemPadding(bleed: true, vertical: false)
                 composerPanel(transcript: transcript)
             }
         }
@@ -953,11 +953,9 @@ struct ChatTabView: View, ThemedView {
         }
     }
 
-    /// Each queued message is a message already written, waiting its turn —
-    /// floated at the same content column as the composer panel below it,
-    /// rather than the transcript's wider bleed column a sent bubble sits in.
-    /// Sharing the panel's edge instead of a sent message's is part of what
-    /// says "not sent yet".
+    /// The user's own messages keep to the composer panel's column, rather
+    /// than the wider bleed column a sent bubble sits in. Sharing the panel's
+    /// edge is part of what says "not sent yet".
     private var queuedMessageItems: [QueuedMessageItem] {
         (claudeSession.map(deliveringItems) ?? []) + (headlessSession.map(queuedItems) ?? []) + waitingItems
     }
@@ -967,16 +965,18 @@ struct ChatTabView: View, ThemedView {
         return queuedProse(session).map { index, message in
             let id = ids[index]
             let text = message.plainText
+            let isEditable = session.canEditQueuedMessage(at: index)
             // Looked up on each click, since the queue moves on under a chip.
             @MainActor func currentIndex() -> Int? { session.queuedMessageIDs.firstIndex(of: id) }
             return QueuedMessageItem(
                 id: id.uuidString,
                 text: text,
+                voice: isEditable ? .user : .agent,
                 imageCount: message.count { if case .image = $0 { true } else { false } },
                 state: .queued,
                 control: .init(id: AccessibilityID.queuedMessage, label: text, value: "queued"),
                 onSendNow: { sendNowRequested = true },
-                onEdit: session.canEditQueuedMessage(at: index) ? { editQueuedMessageIndex = currentIndex() } : nil,
+                onEdit: isEditable ? { editQueuedMessageIndex = currentIndex() } : nil,
                 onRemove: {
                     guard let index = currentIndex() else { return }
                     ChildSessionCoordinator.shared.removeQueuedMessage(at: index, from: session, tabID: tab.id)
@@ -1009,6 +1009,7 @@ struct ChatTabView: View, ThemedView {
             return QueuedMessageItem(
                 id: message.id,
                 text: message.blocks.plainText,
+                voice: message.isEditable ? .user : .agent,
                 imageCount: message.blocks.count { if case .image = $0 { true } else { false } },
                 state: state,
                 control: .init(

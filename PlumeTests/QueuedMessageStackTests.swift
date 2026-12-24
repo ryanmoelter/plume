@@ -56,6 +56,13 @@ struct QueuedMessageStackTests {
         ) {}
     }
 
+    private func ownItem(_ text: String) -> QueuedMessageItem {
+        QueuedMessageItem(
+            id: UUID().uuidString, text: text, state: .queued,
+            control: .init(id: AccessibilityID.waitingAgentMessage, label: text, value: "queued")
+        ) {}
+    }
+
     private func settle() async throws {
         for _ in 0..<10 {
             window.contentView?.layoutSubtreeIfNeeded()
@@ -179,15 +186,15 @@ struct QueuedMessageStackTests {
         model.maxHeight = 400
         model.items = [item("One"), item("Two"), item(longText)]
         try await settle()
-        #expect(try #require(chips.last).frame.maxY == viewport.maxY - 8)
+        try expectScrolledToBottom()
 
         model.maxHeight = 120
         try await settle()
-        #expect(try #require(chips.last).frame.maxY == viewport.maxY - 8)
+        try expectScrolledToBottom()
 
         window.setContentSize(CGSize(width: 260, height: 500))
         try await settle()
-        #expect(try #require(chips.last).frame.maxY == viewport.maxY - 8)
+        try expectScrolledToBottom()
     }
 
     @Test(arguments: [1, 12])
@@ -207,7 +214,7 @@ struct QueuedMessageStackTests {
             try await Task.sleep(for: .milliseconds(16))
         }
         try await settle()
-        try expectNewestInView()
+        try expectScrolledToBottom()
     }
 
     @Test func aResizeLeavesAStackTheUserScrolledUp() async throws {
@@ -359,12 +366,58 @@ struct QueuedMessageStackTests {
         let chip = try #require(chips.first).frame
         let stack = try #require(stackScrollView)
         #expect(scrollView(at: CGPoint(x: chip.midX, y: chip.midY)) === stack)
-        for point in [CGPoint(x: chip.minX - 20, y: chip.midY), CGPoint(x: chip.midX, y: chip.minY - 20)] {
+        for point in [CGPoint(x: chip.maxX + 20, y: chip.midY), CGPoint(x: chip.midX, y: chip.minY - 20)] {
             let hit = try #require(scrollView(at: point))
             #expect(hit !== stack)
         }
         model.items = []
         try await settle()
         #expect(try #require(scrollView(at: CGPoint(x: chip.midX, y: chip.midY))) !== stack)
+    }
+
+    /// Each chip takes only its own room, whatever the width of the others.
+    @Test func theChatKeepsItsClicksBesideEachChip() async throws {
+        defer { window.contentView = nil }
+        window.setContentSize(CGSize(width: 900, height: 600))
+        model.items = [item("One"), ownItem("Mine"), item("A message about twice as wide")]
+        try await settle()
+        let stack = try #require(stackScrollView)
+        let (agent, own) = (chips[0].frame, chips[1].frame)
+        for frame in chips.map(\.frame) {
+            #expect(scrollView(at: CGPoint(x: frame.midX, y: frame.midY)) === stack)
+        }
+        for point in [
+            CGPoint(x: agent.maxX + 20, y: agent.midY), CGPoint(x: own.midX, y: agent.midY),
+            CGPoint(x: own.minX - 20, y: own.midY), CGPoint(x: own.maxX + 20, y: own.midY), CGPoint(x: agent.midX, y: own.midY)
+        ] {
+            #expect(try #require(scrollView(at: point)) !== stack)
+        }
+    }
+
+    @Test func aScrolledStackTakesClicksWhereItsChipsShow() async throws {
+        defer { window.contentView = nil }
+        model.items = (1...8).map { item("Message \($0)") } + [ownItem("Mine")]
+        try await settle()
+        let newest = try #require(chips.last).frame
+        try scrollToTop()
+        try await settle()
+        let stack = try #require(stackScrollView)
+        #expect(scrollView(at: CGPoint(x: newest.midX, y: newest.midY)) !== stack)
+        let first = try #require(chips.first).frame
+        #expect(scrollView(at: CGPoint(x: first.midX, y: first.midY)) === stack)
+    }
+
+    // MARK: - Which edge a chip takes
+
+    /// The user's own end where the composer does, inside the wider column.
+    @Test(arguments: [400.0, 900.0])
+    func onlyTheUsersOwnChipsTrail(width: CGFloat) async throws {
+        defer { window.contentView = nil }
+        window.setContentSize(CGSize(width: width, height: 600))
+        model.items = [item("From an agent"), ownItem("Mine")]
+        try await settle()
+        let contentWidth = Snapshot.fixedTheme(.light).dimensions.contentWidth
+        #expect(try #require(chips.first).frame.minX == 0)
+        #expect(try #require(chips.last).frame.maxX == width - max(0, width - contentWidth) / 2)
     }
 }
