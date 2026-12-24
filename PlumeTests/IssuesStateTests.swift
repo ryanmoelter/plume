@@ -434,8 +434,7 @@ struct IssuesStateTests {
 
     @Test func retryingALostCommentNeverPostsItTwice() async throws {
         let (state, fixture) = await makeFixtureState()
-        let account = try #require(state.account)
-        var session = try await open(state)
+        let session = try await open(state)
         await fixture.setFailure("comment-reply,detail")
         session.draft = "Once only"
         session.post()
@@ -443,22 +442,41 @@ struct IssuesStateTests {
         #expect(session.saveError == "The request timed out.")
         #expect(session.draft == "Once only")
 
-        // The tab closes and reopens between the two tries.
-        state.keepOpen([])
-        await fixture.setFailure(nil)
-        session = state.open(account, issueID: "APP-123")
+        await fixture.setFailure("detail")
         session.draft = "Once only, edited"
         session.draft = "Once only"
-        await session.request?.value
         session.post()
         await session.request?.value
-        #expect(session.detail?.comments.filter { $0.body == "Once only" }.count == 1)
+        #expect(session.saveError == nil)
         #expect(session.draft.isEmpty)
+
+        await fixture.setFailure(nil)
+        session.reload()
+        await session.request?.value
+        #expect(session.detail?.comments.filter { $0.body == "Once only" }.count == 1)
 
         session.draft = "Once only"
         session.post()
         await session.request?.value
         #expect(session.detail?.comments.filter { $0.body == "Once only" }.count == 2)
+    }
+
+    @Test func aLostCommentIsRecognizedAfterItsTabReopens() async throws {
+        let (state, fixture) = await makeFixtureState()
+        let account = try #require(state.account)
+        let session = try await open(state)
+        await fixture.setFailure("comment-reply,detail")
+        session.draft = "Once only"
+        session.post()
+        await session.request?.value
+        state.keepOpen([])
+
+        await fixture.setFailure(nil)
+        let reopened = state.open(account, issueID: "APP-123")
+        #expect(reopened.draft == "Once only")
+        await reopened.request?.value
+        #expect(reopened.draft.isEmpty)
+        #expect(reopened.detail?.comments.filter { $0.body == "Once only" }.count == 1)
     }
 
     @Test func aLostUpdateReplyRefetchesTheIssue() async throws {
