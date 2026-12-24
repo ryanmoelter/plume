@@ -89,12 +89,15 @@ nonisolated struct DeviceFrame: @unchecked Sendable {
     }
 
     let contents: Contents
+    /// The size on screen, with `contentsRotation` applied.
     let pixelSize: CGSize
     let rotation: DeviceRotation
     /// The natural-orientation size touches are sent in, when the frame defines it.
     let deviceSize: CGSize?
     /// Only a scrcpy stream carries it; it drives `VideoQualityGovernor`.
     var timing: DeviceFrameTiming? = nil
+    /// How far the view still has to turn `contents`. Android's frames arrive already turned.
+    var contentsRotation: DeviceRotation = .portrait
 
     var layerContents: Any {
         switch contents {
@@ -114,6 +117,8 @@ nonisolated struct DeviceConnectionInfo: Sendable {
     var deviceSize: CGSize?
     /// Empty for a device without a hinge.
     var postures: [DevicePosture] = []
+    /// Nil when only a frame tells.
+    var rotation: DeviceRotation? = nil
 }
 
 nonisolated enum DevicePosture: Sendable, Hashable, CaseIterable {

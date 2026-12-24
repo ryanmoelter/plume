@@ -144,9 +144,9 @@ struct AndroidDeviceView: View, ThemedView {
                 if session.isRemote {
                     button("rotate.right", "Rotate the screen clockwise", AccessibilityID.deviceRotateButton) { session.rotate(clockwise: true) }
                     separator(vertical: vertical)
-                } else if isEmulator {
-                    button("rotate.left", "Rotate the screen counterclockwise", AccessibilityID.deviceRotateLeftButton) { session.rotate(clockwise: false) }
-                    button("rotate.right", "Rotate the screen clockwise", AccessibilityID.deviceRotateRightButton) { session.rotate(clockwise: true) }
+                } else if session.rotatesBothWays {
+                    button("rotate.left", "Rotate the screen counterclockwise", AccessibilityID.deviceRotateLeftButton, value: session.rotation.orientationName) { session.rotate(clockwise: false) }
+                    button("rotate.right", "Rotate the screen clockwise", AccessibilityID.deviceRotateRightButton, value: session.rotation.orientationName) { session.rotate(clockwise: true) }
                     separator(vertical: vertical)
                 }
                 DeviceFoldControls(session: session, vertical: vertical)
@@ -275,14 +275,14 @@ struct AndroidDeviceView: View, ThemedView {
         max(0, Int((expiry.timeIntervalSince(now) / 60).rounded(.up)))
     }
 
-    private func button(_ symbol: String, _ help: String, _ id: String, action: @escaping () -> Void) -> some View {
+    private func button(_ symbol: String, _ help: String, _ id: String, value: String? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .frame(width: 24, height: 22)
         }
         .buttonStyle(.borderless)
         .help(help)
-        .plumeID(id, label: help, invoke: action)
+        .plumeID(id, label: help, value: value, invoke: action)
     }
 
     @ViewBuilder

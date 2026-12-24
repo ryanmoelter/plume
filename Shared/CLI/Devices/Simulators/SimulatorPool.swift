@@ -565,6 +565,15 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
         }
     }
 
+    /// Another owner's lease throws; nil when `udid` isn't leased.
+    func lease(_ udid: String, owner: DeviceLeaseOwner) throws -> SimulatorLease? {
+        try withSwept(shutsDown: false) { state, _ in
+            guard let held = state.registry.leases[udid] else { return nil }
+            guard held.owner == owner else { throw SimulatorPoolError.conflict(udid: udid, lease: held) }
+            return held
+        }.value
+    }
+
     func renew(_ udid: String, owner: DeviceLeaseOwner, ttl: TimeInterval, onlyApp: String? = nil) throws -> SimulatorLease {
         try withSwept(onlyApp: onlyApp, shutsDown: false) { state, _ in
             guard var held = state.registry.leases[udid] else { throw CLIFailure("\(udid) is not leased") }

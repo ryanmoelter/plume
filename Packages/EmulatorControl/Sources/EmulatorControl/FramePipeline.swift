@@ -178,6 +178,21 @@ extension EmulatorRotation {
         }
     }
 
+    /// The nearest quarter turn, for any number of whole turns.
+    init(zDegrees: Float) {
+        guard zDegrees.isFinite else {
+            self = .portrait
+            return
+        }
+        let turned = zDegrees.truncatingRemainder(dividingBy: 360)
+        switch (Int((turned / 90).rounded()) + 4) % 4 {
+        case 1: self = .landscape
+        case 2: self = .reversePortrait
+        case 3: self = .reverseLandscape
+        default: self = .portrait
+        }
+    }
+
     /// Degrees about the z axis for the ROTATION physical model.
     var zDegrees: Float {
         switch self {

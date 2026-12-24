@@ -91,6 +91,21 @@ nonisolated final class EmulatorDeviceConnection: DeviceConnecting {
         try await connection.rotate(to: rotation.emulatorRotation)
     }
 
+    /// Turns an emulator that no session need be connected to, from however it is held now.
+    static func rotate(_ emulator: RunningEmulator, clockwise: Bool) async throws -> DeviceRotation {
+        let connection = EmulatorConnection(endpoint: EmulatorEndpoint(port: emulator.grpcPort, token: emulator.grpcToken))
+        do {
+            _ = try await connection.status()
+            let next = DeviceRotation(try await connection.rotation()).rotated(clockwise: clockwise)
+            try await connection.rotate(to: next.emulatorRotation)
+            await connection.close()
+            return next
+        } catch {
+            await connection.close()
+            throw error
+        }
+    }
+
     func posture() async -> DevicePosture? {
         do {
             return try await connection.posture().flatMap(DevicePosture.init)

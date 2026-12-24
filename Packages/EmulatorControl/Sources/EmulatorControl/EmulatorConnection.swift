@@ -153,6 +153,14 @@ public actor EmulatorConnection {
         _ = try await client.setPhysicalModel(model, options: callOptions())
     }
 
+    public func rotation() async throws -> EmulatorRotation {
+        let client = try connectedClient()
+        var request = Android_Emulation_Control_PhysicalModelValue()
+        request.target = .rotation
+        let model = try await client.getPhysicalModel(request, options: callOptions())
+        return EmulatorRotation(zDegrees: model.value.data.count > 2 ? model.value.data[2] : 0)
+    }
+
     public static let clipboardTextMaxBytes = 256 * 1024
 
     /// Longer text is cut at a character boundary to `clipboardTextMaxBytes`. Returns once the

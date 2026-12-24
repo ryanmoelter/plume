@@ -37,6 +37,9 @@ nonisolated enum Devices {
                   release.
           renew <serial> [--owner=<label>] [--ttl=<sec>]
                   Extend a lease you hold.
+          rotate <serial> left|right [--owner=<label>]
+                  Turn a simulator or emulator you hold a quarter turn, and print the way it is
+                  now held. The running Plume does it; no device tab is needed.
           installed <serial> [<branch>]
                   Record which branch's build is on the device.
           list|ls [--kind=vm|simulator] [--json]
@@ -49,7 +52,7 @@ nonisolated enum Devices {
 
         Inside a Plume tab the tab owns the lease; elsewhere the git worktree does, or --owner.
         Leases expire after 1h unless renewed. Target a device with ANDROID_SERIAL.
-        release, renew and installed take a vm:<n> key or a simulator UDID too.
+        release, renew and installed take a vm:<n> key or a simulator UDID too, and rotate a UDID.
         Target a simulator by its UDID: xcodebuild -destination 'id=<udid>'.
         A boot past a cap (Settings ▸ Integrations ▸ Devices: per kind, and a total)
         first shuts down the device Plume booted that has been idle longest.
@@ -63,6 +66,7 @@ nonisolated enum Devices {
         case claimRemote(model: String?, form: DeviceForm?, owner: String?, ttl: TimeInterval, json: Bool)
         case release(serial: String?, mine: Bool, owner: String?, force: Bool)
         case renew(serial: String, owner: String?, ttl: TimeInterval)
+        case rotate(serial: String, clockwise: Bool, owner: String?)
         case installed(serial: String, branch: String?)
         case list(json: Bool)
         case prune
@@ -306,6 +310,23 @@ nonisolated enum Devices {
             if VMPaths.isKey(serial) { return .vm(.renew(key: serial, owner: owner, ttl: ttl)) }
             if let udid = normalizedUDID(serial) { return .simulator(.renew(udid: udid, owner: owner, ttl: ttl)) }
             return .renew(serial: serial, owner: owner, ttl: ttl)
+        case "rotate":
+            var positionals: [String] = []
+            var owner: String?
+            while let argument = try flags.next() {
+                switch argument {
+                case .flag("--owner", let value): owner = try ownerLabel(flags.require(value, for: "--owner"))
+                case .positional(let value): positionals.append(value)
+                case .flag(let flag, _): throw UsageError(message: "unknown flag for rotate: \(flag)")
+                }
+            }
+            guard positionals.count == 2, let clockwise = ["left": false, "right": true][positionals[1]] else {
+                throw UsageError(message: "rotate takes a <serial> and left or right")
+            }
+            let serial = positionals[0]
+            guard !VMPaths.isKey(serial) else { throw UsageError(message: "\(serial) is a VM, which doesn't rotate") }
+            if let udid = normalizedUDID(serial) { return .simulator(.rotate(udid: udid, clockwise: clockwise, owner: owner)) }
+            return .rotate(serial: serial, clockwise: clockwise, owner: owner)
         case "installed":
             var positionals: [String] = []
             while let argument = try flags.next() {
@@ -518,6 +539,16 @@ nonisolated enum Devices {
             }
             _ = try pool.renew(key, owner: claimant.owner, ttl: ttl)
             console.print("renewed \(serial) for \(Int(ttl))s")
+        case .rotate(let serial, let clockwise, let owner):
+            let claimant = try claimant(ownerFlag: owner, environment: environment, devices: devices)
+            let key = try pool.leaseKey(for: serial)
+            guard let lease = try pool.lease(key, owner: claimant.owner, force: false) else { throw CLIFailure(notLeased(serial)) }
+            switch lease.kind {
+            case .emulator: break
+            case .physical: throw CLIFailure("\(serial) is a phone, which turns by its own sensor; plume devices rotates only simulators and emulators")
+            case .remote: throw CLIFailure("\(serial) is a remote device, which rotates only from its device tab")
+            }
+            console.print(try rotate(.init(serial: serial, clockwise: clockwise), environment: environment, app: app))
         case .installed(let serial, let branch):
             let info = devices.ownerInfo()
             guard let branch = branch ?? info?.branch else {
@@ -553,6 +584,27 @@ nonisolated enum Devices {
         case .vm, .simulator:
             assertionFailure("Devices.main runs VM and simulator commands")
         }
+    }
+
+    static func notLeased(_ key: String) -> String {
+        "\(key) is not leased; claim it first with 'plume devices claim \(key)'"
+    }
+
+    /// The orientation the app left the device in.
+    static func rotate(_ request: CLIRequest.RotateDevice, environment: [String: String], app: any DeviceAppClient) throws -> String {
+        guard let socket = CLISocket.resolvedPath(environment: environment) else {
+            throw CLIFailure("this tab's Plume serves no socket, and only a running Plume can rotate a device")
+        }
+        let response: CLIResponse
+        do {
+            response = try app.send(.rotateDevice(request), to: socket)
+        } catch {
+            throw CLIFailure("rotating needs a running Plume, and none answered at \(socket): \(describe(error))")
+        }
+        guard response.ok, let orientation = response.orientation else {
+            throw CLIFailure(response.error ?? "Plume refused without saying why")
+        }
+        return orientation
     }
 
     static func printClaim(serial: String, lease: DeviceLease, reused: Bool, json: Bool, console: any CLIConsole) throws {

@@ -198,6 +198,8 @@ final class DeviceSession {
     private(set) var adbFound = true
     var isPhysical: Bool { target?.isPhysical == true || isRemote }
     var isSimulator: Bool { target?.isSimulator == true }
+    /// A phone follows its own sensor, a remote device only toggles, and a watch doesn't turn.
+    var rotatesBothWays: Bool { target?.isEmulator == true || (isSimulator && simulatorForm != .watch) }
     var isRemote: Bool {
         if case .remote = target { return true }
         return state == .reserving || remoteDetails != nil
@@ -821,9 +823,16 @@ final class DeviceSession {
         guard isConnected, let connection else { return }
         let next = rotation.rotated(clockwise: clockwise)
         runWork { [weak self] in
-            try? await connection.rotate(to: next)
-            guard let self, self.connection === connection, self.isRemote else { return }
-            await self.refreshAutoRotate(from: connection)
+            do {
+                try await connection.rotate(to: next)
+            } catch {
+                EmulatorLog.error("rotating the device failed: \(error.localizedDescription)")
+                return
+            }
+            guard let self, self.connection === connection else { return }
+            // Frames carry it too, but only while a surface is showing.
+            if self.isSimulator { self.rotation = next }
+            if self.isRemote { await self.refreshAutoRotate(from: connection) }
         }
     }
 
@@ -905,7 +914,8 @@ final class DeviceSession {
                 postures = info.postures
                 // Physical frames arrive already rotated; an emulator's rotation is real and outlives a reconnect.
                 switch device {
-                case .physical, .simulator: rotation = .portrait
+                case .physical: rotation = .portrait
+                case .simulator: rotation = info.rotation ?? .portrait
                 case .emulator: break
                 }
                 EmulatorLog.info("\(logPrefix) connected, display \(String(describing: info.deviceSize))")
@@ -1130,7 +1140,7 @@ extension DeviceRotation {
     }
 
     /// Landscape is the portrait device turned counter-clockwise.
-    func rotated(clockwise: Bool) -> DeviceRotation {
+    nonisolated func rotated(clockwise: Bool) -> DeviceRotation {
         let counterClockwise: [DeviceRotation] = [.portrait, .landscape, .reversePortrait, .reverseLandscape]
         let index = counterClockwise.firstIndex(of: self) ?? 0
         let step = clockwise ? counterClockwise.count - 1 : 1

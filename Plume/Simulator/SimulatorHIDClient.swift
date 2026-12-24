@@ -15,10 +15,20 @@ nonisolated enum SimulatorTouchPhase: Sendable, Hashable {
 /// Which screen edge a touch starts a system gesture from, such as the home indicator swipe.
 nonisolated enum SimulatorTouchEdge: UInt32, Sendable, Hashable {
     case none = 0
-    case left = 1
-    case top = 2
+    case top = 1
+    case left = 2
     case bottom = 3
     case right = 4
+
+    /// The natural-orientation edge that is at the bottom of an interface turned by `rotation`.
+    init(bottomOf rotation: DeviceRotation) {
+        switch rotation {
+        case .portrait: self = .bottom
+        case .landscape: self = .left
+        case .reversePortrait: self = .top
+        case .reverseLandscape: self = .right
+        }
+    }
 }
 
 nonisolated enum SimulatorKeyPhase: Sendable, Hashable {
@@ -161,17 +171,20 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
         }
     }
 
-    /// The home indicator swipe on a device without a home button.
-    func swipeHome() {
+    /// The home indicator swipe on a device without a home button, from the bottom of the interface.
+    func swipeHome(interfaceRotation: DeviceRotation) {
         queue.async { [self] in
-            let x = 0.5, start = 0.95, end = 0.35, steps = 10
-            sendTouch(.down, at: CGPoint(x: x, y: start), edge: .bottom)
+            let edge = SimulatorTouchEdge(bottomOf: interfaceRotation)
+            func point(_ y: Double) -> CGPoint {
+                DeviceCoordinateMapper.naturalPoint(for: CGPoint(x: 0.5, y: y), rotation: interfaceRotation)
+            }
+            let start = 0.95, end = 0.35, steps = 10
+            sendTouch(.down, at: point(start), edge: edge)
             for step in 1...steps {
                 usleep(16_000)
-                let y = start + (end - start) * Double(step) / Double(steps)
-                sendTouch(.move, at: CGPoint(x: x, y: y), edge: .bottom)
+                sendTouch(.move, at: point(start + (end - start) * Double(step) / Double(steps)), edge: edge)
             }
-            sendTouch(.up, at: CGPoint(x: x, y: end), edge: .bottom)
+            sendTouch(.up, at: point(end), edge: edge)
         }
     }
 

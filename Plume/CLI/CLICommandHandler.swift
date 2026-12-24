@@ -47,6 +47,15 @@ final class CLICommandHandler {
     private var claimOpenedDeviceTabs: [UUID: DeviceTarget] = [:]
     var simulatorCatalog: () async -> SimulatorCatalog.Listing = { await SimulatorCatalog.list() }
 
+    var rotateSimulator: (_ udid: String, _ clockwise: Bool) async throws -> DeviceRotation = SimulatorCatalog.rotate
+    var rotateEmulator: (_ serial: String, _ clockwise: Bool) async throws -> DeviceRotation = { serial, clockwise in
+        let running = await Task.detached { EmulatorScanner.scanAll(directories: EmulatorScanner.runningDirectories()) }.value
+        guard let emulator = running.first(where: { $0.adbSerial == serial }) else {
+            throw DeviceConnectionError(message: "no running emulator is \(serial)")
+        }
+        return try await EmulatorDeviceConnection.rotate(emulator, clockwise: clockwise)
+    }
+
     /// What `devices.reserve` falls back on, and how it starts a reservation, so tests reserve
     /// nothing.
     struct RemoteDeviceDefaults {
@@ -151,6 +160,8 @@ final class CLICommandHandler {
             return await releaseDevice(params)
         case .extendDevice(let params):
             return await extendDevice(params)
+        case .rotateDevice(let params):
+            return await rotateDevice(params)
         case .linkIssue(let params):
             return linkIssue(params, action: .link)
         case .unlinkIssue(let params):
@@ -430,6 +441,22 @@ final class CLICommandHandler {
         do {
             try await deviceLeases.extendLease(params.key, ttl: params.ttl)
             return .success
+        } catch {
+            return .failure(Devices.describe(error))
+        }
+    }
+
+    private func rotateDevice(_ params: CLIRequest.RotateDevice) async -> CLIResponse {
+        do {
+            let rotation: DeviceRotation
+            switch (params.udid, params.serial) {
+            case (let udid?, nil): rotation = try await rotateSimulator(udid, params.clockwise)
+            case (nil, let serial?): rotation = try await rotateEmulator(serial, params.clockwise)
+            default: return .failure("devices.rotate needs a udid for a simulator or a serial for an emulator")
+            }
+            var response = CLIResponse.success
+            response.orientation = rotation.orientationName
+            return response
         } catch {
             return .failure(Devices.describe(error))
         }

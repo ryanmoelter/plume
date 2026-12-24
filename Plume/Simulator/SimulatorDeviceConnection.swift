@@ -7,7 +7,7 @@ import os
 /// A booted iOS Simulator, captured and driven in-process through `Plume/Simulator`'s private
 /// CoreSimulator and SimulatorKit wrappers. Closing it never shuts the simulator down.
 ///
-/// `@unchecked Sendable`: `device`, `hid` and `endStream` are only touched under `lock`.
+/// `@unchecked Sendable`: `device`, `hid`, `endStream` and `interfaceRotation` are only touched under `lock`.
 nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked Sendable {
     /// A watch's Digital Crown turns this much for one wheel notch. Not measured against a real crown.
     static let crownDeltaPerNotch = 0.1
@@ -18,6 +18,7 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
     private let lock = NSLock()
     private var device: SimulatorDevice?
     private var hid: SimulatorHIDClient?
+    private var interfaceRotation: DeviceRotation = .portrait
     private var endStream: (id: UUID, end: @Sendable (any Error) -> Void)?
 
     init(udid: String, developerDirectory: String, form: SimulatorForm?) {
@@ -29,7 +30,7 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
     func connect() async throws -> DeviceConnectionInfo {
         let (udid, developerDirectory) = (udid, developerDirectory)
         let finish: @Sendable (any Error) -> Void = { [weak self] in self?.finishStream($0) }
-        let (device, hid, size) = try await Self.offMain {
+        let (device, hid, size, rotation) = try await Self.offMain {
             let device = try SimulatorDevice.find(udid: udid, developerDirectory: developerDirectory)
             guard device.isBooted else {
                 throw DeviceConnectionError(message: "\(device.name) isn't booted (\(device.stateString)).")
@@ -40,13 +41,13 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
             let native = device.nativeScreenSizes
             let size = SimulatorSurfaceSelector.select(from: native, nativeSizes: native)
                 .map { CGSize(width: native[$0].width, height: native[$0].height) }
-            return (device, hid, size)
+            return (device, hid, size, device.physicalRotation)
         }
         lock.withLock {
             self.device = device
             self.hid = hid
         }
-        return DeviceConnectionInfo(deviceSize: size)
+        return DeviceConnectionInfo(deviceSize: size, rotation: rotation)
     }
 
     /// Each stream gets its own display connection, so stopping an old stream can never
@@ -71,7 +72,8 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
         DispatchQueue.global(qos: .userInitiated).async {
             do {
                 try display.start(
-                    onFrame: { frame in
+                    onFrame: { [weak self] frame in
+                        self?.drewInterface(frame.interfaceRotation)
                         if let deviceFrame = Self.deviceFrame(frame, cache: buffers) { continuation.yield(deviceFrame) }
                     },
                     onEnded: end
@@ -89,6 +91,10 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
     /// Reconnect rather than freezing on the last frame.
     private func finishStream(_ error: any Error) {
         lock.withLock { endStream?.end }?(error)
+    }
+
+    private func drewInterface(_ rotation: DeviceRotation) {
+        lock.withLock { interfaceRotation = rotation }
     }
 
     private func forgetStream(_ id: UUID) {
@@ -118,9 +124,10 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
         guard let owner = cache.buffer(for: frame.surface) else { return nil }
         return DeviceFrame(
             contents: .surface(frame.surface, owner: owner),
-            pixelSize: frame.pixelSize,
-            rotation: .portrait,
-            deviceSize: frame.pixelSize
+            pixelSize: frame.rotation.oriented(frame.pixelSize),
+            rotation: frame.rotation,
+            deviceSize: frame.pixelSize,
+            contentsRotation: frame.rotation
         )
     }
 
@@ -159,7 +166,7 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
     /// where relaunching SpringBoard does nothing. A watch has no such swipe.
     private func home(_ hid: SimulatorHIDClient) {
         switch form {
-        case .phone, .tablet: hid.swipeHome()
+        case .phone, .tablet: hid.swipeHome(interfaceRotation: lock.withLock { interfaceRotation })
         case .watch, nil: hid.launchSpringBoard()
         }
     }
@@ -170,7 +177,10 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
     }
 
     func rotate(to rotation: DeviceRotation) async throws {
-        throw DeviceConnectionError(message: "Rotating a simulator isn't supported yet.")
+        guard let device = lock.withLock({ device }) else {
+            throw DeviceConnectionError(message: "The simulator isn't connected.")
+        }
+        try await Self.offMain { try device.rotate(to: rotation) }
     }
 
     func autoRotate() async -> Bool? { nil }
