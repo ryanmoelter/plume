@@ -198,7 +198,7 @@ struct ChatBubbleFadeTests {
         let toggleFrame = try #require(controller.layoutFrame(of: toggle))
         try #require(controller.scrollView.contentView.bounds.contains(toggleFrame))
 
-        controller.holdClosing(rowID: toggle)
+        controller.toggle(rowID: toggle, turnKey: nil, isExpanding: false)
         controller.update(ChatListInputs(pieces: earlier + folded + reply))
         layOut(controller)
         if !arrivesMidway {
@@ -228,7 +228,7 @@ struct ChatBubbleFadeTests {
         controller.scroll(to: .itemOffset(toggle, distance: -500), animated: false)
         settle(controller)
 
-        controller.holdClosing(rowID: toggle)
+        controller.toggle(rowID: toggle, turnKey: nil, isExpanding: false)
         controller.update(ChatListInputs(pieces: earlier + agentPieces(expanded: false) + after))
         settle(controller)
         guard case let .anchor(id, distance) = controller.readingPosition else {

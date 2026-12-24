@@ -22,7 +22,7 @@ struct ChatMessageCloseTests {
         try list.open(earlier + message(open: true, oneParagraph: oneParagraph) + filler("r", 16))
         list.show(earlier + message(open: true, oneParagraph: oneParagraph) + reply)
 
-        list.controller.holdClosing(rowID: toggle)
+        list.controller.toggle(rowID: toggle, turnKey: nil, isExpanding: false)
         list.show(earlier + message(oneParagraph: oneParagraph) + reply)
         #expect(list.controller.readingPosition == .bottom)
         list.show(earlier + message(oneParagraph: oneParagraph) + reply + filler("n", 40))
@@ -40,7 +40,7 @@ struct ChatMessageCloseTests {
         #expect(list.controller.readingPosition == .bottom)
         try list.open(earlier + message(open: true) + reply)
 
-        list.controller.holdClosing(rowID: toggle)
+        list.controller.toggle(rowID: toggle, turnKey: nil, isExpanding: false)
         list.show(earlier + message() + reply)
         #expect(list.controller.readingPosition == .bottom)
         #expect(abs(list.distanceFromBottom - 20) < 1)
@@ -59,7 +59,7 @@ struct ChatMessageCloseTests {
         list.show(earlier + message(open: true) + reply + new)
         #expect(abs(list.offset - offset) < 1)
 
-        list.controller.holdClosing(rowID: toggle)
+        list.controller.toggle(rowID: toggle, turnKey: nil, isExpanding: false)
         list.show(earlier + message() + reply + new)
         #expect(list.controller.readingPosition == .bottom)
         #expect(abs(list.distanceFromBottom) < 1)
@@ -76,7 +76,7 @@ struct ChatMessageCloseTests {
         list.readerScroll(by: 60)
         let top = try list.top(of: toggle)
 
-        list.controller.holdClosing(rowID: toggle)
+        list.controller.toggle(rowID: toggle, turnKey: nil, isExpanding: false)
         list.show(earlier + message() + reply + new)
         #expect(list.controller.readingPosition != .bottom)
         #expect(abs(try list.top(of: toggle) - top) < 1)
@@ -94,7 +94,7 @@ struct ChatMessageCloseTests {
         list.readerScroll(by: 60)
         #expect(list.controller.readingPosition != .bottom)
 
-        list.controller.holdClosing(rowID: toggle)
+        list.controller.toggle(rowID: toggle, turnKey: nil, isExpanding: false)
         list.show(earlier + message() + reply)
         #expect(list.controller.readingPosition == .bottom)
         #expect(abs(list.distanceFromBottom) < 1)
@@ -112,7 +112,7 @@ struct ChatMessageCloseTests {
         list.settle()
         let top = try list.top(of: toggle)
 
-        list.controller.holdClosing(rowID: toggle)
+        list.controller.toggle(rowID: toggle, turnKey: nil, isExpanding: false)
         list.controller.update(list.inputs(earlier + message(oneParagraph: oneParagraph, lines: 120) + after))
         list.controller.layoutPass()
         #expect(abs(try list.top(of: toggle) - top) < 1)
@@ -142,7 +142,7 @@ struct ChatMessageCloseTests {
         try #require(!list.controller.realizedIDs.contains("r0/0"))
         let top = try list.top(of: toggle)
 
-        list.controller.holdClosing(rowID: toggle)
+        list.controller.toggle(rowID: toggle, turnKey: nil, isExpanding: false)
         list.show(earlier + message(lines: 120) + reply)
         #expect(list.controller.readingPosition != .bottom)
         #expect(abs(try list.top(of: toggle) - top) < 1)
@@ -167,7 +167,7 @@ struct ChatMessageCloseTests {
         try #require(try list.top(of: tail) < -500)
         let top = try list.top(of: toggle)
 
-        list.controller.holdClosing(rowID: toggle)
+        list.controller.toggle(rowID: toggle, turnKey: nil, isExpanding: false)
         var tops: [CGFloat] = []
         try await list.play(closed) { tops.append(try list.top(of: toggle)) }
         list.settle()
@@ -197,7 +197,7 @@ struct ChatMessageCloseTests {
         try #require(try list.top(of: tail) < -100)
         try #require(top > 0)
 
-        list.controller.holdClosing(rowID: toggle)
+        list.controller.toggle(rowID: toggle, turnKey: nil, isExpanding: false)
         var tops: [CGFloat] = []
         try await list.play(closed) { tops.append(try list.top(of: toggle)) }
         switch motion {
@@ -239,10 +239,10 @@ struct ChatMessageCloseTests {
             // The second closes before the first has finished: once it has,
             // the reader is at the bottom and past both.
             let first = interruption == .openFirst ? "m" : "k", second = first == "m" ? "k" : "m"
-            list.controller.holdClosing(rowID: ChatPieceSplitter.agentMessageToggleID("\(first)/0"))
+            list.controller.toggle(rowID: ChatPieceSplitter.agentMessageToggleID("\(first)/0"), turnKey: nil, isExpanding: false)
             try await list.play(pieces(a: first != "m", b: first != "k") + after, frames: 0)
             #expect(list.controller.readingPosition == .bottom)
-            list.controller.holdClosing(rowID: ChatPieceSplitter.agentMessageToggleID("\(second)/0"))
+            list.controller.toggle(rowID: ChatPieceSplitter.agentMessageToggleID("\(second)/0"), turnKey: nil, isExpanding: false)
             last = pieces(a: false) + after
         case .group:
             list.toggleGroup(isExpanding: true)
@@ -250,7 +250,7 @@ struct ChatMessageCloseTests {
             list.show(pieces(a: true, g: true))
             list.show(pieces(a: true, g: true) + after)
             try list.requireOnScreen(toggle)
-            list.controller.holdClosing(rowID: toggle)
+            list.controller.toggle(rowID: toggle, turnKey: nil, isExpanding: false)
             last = pieces(a: false, g: true) + after
         case .userMessage:
             let tail = try #require(userMessage(open: false).last { $0.collapsedTail != nil }).id
@@ -259,7 +259,7 @@ struct ChatMessageCloseTests {
             list.show(pieces(a: true, u: true))
             list.show(pieces(a: true, u: true) + after)
             try list.requireOnScreen(toggle)
-            list.controller.holdClosing(rowID: toggle)
+            list.controller.toggle(rowID: toggle, turnKey: nil, isExpanding: false)
             last = pieces(a: false, u: true) + after
         }
         list.show(last)
@@ -280,7 +280,7 @@ struct ChatMessageCloseTests {
         list.show(pieces(a: false))
         try list.open(pieces(a: true), message: "m")
         list.show(pieces(a: true) + after)
-        list.controller.holdClosing(rowID: toggle)
+        list.controller.toggle(rowID: toggle, turnKey: nil, isExpanding: false)
         let closing = Set(pieces(a: true).map(\.id)).subtracting(pieces(a: false).map(\.id))
         try await list.play(pieces(a: false) + after, frames: 0)
         try #require(!list.controller.realizedIDs.isDisjoint(with: closing))
@@ -288,15 +288,15 @@ struct ChatMessageCloseTests {
         switch interruption {
         case .openFirst:
             try list.open(pieces(a: true) + after, message: "m")
-            list.controller.holdClosing(rowID: toggle)
+            list.controller.toggle(rowID: toggle, turnKey: nil, isExpanding: false)
         case .openSecond:
             try list.open(pieces(a: false, b: true) + after, message: "k")
-            list.controller.holdClosing(rowID: ChatPieceSplitter.agentMessageToggleID("k/0"))
+            list.controller.toggle(rowID: ChatPieceSplitter.agentMessageToggleID("k/0"), turnKey: nil, isExpanding: false)
         case .group, .userMessage:
             list.toggleGroup(isExpanding: true)
             list.show(pieces(a: false, g: true) + after)
             try list.open(pieces(a: true, g: true) + after, message: "m")
-            list.controller.holdClosing(rowID: toggle)
+            list.controller.toggle(rowID: toggle, turnKey: nil, isExpanding: false)
         }
         list.show(pieces(a: false, g: interruption == .group) + after)
         #expect(list.controller.readingPosition == .bottom)
@@ -321,7 +321,7 @@ struct ChatMessageCloseTests {
         }
         try list.requireOnScreen(toggle)
 
-        list.controller.holdClosing(rowID: toggle)
+        list.controller.toggle(rowID: toggle, turnKey: nil, isExpanding: false)
         list.show(pieces(a: false, g: true) + after)
         #expect(list.controller.readingPosition == .bottom)
         #expect(abs(list.distanceFromBottom) < 1)
@@ -341,7 +341,7 @@ struct ChatMessageCloseTests {
         }
         list.show(pieces(a: false, opened: false))
         try list.open(pieces(a: true, opened: false))
-        list.controller.holdClosing(rowID: toggle)
+        list.controller.toggle(rowID: toggle, turnKey: nil, isExpanding: false)
         try await list.play(pieces(a: false, opened: false), frames: 0)
 
         if interruption == .group {
@@ -380,7 +380,7 @@ struct ChatMessageCloseTests {
         list.show(pieces(a: true, g: true) + after)
         try list.requireOnScreen(toggle)
 
-        list.controller.holdClosing(rowID: toggle)
+        list.controller.toggle(rowID: toggle, turnKey: nil, isExpanding: false)
         list.show(pieces(a: false, g: true) + after)
         #expect(list.controller.readingPosition == .bottom)
         #expect(abs(list.distanceFromBottom) < 1)
@@ -404,7 +404,7 @@ struct ChatMessageCloseTests {
         try list.requireOnScreen(toggle)
         let top = try list.top(of: toggle)
 
-        list.controller.holdClosing(rowID: toggle)
+        list.controller.toggle(rowID: toggle, turnKey: nil, isExpanding: false)
         list.show(pieces(a: false, g: true))
         #expect(list.controller.readingPosition != .bottom)
         #expect(abs(try list.top(of: toggle) - top) < 1)
@@ -428,7 +428,7 @@ struct ChatMessageCloseTests {
         list.show(pieces(a: true, u: true) + after)
 
         try list.requireOnScreen(ChatPieceSplitter.userMessageToggleID("u"))
-        list.controller.holdClosing(rowID: ChatPieceSplitter.userMessageToggleID("u"))
+        list.controller.toggle(rowID: ChatPieceSplitter.userMessageToggleID("u"), turnKey: nil, isExpanding: false)
         list.show(pieces(a: true, u: false) + after)
         #expect(list.controller.readingPosition == .bottom)
         #expect(abs(list.distanceFromBottom) < 1)
@@ -451,7 +451,7 @@ struct ChatMessageCloseTests {
         try #require(!list.controller.realizedIDs.contains("r3/0"))
         try #require(list.controller.readingPosition != .bottom)
 
-        list.controller.holdClosing(rowID: toggle)
+        list.controller.toggle(rowID: toggle, turnKey: nil, isExpanding: false)
         // Decided as the close starts, or the wrong row holds still through it.
         try await list.play(earlier + message(lines: 32) + reply, frames: 0)
         #expect(list.controller.readingPosition == .bottom)
@@ -460,7 +460,156 @@ struct ChatMessageCloseTests {
         #expect(abs(list.distanceFromBottom) < 1)
     }
 
+    enum Fold: CaseIterable { case message, group, turn }
+
+    /// The end is nowhere near the screen, so only the memory of following
+    /// brings the reader back.
+    @Test(arguments: Motion.allCases, Fold.allCases)
+    func closingAnyFoldFollowsPastWhatArrivedWhileOpen(motion: Motion, fold: Fold) throws {
+        let list = List(motion)
+        defer { list.tearDown() }
+        let earlier = filler("e", 40), reply = filler("r", 16), after = filler("n", 60)
+        func pieces(open: Bool) -> [ChatPiece] {
+            let folded: [ChatPiece] = switch fold {
+            case .message: message(open: open, lines: 14)
+            case .group: group(open: open)
+            case .turn: turn(open: open)
+            }
+            return earlier + folded + reply
+        }
+        list.show(pieces(open: false))
+        switch fold {
+        case .message: try list.open(pieces(open: true))
+        case .group: list.toggleGroup(isExpanding: true)
+        case .turn: list.controller.toggle(rowID: List.turnID, turnKey: "t", isExpanding: true)
+        }
+        list.show(pieces(open: true))
+        list.show(pieces(open: true) + after)
+        try #require(list.distanceFromBottom > 1200)
+
+        switch fold {
+        case .message: list.controller.toggle(rowID: toggle, turnKey: nil, isExpanding: false)
+        case .group: list.toggleGroup(isExpanding: false)
+        case .turn: list.controller.toggle(rowID: List.turnID, turnKey: "t", isExpanding: false)
+        }
+        list.show(pieces(open: false) + after)
+        #expect(list.controller.readingPosition == .bottom)
+        #expect(abs(list.distanceFromBottom) < 1)
+    }
+
+    /// A reader who scrolled while the group was open stays where they are.
+    @Test(arguments: Motion.allCases)
+    func closingAGroupLeavesAReaderWhoScrolled(motion: Motion) throws {
+        let list = List(motion)
+        defer { list.tearDown() }
+        let earlier = filler("e", 40), rest = filler("r", 16) + filler("n", 60)
+        list.show(earlier + group(open: false) + filler("r", 16))
+        list.toggleGroup(isExpanding: true)
+        list.show(earlier + group(open: true) + rest)
+        list.readerScroll(by: 60)
+        let top = try list.top(of: List.groupID)
+
+        list.toggleGroup(isExpanding: false)
+        list.show(earlier + group(open: false) + rest)
+        #expect(list.controller.readingPosition != .bottom)
+        #expect(abs(try list.top(of: List.groupID) - top) < 1)
+    }
+
+    @Test func closingAGroupWhileTheMessageClosesStillFollows() async throws {
+        let list = List(.on)
+        defer { list.tearDown() }
+        let earlier = filler("e", 40), after = filler("n", 60)
+        func pieces(a: Bool, g: Bool) -> [ChatPiece] {
+            earlier + message(open: a, lines: 14) + group(open: g) + filler("r", 16)
+        }
+        list.show(pieces(a: false, g: false))
+        try list.open(pieces(a: true, g: false))
+        list.toggleGroup(isExpanding: true)
+        list.show(pieces(a: true, g: true))
+        list.show(pieces(a: true, g: true) + after)
+        list.controller.toggle(rowID: toggle, turnKey: nil, isExpanding: false)
+        try await list.play(pieces(a: false, g: true) + after, frames: 0)
+        try list.requireOnScreen(List.groupID)
+
+        list.toggleGroup(isExpanding: false)
+        list.show(pieces(a: false, g: false) + after)
+        #expect(list.controller.readingPosition == .bottom)
+        #expect(abs(list.distanceFromBottom) < 1)
+    }
+
+    /// A chat restored mid-list has never measured its last rows. The faded
+    /// piece holds still, or moves down as the text above the toggle row goes.
+    /// It climbs only if the list changes which row it holds.
+    @Test(arguments: Motion.allCases, [(33, 17), (34, 17), (35, 17), (36, 15)])
+    func closingNeverChangesWhichRowHoldsStill(motion: Motion, rows: (lines: Int, below: Int)) async throws {
+        let list = List(motion)
+        defer { list.tearDown() }
+        let earlier = filler("e", 40), below = filler("r", rows.below)
+        let closed = earlier + message(lines: rows.lines) + below
+        let tail = try #require(closed.last { $0.collapsedTail != nil }).id
+        list.controller.open(at: .anchor(id: tail, distance: -60))
+        list.show(earlier + message(open: true, lines: rows.lines) + below)
+        try list.requireOnScreen(toggle)
+        try #require(!list.controller.realizedIDs.contains(below.last!.id))
+        var tops = [try list.top(of: tail)]
+
+        list.controller.toggle(rowID: toggle, turnKey: nil, isExpanding: false)
+        try await list.play(closed, frames: 25, every: 20) { tops.append(try list.top(of: tail)) }
+        let climbs = zip(tops, tops.dropFirst()).filter { $1 < $0 - 1 }
+        #expect(climbs.isEmpty, "\(tops)")
+    }
+
+    /// The rows the first message is still closing don't count toward where
+    /// the second one ends.
+    @Test func closingTwoMessagesLeavesAReaderWhoScrolledAway() async throws {
+        let list = List(.on)
+        defer { list.tearDown() }
+        let earlier = filler("e", 40), below = filler("r", 18)
+        func pieces(a: Bool, b: Bool) -> [ChatPiece] {
+            earlier + message(open: a, lines: 14) + message("k", open: b, lines: 14) + below
+        }
+        list.show(pieces(a: true, b: true))
+        let second = ChatPieceSplitter.agentMessageToggleID("k/0")
+        list.controller.scroll(to: .itemOffset(toggle, distance: -340), animated: false)
+        list.settle()
+        try #require(list.controller.readingPosition != .bottom)
+        try list.requireOnScreen(second)
+
+        list.controller.toggle(rowID: toggle, turnKey: nil, isExpanding: false)
+        try await list.play(pieces(a: false, b: true), frames: 1)
+        try list.requireOnScreen(second)
+        list.controller.toggle(rowID: second, turnKey: nil, isExpanding: false)
+        list.show(pieces(a: false, b: false))
+        #expect(list.controller.readingPosition != .bottom)
+        #expect(list.distanceFromBottom > 100)
+    }
+
+    /// The chat keeps blank space above the composer, and a row there shows
+    /// and takes clicks.
+    @Test(arguments: Motion.allCases)
+    func closingFromTheSpaceAboveTheComposerFollowsAgain(motion: Motion) throws {
+        let list = List(motion, trailingInset: 222)
+        defer { list.tearDown() }
+        let earlier = filler("e", 40), reply = filler("r", 1), after = filler("n", 60)
+        list.show(earlier + message(lines: 9) + reply)
+        try list.open(earlier + message(open: true, lines: 9) + reply)
+        let top = try list.top(of: toggle)
+        try #require(top > 1200 - 222 && top < 1200)
+        list.show(earlier + message(open: true, lines: 9) + reply + after)
+
+        list.controller.toggle(rowID: toggle, turnKey: nil, isExpanding: false)
+        list.show(earlier + message(lines: 9) + reply + after)
+        #expect(list.controller.readingPosition == .bottom)
+        #expect(abs(list.distanceFromBottom) < 1)
+    }
+
     // MARK: - Fixtures
+
+    private func turn(open: Bool) -> [ChatPiece] {
+        let row = ChatTurnCollapse.Toggle(turnKey: "t", isExpanded: open, duration: 8)
+        return [ChatPiece(id: List.turnID, messageID: "t", role: .assistant, content: .turnToggle(row), wash: .none, turnKey: "t")]
+            + (open ? filler("step", 6) : [])
+    }
 
     private func userMessage(open: Bool) -> [ChatPiece] {
         ChatPieceSplitter.pieces(
@@ -515,11 +664,13 @@ struct ChatMessageCloseTests {
         let controller = ChatListController()
         private let window: NSWindow
         private let motion: Motion
+        private let trailingInset: CGFloat
         private var pieces: [ChatPiece] = []
         private var clip: NSClipView { controller.scrollView.contentView }
 
-        init(_ motion: Motion, width: CGFloat = 400) {
+        init(_ motion: Motion, width: CGFloat = 400, trailingInset: CGFloat = 0) {
             self.motion = motion
+            self.trailingInset = trailingInset
             controller.foldSpeedOverride = 1
             controller.reducesMotionOverride = motion == .reduced
             window = NSWindow(
@@ -544,7 +695,7 @@ struct ChatMessageCloseTests {
             let known = Set(self.pieces.map(\.id))
             defer { self.pieces = pieces }
             let arrivals = known.isEmpty ? [] : Set(pieces.map(\.id)).subtracting(known)
-            return ChatListInputs(pieces: pieces, animate: motion != .off, arrivals: arrivals)
+            return ChatListInputs(pieces: pieces, animate: motion != .off, trailingInset: trailingInset, arrivals: arrivals)
         }
 
         func show(_ pieces: [ChatPiece]) {
@@ -560,6 +711,7 @@ struct ChatMessageCloseTests {
             try #require(controller.readingPosition != .bottom)
         }
 
+        static let turnID = ChatTurnCollapse.toggleID("t")
         static let groupID = ChatTurnCollapse.Group.id(messageID: "g", block: 0)
 
         func toggleGroup(isExpanding: Bool) {
@@ -569,12 +721,12 @@ struct ChatMessageCloseTests {
         /// Shows a change's first layout, then `frames` more in real time,
         /// since a fold that ends starts others at the current time. Each gets
         /// its own run-loop turn, which a list lays out only so often in.
-        func play(_ pieces: [ChatPiece], frames: Int = 10, each: () throws -> Void = {}) async throws {
+        func play(_ pieces: [ChatPiece], frames: Int = 10, every milliseconds: Int = 50, each: () throws -> Void = {}) async throws {
             controller.update(inputs(pieces))
             layOut()
             try each()
             for _ in 0..<(motion == .off ? 0 : frames) {
-                try await Task.sleep(for: .milliseconds(50))
+                try await Task.sleep(for: .milliseconds(milliseconds))
                 controller.runAnimationFrame(at: CACurrentMediaTime())
                 layOut()
                 try each()
