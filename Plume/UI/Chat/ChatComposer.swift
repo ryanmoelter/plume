@@ -405,6 +405,7 @@ struct ChatComposer: View, ThemedView {
                 ZStack(alignment: .bottom) {
                     if let panel = suggestionPanel ?? closingSuggestionPanel {
                         suggestionPanelView(panel)
+                            .plumeControlsHidden(suggestionPanel == nil)
                             .padding(.bottom, dimensions.panelContentInset)
                     }
                 }
@@ -534,6 +535,7 @@ struct ChatComposer: View, ThemedView {
                 ZStack(alignment: .top) {
                     if let panel = suggestionPanel ?? closingSuggestionPanel {
                         suggestionPanelView(panel)
+                            .plumeControlsHidden(suggestionPanel == nil)
                             .padding(.top, dimensions.panelContentInset)
                     }
                 }
@@ -753,19 +755,22 @@ struct ChatComposer: View, ThemedView {
                 .font(typography.caption.font)
             Text("bash command")
                 .font(typography.caption.font)
-            Button {
-                drafts.setCommandMode(false, forTab: tab.id)
-            } label: {
+            Button(action: leaveCommandMode) {
                 Image(systemName: "xmark.circle.fill")
                     .font(typography.caption.font)
             }
             .buttonStyle(.plain)
             .help("Leave command mode")
             .accessibilityLabel("Leave command mode")
+            .plumeID(AccessibilityID.composerCommandModeExitButton, invoke: leaveCommandMode)
         }
         .emphasis(.secondary)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.bottom, dimensions.panelContentInset)
+    }
+
+    private func leaveCommandMode() {
+        drafts.setCommandMode(false, forTab: tab.id)
     }
 
     private var steerButton: some View {
