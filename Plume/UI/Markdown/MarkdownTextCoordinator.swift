@@ -64,6 +64,7 @@ class MarkdownTextCoordinator: NSObject, NSTextViewDelegate {
         let accent = ThemeChrome.accentNSColor(isActive: isActive)
         textView.insertionPointColor = accent
         textView.selectedTextAttributes = [.backgroundColor: accent.withAlphaComponent(0.3)]
+        if !isWholeText, caret == nil, deferRestyleDuringDrag(of: textView) { return }
         style(textView, text: text, caret: selectedRanges.first?.rangeValue ?? textView.selectedRange(), accent: accent, incrementally: !isWholeText)
         (textView as? MarkdownTextView)?.markdownMetrics = isCommandMode ? nil : ComposerMarkdownMetrics(fontSize: fontSize)
         if isWholeText {
@@ -172,7 +173,7 @@ class MarkdownTextCoordinator: NSObject, NSTextViewDelegate {
     /// Re-styles in place for a change that is not an edit: a lookup
     /// answering, or the caret leaving a reference.
     func restyle() {
-        guard let textView, !textView.hasMarkedText() else { return }
+        guard let textView, !textView.hasMarkedText(), !deferRestyleDuringDrag(of: textView) else { return }
         let selectedRanges = textView.selectedRanges
         style(textView, text: textView.string, caret: textView.selectedRange(), accent: ThemeChrome.accentNSColor(isActive: isActive), animatesChips: true)
         layOutRestyledText(in: textView)
@@ -180,6 +181,26 @@ class MarkdownTextCoordinator: NSObject, NSTextViewDelegate {
         textView.needsDisplay = true
         contentDidReflow()
         textView.chipTransition?.chipsDidSettle(in: textView)
+    }
+
+    /// The text version a restyle waits on until the drag ends.
+    private var deferredRestyle: Int?
+
+    /// A drag's live selection snaps to no chip until it ends, so a restyle
+    /// during one would take a chip it ends inside for a link being edited.
+    private func deferRestyleDuringDrag(of textView: NSTextView) -> Bool {
+        guard let markdown = textView as? MarkdownTextView, markdown.isDragSelecting, !markdown.referenceChips.isEmpty else {
+            return false
+        }
+        deferredRestyle = markdown.textVersion
+        return true
+    }
+
+    func dragSelectionDidEnd() {
+        guard let version = deferredRestyle else { return }
+        deferredRestyle = nil
+        // An edit since then restyled already.
+        if (textView as? MarkdownTextView)?.textVersion == version { restyle() }
     }
 
     func updatePlaceholderVisibility(_ textView: NSTextView) {

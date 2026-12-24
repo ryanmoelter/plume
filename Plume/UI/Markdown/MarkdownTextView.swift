@@ -35,6 +35,9 @@ class MarkdownTextView: NSTextView {
     /// Off only while a chip transition captures what a chip draws over its wash.
     var drawsChipWashes = true
 
+    /// Whether a drag is still changing the selection.
+    private(set) var isDragSelecting = false
+
     private let referenceToolTips = ComposerReferenceToolTips()
 
     /// What the last draw spent finding decoration rects, in a debug build.
@@ -320,7 +323,11 @@ class MarkdownTextView: NSTextView {
     }
 
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting stillSelectingFlag: Bool) {
-        defer { chipTransition?.selectionDidChange(selectedRanges) }
+        isDragSelecting = stillSelectingFlag
+        defer {
+            chipTransition?.selectionDidChange(selectedRanges)
+            if !stillSelectingFlag { markdownCoordinator?.dragSelectionDidEnd() }
+        }
         guard editsMarkdown, !stillSelectingFlag, ranges.count == 1, let proposed = ranges.first?.rangeValue else {
             super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelectingFlag)
             return

@@ -310,6 +310,49 @@ struct ComposerLinkChipTests {
         #expect(view.referenceChips.isEmpty)
     }
 
+    /// A lookup answering mid-drag restyles, and the live selection can end
+    /// inside a chip then.
+    @Test func aTitleArrivingMidDragLeavesTheChipsUntilTheDragEnds() async {
+        let (window, coordinator, view) = await labeledComposer(caret: 0)
+        defer { window.close(); _ = coordinator }
+        view.setSelectedRange(NSRange(location: 0, length: 10), affinity: .downstream, stillSelecting: true)
+        coordinator.restyle()
+        coordinator.apply(text: labeled, fontSize: 13, to: view)
+        #expect(view.referenceChips.map(\.range) == [labeledRange])
+        #expect(view.selectedRange() == NSRange(location: 0, length: 10))
+
+        view.setSelectedRange(NSRange(location: 0, length: 10), affinity: .downstream, stillSelecting: false)
+        #expect(view.referenceChips.map(\.range) == [labeledRange])
+        #expect(view.selectedRange() == NSRange(location: 0, length: 24))
+    }
+
+    @Test func aTitleArrivingMidDragShowsOnceTheDragEnds() async {
+        let fake = Fake()
+        fake.fileExists = true
+        let (coordinator, view, _) = composer(fake)
+        view.delegate = coordinator
+        view.composerCoordinator = coordinator
+        coordinator.apply(text: "a b [notes](Notes.md)", fontSize: 13, to: view, caret: 0)
+        view.setSelectedRange(NSRange(location: 0, length: 1), affinity: .downstream, stillSelecting: true)
+        await coordinator.linkSource.settled()
+        #expect(view.referenceChips.map(\.title) == ["notes"])
+
+        view.setSelectedRange(NSRange(location: 0, length: 1), affinity: .downstream, stillSelecting: false)
+        #expect(view.referenceChips.map(\.title) == ["Notes.md"])
+        #expect(view.selectedRange() == NSRange(location: 0, length: 1))
+    }
+
+    @Test func aRestyleMidDragInsideALinkKeepsItText() async {
+        let (window, coordinator, view) = await labeledComposer(caret: 6)
+        defer { window.close(); _ = coordinator }
+        view.setSelectedRange(NSRange(location: 6, length: 10), affinity: .downstream, stillSelecting: true)
+        coordinator.restyle()
+        view.setSelectedRange(NSRange(location: 6, length: 20), affinity: .downstream, stillSelecting: true)
+        view.setSelectedRange(NSRange(location: 6, length: 20), affinity: .downstream, stillSelecting: false)
+        #expect(view.selectedRange() == NSRange(location: 6, length: 20))
+        #expect(view.referenceChips.isEmpty)
+    }
+
     @Test func aPartlySelectedLinkIsNotLookedUp() async {
         let fake = Fake()
         let (coordinator, view, _) = composer(fake)
