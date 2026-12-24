@@ -2,7 +2,7 @@
 # Runs this worktree's debug build, or its UI tests, inside one of Plume's macOS VMs.
 # docs/vm-testing.md is the reference.
 # Usage: plume-vm <command> [args]
-#   claim [--worktree=PATH]   lease a VM (the worktree defaults to this one); prints vm:<n>
+#   claim [vm:<n>] [--worktree=PATH]  lease a VM, or that slot (the worktree defaults to this one)
 #   release [vm:<n>]          release your VM, or that one, and drop its tunnel
 #   list                      list the VM slots
 #   reset vm:<n>              delete a free slot's clone

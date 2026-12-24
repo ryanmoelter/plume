@@ -159,6 +159,8 @@ nonisolated enum CLIRequest: Equatable, Sendable {
         var worktree: String?
         var branch: String?
         var ttl: TimeInterval?
+        /// A `vm:<n>` key to claim that slot and no other.
+        var slot: String? = nil
     }
 
     struct VMKey: Codable, Equatable, Sendable {

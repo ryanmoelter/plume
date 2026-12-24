@@ -167,7 +167,13 @@ final class CLICommandHandler {
             var response = CLIResponse.success
             switch request {
             case .claimVM(let params):
-                let claimed = try await vms.claim(owner: params.owner, worktree: params.worktree, branch: params.branch, ttl: params.ttl)
+                let preferred = try params.slot.map { key in
+                    guard let number = VMPaths.slot(fromKey: key) else { throw VMManager.Failure.unknownKey(key) }
+                    return number
+                }
+                let claimed = try await vms.claim(
+                    owner: params.owner, worktree: params.worktree, branch: params.branch, ttl: params.ttl, preferred: preferred
+                )
                 if !claimed.reused, let callerTabID = params.owner.tabID { showVMTab(slot: claimed.slot, besideTab: callerTabID) }
                 response.vm = vms.info(claimed.slot)
                 response.created = !claimed.reused

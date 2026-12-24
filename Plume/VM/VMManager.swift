@@ -188,8 +188,8 @@ final class VMManager {
 
     /// Leases a slot and boots it in the background, answering at once. A claim by an owner that
     /// already holds a slot renews it for `ttl`, or the lease's own TTL, and boots it again if its
-    /// boot failed. `preferred` asks for one slot, as a VM tab's picker does, and fails rather than
-    /// take another, including when the owner already holds a different one. The host checks run
+    /// boot failed. `preferred` asks for one slot and fails rather than take another, including when
+    /// the owner already holds a different one. The host checks run
     /// off the main actor, and everything after them reads the slots afresh.
     func claim(
         owner: DeviceLeaseOwner,
@@ -238,7 +238,11 @@ final class VMManager {
         let free: Slot
         if let preferred {
             guard let wanted = slot(preferred) else { throw Failure.unknownKey(VMPaths.key(preferred)) }
-            guard isFree(wanted) else { throw Failure.slotTaken(wanted.key) }
+            guard isFree(wanted) else {
+                if let holder = wanted.lease?.owner { throw Failure.notOwner(key: wanted.key, holder: holder.description) }
+                if elsewhere.contains(wanted.number) { throw Failure.heldElsewhere(wanted.key) }
+                throw Failure.slotTaken(wanted.key)
+            }
             free = wanted
         } else {
             guard let first = slots.first(where: isFree) else { throw Failure.poolFull }

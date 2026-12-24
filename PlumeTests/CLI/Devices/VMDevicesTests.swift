@@ -45,9 +45,25 @@ struct VMDevicesTests {
         #expect(try Devices.parse(["release", "--kind", "vm", "--mine", "--owner=ci"]) == .vm(.releaseMine(owner: "ci")))
     }
 
+    @Test func parsesANamedSlot() throws {
+        let named = Devices.Command.vm(.claim(worktree: nil, owner: nil, ttl: 3600, json: false, slot: "vm:2"))
+        #expect(try Devices.parse(["claim", "vm:2", "--kind=vm"]) == named)
+        #expect(try Devices.parse(["claim", "--kind=vm", "vm:2"]) == named)
+        #expect(try Devices.parse(["claim", "vm:2"]) == named)
+    }
+
+    @Test func anUnknownSlotNameListsTheSlots() {
+        for arguments in [["claim", "--kind=vm", "vm:9"], ["claim", "vm:9"], ["claim", "--kind=vm", "2"]] {
+            #expect(throws: Devices.UsageError(message: "no VM slot \(arguments.last!); the slots are vm:1, vm:2"), "\(arguments)") {
+                try Devices.parse(arguments)
+            }
+        }
+    }
+
     @Test func rejectsBadVMCommands() {
         for arguments in [
-            ["claim", "--worktree=/w"], ["claim", "--kind=vm", "R5"], ["claim", "--kind=vm", "--form=tablet"],
+            ["claim", "--worktree=/w"], ["claim", "--kind=vm", "R5"], ["claim", "--kind=vm", "vm:1", "vm:2"],
+            ["claim", "--kind=emulator", "vm:1"], ["claim", "--kind=simulator", "vm:1"], ["claim", "--kind=remote", "vm:1"], ["claim", "--kind=vm", "--form=tablet"],
             ["claim", "--kind=vm", "--model=x"], ["reset"], ["reset", "R5"], ["reset", "vm:1", "vm:2"],
             ["list", "--kind=emulator"], ["claim", "--kind=vm", "--worktree"],
             ["release", "--kind=vm"], ["release", "vm:1", "--kind=vm"], ["release", "--mine", "--kind=emulator"],
@@ -99,6 +115,39 @@ struct VMDevicesTests {
         #expect(claim.branch == "feature")
         #expect(polls == 3)
         #expect(try run.store.load().devices.isEmpty)
+    }
+
+    @Test func aNamedSlotReachesTheApp() throws {
+        let run = try Run()
+        run.app.reply = { _ in VMDevicesTests.response(VMDevicesTests.slot(2, .ready)) }
+        let (code, console) = run(["claim", "vm:2"])
+        #expect(code == 0)
+        #expect(console.stdout == "vm:2\n")
+        guard case .claimVM(let claim) = run.requests.first else { Issue.record("no claim sent"); return }
+        #expect(claim.slot == "vm:2")
+    }
+
+    @Test func aHeldNamedSlotExitsTwoNamingTheHolder() throws {
+        let run = try Run()
+        run.app.reply = { _ in
+            var response = CLIResponse.failure("vm:2 is leased by another owner, ci")
+            response.conflict = true
+            return response
+        }
+        let (code, console) = run(["claim", "vm:2"])
+        #expect(code == 2)
+        #expect(console.stdout.isEmpty)
+        #expect(console.stderr.contains("leased by another owner, ci"))
+        #expect(run.requests.count == 1)
+    }
+
+    @Test func anotherSlotThanTheNamedOneIsReleased() throws {
+        let run = try Run()
+        run.app.reply = { _ in VMDevicesTests.response(VMDevicesTests.slot(1, .reserved)) }
+        let (code, console) = run(["claim", "vm:2"])
+        #expect(code == 1)
+        #expect(console.stdout.isEmpty)
+        #expect(run.requests.last == .releaseVM(.init(key: "vm:1", owner: .label("/repo/wt"), force: false)))
     }
 
     @Test func claimJSONNamesEverythingAnAgentNeeds() throws {

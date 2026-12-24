@@ -43,7 +43,7 @@ Release your emulator when done. Plume shuts down an emulator it booted after fi
 
 ## macOS VMs
 
-`--kind=vm` leases one of the running Plume's macOS VMs, for testing a debug build with the app frontmost. `plume devices claim --kind=vm [--worktree=<path>] --json` boots a VM and prints its `key` (`vm:<n>`), `ip`, `controlSocket` and share paths. `release`, `renew`, `installed` and `reset` take the `vm:<n>` key. VMs default to a cap of 2 and also count toward the total cap. A full pool or total cap exits 3. Releasing a VM stops it immediately; quitting the app stops all its VMs. `scripts/vm/plume-vm` in the Plume repo drives them; `docs/vm-testing.md` is the reference.
+`--kind=vm` leases one of the running Plume's macOS VMs, for testing a debug build with the app frontmost. `plume devices claim --kind=vm [--worktree=<path>] --json` boots a VM and prints its `key` (`vm:<n>`), `ip`, `controlSocket` and share paths. It takes the first free slot; `plume devices claim vm:2` takes that slot or fails, never another. A slot another owner holds exits 2 and names them. `release`, `renew`, `installed` and `reset` take the `vm:<n>` key. VMs default to a cap of 2 and also count toward the total cap. A full pool or total cap exits 3. Releasing a VM stops it immediately; quitting the app stops all its VMs. `scripts/vm/plume-vm` in the Plume repo drives them; `docs/vm-testing.md` is the reference.
 
 ## iOS Simulators
 

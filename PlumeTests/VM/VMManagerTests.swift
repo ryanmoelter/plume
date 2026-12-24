@@ -301,6 +301,31 @@ struct VMManagerTests {
         #expect(await handler.handle(.releaseVM(.init(key: "vm:1", owner: .label("a"), force: false))).ok)
     }
 
+    @Test func theSocketClaimsTheNamedSlotOrNone() async {
+        let handler = CLICommandHandler()
+        handler.vms = manager
+        func claim(_ owner: String, _ slot: String) async -> CLIResponse {
+            await handler.handle(.claimVM(.init(owner: .label(owner), worktree: nil, branch: nil, ttl: 60, slot: slot)))
+        }
+        #expect(await claim("a", "vm:2").vm?.key == "vm:2")
+
+        let held = await claim("b", "vm:2")
+        #expect(held.error == "vm:2 is leased by another owner, a")
+        #expect(held.conflict == true)
+        #expect(manager.slot(1)?.lease == nil)
+
+        #expect(await claim("b", "vm:9").error == "no VM slot vm:9; the slots are vm:1, vm:2")
+        #expect(manager.slot(1)?.lease == nil)
+    }
+
+    @Test func aNamedSlotAnotherPlumeHoldsIsRefused() async {
+        backend.heldElsewhere = [2]
+        await #expect(throws: VMManager.Failure.heldElsewhere("vm:2")) {
+            try await manager.claim(owner: .label("a"), worktree: nil, branch: nil, preferred: 2)
+        }
+        #expect(manager.slot(1)?.lease == nil)
+    }
+
     @Test func aSlotAnotherPlumeHoldsIsSkipped() async throws {
         backend.heldElsewhere = [1]
         #expect(try await manager.claim(owner: .label("a"), worktree: nil, branch: nil).slot == 2)

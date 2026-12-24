@@ -21,8 +21,9 @@ nonisolated enum Devices {
                   Only from a Plume tab: the reservation is billed, and ends with the lease.
                   The model defaults to the one last reserved. --owner names the tab that
                   holds a remote device, to claim it again from anywhere.
-          claim --kind=vm [--worktree=<path>] [--owner=<label>] [--ttl=<sec>] [--json]
-                  Lease a macOS VM from the running Plume and wait until it's ready. The
+          claim --kind=vm [vm:<n>] [--worktree=<path>] [--owner=<label>] [--ttl=<sec>] [--json]
+                  Lease a macOS VM from the running Plume and wait until it's ready. vm:<n>
+                  takes that slot or fails, never another; --kind=vm is then optional. The
                   worktree (default: the current one) is shared read-only into the guest.
                   Prints only vm:<n> on stdout; --json adds the address, ssh key and shares.
           claim --kind=simulator [<udid>] [--form=phone|tablet|watch] [--runtime=<version>]
@@ -184,9 +185,11 @@ nonisolated enum Devices {
             var vm = false
             var simulator = false
             var worktree: String?
+            var namesKind = false
             while let argument = try flags.next() {
                 switch argument {
                 case .flag("--kind", let value):
+                    namesKind = true
                     let raw = try flags.require(value, for: "--kind")
                     remote = raw == DeviceKind.remote.rawValue
                     vm = raw == vmKind
@@ -205,6 +208,10 @@ nonisolated enum Devices {
                 case .positional(let value): try flags.setOnce(&serial, value)
                 case .flag(let flag, _): throw UsageError(message: "unknown flag for claim: \(flag)")
                 }
+            }
+            if let serial, VMPaths.isKey(serial) {
+                if !namesKind { vm = true }
+                guard vm else { throw UsageError(message: "\(serial) is a VM slot; claim it with --kind=vm") }
             }
             if simulator {
                 guard model == nil, worktree == nil else {
@@ -236,10 +243,12 @@ nonisolated enum Devices {
                 form = parsed
             }
             if vm {
-                guard serial == nil, model == nil, form == nil else {
-                    throw UsageError(message: "--kind=vm takes no <serial>, --model or --form")
+                guard model == nil, form == nil else { throw UsageError(message: "--kind=vm takes no --model or --form") }
+                if let serial, VMPaths.slot(fromKey: serial) == nil {
+                    let slots = (1...VMPaths.slotCount).map(VMPaths.key).joined(separator: ", ")
+                    throw UsageError(message: "no VM slot \(serial); the slots are \(slots)")
                 }
-                return .vm(.claim(worktree: worktree, owner: owner, ttl: ttl, json: json))
+                return .vm(.claim(worktree: worktree, owner: owner, ttl: ttl, json: json, slot: serial))
             }
             guard worktree == nil else { throw UsageError(message: "--worktree needs --kind=vm") }
             if remote {
