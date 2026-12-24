@@ -567,7 +567,7 @@ struct AgentPeerMessageTests {
     private static func preambleText() -> String {
         let child = ChildSessionFormats.Participant(sessionID: "6F1C", title: "Fix login", name: "fix-login")
         let notes = ChildSessionCoordinator.joined([
-            .init(childID: UUID(), text: ChildSessionFormats.messageRemovedNote(child: child, text: "Run the tests", .closed), kind: .message),
+            .init(childID: UUID(), text: ChildSessionFormats.messageRemovedNote(recipient: child, text: "Run the tests", .closed), kind: .message),
             .init(childID: UUID(), text: ChildSessionFormats.messageFromChildNote(child: child, text: "Ready to merge"), kind: .message),
         ])
         return [[UserContentBlock.text(notes)], [.text("What next?")]].mergedIntoOneTurn.plainText

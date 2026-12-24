@@ -6,17 +6,35 @@ import Testing
 /// `plume agent list` and `plume agent message` between tabs that did not
 /// start each other. A message wakes an idle recipient, waits for a working
 /// one's turn to end, and is held for one the user interrupted or when sent
-/// with `--quiet`. A child it wakes does not report to its parent.
+/// with `--quiet`. A child it wakes does not report to its parent. A sender
+/// whose message the user removes unread hears of it.
 @MainActor
 struct AgentMessagingTests {
     private let context: ModelContext
-    private let coordinator = ChildSessionCoordinator(scheduleCheck: { _, _ in {} })
+    private let clock = Clock()
+    private let coordinator: ChildSessionCoordinator
 
     init() throws {
         context = ModelContext(try ModelContainer(
             for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),
             configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
         ))
+        coordinator = ChildSessionCoordinator(now: { [clock] in clock.now }, scheduleCheck: { [clock] _, run in
+            clock.check = run
+            return {}
+        })
+    }
+
+    @MainActor
+    private final class Clock {
+        var now = Date()
+        var check: (@MainActor () -> Void)?
+
+        /// Lets a waking message's debounce end.
+        func passDebounce() {
+            now += ChildSessionWakePolicy.messageDebounce
+            check?()
+        }
     }
 
     private final class Lines {
@@ -146,28 +164,17 @@ struct AgentMessagingTests {
     }
 
     @Test func aMessageDoesNotWaitForTheRecipientsWorkingChild() throws {
-        final class Checks { var runs: [@MainActor () -> Void] = [] }
-        var now = Date()
-        let checks = Checks()
-        let coordinator = ChildSessionCoordinator(now: { now }, scheduleCheck: { _, run in
-            checks.runs.append(run)
-            return {}
-        })
         let (ana, ben) = (try agent("Ana"), try agent("Ben"))
         let child = try agent("Child", childOf: ben.tab)
         defer { forget(ana, ben, child) }
         child.session.submit(text: "busy")
 
-        let result = AgentMessaging(context: context, coordinator: coordinator)
-            .send(.init(tabID: ana.tab.id, to: "Ben", text: "Schema is final", quiet: false))
-        #expect(try result.get().delivery == .soon)
+        #expect(try send("Schema is final", from: ana, to: "Ben").get().delivery == .soon)
         #expect(ben.lines.holding("Schema is final").isEmpty)
 
-        now = now.addingTimeInterval(ChildSessionWakePolicy.messageDebounce)
-        checks.runs.last?()
+        clock.passDebounce()
         #expect(ben.lines.holding("Schema is final").count == 1)
         #expect(ben.lines.holding("sessions you started").isEmpty)
-        coordinator.tabForgotten(ben.tab.id)
     }
 
     @Test func aChildAPeerWokeDoesNotReportToItsParent() throws {
@@ -503,6 +510,239 @@ struct AgentMessagingTests {
         #expect(ben.session.deliveringMessages.isEmpty && ben.session.queue.isEmpty)
         #expect(waiting(for: ben).isEmpty)
         #expect(ben.session.userMessagePreamble?() == nil)
+    }
+
+    // MARK: - Telling the sender its message was removed
+
+    private func removeAll(from agent: Agent) {
+        coordinator.removeWaitingMessages(Set(waiting(for: agent).map(\.id)), from: agent.tab)
+    }
+
+    private let removed = "removed before it was read"
+
+    enum Relation: CaseIterable { case unrelated, parent, child }
+
+    @Test(arguments: Relation.allCases)
+    func theSenderOfARemovedMessageIsTold(relation: Relation) throws {
+        let first = try agent("First")
+        let second = try agent("Second", childOf: relation == .unrelated ? nil : first.tab)
+        defer { forget(second, first) }
+        let (sender, recipient) = relation == .child ? (second, first) : (first, second)
+        recipient.session.submit(text: "busy")
+        _ = try send("Schema is final", from: sender, to: recipient.tab.id.uuidString).get()
+
+        removeAll(from: recipient)
+        #expect(sender.lines.all.isEmpty)
+        clock.passDebounce()
+
+        let told = try #require(sender.lines.holding(removed).first)
+        #expect(told.contains("The user removed your message to the session"))
+        #expect(told.contains("Schema is final"))
+        #expect(told.contains("Don't send it again unless the user asks you to."))
+        #expect(!told.contains("sessions you started"))
+        #expect(sender.session.isWorking)
+    }
+
+    @Test func aRemovedSendMessageTellsTheChildThatSentIt() async throws {
+        let ben = try agent("Ben")
+        let child = try agent("Child", childOf: ben.tab)
+        defer { forget(child, ben) }
+        ben.session.submit(text: "busy")
+        _ = await coordinator.simulateMessageToParent(from: child.tab, text: "Which schema?")
+        removeAll(from: ben)
+        clock.passDebounce()
+        #expect(child.lines.holding(removed).count == 1)
+
+        finishTurn(child.session)
+        #expect(waiting(for: ben).isEmpty)
+    }
+
+    @Test func aRemovedSendMessageWakesTheParentThatSentIt() async throws {
+        let ben = try agent("Ben")
+        let child = try agent("Child", childOf: ben.tab)
+        defer { forget(child, ben) }
+        child.session.submit(text: "busy")
+        _ = await coordinator.simulateMessage(
+            .init(to: child.tab.id.uuidString, message: "Run the tests", sendNow: false), from: ben.tab
+        )
+        coordinator.removeQueuedMessage(at: 0, from: child.session)
+        clock.passDebounce()
+        #expect(ben.lines.holding(removed).count == 1)
+        #expect(ben.lines.holding("Run the tests").count == 1)
+    }
+
+    @Test func aSubagentHearsThatItsMessageWasRemoved() async throws {
+        let ben = try agent("Ben")
+        let tab = PlumeSubagentStore.shared.add(to: ben.tab, provider: .claudeCode)
+        let task = try #require(ben.tab.task)
+        let session = try #require(AgentSessionManager.shared.session(for: tab.id, taskID: task.id) as? HeadlessSession)
+        let lines = Lines()
+        session.debugLineSink = { lines.all.append($0) }
+        coordinator.attach(to: session, task: task, tab: tab)
+        defer {
+            PlumeSubagentStore.shared.forget(tab)
+            forget(ben)
+        }
+        ben.session.submit(text: "busy")
+        session.submit(text: "busy")
+        _ = await coordinator.simulateMessageToParent(from: tab, text: "Which schema?")
+        removeAll(from: ben)
+        clock.passDebounce()
+        #expect(lines.holding(removed).isEmpty)
+
+        finishTurn(session)
+        #expect(lines.holding(removed).count == 1)
+    }
+
+    enum Held: CaseIterable { case quietOriginal, interruptedSender }
+
+    @Test(arguments: Held.allCases)
+    func aNoticeThatMayNotWakeWaitsForTheUser(why: Held) throws {
+        let (ana, ben) = (try agent("Ana"), try agent("Ben"))
+        defer { forget(ana, ben) }
+        ben.session.submit(text: "busy")
+        _ = try send("Schema is final", from: ana, to: "Ben", quiet: why == .quietOriginal).get()
+        if why == .interruptedSender { coordinator.simulateTurnFinished(in: ana.tab, text: "", wakes: false) }
+
+        removeAll(from: ben)
+        clock.passDebounce()
+        #expect(ana.lines.all.isEmpty)
+        #expect(waiting(for: ana).map(\.timing) == [.withNextMessage])
+
+        ana.session.submit(text: "What next?")
+        #expect(ana.lines.holding(removed).first?.contains("What next?") == true)
+    }
+
+    @Test func aMessageHeldByTheRecipientsInterruptStillWakesItsSender() throws {
+        let (ana, ben) = (try agent("Ana"), try agent("Ben"))
+        defer { forget(ana, ben) }
+        coordinator.simulateTurnFinished(in: ben.tab, text: "", wakes: false)
+        _ = try send("Schema is final", from: ana, to: "Ben").get()
+        removeAll(from: ben)
+        clock.passDebounce()
+        #expect(ana.lines.holding(removed).count == 1)
+    }
+
+    @Test func removingSeveralMessagesStartsOneTurn() throws {
+        let (ana, ben) = (try agent("Ana"), try agent("Ben"))
+        defer { forget(ana, ben) }
+        ben.session.submit(text: "busy")
+        for text in ["One", "Two", "Three"] { _ = try send(text, from: ana, to: "Ben").get() }
+
+        for message in waiting(for: ben) { coordinator.removeWaitingMessages([message.id], from: ben.tab) }
+        #expect(ana.lines.all.isEmpty)
+        clock.passDebounce()
+        #expect(ana.lines.all.count == 1)
+        let turn = try #require(ana.lines.all.first)
+        #expect(["One", "Two", "Three"].allSatisfy { turn.contains("before it was read: \($0)") })
+    }
+
+    /// A real message has no reason to wait for a notice.
+    @Test func aMessageTakesAWaitingNoticeAlong() throws {
+        let (ana, ben) = (try agent("Ana"), try agent("Ben"))
+        defer { forget(ana, ben) }
+        ben.session.submit(text: "busy")
+        _ = try send("Schema is final", from: ana, to: "Ben").get()
+        removeAll(from: ben)
+        _ = try send("Hello", from: ben, to: "Ana").get()
+        #expect(ana.lines.all.count == 1)
+        #expect(ana.lines.holding(removed).first?.contains("Hello") == true)
+    }
+
+    @Test func removingAReportAnAlertOrANoticeTellsNoOne() throws {
+        let ben = try agent("Ben")
+        let child = try agent("Child", childOf: ben.tab)
+        defer { forget(child, ben) }
+        ben.session.submit(text: "busy")
+        coordinator.simulateTurnFinished(in: child.tab, text: "Done", wakes: true)
+        let alert = QuotaWatch.Alert(windowID: "5h", label: "5h", percent: 90, resetsAt: nil, threshold: 90)
+        coordinator.deliver(
+            .init(
+                childID: nil, text: ChildSessionFormats.quotaAlertNote([alert], provider: "Claude", now: .now),
+                kind: .fromOutside, quotaWindows: ["5h"], waitingID: UUID()
+            ), to: ben.tab, wakes: true
+        )
+        child.session.submit(text: "busy")
+        _ = try send("Carry on", from: ben, to: "Child").get()
+        removeAll(from: child)
+        #expect(waiting(for: ben).count == 3)
+
+        removeAll(from: ben)
+        clock.passDebounce()
+        #expect(waiting(for: ben).isEmpty && waiting(for: child).isEmpty)
+        finishTurn(child.session)
+        #expect(child.lines.holding(removed).isEmpty)
+    }
+
+    enum Unreachable: CaseIterable { case closed, terminal, archived }
+
+    @Test(arguments: Unreachable.allCases)
+    func aNoticeForASenderThatCannotReceiveIsDropped(why: Unreachable) throws {
+        let (ana, ben) = (try agent("Ana"), try agent("Ben"))
+        defer { forget(ana, ben) }
+        ben.session.submit(text: "busy")
+        _ = try send("Schema is final", from: ana, to: "Ben").get()
+        switch why {
+        case .closed: TaskStore.closeTab(ana.tab, in: context)
+        case .terminal: ana.tab.transport = .terminal
+        case .archived: ana.tab.task?.isArchived = true
+        }
+        removeAll(from: ben)
+        clock.passDebounce()
+        #expect(waiting(for: ana).isEmpty)
+        #expect(ana.lines.holding(removed).isEmpty)
+    }
+
+    enum Answer: CaseIterable { case withdrawn, tooLate, exit }
+
+    /// The CLI says whether the model read a message it already holds.
+    @Test(arguments: Answer.allCases)
+    func aMessageTheCLIHeldIsAnsweredFor(answer: Answer) throws {
+        let (ana, ben) = (try agent("Ana"), try agent("Ben"))
+        defer { forget(ana, ben) }
+        ben.session.submit(text: "busy")
+        let note = AgentMessaging.note("Schema is final", from: ana.tab, to: ben.tab, isQuiet: false)
+        ben.session.submit(.init(parts: [.host(HostMessage(notes: [note]))]))
+        ben.session.sendNow(appending: [])
+
+        ben.session.discardDeliveringMessage(id: try #require(ben.session.deliveringMessages.first).id)
+        clock.passDebounce()
+        #expect(ana.lines.all.isEmpty)
+
+        if answer == .exit {
+            ben.session.debugExit(status: 1, errorLine: nil)
+        } else {
+            let request = try #require(ben.lines.holding("cancel_async_message").last)
+            let id = try #require(JSONDecoder().decode(JSONValue.self, from: Data(request.utf8))["request_id"]?.stringValue)
+            ben.session.handle(StreamJSONDecoder.decode(
+                line: #"{"type":"control_response","response":{"subtype":"success","request_id":"\#(id)","response":{"cancelled":\#(answer == .withdrawn)}}}"#
+            )!)
+        }
+        clock.passDebounce()
+        #expect(ana.lines.holding(removed).count == (answer == .tooLate ? 0 : 1))
+    }
+
+    /// Closing the recipient is no removal: an unrelated sender hears nothing.
+    @Test func closingTheRecipientTellsNoOne() throws {
+        let (ana, ben) = (try agent("Ana"), try agent("Ben"))
+        defer { forget(ana, ben) }
+        ben.session.submit(text: "busy")
+        _ = try send("Schema is final", from: ana, to: "Ben").get()
+        coordinator.childClosing(ben.tab)
+        coordinator.tabForgotten(ben.tab.id)
+        clock.passDebounce()
+        #expect(ana.lines.all.isEmpty && waiting(for: ana).isEmpty)
+    }
+
+    @Test func aNoticeIsAnEventLineAboutTheRecipient() throws {
+        let recipient = ChildSessionFormats.Participant(sessionID: "6F1C", title: "Fix login", name: nil)
+        let long = String(repeating: "a", count: 300)
+        let note = ChildSessionFormats.messageRemovedNote(recipient: recipient, text: long)
+        let event = try #require(ChildSessionFormats.events(inNotes: note).first)
+        #expect(event.kind == .other && !event.isFromSession)
+        #expect(event.sessionID == "6F1C")
+        #expect(event.sentence == "Your message to Fix login was removed before it was read: \(String(repeating: "a", count: 119))…")
+        #expect(!note.contains(long))
     }
 
     /// A caller with no agent behind it needs no sender.

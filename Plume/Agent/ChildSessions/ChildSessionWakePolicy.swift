@@ -8,6 +8,8 @@ import Foundation
 /// - A message that wakes does not wait for working children: it reaches an
 ///   idle parent `messageDebounce` after it arrived, so a burst of messages
 ///   makes one turn. Every other waking note waiting then goes with it.
+///   Removal notices alone wait that long even when no child works, because
+///   the user may remove several messages in a row.
 /// - A note that does not wake (an interrupted child turn, or a child started
 ///   with `wake_when_done: false`) is held and rides in front of the parent's
 ///   next turn. A turn report replaces the same child's held report; a
@@ -39,6 +41,10 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
         /// False for the only word an agent gets that a session of its own is
         /// running.
         var isRemovable = true
+        /// Whether its sender asked that it wake no one.
+        var isQuiet = false
+        /// Whether it tells its reader that the user removed a message of its.
+        var isRemovalNotice = false
 
         /// Whether it is an alert on none but `windows`, or any alert for nil.
         func isQuotaAlert(on windows: Set<String>?) -> Bool {
@@ -61,8 +67,8 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
         var now = Date()
     }
 
-    /// How long a waking message waits for others to join its turn while a
-    /// child is working.
+    /// How long a waking message that can't go at once waits for others to
+    /// join its turn.
     static let messageDebounce: TimeInterval = 2
 
     /// A child working longer than this stops holding its parent's wakes, so
@@ -113,9 +119,10 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
         drop { $0.isQuotaAlert(on: windows) }
     }
 
-    /// Drops the waiting notes `ids` name.
-    mutating func removeWaiting(_ ids: Set<UUID>) {
-        drop { $0.isRemoved(by: ids) }
+    /// Drops the waiting notes `ids` name, and returns them.
+    mutating func removeWaiting(_ ids: Set<UUID>) -> [Note] {
+        defer { drop { $0.isRemoved(by: ids) } }
+        return (held + waking).filter { $0.isRemoved(by: ids) }
     }
 
     private mutating func drop(where isDropped: (Note) -> Bool) {
@@ -212,7 +219,7 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
     private mutating func dueWake(_ activity: Activity) -> [Note]? {
         guard !isInterrupted, !activity.parentIsWorking, !activity.parentAwaitsPlanAnswer, !waking.isEmpty
         else { return nil }
-        if activity.childIsWorking {
+        if activity.childIsWorking || waking.allSatisfy(\.isRemovalNotice) {
             guard let messageWakeDeadline, activity.now >= messageWakeDeadline else { return nil }
         }
         return takeAll().all

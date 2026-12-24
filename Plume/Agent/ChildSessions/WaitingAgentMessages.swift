@@ -127,7 +127,9 @@ nonisolated extension WaitingAgentMessage {
         kind = switch event.kind {
         case .quotaAlert: .quotaAlert
         case .turnFinished, .message: text.isEmpty ? .event(sender: Self.sender(of: event)) : .message(sender: Self.sender(of: event))
-        case .proposalStarted, .offerStarted, .other: .event(sender: Self.sender(of: event))
+        case .proposalStarted, .offerStarted: .event(sender: Self.sender(of: event))
+        // The line names the session itself.
+        case .other: .event(sender: nil)
         }
     }
 

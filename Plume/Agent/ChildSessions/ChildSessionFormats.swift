@@ -4,6 +4,8 @@ import Foundation
 /// `docs/child-sessions.md` shows each one.
 nonisolated enum ChildSessionFormats {
     static let reportLimit = 400
+    /// Enough of a removed message for its sender to know which one it was.
+    static let excerptLimit = 120
     static let newlineMark: Character = "⏎"
 
     // MARK: - Starting a child
@@ -146,13 +148,13 @@ nonisolated enum ChildSessionFormats {
 
     // MARK: - Notes
 
-    /// A child's reply, on one line and short enough to sit in a note.
-    static func clipped(_ text: String) -> String {
+    /// Text from another session, on one line and short enough to sit in a note.
+    static func clipped(_ text: String, to limit: Int = reportLimit) -> String {
         let oneLine = text.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\n", with: String(newlineMark))
-        guard oneLine.count > reportLimit else { return oneLine }
-        return String(oneLine.prefix(reportLimit - 1)) + "…"
+        guard oneLine.count > limit else { return oneLine }
+        return String(oneLine.prefix(limit - 1)) + "…"
     }
 
     /// Text one session quotes from another, made unable to close the tag it
@@ -287,27 +289,27 @@ nonisolated enum ChildSessionFormats {
     }
 
     enum Removal {
-        /// The user took the message off the child's queue.
+        /// The user removed the message while it waited.
         case removed
-        /// The user closed the child's tab with the message still unread.
+        /// The user closed the recipient's tab with the message still unread.
         case closed
     }
 
-    /// To the parent, for a message the child never read.
-    static func messageRemovedNote(child: Participant, text: String, _ removal: Removal = .removed) -> String {
-        let clipped = clipped(text)
-        let session = "the session \"\(neutralized(child.title))\" (\(child.sessionID))"
+    /// To the sender of a message its recipient never read.
+    static func messageRemovedNote(recipient: Participant, text: String, _ removal: Removal = .removed) -> String {
+        let clipped = clipped(text, to: removal == .removed ? excerptLimit : reportLimit)
+        let session = "the session \"\(neutralized(recipient.title))\" (\(recipient.sessionID))"
         let reminder = switch removal {
-        case .removed: "The user removed your message to \(session) before it was sent, so that session never read it: \"\(neutralized(clipped))\""
+        case .removed: "The user removed your message to \(session) before its agent read it: \"\(neutralized(clipped))\" Don't send it again unless the user asks you to."
         case .closed: "The user closed \(session) before it read your message, so it never will: \"\(neutralized(clipped))\""
         }
-        let name = child.name ?? child.title
+        let name = recipient.name ?? recipient.title
         let summary = switch removal {
-        case .removed: "Your message to \(name) was removed before it was sent: \(clipped)"
+        case .removed: "Your message to \(name) was removed before it was read: \(clipped)"
         case .closed: "\(name) was closed before it read your message: \(clipped)"
         }
         let event = SideSessionEvent(
-            kind: .other, sessionID: child.sessionID, name: child.name, title: child.title, text: summary
+            kind: .other, sessionID: recipient.sessionID, name: recipient.name, title: recipient.title, text: summary
         )
         return wrap(reminder, event)
     }

@@ -28,6 +28,14 @@ extension HostMessage {
         )
     }
 
+    /// The notes it delivers as a turn of its own.
+    var notes: [ChildSessionWakePolicy.Note] {
+        switch origin {
+        case .notes(let notes), .outsideNotes(let notes, _): notes
+        case .preamble, .fromParent, nil: []
+        }
+    }
+
     /// Without the quota alerts on `windows`, or any for nil. Nil when it
     /// held nothing else.
     func withoutQuotaAlerts(on windows: Set<String>?) -> HostMessage? {

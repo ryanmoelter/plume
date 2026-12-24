@@ -101,7 +101,8 @@ struct AgentMessaging {
         // The policy forgets an interrupt when Plume quits; the status does not.
         let isInterrupted = StatusEngine.shared.ownStatus(forTab: recipient.id) == .interrupted
         let delivery = coordinator.deliver(
-            Self.note(request.text, from: sender, to: recipient), to: recipient, wakes: !request.quiet && !isInterrupted
+            Self.note(request.text, from: sender, to: recipient, isQuiet: request.quiet),
+            to: recipient, wakes: !request.quiet && !isInterrupted
         )
         let isHeld = delivery == .heldForUser
         return .success(AgentMessageReceipt(
@@ -114,7 +115,9 @@ struct AgentMessaging {
         resolve(reference, among: agents().map(\.tab))
     }
 
-    static func note(_ text: String, from sender: TaskTab, to recipient: TaskTab) -> ChildSessionWakePolicy.Note {
+    static func note(
+        _ text: String, from sender: TaskTab, to recipient: TaskTab, isQuiet: Bool
+    ) -> ChildSessionWakePolicy.Note {
         let isChild = sender.parentTabID == recipient.id
         let relation: ChildSessionFormats.SenderRelation = if recipient.parentTabID == sender.id {
             .parent
@@ -132,7 +135,9 @@ struct AgentMessaging {
             recipient: recipient.provider,
             text: text
         )
-        return .init(childID: sender.id, text: note, kind: isChild ? .message : .fromOutside, waitingID: UUID())
+        return .init(
+            childID: sender.id, text: note, kind: isChild ? .message : .fromOutside, waitingID: UUID(), isQuiet: isQuiet
+        )
     }
 
     /// What the sender can't see comes before the `--quiet` it chose. Nil when

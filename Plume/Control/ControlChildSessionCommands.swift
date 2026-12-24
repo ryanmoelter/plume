@@ -303,7 +303,7 @@ enum ControlChildSessionCommands {
             guard let text = params.text else { throw ControlError.badParams("agent-message.wait needs text") }
             let from = try tab(params.from, in: context)
             sender = from
-            note = AgentMessaging.note(text, from: from, to: recipient)
+            note = AgentMessaging.note(text, from: from, to: recipient, isQuiet: isQuiet)
         }
         ChildSessionCoordinator.shared.simulateWaiting(note, for: recipient, isQuiet: isQuiet)
         return ChildSessionResult(parentTabID: recipient.id, childTabID: sender?.id, message: isQuiet ? "held" : "queued")

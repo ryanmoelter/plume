@@ -58,7 +58,7 @@ The code is split three ways:
 - **Queued**: the recipient is working and reads it when its turn ends.
 - **Held**: it goes in front of the recipient's next turn, and nothing starts that turn. The receipt says why: `--quiet`, an agent the user stopped, or a Codex agent whose plan waits for the user's answer. It gives no reason when Plume should have woken the agent and could not.
 
-An argument that starts with a dash and contains a space is text, so a message may be a list. `--` ends the options. `docs/child-sessions.md` covers when a message arrives and what the receiving agent and the user see.
+An argument that starts with a dash and contains a space is text, so a message may be a list. `--` ends the options. `docs/child-sessions.md` covers when a message arrives, what the receiving agent and the user see, and the notice the sender gets if the user removes the message unread.
 
 **`quota` answers from `QuotaStore.shared`**, the reading behind the sidebar and statusline meters, and never fetches or starts a turn. The reading comes from `rate_limit_event`s in running sessions and the credit poll, so it can be old: the output leads with how long ago it was heard, and with no reading yet it says so and exits 0 (`"available": false` in JSON). `--json` prints a `QuotaReport`: `available`, `heardAt`, `fiveHour`, `sevenDay` and `fable` (`percentUsed` 0–100, `resetsAt`), `isUsingOverage` and `credit` (cents, `currency`, `resetsAt`, `heardAt`), with ISO 8601 dates and absent values left out. The wire answer is `CLIResponse.quota`.
 

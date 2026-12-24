@@ -122,13 +122,13 @@ struct WaitingAgentMessageTests {
         #expect(chip.onRemove == nil)
 
         var policy = policy(held: [note])
-        policy.removeWaiting([try #require(note.waitingID)])
+        #expect(policy.removeWaiting([try #require(note.waitingID)]).isEmpty)
         #expect(policy.waitingMessages.count == 1)
     }
 
     @MainActor
     @Test func aClosedChildsNoteShowsItsChatLine() throws {
-        let text = ChildSessionFormats.messageRemovedNote(child: child, text: "Run the tests", .closed)
+        let text = ChildSessionFormats.messageRemovedNote(recipient: child, text: "Run the tests", .closed)
         let chip = try chip(.init(childID: UUID(), text: text, kind: .message, waitingID: UUID()))
         #expect(chip.text == "Fix login was closed before it read your message: Run the tests")
         #expect(chip.sender == nil)

@@ -49,8 +49,8 @@ final class ChildSessionCoordinator {
     /// Turns each tab has finished, so a forced close can tell its
     /// interrupted turn ended even when a queued message starts the next one.
     private var finishedTurns: [UUID: Int] = [:]
-    /// Whether the messages a session hands back are ones the user removed.
-    private var isRemovingForUser = false
+    /// The tab whose session hands back messages the user removed.
+    private var tabRemovingForUser: UUID?
     /// Quota alerts `deliverQuotaAlert` has yet to place, by tab.
     var quotaAlertsBeingDelivered: [UUID: [QuotaAlertBeingDelivered]] = [:]
     /// Per parent, what cancels the wake check due when a waking message's
@@ -209,7 +209,7 @@ final class ChildSessionCoordinator {
             ?? (session as? AntigravitySession)?.unreadHostMessages
             ?? []
         for case .fromParent(let text)? in unread.map(\.origin) {
-            let note = ChildSessionFormats.messageRemovedNote(child: participant(child), text: text, .closed)
+            let note = ChildSessionFormats.messageRemovedNote(recipient: participant(child), text: text, .closed)
             hold([.init(childID: child.id, text: note, kind: .message, waitingID: UUID())], for: parent)
         }
         recheckWake(of: parent, excluding: child.id)
@@ -912,7 +912,7 @@ final class ChildSessionCoordinator {
         }
         // A queued message from the user or the parent already answered the interrupt.
         let interrupted = outcome.wasInterrupted && !outcome.askedTurnFollows
-        guard !tab.isPlumeSubagent, interrupted || policies[tab.id] != nil else { return }
+        guard policies[tab.id] != nil || (interrupted && !tab.isPlumeSubagent) else { return }
         var policy = policies[tab.id] ?? ChildSessionWakePolicy()
         let due = policy.parentTurnFinished(interrupted: interrupted, activity(of: tab))
         policies[tab.id] = policy
@@ -956,18 +956,29 @@ final class ChildSessionCoordinator {
         rewriteUnreadHostMessages(for: tabID) { $0.holdingQuotaAlerts(onAnyOf: windows) }
     }
 
-    /// Drops messages the user removed, wherever they still wait.
+    /// Drops messages the user removed, wherever they still wait, and tells
+    /// the agents that sent them.
     func removeWaitingMessages(_ ids: Set<UUID>, from tab: TaskTab) {
         guard !ids.isEmpty else { return }
-        policies[tab.id]?.removeWaiting(ids)
-        rewriteUnreadHostMessages(for: tab.id) { $0.without { $0.isRemoved(by: ids) } }
+        var removed = policies[tab.id]?.removeWaiting(ids) ?? []
+        // The session reports these once the CLI has let them go.
+        let withCLI = (AgentSessionManager.shared.existingSession(for: tab.id) as? HeadlessSession)?
+            .deliveringMessages.flatMap(\.turn.hosts).flatMap(\.notes).compactMap(\.waitingID) ?? []
+        rewriteUnreadHostMessages(for: tab.id) { message in
+            message.without { note in
+                guard note.isRemoved(by: ids) else { return false }
+                if let id = note.waitingID, !withCLI.contains(id) { removed.append(note) }
+                return true
+            }
+        }
+        tellSenders(of: removed, removedFrom: tab)
     }
 
     /// Removes a queued message for the user, with every note in it that can
     /// be removed.
     func removeQueuedMessage(at index: Int, from session: any AgentSession) {
-        isRemovingForUser = true
-        defer { isRemovingForUser = false }
+        tabRemovingForUser = session.tabID
+        defer { tabRemovingForUser = nil }
         session.removeQueuedMessage(at: index)
     }
 
@@ -1016,7 +1027,7 @@ final class ChildSessionCoordinator {
         guard let deadline = [limit, debounce].compactMap({ $0 }).min() else { return }
         let parentID = parent.id
         wakeChecks[parentID] = scheduleCheck(deadline) { [weak self, weak parent] in
-            guard let self, let parent, parent.isLive else { return }
+            guard let self, let parent, parent.isSessionOpen else { return }
             self.wakeChecks[parentID] = nil
             self.recheckWake(of: parent)
         }
@@ -1057,7 +1068,8 @@ final class ChildSessionCoordinator {
         guard !notes.isEmpty else { return }
         let stillWorking = workingChildren(of: parent).contains { $0.tabID != childID }
         let message = HostMessage(notes: notes, sessionsStillWorking: stillWorking)
-        if let task = parent.task, HostMessageDelivery.submit([message], to: parent, in: task) {
+        if let task = parent.task ?? self.parent(of: parent)?.task,
+           HostMessageDelivery.submit([message], to: parent, in: task) {
             return
         }
         Log.agent.error("Could not deliver notes to tab \(parent.id, privacy: .public)")
@@ -1094,7 +1106,7 @@ final class ChildSessionCoordinator {
     /// parent's message taken off a child's queue goes back to the parent as
     /// a held note saying so.
     private func hostMessagesReturned(_ messages: [HostMessage], by tab: TaskTab) {
-        guard !isRemovingForUser else { return hostMessagesDiscarded(messages, by: tab) }
+        guard tabRemovingForUser != tab.id else { return hostMessagesDiscarded(messages, by: tab) }
         recordReplies(in: messages, sent: false, toParent: tab)
         for message in messages {
             switch message.origin {
@@ -1103,7 +1115,9 @@ final class ChildSessionCoordinator {
             case .preamble(let taken):
                 putBack(taken, for: tab)
             case .fromParent(let text):
-                tellParent(text, removedFrom: tab)
+                guard let parent = parent(of: tab) else { continue }
+                let note = ChildSessionFormats.messageRemovedNote(recipient: participant(tab), text: text)
+                hold([.init(childID: tab.id, text: note, kind: .message, waitingID: UUID())], for: parent)
             case nil:
                 break
             }
@@ -1111,7 +1125,8 @@ final class ChildSessionCoordinator {
     }
 
     /// Notes the user removed before `tab`'s agent read them are gone, but for
-    /// one that can't be removed, which waits for the next turn.
+    /// one that can't be removed, which waits for the next turn. The agents
+    /// that sent them are told.
     private func hostMessagesDiscarded(_ messages: [HostMessage], by tab: TaskTab) {
         recordReplies(in: messages, sent: false, toParent: tab)
         for message in messages {
@@ -1119,20 +1134,38 @@ final class ChildSessionCoordinator {
             case .notes(let notes), .outsideNotes(let notes, _):
                 let kept = notes.filter { !$0.isRemovable }
                 if !kept.isEmpty { hold(kept, for: tab) }
+                tellSenders(of: notes.filter(\.isRemovable), removedFrom: tab)
             case .preamble(let taken):
                 putBack(taken, for: tab)
             case .fromParent(let text):
-                tellParent(text, removedFrom: tab)
+                if let parent = parent(of: tab) { tell(parent, of: text, removedFrom: tab, isQuiet: false) }
             case nil:
                 break
             }
         }
     }
 
-    private func tellParent(_ text: String, removedFrom tab: TaskTab) {
-        guard let parent = parent(of: tab) else { return }
-        let note = ChildSessionFormats.messageRemovedNote(child: participant(tab), text: text)
-        hold([.init(childID: tab.id, text: note, kind: .message, waitingID: UUID())], for: parent)
+    /// Tells each agent that sent one of `notes` that `tab`'s agent never read
+    /// it. A turn report, an alert or Plume's own text has no one to tell.
+    private func tellSenders(of notes: [ChildSessionWakePolicy.Note], removedFrom tab: TaskTab) {
+        let context = tab.modelContext ?? parent(of: tab)?.modelContext
+        for note in notes {
+            guard let senderID = note.childID,
+                  let event = ChildSessionFormats.events(inNotes: note.text).first, event.kind == .message,
+                  let sender = PlumeSubagentStore.shared.child(id: senderID) ?? TaskStore.openTab(senderID, in: context)
+            else { continue }
+            tell(sender, of: event.text, removedFrom: tab, isQuiet: note.isQuiet)
+        }
+    }
+
+    private func tell(_ sender: TaskTab, of text: String, removedFrom tab: TaskTab, isQuiet: Bool) {
+        guard AgentMessaging.Obstacle(of: sender) == nil else { return }
+        let notice = ChildSessionWakePolicy.Note(
+            childID: nil, text: ChildSessionFormats.messageRemovedNote(recipient: participant(tab), text: text),
+            kind: .fromOutside, waitingID: UUID(), isRemovalNotice: true
+        )
+        let isInterrupted = StatusEngine.shared.ownStatus(forTab: sender.id) == .interrupted
+        deliver(notice, to: sender, wakes: !isQuiet && !isInterrupted)
     }
 
     /// Notes `tab`'s turn ended without taking wait again as they were, so a

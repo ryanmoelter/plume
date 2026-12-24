@@ -59,7 +59,7 @@ Send a message when the user asks you to, or when another agent needs a fact to 
 - Run `plume agent list` first, and use the ID when a name is shared or unclear. Quote the name and the text.
 - Write the message so it stands alone. The other agent can't see your conversation.
 - Pass `--quiet` when it can wait: the agent reads it with its next turn instead of starting one now.
-- The command prints whether the message was sent, queued until the agent's turn ends, or held for its next turn, and why. The user can see a waiting message and remove it. Don't wait or poll for an answer. One arrives as a message of its own.
+- The command prints whether the message was sent, queued until the agent's turn ends, or held for its next turn, and why. The user can see a waiting message and remove it. You are told if they do; then don't send it again unless they ask. Don't wait or poll for an answer. One arrives as a message of its own.
 - An agent in a terminal tab can't receive messages. The command says so and exits 1.
 - For a session you started, or the one that started you, use the `send_message` tool if you have it.
 
