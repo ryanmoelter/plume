@@ -256,6 +256,11 @@ struct TaskRowView: View {
         let line: TaskRowDetails.Line
     }
 
+    /// Each line, and each chip row under one, so lines slide for both.
+    private func drawnRowIDs(_ lines: [DrawnLine]) -> [String] {
+        lines.flatMap { $0.line.hasChipRow ? [$0.id, "\($0.id) chips"] : [$0.id] }
+    }
+
     /// The remote-control and device icons of a task with one agent tab. Its
     /// project header repeats per directory, and the icons belong to the task
     /// rather than to any one of them, so they ride on the first, or on the
@@ -353,7 +358,7 @@ struct TaskRowView: View {
         )
         let slots = (titleMark?.starter == nil ? [] : ["starter"])
             + (task.taskDescription.isEmpty ? [] : ["description"])
-            + lineIDs
+            + drawnRowIDs(lines)
             + (cap.toggleTitle == nil ? [] : ["toggle"])
             + (progress?.sidebarStep == nil ? [] : ["progress"])
         VStack(alignment: .leading, spacing: Self.lineSpacing) {
@@ -722,7 +727,7 @@ struct TaskRowView: View {
     ) -> some View {
         let (line, index) = (drawn.line, drawn.index)
         let member = detailLine(line, at: index, look: look, owner: owner, wipeKey: wipeKey, icons: icons, groups: groups)
-            .sidebarStackMember(look.stack, at: index)
+            .sidebarStackMember(look.stack, hasChipRow: line.hasChipRow, at: index)
             .animation(AgentGroupBar.fade, value: groups.isEmphasized(index))
             .agentGroupMember(groups.nesting[index])
             .sidebarSelectionWashMember(groups.isWashed(index), group: groups.washed)

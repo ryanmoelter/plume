@@ -53,6 +53,15 @@ enum TaskRowDetails {
         }
 
         var isInStack: Bool { stackPlace != nil }
+
+        /// Whether its attached pull requests or issues take a second row.
+        var hasChipRow: Bool {
+            switch self {
+            case .linearIssue(_, _, let requests, _): !requests.isEmpty
+            case .linkedPullRequest(_, let issues, _): !issues.isEmpty
+            default: false
+            }
+        }
     }
 
     /// One open directory of a task: where it is, what it is on, and its pull

@@ -86,32 +86,21 @@ struct SidebarStackLayoutTests {
     }
 }
 
-/// The title truncates, then the identifier hides, then chips fold.
-struct LinkedLineFoldTests {
-    private func fit(room: CGFloat, title: CGFloat? = 200, chips: Int = 3) -> LinkedLineFold {
-        LinkedLineFold.fit(
-            room: room, title: title, identifier: 50, chips: Array(repeating: 40, count: chips), overflow: { _ in 20 }
-        )
+/// Chips fold from the end, and the count takes room of its own.
+struct ChipRowLayoutTests {
+    private func shownCount(room: CGFloat, chips: Int = 3) -> Int {
+        ChipRowLayout.shownCount(room: room, chips: Array(repeating: 40, count: chips), overflow: { _ in 20 })
     }
 
-    @Test func theIdentifierHidesBeforeAnyChipFolds() {
-        #expect(fit(room: 56 + 50 + 120) == LinkedLineFold(showsIdentifier: true, chipCount: 3))
-        #expect(fit(room: 56 + 50 + 119) == LinkedLineFold(showsIdentifier: false, chipCount: 3))
-        #expect(fit(room: 56 + 120) == LinkedLineFold(showsIdentifier: false, chipCount: 3))
+    @Test func everyChipShowsWhenTheyFit() {
+        #expect(shownCount(room: 128) == 3)
+        #expect(shownCount(room: 40, chips: 1) == 1)
     }
 
-    @Test func chipsThenFoldOneAtATime() {
-        #expect(fit(room: 56 + 119) == LinkedLineFold(showsIdentifier: false, chipCount: 2))
-        #expect(fit(room: 56 + 99) == LinkedLineFold(showsIdentifier: false, chipCount: 1))
-        #expect(fit(room: 56 + 59) == LinkedLineFold(showsIdentifier: false, chipCount: 0))
-        #expect(fit(room: 0) == LinkedLineFold(showsIdentifier: false, chipCount: 0))
-    }
-
-    @Test func aShortTitleNeedsOnlyItsOwnWidth() {
-        #expect(fit(room: 20 + 50 + 120, title: 20) == LinkedLineFold(showsIdentifier: true, chipCount: 3))
-    }
-
-    @Test func withoutATitleTheIdentifierStays() {
-        #expect(fit(room: 60, title: nil) == LinkedLineFold(showsIdentifier: true, chipCount: 0))
+    @Test func chipsFoldOneAtATimeAndLeaveRoomForTheCount() {
+        #expect(shownCount(room: 127) == 2)
+        #expect(shownCount(room: 107) == 1)
+        #expect(shownCount(room: 63) == 0)
+        #expect(shownCount(room: 0) == 0)
     }
 }

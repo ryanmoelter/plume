@@ -28,9 +28,10 @@ enum SidebarStackGraph {
     static let currentOutset: CGFloat = 2
 
     /// Extra height a line takes so the graph above and below its icon reads.
-    static func room(for place: SidebarStackPlace) -> (above: CGFloat, below: CGFloat) {
+    /// A chip row already leaves enough below.
+    static func room(for place: SidebarStackPlace, hasChipRow: Bool) -> (above: CGFloat, below: CGFloat) {
         let above: CGFloat = place.hasHiddenAbove ? 5 : 0
-        guard let edge = place.edge else { return (above, 0) }
+        guard let edge = place.edge, !hasChipRow else { return (above, 0) }
         return (above, edge.isDotted || edge.bends ? 5 : 2)
     }
 
@@ -127,11 +128,12 @@ struct SidebarStackNodeAnchor: PreferenceKey {
 
 private struct SidebarStackMember: ViewModifier {
     let place: SidebarStackPlace
+    let hasChipRow: Bool
     let index: Int
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
-        let room = SidebarStackGraph.room(for: place)
+        let room = SidebarStackGraph.room(for: place, hasChipRow: hasChipRow)
         content
             .padding(.leading, CGFloat(place.lane - 1) * SidebarStackGraph.laneStep)
             .animation(reduceMotion ? nil : RowLineMotion.animation) {
@@ -150,9 +152,9 @@ private struct SidebarStackMember: ViewModifier {
 extension View {
     /// Places a line in its stack's lane and reports it to `sidebarStackLines`.
     @ViewBuilder
-    func sidebarStackMember(_ place: SidebarStackPlace?, at index: Int) -> some View {
+    func sidebarStackMember(_ place: SidebarStackPlace?, hasChipRow: Bool, at index: Int) -> some View {
         if let place {
-            modifier(SidebarStackMember(place: place, index: index))
+            modifier(SidebarStackMember(place: place, hasChipRow: hasChipRow, index: index))
         } else {
             self
         }

@@ -20,29 +20,29 @@ private struct SidebarChipStyle: ViewModifier, ThemedView {
 
 /// A line's chips, and a count for each number of them that may fold.
 ///
-/// Only a chip's own appearance animates: the line around it lays out at
+/// Only a chip's own appearance animates: the row around it lays out at
 /// once, so no text ever draws in two places.
 private struct FoldingChips<Item: Identifiable, Chip: View>: View {
     let items: [Item]
     @ViewBuilder let chip: (Item) -> Chip
 
     var body: some View {
-        ForEach(items) {
-            chip($0)
-                .foldablePart(.chip)
-                .transition(.asymmetric(insertion: .opacity.animation(AgentGroupBar.fade), removal: .identity))
-        }
-        if !items.isEmpty {
-            ForEach(1...items.count, id: \.self) { count in
-                Text(verbatim: "+\(count)")
+        ChipRowLayout {
+            ForEach(items) {
+                chip($0)
+                    .chipRowPart(.chip)
+                    .transition(.asymmetric(insertion: .opacity.animation(AgentGroupBar.fade), removal: .identity))
+            }
+            ForEach(Array(items.indices), id: \.self) { index in
+                Text(verbatim: "+\(index + 1)")
                     .emphasis(.subtle)
-                    .foldablePart(.overflow(count))
+                    .chipRowPart(.overflow(index + 1))
             }
         }
     }
 }
 
-/// An issue's pull requests, on its line.
+/// An issue's pull requests, under its title.
 struct SidebarRequestChips: View {
     let requests: [InfoPanePullRequestItem]
     /// The issue they sit on, which tells a driver their repeats apart.
@@ -74,7 +74,7 @@ extension SidebarRequestChips {
     }
 }
 
-/// A flipped pull request's issues, on its line.
+/// A flipped pull request's issues, under its title.
 struct SidebarIssueChips: View {
     let issues: [InfoPaneFacts.LinearIssueFacts]
     let requestLabel: String
@@ -117,35 +117,60 @@ struct LinkedLineLook: Equatable {
 }
 
 /// A linked line's parts behind its status glyph, the forge mark tucked to
-/// the glyph's right. Every glyph centers in a circle symbol's cell, so a
-/// stack's line runs straight through them.
-struct LinkedLine<Glyph: View, Content: View>: View, ThemedView {
+/// the glyph's right, over its chips. Every glyph centers in a circle
+/// symbol's cell, so a stack's line runs straight through them.
+struct LinkedLine<Glyph: View, Content: View, Chips: View>: View, ThemedView {
     let look: LinkedLineLook
+    /// A second row, starting at the title. Nil for a line with none.
+    var chips: Chips?
     @ViewBuilder let glyph: Glyph
     @ViewBuilder let content: Content
     @Environment(\.theme) var theme
 
     private static var markReach: CGFloat { 7 }
+    private static var spacing: CGFloat { 4 }
 
     var body: some View {
-        LinkedLineLayout {
-            Image(systemName: "circle")
-                .hidden()
-                .overlay { glyph.fixedSize() }
-                .anchorPreference(key: SidebarStackNodeAnchor.self, value: .bounds) { $0 }
-                .modifier(ForgeMarkTucked(forge: look.mark, edge: .trailing, reach: Self.markReach, gap: 0.5, reservesRoom: look.reservesMark))
-                .background {
-                    if look.isCurrent {
-                        Capsule()
-                            .fill(colors.currentItemTint)
-                            .padding(.trailing, look.mark == nil && look.reservesMark ? Self.markReach : 0)
-                            .padding(-SidebarStackGraph.currentOutset)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: Self.spacing) {
+                Image(systemName: "circle")
+                    .hidden()
+                    .overlay { glyph.fixedSize() }
+                    .anchorPreference(key: SidebarStackNodeAnchor.self, value: .bounds) { $0 }
+                    .modifier(tuckedMark(look.mark))
+                    .background {
+                        if look.isCurrent {
+                            Capsule()
+                                .fill(colors.currentItemTint)
+                                .padding(.trailing, look.mark == nil && look.reservesMark ? Self.markReach : 0)
+                                .padding(-SidebarStackGraph.currentOutset)
+                        }
                     }
+                content
+            }
+            if let chips {
+                HStack(spacing: Self.spacing) {
+                    Image(systemName: "circle")
+                        .modifier(tuckedMark(nil))
+                        .hidden()
+                    chips
                 }
-            content
+                .padding(.top, 1)
+                .transition(.rowLine)
+            }
         }
         .font(.caption)
         .imageScale(.small)
+    }
+
+    private func tuckedMark(_ forge: ForgeKind?) -> ForgeMarkTucked {
+        ForgeMarkTucked(forge: forge, edge: .trailing, reach: Self.markReach, gap: 0.5, reservesRoom: look.reservesMark)
+    }
+}
+
+extension LinkedLine where Chips == EmptyView {
+    init(look: LinkedLineLook, @ViewBuilder glyph: () -> Glyph, @ViewBuilder content: () -> Content) {
+        self.init(look: look, chips: nil, glyph: glyph, content: content)
     }
 }
 
@@ -162,7 +187,6 @@ struct LinkedLineTitle: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
-        .titlePart()
     }
 }
 
@@ -179,10 +203,9 @@ struct LinkedPullRequestLine: View {
             summary: item.summary,
             numberLabel: item.numberLabel,
             titleKey: item.id,
-            look: look
-        ) {
-            SidebarIssueChips(issues: issues, requestLabel: item.numberLabel)
-        }
+            look: look,
+            chips: issues.isEmpty ? nil : SidebarIssueChips(issues: issues, requestLabel: item.numberLabel)
+        )
         .help(look.help(item.url?.absoluteString ?? ""))
         .plumeID(
             AccessibilityID.taskLinkedPullRequestLine,

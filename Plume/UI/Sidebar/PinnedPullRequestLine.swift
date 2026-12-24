@@ -25,7 +25,7 @@ struct PinnedPullRequestLine: View {
 }
 
 /// A pull request as one sidebar line: its status, title and number, then
-/// the checks and review glyphs the status did not take, then its chips. The
+/// the checks and review glyphs the status did not take, over its chips. The
 /// branch's own pull request and pinned ones draw the same way.
 struct PullRequestLine<Chips: View>: View {
     /// Nil until the forge has answered.
@@ -35,10 +35,10 @@ struct PullRequestLine<Chips: View>: View {
     /// place changes the title without a wipe.
     var titleKey: AnyHashable? = nil
     var look = LinkedLineLook()
-    @ViewBuilder var chips: Chips
+    var chips: Chips?
 
     var body: some View {
-        LinkedLine(look: look) {
+        LinkedLine(look: look, chips: chips) {
             if let summary {
                 glyph(PullRequestRowContent.leading(summary))
             } else {
@@ -51,13 +51,12 @@ struct PullRequestLine<Chips: View>: View {
             Text(verbatim: numberLabel)
                 .emphasis(look.isCurrent && summary?.title == nil ? .primary : .secondary)
                 .lineLimit(1)
-                .foldablePart(.identifier)
+                .fixedSize()
             if let summary {
                 ForEach(PullRequestRowContent.trailing(summary), id: \.role) {
                     glyph($0)
                 }
             }
-            chips
         }
     }
 
@@ -70,6 +69,6 @@ struct PullRequestLine<Chips: View>: View {
 
 extension PullRequestLine where Chips == EmptyView {
     init(summary: PullRequestSummary?, numberLabel: String, titleKey: AnyHashable? = nil, look: LinkedLineLook = LinkedLineLook()) {
-        self.init(summary: summary, numberLabel: numberLabel, titleKey: titleKey, look: look) { EmptyView() }
+        self.init(summary: summary, numberLabel: numberLabel, titleKey: titleKey, look: look, chips: nil)
     }
 }

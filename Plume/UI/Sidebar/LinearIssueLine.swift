@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// A working Linear issue under a task's name: its status, title and
-/// identifier, then its pull requests as chips.
+/// identifier, over its pull requests as chips.
 struct LinearIssueLine: View {
     let identifier: String
     let state: LinearIssueFetchState?
@@ -12,7 +12,7 @@ struct LinearIssueLine: View {
     var owner: String? = nil
 
     var body: some View {
-        LinkedLine(look: look) {
+        LinkedLine(look: look, chips: requests.isEmpty ? nil : SidebarRequestChips(requests: requests, issue: identifier)) {
             if let issue = state?.issue {
                 LinearIssueGlyph(issue, changeKey: identifier)
             } else {
@@ -25,7 +25,7 @@ struct LinearIssueLine: View {
             Text(identifier)
                 .emphasis(look.isCurrent && state?.issue == nil ? .primary : .secondary)
                 .lineLimit(1)
-                .foldablePart(.identifier)
+                .fixedSize()
             if state?.issue == nil, let word = TaskRowDetails.linearStatusWord(state) {
                 Text(word)
                     .emphasis(.subtle)
@@ -36,7 +36,6 @@ struct LinearIssueLine: View {
                     .emphasis(.secondary)
                     .help(reason)
             }
-            SidebarRequestChips(requests: requests, issue: identifier)
         }
         .help(look.help(help))
         .plumeID(
@@ -46,7 +45,7 @@ struct LinearIssueLine: View {
         )
     }
 
-    /// Names the issue, whose identifier may be hidden.
+    /// Names the issue in full, whose title may be truncated.
     private var help: String {
         state?.issue.map { "\(identifier) \($0.title)\n\($0.stateName)" } ?? identifier
     }
