@@ -567,6 +567,9 @@ struct ChatComposer: View, ThemedView {
             // from the centre splits the change across both edges and drags
             // the controls row with it.
             .animatedHeight(.snappy(duration: 0.2), alignment: opensUp ? .bottom : .top)
+            #if DEBUG
+            .composerResizeProbe(.field)
+            #endif
 
             if !opensUp {
                 ZStack(alignment: .top) {
@@ -608,6 +611,9 @@ struct ChatComposer: View, ThemedView {
                 topTrailingRadius: hasContentAbove ? 0 : dimensions.panelCornerRadius
             ))
         }
+        #if DEBUG
+        .composerResizeProbe(.panel)
+        #endif
         .coordinateSpace(.named(Self.rootSpace))
         .onChange(of: isVisible, initial: true) { _, visible in
             if !visible { inputFocused = false }
