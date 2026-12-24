@@ -25,8 +25,8 @@ struct PinnedPullRequestLine: View {
 }
 
 /// A pull request as one sidebar line: its status, title and number, then
-/// the checks and review glyphs the status did not take, over its chips. The
-/// branch's own pull request and pinned ones draw the same way.
+/// the checks and review glyphs the status did not take, over its chips.
+/// Outside a stack its forge leads, as in the info pane.
 struct PullRequestLine<Chips: View>: View {
     /// Nil until the forge has answered.
     let summary: PullRequestSummary?
@@ -39,12 +39,9 @@ struct PullRequestLine<Chips: View>: View {
 
     var body: some View {
         LinkedLine(look: look, chips: chips) {
-            if let summary {
-                glyph(PullRequestRowContent.leading(summary))
-            } else {
-                Image(systemName: "arrow.triangle.pull").emphasis(.secondary)
-            }
+            if let lead = look.requestLead { forgeMark(lead.forge) } else { status }
         } content: {
+            if look.requestLead != nil { status }
             if let title = summary?.title {
                 LinkedLineTitle(title: title, key: titleKey, emphasis: look.isCurrent ? .primary : .secondary)
             }
@@ -53,17 +50,33 @@ struct PullRequestLine<Chips: View>: View {
                 .lineLimit(1)
                 .fixedSize()
             if let summary {
-                ForEach(PullRequestRowContent.trailing(summary), id: \.role) {
+                ForEach(PullRequestRowContent.trailingWithChecks(summary), id: \.role) {
                     glyph($0)
                 }
             }
         }
     }
 
-    /// Symbols carry little ink at the sidebar's size, so they draw bold.
+    @ViewBuilder
+    private var status: some View {
+        if let summary {
+            glyph(PullRequestRowContent.leadingWithoutChecks(summary))
+        } else {
+            Image(systemName: "arrow.triangle.pull").emphasis(.subtle)
+        }
+    }
+
+    @ViewBuilder
+    private func forgeMark(_ forge: ForgeKind?) -> some View {
+        if let name = forge?.markImageName {
+            CircleSizedMark(imageName: name).emphasis(.secondary)
+        } else {
+            Image(systemName: "arrow.triangle.pull").emphasis(.secondary)
+        }
+    }
+
     private func glyph(_ glyph: PullRequestGlyph) -> some View {
         PullRequestGlyphImage(glyph: glyph, emphasis: .secondary, changeKey: titleKey)
-            .fontWeight(.bold)
     }
 }
 

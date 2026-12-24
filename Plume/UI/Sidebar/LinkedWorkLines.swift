@@ -96,10 +96,17 @@ struct SidebarIssueChips: View {
 /// What a linked line shows of where it sits in its row.
 struct LinkedLineLook: Equatable {
     var stack: SidebarStackPlace?
+    /// What leads a pull request's line in place of its status.
+    struct RequestLead: Equatable {
+        /// Its mark shows, or a plain request symbol when it has none.
+        var forge: ForgeKind?
+    }
+
     /// Tucked behind the status glyph.
     var mark: ForgeKind?
     /// Leaves the mark's room, for a line beside one that has it.
     var reservesMark = false
+    var requestLead: RequestLead?
 
     /// The checked-out branch of its stack.
     var isCurrent: Bool { stack?.isCurrent == true }
@@ -113,6 +120,7 @@ struct LinkedLineLook: Equatable {
 
     var controlValues: [String] {
         (stack.map { [$0.controlValue] } ?? []) + (mark.map { ["mark: \($0.rawValue)"] } ?? [])
+            + (requestLead.map { ["leads: \($0.forge?.rawValue ?? "request")"] } ?? [])
     }
 }
 
@@ -133,17 +141,25 @@ struct LinkedLine<Glyph: View, Content: View, Chips: View>: View, ThemedView {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Self.spacing) {
-                Image(systemName: "circle")
-                    .hidden()
+                cell
                     .overlay { glyph.fixedSize() }
                     .anchorPreference(key: SidebarStackNodeAnchor.self, value: .bounds) { $0 }
                     .modifier(tuckedMark(look.mark))
                     .background {
-                        if look.isCurrent {
-                            Capsule()
-                                .fill(colors.currentItemTint)
-                                .padding(.trailing, look.mark == nil && look.reservesMark ? Self.markReach : 0)
-                                .padding(-SidebarStackGraph.currentOutset)
+                        if look.isCurrent, look.mark != nil { currentHighlight }
+                    }
+                    .background(alignment: .leading) {
+                        if look.isCurrent, look.mark == nil {
+                            // Around the glyph too, which may be wider than its cell.
+                            cell.overlay {
+                                ZStack {
+                                    cell
+                                    glyph
+                                }
+                                .hidden()
+                                .fixedSize()
+                                .background { currentHighlight }
+                            }
                         }
                     }
                 content
@@ -161,6 +177,14 @@ struct LinkedLine<Glyph: View, Content: View, Chips: View>: View, ThemedView {
         }
         .font(.caption)
         .imageScale(.small)
+    }
+
+    private var cell: some View { Image(systemName: "circle").hidden() }
+
+    private var currentHighlight: some View {
+        Capsule()
+            .fill(colors.currentItemTint)
+            .padding(-SidebarStackGraph.currentOutset)
     }
 
     private func tuckedMark(_ forge: ForgeKind?) -> ForgeMarkTucked {

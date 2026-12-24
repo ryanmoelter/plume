@@ -390,6 +390,19 @@ struct SidebarLinkedWorkTests {
         #expect(TaskRowDetails.reservesForgeMark(work([linked("P-1")]).lines) == [false])
     }
 
+    @Test func theForgeLeadsAPullRequestOnlyOutsideAStack() throws {
+        let gitHub = LinkedLineLook.RequestLead(forge: .github)
+        let pinned = try #require(work([], pinned: [ref(9)]).lines.first)
+        #expect(TaskRowDetails.requestLead(pinned) == gitHub)
+        #expect(TaskRowDetails.forgeMark(pinned) == nil)
+        let directory = TaskRowDetails.Line.pullRequest(directory: "/a", state: .pullRequest(pull(1)))
+        #expect(TaskRowDetails.requestLead(directory) == gitHub)
+        #expect(TaskRowDetails.requestLead(directory, forgeForDirectory: { _ in .gitlab }) == LinkedLineLook.RequestLead(forge: .gitlab))
+        let stacked = try work([], checkouts: [checkout(number: 1, branch: "b", stack: stack([("a", 2), ("b", 1)]))]).lines
+        #expect(!stacked.isEmpty)
+        #expect(stacked.allSatisfy { TaskRowDetails.requestLead($0) == nil && TaskRowDetails.forgeMark($0) == nil })
+    }
+
     @Test func theTaskPairsTheFolderEveryTopLevelAgentShares() {
         let scopes = TaskRowDetails.checkoutScopes(directories: ["/a", "/a", "/a"], parents: [nil, nil, 0])
         #expect(scopes.task == "/a")

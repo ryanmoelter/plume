@@ -111,6 +111,13 @@ nonisolated enum PullRequestRowContent {
             ?? PullRequestChipContent.open
     }
 
+    /// The glyphs `leadingWithoutChecks` did not take.
+    static func trailingWithChecks(_ pull: PullRequestSummary) -> [PullRequestGlyph] {
+        guard pull.state == .open else { return [] }
+        let leading = leadingWithoutChecks(pull)
+        return openGlyphs(pull).filter { $0 != leading }
+    }
+
     /// Nil for a finished pull request, whose review no longer matters, and
     /// for one nobody was asked to review.
     static func reviewStatus(_ pull: PullRequestSummary) -> String? {

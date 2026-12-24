@@ -84,6 +84,14 @@ struct PullRequestRowContentTests {
         #expect(PullRequestRowContent.leadingWithoutChecks(pull(review: .approved, checks: passing)).label == "approved")
     }
 
+    @Test func theInfoPaneLeadingGlyphLeavesTheOthersToTheEnd() {
+        func trailing(_ pull: PullRequestSummary) -> [String] { PullRequestRowContent.trailingWithChecks(pull).map(\.label) }
+        #expect(trailing(pull(review: .approved, checks: passing)) == ["checks pass"])
+        #expect(trailing(pull(isDraft: true, review: .approved, checks: passing)) == ["checks pass", "approved"])
+        #expect(trailing(pull()).isEmpty)
+        #expect(trailing(pull(state: .merged, checks: passing)).isEmpty)
+    }
+
     @Test func theTooltipNamesForgeTitleStateAndReview() {
         var draft = pull(isDraft: true, hasReviewers: true)
         draft.title = "Make Sparkle the only updater"

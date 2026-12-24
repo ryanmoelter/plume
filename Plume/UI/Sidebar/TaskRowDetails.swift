@@ -737,21 +737,29 @@ enum TaskRowDetails {
         }
     }
 
-    /// The forge mark tucked behind each line's status glyph.
-    static func forgeMark(_ line: Line, forgeForDirectory: (String?) -> ForgeKind? = { _ in nil }) -> ForgeKind? {
+    /// The forge mark tucked behind an issue's status glyph.
+    static func forgeMark(_ line: Line) -> ForgeKind? {
         let forge: ForgeKind? = switch line {
         case .linearIssue(_, _, let requests, _): requests.first.map { $0.forge ?? .github }
-        case .linkedPullRequest(let item, _, _): item.forge ?? .github
-        case .pinnedPullRequest(let reference, _): reference.forge
-        case .pullRequest(let directory, .pullRequest(let pull)): forgeForDirectory(directory) ?? .forRequestURL(pull.url)
         default: nil
         }
         return forge?.markImageName == nil ? nil : forge
     }
 
+    /// What leads a pull request's line outside a stack, where its status
+    /// sits beside the title. A stack's line has its status as its node.
+    static func requestLead(_ line: Line, forgeForDirectory: (String?) -> ForgeKind? = { _ in nil }) -> LinkedLineLook.RequestLead? {
+        switch line {
+        case .linkedPullRequest(let item, _, nil): LinkedLineLook.RequestLead(forge: item.forge)
+        case .pinnedPullRequest(let reference, _): LinkedLineLook.RequestLead(forge: reference.forge)
+        case .pullRequest(let directory, .pullRequest(let pull)): LinkedLineLook.RequestLead(forge: forgeForDirectory(directory) ?? .forRequestURL(pull.url))
+        default: nil
+        }
+    }
+
     /// Whether each line leaves room for a forge mark: a line beside one that
     /// has it does, so their titles share an edge.
-    static func reservesForgeMark(_ lines: [Line], forgeForDirectory: (String?) -> ForgeKind? = { _ in nil }) -> [Bool] {
+    static func reservesForgeMark(_ lines: [Line]) -> [Bool] {
         func isLinked(_ line: Line) -> Bool {
             switch line {
             case .linearIssue, .linkedPullRequest, .pinnedPullRequest, .linkOverflow, .pullRequest(_, .pullRequest): true
@@ -759,7 +767,7 @@ enum TaskRowDetails {
             }
         }
         var result = lines.map { _ in false }
-        for run in lines.indices.split(whereSeparator: { !isLinked(lines[$0]) }) where run.contains(where: { forgeMark(lines[$0], forgeForDirectory: forgeForDirectory) != nil }) {
+        for run in lines.indices.split(whereSeparator: { !isLinked(lines[$0]) }) where run.contains(where: { forgeMark(lines[$0]) != nil }) {
             for index in run { result[index] = true }
         }
         return result

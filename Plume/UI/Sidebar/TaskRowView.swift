@@ -241,12 +241,13 @@ struct TaskRowView: View {
     }
 
     private func linkedLooks(_ lines: [TaskRowDetails.Line]) -> [LinkedLineLook] {
-        let reserves = TaskRowDetails.reservesForgeMark(lines, forgeForDirectory: PullRequestStore.shared.forge(for:))
+        let reserves = TaskRowDetails.reservesForgeMark(lines)
         return lines.indices.map { index in
             LinkedLineLook(
                 stack: lines[index].stackPlace,
-                mark: TaskRowDetails.forgeMark(lines[index], forgeForDirectory: PullRequestStore.shared.forge(for:)),
-                reservesMark: reserves[index]
+                mark: TaskRowDetails.forgeMark(lines[index]),
+                reservesMark: reserves[index],
+                requestLead: TaskRowDetails.requestLead(lines[index], forgeForDirectory: PullRequestStore.shared.forge(for:))
             )
         }
     }
