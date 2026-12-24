@@ -567,6 +567,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         }
         process = handler
         neverLaunched = false
+        // A failed launch's error would otherwise stay until the next turn.
+        if statusEngine.ownStatus(forTab: tabID) == .error { reportStatus(.awaitingReply, notifiable: false) }
         // A new process runs nothing yet, whatever a resumed transcript says
         // the last one left running.
         backgroundTasks.replaceLive(tabID: tabID, entries: [])
@@ -657,18 +659,18 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// Records a failure found before any process was spawned — a failed
     /// pre-flight — in the same fields a died-on-launch process writes, so
     /// the chat has one path for reporting a chat that never started.
-    func failToLaunch(reason: String) {
+    func failToLaunch(reason: String, reportsStatus: Bool = true) {
         lastError = reason
         hasExited = true
         exitStatus = nil
-        reportStatus(.error, notifiable: hasUserSubmitted)
+        if reportsStatus { reportStatus(.error, notifiable: hasUserSubmitted) }
     }
 
     /// A pre-flight failure the caller has already worded, for a refusal no
     /// stderr line describes.
-    func failToLaunch(failure: ChatStartFailure) {
+    func failToLaunch(failure: ChatStartFailure, reportsStatus: Bool = true) {
         preflightFailure = failure
-        failToLaunch(reason: failure.detail ?? failure.title)
+        failToLaunch(reason: failure.detail ?? failure.title, reportsStatus: reportsStatus)
     }
 
     /// Why this conversation never started, or nil while it is healthy. Only
@@ -2147,6 +2149,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
 
     private func handleExit(status: Int32, errorLine: String?) {
         hasExited = true
+        restartRefusal = nil
         let unfinished = isWorking && !isClosed
         let carried = turnHostMessages
         turnHostMessages = HostMessageTally()

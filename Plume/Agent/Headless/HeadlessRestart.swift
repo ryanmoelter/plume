@@ -20,7 +20,7 @@ nonisolated enum HeadlessRestart: Equatable {
             case .noFolder: "it has no folder."
             case .missingFolder(let path): "\(Self.abbreviated(path)) no longer exists."
             case .untrustedFolder(let path): "Claude Code doesn't trust \(Self.abbreviated(path))."
-            case .missingCLI: "claude isn't on PATH."
+            case .missingCLI: "Claude Code isn't on PATH."
             }
             return "This chat is still running, but can't restart: \(reason)"
         }

@@ -25,9 +25,13 @@ enum AgentLauncher {
         message: String?,
         task: WorkTask,
         tab: TaskTab,
-        resumeSessionID: String? = nil
+        resumeSessionID: String? = nil,
+        isOpening: Bool = false
     ) {
-        launch(blocks: message.map { [.text($0)] } ?? [], task: task, tab: tab, resumeSessionID: resumeSessionID)
+        launch(
+            blocks: message.map { [.text($0)] } ?? [], task: task, tab: tab, resumeSessionID: resumeSessionID,
+            isOpening: isOpening
+        )
     }
 
     /// `fork` branches the resumed conversation into a new session instead of
@@ -35,6 +39,9 @@ enum AgentLauncher {
     /// are honoured on Claude Code's headless transport only — no other path
     /// has a way to pass them through. So is `effort`, which only a child
     /// session launches with; every other launch sets effort with `/effort`.
+    ///
+    /// `isOpening` marks a resume that only shows the chat. A missing folder
+    /// then leaves the tab's status alone, since nothing asked for has failed.
     static func launch(
         blocks: [UserContentBlock],
         task: WorkTask,
@@ -42,7 +49,8 @@ enum AgentLauncher {
         resumeSessionID: String? = nil,
         fork: HeadlessCommand.Fork? = nil,
         sessionID: String? = nil,
-        effort: AgentEffort? = nil
+        effort: AgentEffort? = nil,
+        isOpening: Bool = false
     ) {
         let normalized = blocks.normalized
         let text = normalized.plainText
@@ -50,7 +58,7 @@ enum AgentLauncher {
         case (.claudeCode, .headless):
             launchClaudeHeadless(
                 blocks: normalized, task: task, tab: tab, resumeSessionID: resumeSessionID, fork: fork,
-                sessionID: sessionID, effort: effort
+                sessionID: sessionID, effort: effort, isOpening: isOpening
             )
         case (.claudeCode, .terminal):
             launchClaudeTerminal(message: text.isEmpty ? nil : text, task: task, tab: tab, resumeSessionID: resumeSessionID)
@@ -216,7 +224,10 @@ enum AgentLauncher {
             return .refused(.missingFolder(path: workingDirectory))
         }
         guard isTrusted(workingDirectory) else { return .refused(.untrustedFolder(path: workingDirectory)) }
-        guard isCLIAvailable() else { return .refused(.missingCLI) }
+        guard isCLIAvailable() else {
+            ClaudeCLILocator.invalidate()
+            return .refused(.missingCLI)
+        }
         guard let sessionID = tab.agentSessionID, !sessionID.isEmpty else { return .nothingToResume }
         let exiting = previous.stopForRestart()
         Task { [weak tab] in
@@ -363,7 +374,8 @@ enum AgentLauncher {
         resumeSessionID: String?,
         fork: HeadlessCommand.Fork? = nil,
         sessionID: String? = nil,
-        effort: AgentEffort? = nil
+        effort: AgentEffort? = nil,
+        isOpening: Bool = false
     ) {
         // `claude -p` skips the folder-trust prompt outright rather than
         // blocking on it, so a directory the user never accepted would run
@@ -384,7 +396,9 @@ enum AgentLauncher {
             // Its queue can hold a child session's note, which goes back to
             // the coordinator if the user removes it.
             ChildSessionCoordinator.shared.attach(to: session, task: task, tab: tab)
-            session.failToLaunch(failure: .missingDirectory(path: workingDirectory, isFork: fork != nil))
+            session.failToLaunch(
+                failure: .missingDirectory(path: workingDirectory, isFork: fork != nil), reportsStatus: !isOpening
+            )
             attachTurnRecovery(to: session, tab: tab, isResuming: isResuming)
             session.requeue([refused, blocks].compactMap { $0 }.filter(\.hasContent).map { QueuedMessage(parts: [.user($0)]) })
             return
@@ -465,10 +479,6 @@ enum AgentLauncher {
                 excluding: workingDirectory
             )
         )
-        // `register` keeps the status a failed launch left behind.
-        if started, !blocks.hasContent, StatusEngine.shared.ownStatus(forTab: tab.id) == .error {
-            StatusEngine.shared.setStatus(.awaitingReply, taskID: task.id, tabID: tab.id, notifiable: false)
-        }
         session.onAdoptDirectories = { [weak tab] paths in
             guard let tab else { return }
             AdditionalDirectoryStore.adopt(paths, into: tab)

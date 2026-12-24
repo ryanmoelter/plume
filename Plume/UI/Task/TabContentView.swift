@@ -397,7 +397,7 @@ private struct HeadlessAgentTabContent: View {
 
     private func resume() {
         hasResumed = true
-        AgentLauncher.launch(message: nil, task: task, tab: tab, resumeSessionID: tab.agentSessionID)
+        AgentLauncher.launch(message: nil, task: task, tab: tab, resumeSessionID: tab.agentSessionID, isOpening: true)
     }
 
     /// Whether anything but a missing folder stops a resume.

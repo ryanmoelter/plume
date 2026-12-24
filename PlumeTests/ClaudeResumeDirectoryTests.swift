@@ -314,6 +314,103 @@ struct ClaudeResumeDirectoryTests {
 
         #expect(result == .refused(.missingCLI))
         #expect(!running.isRestarting)
+        #expect(HeadlessRestart.Refusal.missingCLI.message.hasSuffix("Claude Code isn't on PATH."))
+    }
+
+    @Test func aMissingCLIRefusalForgetsTheCachedMiss() throws {
+        let tab = makeTab()
+        let task = try #require(tab.task)
+        let folder = try makeFolder()
+        let tool = folder.appending(path: "tool").path
+        tab.agentSessionID = "no-such-session-\(UUID())"
+        tab.workingDirectoryPath = folder.path
+        _ = try runningSession(for: tab)
+        defer {
+            forget(tab)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        #expect(!ClaudeCLILocator.isAvailable(commandName: tool))
+        #expect(FileManager.default.createFile(
+            atPath: tool, contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755]
+        ))
+
+        _ = AgentLauncher.restartHeadless(
+            task: task, tab: tab, isTrusted: { _ in true }, isCLIAvailable: { false }
+        )
+
+        #expect(ClaudeCLILocator.isAvailable(commandName: tool))
+    }
+
+    @Test func anExitClearsTheRestartRefusal() throws {
+        let tab = makeTab()
+        let running = try runningSession(for: tab)
+        defer { forget(tab) }
+        running.refuseRestart(.missingCLI)
+
+        running.debugExit(status: 1, errorLine: "boom")
+
+        #expect(running.restartRefusal == nil)
+        #expect(running.lastError == "boom")
+    }
+
+    @Test(arguments: [TaskStatus.done, .interruptedByRestart])
+    func openingWithNoFolderLeavesTheStatusUntilSomethingIsAskedFor(status: TaskStatus) throws {
+        let tab = makeTab()
+        let task = try #require(tab.task)
+        tab.agentSessionID = "no-such-session-\(UUID())"
+        StatusEngine.shared.setStatus(status, taskID: task.id, tabID: tab.id, notifiable: false)
+        defer {
+            forget(tab)
+            StatusEngine.shared.forget(tabID: tab.id, taskID: task.id)
+        }
+
+        AgentLauncher.launch(
+            message: nil, task: task, tab: tab, resumeSessionID: tab.agentSessionID, isOpening: true
+        )
+
+        #expect(try session(of: tab).startFailure == .missingDirectory(path: worktree))
+        #expect(StatusEngine.shared.ownStatus(forTab: tab.id) == status)
+
+        AgentLauncher.relaunchHeadless(task: task, tab: tab)
+
+        #expect(StatusEngine.shared.ownStatus(forTab: tab.id) == .error)
+    }
+
+    @Test func sendingAfterOpeningWithNoFolderMarksTheError() throws {
+        let tab = makeTab()
+        let task = try #require(tab.task)
+        tab.agentSessionID = "no-such-session-\(UUID())"
+        defer {
+            forget(tab)
+            StatusEngine.shared.forget(tabID: tab.id, taskID: task.id)
+        }
+        AgentLauncher.launch(
+            message: nil, task: task, tab: tab, resumeSessionID: tab.agentSessionID, isOpening: true
+        )
+
+        try session(of: tab).submit(blocks: [.text("hello")])
+
+        #expect(StatusEngine.shared.ownStatus(forTab: tab.id) == .error)
+    }
+
+    /// The empty home and bare PATH keep the login shell from finding `claude`.
+    @Test func aProcessThatStartsClearsAFailedLaunchsError() throws {
+        let home = try makeFolder()
+        let engine = StatusEngine(backgroundTasks: BackgroundTaskTracker())
+        let session = HeadlessSession(tabID: UUID(), taskID: UUID(), statusEngine: engine)
+        defer {
+            session.stop()
+            try? FileManager.default.removeItem(at: home)
+        }
+        session.failToLaunch(failure: .missingDirectory(path: worktree))
+        #expect(engine.ownStatus(forTab: session.tabID) == .error)
+
+        #expect(session.start(
+            workingDirectory: home.path, permissionMode: nil, resumeSessionID: nil, settingsPath: nil,
+            environment: ["HOME": home.path, "ZDOTDIR": home.path, "PATH": "/usr/bin:/bin"]
+        ))
+
+        #expect(engine.ownStatus(forTab: session.tabID) == .awaitingReply)
     }
 
     @Test func refreshingAnExitedSessionRelaunchesIt() throws {
