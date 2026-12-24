@@ -7,11 +7,11 @@ import SwiftUI
 nonisolated enum SplitSnapping {
     static let ratios: [Double] = [1.0 / 3, 1.0 / 2, 2.0 / 3]
     /// The full width of each snap region, centered on its snap point.
-    static let regionWidth: CGFloat = 48
+    static let regionWidth: CGFloat = 64
     /// Onto a snap point. Leaving one is slower, so the point reads as a
     /// notch the divider has to be pulled out of.
     static let snapIn = Spring(duration: 0.2, bounce: 0)
-    static let snapOut = Spring(duration: 0.45, bounce: 0)
+    static let snapOut = Spring(duration: 0.6, bounce: 0)
 
     /// Where a divider dragged to `leading` settles: the snap point whose
     /// region holds it, or `leading` itself.
@@ -49,8 +49,9 @@ nonisolated enum SplitSnapping {
 /// Entering a snap region pins the divider: the spring runs on its position,
 /// toward the snap point, and the pointer moving inside the region doesn't
 /// move it. Leaving the region springs the gap between the divider and the
-/// pointer back to zero, so the divider catches up. Each hand-over starts
-/// the spring from rest, so it never overshoots the snap point.
+/// pointer back to zero, so the divider catches up. Velocity carries across
+/// both hand-overs so nothing hitches, and a snap stops dead on its point
+/// rather than overshooting it.
 @MainActor
 @Observable
 final class SplitDividerDrag {
@@ -85,23 +86,26 @@ final class SplitDividerDrag {
         spring.stop()
     }
 
-    /// `layout` supplies only the width and pane floors.
-    func move(toDividerX x: CGFloat, in layout: SplitLayout) {
+    /// `layout` supplies only the width and pane floors. `velocity` is the
+    /// pointer's, in points per second.
+    func move(toDividerX x: CGFloat, velocity: CGFloat, in layout: SplitLayout) {
         rawFraction = layout.fraction(forDividerAt: x.rounded())
         guard let (raw, point) = leadingWidths(in: layout) else { return }
         let drawn = pinned == nil ? (previousRaw ?? raw) + spring.value : spring.value
+        let pointerVelocity = Double(min(max(velocity, -Self.maximumVelocity), Self.maximumVelocity))
+        let drawnVelocity = pinned == nil ? pointerVelocity + spring.velocity : spring.velocity
         base = raw
         previousRaw = raw
         switch (pinned, point) {
         case (nil, let point?):
             pinned = point
-            spring.start(from: drawn, velocity: 0, to: point, with: SplitSnapping.snapIn)
+            spring.start(from: drawn, velocity: drawnVelocity, to: point, with: SplitSnapping.snapIn, stoppingAtTarget: true)
         case (_?, nil):
             pinned = nil
-            spring.start(from: drawn - raw, velocity: 0, to: 0, with: SplitSnapping.snapOut)
+            spring.start(from: drawn - raw, velocity: drawnVelocity - pointerVelocity, to: 0, with: SplitSnapping.snapOut)
         case (let old?, let point?) where old != point:
             pinned = point
-            spring.start(from: drawn, velocity: 0, to: point, with: SplitSnapping.snapIn)
+            spring.start(from: drawn, velocity: drawnVelocity, to: point, with: SplitSnapping.snapIn, stoppingAtTarget: true)
         default:
             break
         }
@@ -144,6 +148,9 @@ final class SplitDividerDrag {
         cancel()
     }
 
+    /// A flick shouldn't arrive at a snap point implausibly fast.
+    private static let maximumVelocity: CGFloat = 3000
+
     /// Measured against `layout`'s current width, so a resize mid-drag
     /// still commits a snap point of the new width.
     private func leadingWidths(in layout: SplitLayout) -> (raw: CGFloat, point: CGFloat?)? {
@@ -168,9 +175,16 @@ final class SnapSpring {
     @ObservationIgnored private var target: CGFloat = 0
     @ObservationIgnored private var lastStep: Date?
     @ObservationIgnored private var spring = SplitSnapping.snapIn
+    @ObservationIgnored private var stopsAtTarget = false
 
-    func start(from newValue: CGFloat, velocity newVelocity: Double, to newTarget: CGFloat, with newSpring: Spring) {
+    /// With `stoppingAtTarget`, the value stops dead on reaching the target
+    /// instead of overshooting it, however fast it arrives.
+    func start(
+        from newValue: CGFloat, velocity newVelocity: Double, to newTarget: CGFloat, with newSpring: Spring,
+        stoppingAtTarget: Bool = false
+    ) {
         spring = newSpring
+        stopsAtTarget = stoppingAtTarget
         value = newValue
         velocity = newVelocity
         target = newTarget
@@ -196,7 +210,8 @@ final class SnapSpring {
         guard delta > 0 else { return }
         var next = Double(value)
         spring.update(value: &next, velocity: &velocity, target: Double(target), deltaTime: delta)
-        if abs(next - Double(target)) < 0.25, abs(velocity) < 2 {
+        let crossed = (next - Double(target)).sign != (Double(value) - Double(target)).sign
+        if (stopsAtTarget && crossed) || (abs(next - Double(target)) < 0.25 && abs(velocity) < 2) {
             finish()
         } else {
             value = CGFloat(next)
