@@ -177,6 +177,73 @@ struct FileImageZoomTests {
         withExtendedLifetime(window) {}
     }
 
+    /// Presses at each point in turn, in window coordinates, and lets go at the
+    /// last one. Leaving the window finishes any zoom that started.
+    private func zoomAfterPress(on view: FileImageScrollView, along points: [CGPoint], clickCount: Int = 1) throws -> CGFloat {
+        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let content = try #require(window.contentView)
+        content.addSubview(view)
+        func event(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: clickCount, pressure: 1
+            ))
+        }
+        view.mouseDown(with: try event(.leftMouseDown, points[0]))
+        for point in points.dropFirst() { view.mouseDragged(with: try event(.leftMouseDragged, point)) }
+        view.mouseUp(with: try event(.leftMouseUp, points[points.count - 1]))
+        view.removeFromSuperview()
+        return view.magnification
+    }
+
+    @Test func aClickZoomsAndAnotherFits() throws {
+        let view = try scrollView()
+        let middle = CGPoint(x: 274, y: 224)
+        #expect(isClose(try zoomAfterPress(on: view, along: [middle, CGPoint(x: 275, y: 225)]), 1))
+        #expect(isClose(try zoomAfterPress(on: view, along: [middle], clickCount: 2), 1))
+        #expect(isClose(try zoomAfterPress(on: view, along: [middle]), 0.5))
+    }
+
+    @Test func aDragPansWithoutZooming() throws {
+        let view = try scrollView()
+        view.zoom(to: 1, animated: false)
+        let x = view.contentView.bounds.midX
+        let out = CGPoint(x: 174, y: 224), back = CGPoint(x: 274, y: 224)
+        #expect(isClose(try zoomAfterPress(on: view, along: [back, out]), 1))
+        #expect(isClose(view.contentView.bounds.midX, x + 100))
+        #expect(isClose(try zoomAfterPress(on: view, along: [back, out, back]), 1))
+    }
+
+    @Test func aDragBegunDuringAZoomPansFromWhereItEnds() async throws {
+        let view = try scrollView()
+        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        try #require(window.contentView).addSubview(view)
+        func event(_ type: NSEvent.EventType, x: CGFloat) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(
+                with: type, location: CGPoint(x: x, y: 224), modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            ))
+        }
+        view.zoom(to: 2, animated: true)
+        try #require(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || view.magnification < 2)
+        view.mouseDown(with: try event(.leftMouseDown, x: 274))
+        view.mouseDragged(with: try event(.leftMouseDragged, x: 264))
+        while view.magnification < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        let x = view.contentView.bounds.midX
+        view.mouseDragged(with: try event(.leftMouseDragged, x: 254))
+        view.mouseDragged(with: try event(.leftMouseDragged, x: 234))
+        // 20 points at 200%; with motion reduced nothing animates, so 30.
+        let reducesMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        #expect(isClose(view.contentView.bounds.midX, x + (reducesMotion ? 15 : 10)))
+    }
+
+    @Test func aClickBesideTheImageDoesNothing() throws {
+        let view = try scrollView()
+        #expect(isClose(try zoomAfterPress(on: view, along: [CGPoint(x: 274, y: 10)]), 0.5))
+    }
+
     @Test func aDriverFindsTheZoomOnScreen() throws {
         let saved = FileImageSavedZoom()
         let hidden = try scrollView(FileImageZoom(saved: saved)), shown = try scrollView(FileImageZoom(saved: saved))

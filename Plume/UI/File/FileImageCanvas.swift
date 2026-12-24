@@ -93,7 +93,9 @@ final class FileImageScrollView: NSScrollView {
     /// While the view's own size or image changes, its bounds say nothing
     /// about what the user chose.
     private var isAdjusting = false
-    private var dragStart: (mouse: CGPoint, origin: CGPoint)?
+    /// `origin` is nil from the start of an animated zoom, which moves the
+    /// image under the press, until a drag goes on after it.
+    private var press: (mouse: CGPoint, origin: CGPoint?, isDrag: Bool)?
 
     init(zoom: FileImageZoom) {
         self.zoom = zoom
@@ -202,6 +204,7 @@ final class FileImageScrollView: NSScrollView {
             return
         }
         target = (value, center(value))
+        press?.origin = nil
         let began = CACurrentMediaTime()
         let timer = Timer(timeInterval: 1 / 120, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -309,6 +312,9 @@ final class FileImageScrollView: NSScrollView {
 
     // MARK: Pointer
 
+    /// How far a press moves before it pans instead of zooming.
+    private static let dragThreshold: CGFloat = 3
+
     override func smartMagnify(with event: NSEvent) {
         toggleZoom(at: event)
     }
@@ -323,35 +329,40 @@ final class FileImageScrollView: NSScrollView {
 
     override func mouseDown(with event: NSEvent) {
         takeKeyboard()
-        if event.clickCount == 2 {
-            dragStart = nil
-            toggleZoom(at: event)
-        } else if !isFitted {
-            dragStart = (event.locationInWindow, contentView.bounds.origin)
-            NSCursor.closedHand.set()
-        }
+        press = (event.locationInWindow, target == nil ? contentView.bounds.origin : nil, false)
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let dragStart, target == nil else { return }
+        guard let start = press else { return }
+        let moved = CGSize(width: event.locationInWindow.x - start.mouse.x, height: event.locationInWindow.y - start.mouse.y)
+        guard start.isDrag || hypot(moved.width, moved.height) >= Self.dragThreshold else { return }
+        press?.isDrag = true
+        guard !isFitted, target == nil else { return }
+        guard let origin = start.origin else {
+            press = (event.locationInWindow, contentView.bounds.origin, true)
+            return
+        }
         var bounds = contentView.bounds
         bounds.origin = CGPoint(
-            x: dragStart.origin.x - (event.locationInWindow.x - dragStart.mouse.x) / magnification,
+            x: origin.x - moved.width / magnification,
             // The image counts down from its top, and the window up.
-            y: dragStart.origin.y + (event.locationInWindow.y - dragStart.mouse.y) / magnification
+            y: origin.y + moved.height / magnification
         )
         contentView.scroll(to: contentView.constrainBoundsRect(bounds).origin)
         reflectScrolledClipView(contentView)
         NSCursor.closedHand.set()
     }
 
+    /// A double-click zooms once: its second click would undo the first.
     override func mouseUp(with event: NSEvent) {
-        dragStart = nil
+        let isClick = press?.isDrag == false && event.clickCount == 1
+        press = nil
         window?.invalidateCursorRects(for: self)
+        if isClick, picture.bounds.contains(picture.convert(event.locationInWindow, from: nil)) { toggleZoom(at: event) }
     }
 
     override func resetCursorRects() {
-        if !isFitted { addCursorRect(bounds, cursor: .openHand) }
+        addCursorRect(convert(picture.bounds, from: picture).intersection(bounds), cursor: isFitted ? .zoomIn : .openHand)
     }
 }
 
