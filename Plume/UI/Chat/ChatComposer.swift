@@ -455,32 +455,35 @@ struct ChatComposer: View, ThemedView {
             }
 
             VStack(spacing: 0) {
-                if let aboveField {
-                    aboveField
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(spacing: 0) {
+                    if let aboveField {
+                        aboveField
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.bottom, dimensions.panelContentInset)
+                    }
+                    if !attachedImages.isEmpty {
+                        ComposerAttachmentStrip(
+                            images: attachedImages,
+                            onRemove: { drafts.removeAttachment(at: $0, fromTab: tab.id) }
+                        )
                         .padding(.bottom, dimensions.panelContentInset)
+                    }
+                    if let addDirectoryError {
+                        composerErrorRow(addDirectoryError.message, id: AccessibilityID.composerAddDirectoryError)
+                    }
+                    if let sideQuestionError {
+                        composerErrorRow(sideQuestionError, id: AccessibilityID.composerSideQuestionError)
+                    }
+                    if changeDirectory.prompt != nil {
+                        ChangeDirectoryPromptRow(command: changeDirectory)
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    }
+                    if isCommandMode {
+                        commandModeChip
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    }
                 }
-                if !attachedImages.isEmpty {
-                    ComposerAttachmentStrip(
-                        images: attachedImages,
-                        onRemove: { drafts.removeAttachment(at: $0, fromTab: tab.id) }
-                    )
-                    .padding(.bottom, dimensions.panelContentInset)
-                }
-                if let addDirectoryError {
-                    composerErrorRow(addDirectoryError.message, id: AccessibilityID.composerAddDirectoryError)
-                }
-                if let sideQuestionError {
-                    composerErrorRow(sideQuestionError, id: AccessibilityID.composerSideQuestionError)
-                }
-                if changeDirectory.prompt != nil {
-                    ChangeDirectoryPromptRow(command: changeDirectory)
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
-                }
-                if isCommandMode {
-                    commandModeChip
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
-                }
+                .animatedHeight(Self.heightAnimation, alignment: opensUp ? .bottom : .top)
                 MarkdownComposerTextView(
                     text: message,
                     placeholder: composerPlaceholder,
@@ -531,6 +534,13 @@ struct ChatComposer: View, ThemedView {
                 // comes from its own `textContainerInset`, not from here.
                 .padding(.horizontal, -Self.lineFragmentPadding)
                 .plumeID(AccessibilityID.composerField)
+                // Anchored by its top whichever way the panel grows, so the
+                // first line keeps its place in the field while the height
+                // catches up with the text.
+                .animatedHeight(Self.heightAnimation, alignment: .top)
+                #if DEBUG
+                .composerResizeProbe(.field)
+                #endif
 
                 HStack(spacing: dimensions.panelContentInset) {
                     if !isCommandMode {
@@ -563,13 +573,6 @@ struct ChatComposer: View, ThemedView {
                 // jumping to where the reveal will end.
                 withAnimation(textAreaTop == 0 ? nil : Self.suggestionPanelAnimation) { textAreaTop = top }
             }
-            // Anchored to the edge the panel is pinned by: easing the height
-            // from the centre splits the change across both edges and drags
-            // the controls row with it.
-            .animatedHeight(.snappy(duration: 0.2), alignment: opensUp ? .bottom : .top)
-            #if DEBUG
-            .composerResizeProbe(.field)
-            #endif
 
             if !opensUp {
                 ZStack(alignment: .top) {
@@ -677,6 +680,7 @@ struct ChatComposer: View, ThemedView {
     /// `NSTextView` draws its first glyph one line-fragment padding in from
     /// its frame, which the composer's own inset has to account for.
     private static let lineFragmentPadding: CGFloat = 5
+    private static let heightAnimation = Animation.snappy(duration: 0.2)
     private nonisolated static let rootSpace = "ChatComposer.root"
     private static let suggestionPanelAnimation = Animation.easeOut(duration: 0.18)
 

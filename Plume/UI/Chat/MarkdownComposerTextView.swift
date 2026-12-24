@@ -702,6 +702,10 @@ final class ScrollableComposerTextView: NSView {
         // be asked for by name before a dropped file reaches the overrides.
         composerTextView.registerForDraggedTypes([.fileURL, .png, .tiff, .string])
 
+        let clipView = ComposerClipView()
+        clipView.drawsBackground = false
+        clipView.highestOrigin = { [weak self] in self?.highestScrollOrigin(clipHeight: $0) }
+        scrollView.contentView = clipView
         scrollView.documentView = composerTextView
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = false
@@ -826,6 +830,26 @@ final class ScrollableComposerTextView: NSView {
         return NSRange(location: 0, length: end)
     }
 
+    private var maxContentHeight: CGFloat {
+        let font = composerTextView.bodyFont ?? composerTextView.font ?? .systemFont(ofSize: NSFont.systemFontSize)
+        let insets = composerTextView.textContainerInset.height * 2
+        return max(
+            font.boundingRectForFont.height * MarkdownComposerTextView.maxLines + insets,
+            (window?.frame.height ?? 0) / 3
+        )
+    }
+
+    /// How far the text may scroll while the composer is shorter than its
+    /// text needs. AppKit scrolls to the caret as soon as a line is added,
+    /// before SwiftUI resizes the composer to fit it. Nil leaves the scroll
+    /// to AppKit.
+    private func highestScrollOrigin(clipHeight: CGFloat) -> CGFloat? {
+        let settled = contentHeight(forWidth: bounds.width)
+        if settled < maxContentHeight { return 0 }
+        guard clipHeight < settled else { return nil }
+        return max(0, composerTextView.frame.height - settled)
+    }
+
     /// The height for `width`, clamped between `minLines` and `maxHeight`.
     ///
     /// `NSLayoutManager.usedRect` only reflects wrapping done at the text
@@ -840,7 +864,7 @@ final class ScrollableComposerTextView: NSView {
         let inset = composerTextView.textContainerInset
         let insets = inset.height * 2
         let minHeight = lineHeight * MarkdownComposerTextView.minLines + insets
-        let maxHeight = max(lineHeight * MarkdownComposerTextView.maxLines + insets, (window?.frame.height ?? 0) / 3)
+        let maxHeight = maxContentHeight
 
         guard let storage = composerTextView.textStorage else { return minHeight }
 
@@ -876,5 +900,17 @@ final class ScrollableComposerTextView: NSView {
 extension ScrollableComposerTextView: NSLayoutManagerDelegate {
     func layoutManager(_ layoutManager: NSLayoutManager, shouldBreakLineByWordBeforeCharacterAt charIndex: Int) -> Bool {
         composerTextView.mayBreakLine(before: charIndex)
+    }
+}
+
+private final class ComposerClipView: NSClipView {
+    var highestOrigin: ((_ clipHeight: CGFloat) -> CGFloat?)?
+
+    override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
+        var bounds = super.constrainBoundsRect(proposedBounds)
+        if bounds.minY > 0, let highest = highestOrigin?(bounds.height) {
+            bounds.origin.y = min(bounds.minY, highest)
+        }
+        return bounds
     }
 }
