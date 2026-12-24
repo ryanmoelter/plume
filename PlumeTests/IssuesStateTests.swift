@@ -469,11 +469,12 @@ struct IssuesStateTests {
         session.draft = "Once only"
         session.post()
         await session.request?.value
+        session.draft = "Once only\n"
         state.keepOpen([])
 
         await fixture.setFailure(nil)
         let reopened = state.open(account, issueID: "APP-123")
-        #expect(reopened.draft == "Once only")
+        #expect(reopened.draft == "Once only\n")
         await reopened.request?.value
         #expect(reopened.draft.isEmpty)
         #expect(reopened.detail?.comments.filter { $0.body == "Once only" }.count == 1)

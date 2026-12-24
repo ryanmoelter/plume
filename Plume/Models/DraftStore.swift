@@ -26,6 +26,10 @@ nonisolated struct IssueDraft: Codable, Equatable, Sendable {
     struct Attempt: Codable, Equatable, Sendable {
         let id: String
         let body: String
+
+        func matches(_ text: String) -> Bool {
+            body.trimmingCharacters(in: .whitespacesAndNewlines) == text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
     }
 
     let owner: Owner

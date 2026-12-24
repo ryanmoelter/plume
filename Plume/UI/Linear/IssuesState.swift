@@ -449,11 +449,8 @@ final class IssueDetailState {
 
     func post() {
         let body = draft
-        let words = body.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !words.isEmpty else { return }
-        let earlier = savedDraft.attempt.flatMap {
-            $0.body.trimmingCharacters(in: .whitespacesAndNewlines) == words ? $0.id : nil
-        }
+        guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let earlier = savedDraft.attempt.flatMap { $0.matches(body) ? $0.id : nil }
         let attempt = IssueDraft.Attempt(id: earlier ?? UUID().uuidString.lowercased(), body: body)
         save(commentID: attempt.id) {
             self.savedDraft.attempt = attempt
@@ -470,7 +467,7 @@ final class IssueDetailState {
 
     private func finishPost(_ attempt: IssueDraft.Attempt) {
         var draft = savedDraft
-        if draft.text == attempt.body { draft.text = "" }
+        if attempt.matches(draft.text) { draft.text = "" }
         if draft.attempt == attempt { draft.attempt = nil }
         savedDraft = draft
     }
