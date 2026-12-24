@@ -130,6 +130,7 @@ nonisolated enum ShellIntegration {
             'claim:claim a device, booting an emulator if none is free'
             'release:release a lease'
             'renew:extend a lease you hold'
+            'rotate:turn an emulator or simulator you hold a quarter turn'
             'installed:record which branch is installed on a device'
             'list:show devices and their leases'
             'ls:show devices and their leases'
@@ -163,6 +164,9 @@ nonisolated enum ShellIntegration {
               ;;
             renew)
               _arguments '--owner=[Lease owner]:owner:' '--ttl=[Lease length in seconds]:seconds:' '1:serial:compadd -a serials'
+              ;;
+            rotate)
+              _arguments '--owner=[Lease owner]:owner:' '1:serial:compadd -a serials' '2:direction:(left right)'
               ;;
             installed)
               _arguments '1:serial:compadd -a serials' '2:branch:'
