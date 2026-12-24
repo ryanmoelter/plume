@@ -323,6 +323,7 @@ Called with no point, `drag` instead surveys the window: every registered destin
 ## Limits
 
 - A SwiftUI control without `plumeID` is invisible to `list` and `invoke`. Add the modifier; never a bare `.accessibilityIdentifier`.
+- **A popup list's rows need their own `plumeID`, with `label:` and `invoke:` set to the closure the row's tap runs**, or a driver can only accept the selected one with Tab. The composer's `composer-mention-row` (labelled by issue identifier, `#123`, path, or filter such as `file:`) and `composer-slash-row` (labelled by command, `/cd`) follow this; `value: "selected"` marks the highlighted row, and `invoke target='{"id":"composer-slash-row","label":"/cd"}'` picks one. A panel kept mounted while it animates away takes `plumeControlsHidden`, so its rows are not listed. The bash-command chip's X is `composer-command-mode-exit-button`.
 - **`readText` cannot see a plain SwiftUI `Text`.** On a control it returns the registered `value`, else the AppKit text inside its frame, else its `label`, and a SwiftUI `Text` outside the chat list draws no AppKit view. A control whose text a driver needs passes it as `value:`, or registers a `Color.clear` twin with it when `value` already holds state, as `home-reviews-group-title` does.
 - Views hidden by SwiftUI opacity outside a tab (not via `plumeControlsHidden`) still appear in `hierarchy`; their NSViews are not hidden.
 - `invoke` of a bare `Button` is a click, so it needs the control to be on screen and unobscured. Pass `invoke:` at sites where that matters.

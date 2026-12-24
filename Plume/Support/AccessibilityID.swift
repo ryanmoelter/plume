@@ -476,6 +476,10 @@ enum AccessibilityID {
     static let composerMentionMenu = "composer-mention-menu"
     /// One per row; `label` is the issue identifier, `#123`, or the path.
     static let composerMentionRow = "composer-mention-row"
+    static let composerSlashMenu = "composer-slash-menu"
+    /// One per row; `label` is the command with its prefix, `/cd`.
+    static let composerSlashRow = "composer-slash-row"
+    static let composerCommandModeExitButton = "composer-command-mode-exit-button"
     static let composerModelControl = "composer-model-control"
     static let composerProviderOption = "composer.provider.option"
     static let composerEffortControl = "composer-effort-control"

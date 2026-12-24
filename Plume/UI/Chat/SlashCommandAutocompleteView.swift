@@ -27,6 +27,7 @@ struct SlashCommandAutocompleteView: View, ThemedView {
             footer: isRemembered ? "From the last session — not yet confirmed by Claude Code" : nil,
             row: row
         )
+        .plumeID(AccessibilityID.composerSlashMenu)
     }
 
     private func row(_ index: Int, _ command: SlashCommand) -> some View {
@@ -51,5 +52,11 @@ struct SlashCommandAutocompleteView: View, ThemedView {
             }
             Spacer(minLength: 0)
         }
+        .plumeID(
+            AccessibilityID.composerSlashRow,
+            label: "\(tokenPrefix)\(command.name)",
+            value: index == selectedIndex ? "selected" : nil,
+            invoke: { onSelect(index) }
+        )
     }
 }
