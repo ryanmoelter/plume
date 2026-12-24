@@ -740,6 +740,8 @@ enum AccessibilityID {
     static let messageRollbackButton = "message-rollback-button"
     static let messageForkButton = "message-fork-button"
     static let rewindFailureToast = "rewind-failure-toast"
+    static let chatErrorBanner = "chat-error-banner"
+    static let restartRefusalToast = "restart-refusal-toast"
     static let messageForkMarker = "message-fork-marker"
     /// A child session's reply that reached its parent, labelled with the message id.
     static let messageSentToParentTag = "message-sent-to-parent-tag"

@@ -5,7 +5,7 @@ import SwiftData
 /// `TurnInFlightMarkers` entry while a turn runs, and it resumes an early stop
 /// whose process is gone by relaunching.
 ///
-/// A tab's first launch after Plume relaunches finds a turn the relaunch cut
+/// A tab's first launch to start after Plume relaunches finds a turn the relaunch cut
 /// off from that marker, and shows the stopped-early banner. With the setting
 /// on, it also resumes the turn on its own, if the turn was active within
 /// `recentWindow`.
@@ -13,8 +13,9 @@ import SwiftData
 enum TurnCutOff {
     static let recentWindow: TimeInterval = 30 * 60
 
-    /// Tabs whose marker this run has read. Only a tab's first launch can find
-    /// a turn from before the relaunch; a later one would find this run's.
+    /// Tabs whose marker this run has read. Only a tab's first launch to start
+    /// can find a turn from before the relaunch; a later one would find this
+    /// run's.
     private static var checkedTabs: Set<UUID> = []
 
     /// The returned task reads the marker and shows what it finds.
@@ -41,7 +42,7 @@ enum TurnCutOff {
             if session.queue.isEmpty { session.requeue([continuing]) }
             relaunch(tab)
         }
-        guard checkedTabs.insert(tabID).inserted, isResuming, !session.hasExited else { return nil }
+        guard !session.hasExited, checkedTabs.insert(tabID).inserted, isResuming else { return nil }
         let sessionID = tab.agentSessionID
         return Task { [weak session] in
             guard let since = await markers.start(tabID: tabID) else { return }

@@ -88,7 +88,7 @@ final class TabDirectoryStore {
         directories[tab.id] ?? Self.existingFolder(tab.workingDirectoryPath) ?? startingDirectory(for: task, excluding: tab.id)
     }
 
-    static func existingFolder(_ path: String?) -> String? {
+    nonisolated static func existingFolder(_ path: String?) -> String? {
         guard let path else { return nil }
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else {

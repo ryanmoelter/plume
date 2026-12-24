@@ -93,11 +93,17 @@ enum AgentLauncher {
 
     /// Ends the tab's process and starts a new one on the same transport,
     /// resuming the same conversation, so the CLI rereads its settings,
-    /// skills and MCP servers.
+    /// skills and MCP servers. A running session that couldn't start again
+    /// keeps running, and says why.
     static func refresh(task: WorkTask, tab: TaskTab) {
         switch (tab.provider, tab.transport) {
         case (.claudeCode, .headless):
-            if !restartHeadless(task: task, tab: tab) { relaunchHeadless(task: task, tab: tab) }
+            let running = AgentSessionManager.shared.existingSession(for: tab.id) as? HeadlessSession
+            switch restartHeadless(task: task, tab: tab) {
+            case .restarting: break
+            case .nothingToResume: relaunchHeadless(task: task, tab: tab)
+            case .refused(let refusal): running?.refuseRestart(refusal)
+            }
         case (.codex, .headless), (.antigravity, .headless):
             relaunchHeadless(task: task, tab: tab)
         case (_, .terminal):
@@ -139,7 +145,10 @@ enum AgentLauncher {
             AgentSessionManager.shared.closeSession(for: tab.id)
             antigravity.onHostMessagesReturned = savedReturned
         } else if previous != nil {
-            AgentSessionManager.shared.closeSession(for: tab.id)
+            AgentSessionManager.shared.closeSession(
+                for: tab.id,
+                keepsCutOffTurn: (previous as? HeadlessSession)?.neverLaunched == true
+            )
         }
         let launching: (() -> Void)? = opening.hasContent
             ? { launch(blocks: opening, task: task, tab: tab, resumeSessionID: tab.agentSessionID) }
@@ -189,27 +198,26 @@ enum AgentLauncher {
 
     /// Restarts a running headless session so it relaunches with the tab's
     /// current settings. The resumed process starts only once the old one
-    /// has exited.
-    ///
-    /// False when nothing would launch, leaving the old session running:
-    /// no running session, no conversation to resume, or a launch the
-    /// pre-flight checks would refuse.
-    @discardableResult
+    /// has exited. Any result but `.restarting` leaves the session as it was.
     static func restartHeadless(
         task: WorkTask,
         tab: TaskTab,
-        isTrusted: (String) -> Bool = { ClaudeTrustStore.isTrusted($0) }
-    ) -> Bool {
+        isTrusted: (String) -> Bool = { ClaudeTrustStore.isTrusted($0) },
+        isCLIAvailable: () -> Bool = { ClaudeCLILocator.isAvailable() }
+    ) -> HeadlessRestart {
         guard let previous = AgentSessionManager.shared.existingSession(for: tab.id) as? HeadlessSession,
               !previous.hasExited
-        else { return false }
+        else { return .nothingToResume }
         persistLiveSettings(of: previous, to: tab)
-        guard let sessionID = tab.agentSessionID, !sessionID.isEmpty,
-              let workingDirectory = claudeLaunchDirectory(for: tab, resumeSessionID: sessionID),
-              TabDirectoryStore.existingFolder(workingDirectory) != nil,
-              isTrusted(workingDirectory),
-              ClaudeCLILocator.isAvailable()
-        else { return false }
+        guard let workingDirectory = claudeLaunchDirectory(for: tab, resumeSessionID: tab.agentSessionID) else {
+            return .refused(.noFolder)
+        }
+        guard TabDirectoryStore.existingFolder(workingDirectory) != nil else {
+            return .refused(.missingFolder(path: workingDirectory))
+        }
+        guard isTrusted(workingDirectory) else { return .refused(.untrustedFolder(path: workingDirectory)) }
+        guard isCLIAvailable() else { return .refused(.missingCLI) }
+        guard let sessionID = tab.agentSessionID, !sessionID.isEmpty else { return .nothingToResume }
         let exiting = previous.stopForRestart()
         Task { [weak tab] in
             await exiting?.waitUntilExited()
@@ -222,7 +230,7 @@ enum AgentLauncher {
             resume(task: tab.task ?? task, tab: tab, inheriting: previous, queued: previous.queue)
             ChildSessionCoordinator.shared.childRestarted(tab)
         }
-        return true
+        return .restarting
     }
 
     private static func queue(of session: (any AgentSession)?) -> [QueuedMessage] {
@@ -363,6 +371,7 @@ enum AgentLauncher {
         // the trust flag here — that would grant the very trust the prompt
         // exists to ask for.
         guard let workingDirectory = claudeLaunchDirectory(for: tab, resumeSessionID: resumeSessionID) else { return }
+        let isResuming = resumeSessionID != nil && fork == nil && !blocks.hasContent
 
         guard TabDirectoryStore.existingFolder(workingDirectory) != nil else {
             // Trusting a folder relaunches with the held message as `blocks`.
@@ -375,7 +384,8 @@ enum AgentLauncher {
             // Its queue can hold a child session's note, which goes back to
             // the coordinator if the user removes it.
             ChildSessionCoordinator.shared.attach(to: session, task: task, tab: tab)
-            session.failToLaunch(failure: .missingDirectory(path: workingDirectory))
+            session.failToLaunch(failure: .missingDirectory(path: workingDirectory, isFork: fork != nil))
+            attachTurnRecovery(to: session, tab: tab, isResuming: isResuming)
             session.requeue([refused, blocks].compactMap { $0 }.filter(\.hasContent).map { QueuedMessage(parts: [.user($0)]) })
             return
         }
@@ -391,6 +401,7 @@ enum AgentLauncher {
                 initialEffort: tab.effort ?? AppSettings.shared.defaultEffort
             ) as? HeadlessSession
             session?.failToLaunch(failure: .untrustedDirectory(path: workingDirectory))
+            if let session { attachTurnRecovery(to: session, tab: tab, isResuming: isResuming) }
             return
         }
         UntrustedDirectoryStore.shared.clear(tabID: tab.id)
@@ -407,6 +418,7 @@ enum AgentLauncher {
             )
             guard let session = existing as? HeadlessSession else { return }
             session.failToLaunch(reason: "claude: command not found")
+            attachTurnRecovery(to: session, tab: tab, isResuming: isResuming)
             return
         }
 
@@ -487,13 +499,19 @@ enum AgentLauncher {
                 break
             }
         }
+        attachTurnRecovery(to: session, tab: tab, isResuming: isResuming)
+        if blocks.hasContent {
+            session.submit(blocks: blocks)
+        }
+    }
+
+    /// A session that failed to launch needs this too: it can inherit a
+    /// banner whose Continue has to relaunch the tab.
+    private static func attachTurnRecovery(to session: HeadlessSession, tab: TaskTab, isResuming: Bool) {
         if tab.isPlumeSubagent {
             session.turnRecovery.isEnabled = false
         } else {
-            TurnCutOff.attach(to: session, tab: tab, isResuming: resumeSessionID != nil && fork == nil && !blocks.hasContent)
-        }
-        if blocks.hasContent {
-            session.submit(blocks: blocks)
+            TurnCutOff.attach(to: session, tab: tab, isResuming: isResuming)
         }
     }
 
@@ -730,39 +748,20 @@ enum AgentLauncher {
         )
     }
 
-    /// A resume runs from where the session was launched, not from where the
-    /// tab is now. The CLI moves a session back into a worktree it entered with
-    /// `EnterWorktree` itself, and refuses to resume from inside that worktree
-    /// when git can't confirm it is one. A session `/cd` moved is the exception: a
-    /// resume doesn't restore that move, so it runs from the folder moved to,
-    /// unless that folder is inside such a worktree.
-    ///
-    /// The CLI finds a session by id from any folder, so a deleted launch
-    /// folder falls back to the tab's own, even inside such a worktree. With
-    /// neither left, this returns the missing launch folder, for the caller to
-    /// name.
     static func claudeLaunchDirectory(for tab: TaskTab, resumeSessionID: String?) -> String? {
-        let current = TabDirectoryStore.shared.directory(for: tab)
-        guard let resumeSessionID, !resumeSessionID.isEmpty else { return current }
-        let recordedTranscript = tab.sessionJSONLPath.flatMap {
-            SessionJSONLReader.hasContent(atPath: $0) ? $0 : nil
-        }
-        let transcript = recordedTranscript ?? SessionJSONLReader.locateTranscript(sessionID: resumeSessionID)
-        if let moved = tab.movedDirectory(forSession: resumeSessionID),
-           !SessionJSONLReader.isInsideActiveWorktree(moved, transcriptPath: transcript) {
-            return moved
-        }
-        let launched = transcript.flatMap(SessionJSONLReader.launchDirectory(atPath:))
-        return TabDirectoryStore.existingFolder(launched)
-            ?? TabDirectoryStore.existingFolder(current)
-            ?? launched ?? current
+        ClaudeLaunchFolder(tab: tab, resumeSessionID: resumeSessionID).resolve()
     }
 
     /// Whether launching `tab` would only report its missing folder.
-    static func hasNoFolderToResumeFrom(_ tab: TaskTab) -> Bool {
-        guard tab.provider == .claudeCode,
-              let directory = claudeLaunchDirectory(for: tab, resumeSessionID: tab.agentSessionID)
-        else { return false }
-        return TabDirectoryStore.existingFolder(directory) == nil
+    static func hasNoFolderToResumeFrom(
+        _ tab: TaskTab,
+        resolve: @escaping @Sendable (ClaudeLaunchFolder) -> String? = { $0.resolve() }
+    ) async -> Bool {
+        guard tab.provider == .claudeCode else { return false }
+        let folder = ClaudeLaunchFolder(tab: tab, resumeSessionID: tab.agentSessionID)
+        return await Task.detached {
+            guard let directory = resolve(folder) else { return false }
+            return TabDirectoryStore.existingFolder(directory) == nil
+        }.value
     }
 }

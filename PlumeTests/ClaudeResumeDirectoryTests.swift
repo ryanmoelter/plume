@@ -219,20 +219,205 @@ struct ClaudeResumeDirectoryTests {
         #expect(try session(of: tab).onHostMessagesReturned != nil)
     }
 
+    private func runningSession(for tab: TaskTab) throws -> HeadlessSession {
+        let task = try #require(tab.task)
+        return try #require(AgentSessionManager.shared.session(
+            for: tab.id, taskID: task.id, provider: .claudeCode, initialEffort: nil
+        ) as? HeadlessSession)
+    }
+
     @Test func aRestartWithNoFolderLeavesTheSessionRunning() throws {
         let tab = makeTab()
         let task = try #require(tab.task)
         tab.agentSessionID = "no-such-session-\(UUID())"
-        let running = AgentSessionManager.shared.session(for: tab.id, taskID: task.id, provider: .claudeCode, initialEffort: nil)
+        let running = try runningSession(for: tab)
         defer { forget(tab) }
 
-        #expect(!AgentLauncher.restartHeadless(task: task, tab: tab, isTrusted: { _ in true }))
+        let result = AgentLauncher.restartHeadless(
+            task: task, tab: tab, isTrusted: { _ in true }, isCLIAvailable: { true }
+        )
+
+        #expect(result == .refused(.missingFolder(path: worktree)))
         #expect(try session(of: tab) === running)
         #expect(!running.hasExited)
-        #expect(try !session(of: tab).isRestarting)
+        #expect(!running.isRestarting)
     }
 
-    @Test func onlyATabWithNoFolderLeftReportsItOnOpening() throws {
+    @Test(arguments: [true, false])
+    func refreshingWithNoFolderKeepsTheSessionAndSaysWhy(hasConversation: Bool) throws {
+        let tab = makeTab()
+        let task = try #require(tab.task)
+        if hasConversation { tab.agentSessionID = "no-such-session-\(UUID())" }
+        let running = try runningSession(for: tab)
+        running.requeue([QueuedMessage(parts: [.user([.text("waiting")])])])
+        defer { forget(tab) }
+
+        AgentLauncher.refresh(task: task, tab: tab)
+
+        #expect(try session(of: tab) === running)
+        #expect(!running.hasExited)
+        #expect(running.queue.count == 1)
+        #expect(running.restartRefusal == .missingFolder(path: worktree))
+        #expect(running.restartRefusal?.message.contains(worktree) == true)
+    }
+
+    @Test func refreshingInAnUntrustedFolderKeepsTheSessionAndSaysWhy() throws {
+        let tab = makeTab()
+        let task = try #require(tab.task)
+        let folder = try makeFolder()
+        tab.agentSessionID = "no-such-session-\(UUID())"
+        tab.workingDirectoryPath = folder.path
+        let running = try runningSession(for: tab)
+        defer {
+            forget(tab)
+            try? FileManager.default.removeItem(at: folder)
+        }
+
+        AgentLauncher.refresh(task: task, tab: tab)
+
+        #expect(try session(of: tab) === running)
+        #expect(!running.hasExited)
+        #expect(running.restartRefusal == .untrustedFolder(path: folder.path))
+    }
+
+    @Test func aRefusedRestartNowKeepsTheSideQuestionAndSaysWhy() throws {
+        let tab = makeTab()
+        tab.agentSessionID = "no-such-session-\(UUID())"
+        let running = try runningSession(for: tab)
+        running.debugLineSink = { _ in }
+        defer { forget(tab) }
+        running.askSideQuestion("Why?")
+        running.restartWhenIdle { false }
+        #expect(AdditionalDirectoryStore.canRestartNow(running))
+
+        AdditionalDirectoryStore.restartNow(tab)
+
+        #expect(running.restartBlockers == [.sideQuestion])
+        #expect(running.restartRefusal == .missingFolder(path: worktree))
+    }
+
+    @Test func aMissingCLIRefusesTheRestart() throws {
+        let tab = makeTab()
+        let task = try #require(tab.task)
+        let folder = try makeFolder()
+        tab.agentSessionID = "no-such-session-\(UUID())"
+        tab.workingDirectoryPath = folder.path
+        let running = try runningSession(for: tab)
+        defer {
+            forget(tab)
+            try? FileManager.default.removeItem(at: folder)
+        }
+
+        let result = AgentLauncher.restartHeadless(
+            task: task, tab: tab, isTrusted: { _ in true }, isCLIAvailable: { false }
+        )
+
+        #expect(result == .refused(.missingCLI))
+        #expect(!running.isRestarting)
+    }
+
+    @Test func refreshingAnExitedSessionRelaunchesIt() throws {
+        let tab = makeTab()
+        let task = try #require(tab.task)
+        tab.agentSessionID = "no-such-session-\(UUID())"
+        let exited = try runningSession(for: tab)
+        exited.failToLaunch(reason: "boom")
+        defer { forget(tab) }
+
+        AgentLauncher.refresh(task: task, tab: tab)
+
+        #expect(try session(of: tab) !== exited)
+        #expect(try session(of: tab).startFailure == .missingDirectory(path: worktree))
+    }
+
+    @Test func sendingWithNoFolderKeepsNamingItWhileTheMessageWaits() throws {
+        let tab = makeTab()
+        let task = try #require(tab.task)
+        tab.agentSessionID = "no-such-session-\(UUID())"
+        defer { forget(tab) }
+        AgentLauncher.launch(message: nil, task: task, tab: tab, resumeSessionID: tab.agentSessionID)
+
+        AgentLauncher.relaunchHeadless(task: task, tab: tab)?.submit(blocks: [.text("Hello")])
+
+        let failed = try session(of: tab)
+        #expect(failed.lastError == ChatStartFailure.missingDirectory(path: worktree).detail)
+        #expect(failed.queuedMessages.map(\.plainText) == ["Hello"])
+    }
+
+    /// The untrusted folder stands in for a launch that starts, which would
+    /// need a real CLI: it closes the failed session the same way.
+    @Test func reconnectingAfterAMissingFolderKeepsTheCutOffTurnsMarker() async throws {
+        let tab = makeTab()
+        let task = try #require(tab.task)
+        let folder = try makeFolder()
+        try FileManager.default.removeItem(at: folder)
+        tab.workingDirectoryPath = folder.path
+        tab.agentSessionID = "no-such-session-\(UUID())"
+        defer {
+            forget(tab)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let since = Date(timeIntervalSince1970: 1_797_335_400)
+        TurnInFlightMarkers.shared.record(since, tabID: tab.id)
+        AgentLauncher.launch(message: nil, task: task, tab: tab, resumeSessionID: tab.agentSessionID)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+        AgentLauncher.relaunchHeadless(task: task, tab: tab)
+
+        #expect(try session(of: tab).startFailure == .untrustedDirectory(path: folder.path))
+        #expect(await TurnInFlightMarkers.shared.start(tabID: tab.id) == since)
+
+        AgentSessionManager.shared.closeSession(for: tab.id)
+        #expect(await TurnInFlightMarkers.shared.start(tabID: tab.id) == nil)
+    }
+
+    /// The restored folder is untrusted, which shows Continue relaunched
+    /// without starting a real CLI.
+    @Test func continuingAfterARelaunchWithNoFolderTriesAgainAndKeepsTheContinue() throws {
+        let tab = makeTab()
+        let task = try #require(tab.task)
+        let folder = try makeFolder()
+        try FileManager.default.removeItem(at: folder)
+        tab.workingDirectoryPath = folder.path
+        tab.agentSessionID = "no-such-session-\(UUID())"
+        defer {
+            forget(tab)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let cutOff = try runningSession(for: tab)
+        cutOff.failToLaunch(reason: "boom")
+        cutOff.turnRecovery.autoContinuesStoppedReplies = { false }
+        cutOff.turnRecovery.show(.stoppedEarly(.exitedMidTurn), error: "boom")
+        AgentLauncher.relaunchHeadless(task: task, tab: tab)
+        let failed = try session(of: tab)
+        #expect(failed.startFailure == .missingDirectory(path: folder.path))
+        #expect(failed.turnRecovery.reason == .stoppedEarly(.exitedMidTurn))
+        #expect(failed.turnRecovery.autoContinueTask == nil)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+        failed.turnRecovery.continueNow()
+
+        #expect(try session(of: tab).startFailure == .untrustedDirectory(path: folder.path))
+        #expect(try session(of: tab).queue.map(\.isRecoveryContinue) == [true])
+    }
+
+    @Test func aForkWithNoFolderOffersNoReconnect() throws {
+        let tab = makeTab()
+        let task = try #require(tab.task)
+        defer { forget(tab) }
+
+        AgentLauncher.launch(
+            blocks: [], task: task, tab: tab, resumeSessionID: "no-such-session-\(UUID())",
+            fork: HeadlessCommand.Fork(newSessionID: "fork", cutAfterMessageUUID: nil)
+        )
+
+        let failure = try #require(try session(of: tab).startFailure)
+        #expect(failure.remedy == .closeTab)
+        #expect(failure.replacesInheritedHistory)
+        #expect(failure.detail?.contains(worktree) == true)
+    }
+
+    @Test func onlyATabWithNoFolderLeftReportsItOnOpening() async throws {
         let tab = makeTab()
         let folder = try makeFolder()
         let url = try writeTranscript([#"{"type":"user","cwd":"\#(folder.path)"}"#])
@@ -240,11 +425,22 @@ struct ClaudeResumeDirectoryTests {
         tab.agentSessionID = "abc"
         tab.sessionJSONLPath = url.path
 
-        #expect(!AgentLauncher.hasNoFolderToResumeFrom(tab))
+        #expect(await !AgentLauncher.hasNoFolderToResumeFrom(tab))
         try FileManager.default.removeItem(at: folder)
-        #expect(AgentLauncher.hasNoFolderToResumeFrom(tab))
+        #expect(await AgentLauncher.hasNoFolderToResumeFrom(tab))
         tab.provider = .codex
-        #expect(!AgentLauncher.hasNoFolderToResumeFrom(tab))
+        #expect(await !AgentLauncher.hasNoFolderToResumeFrom(tab))
+    }
+
+    @Test func theOpeningCheckReadsTheTranscriptOffTheMainThread() async {
+        let tab = makeTab()
+        tab.agentSessionID = "abc"
+
+        let readOffMain = await AgentLauncher.hasNoFolderToResumeFrom(tab) { _ in
+            Thread.isMainThread ? nil : "/no-such-folder"
+        }
+
+        #expect(readOffMain)
     }
 
     private func session(of tab: TaskTab) throws -> HeadlessSession {

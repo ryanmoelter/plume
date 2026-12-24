@@ -74,11 +74,15 @@ enum AdditionalDirectoryStore {
 
     /// Applies a waiting change at once, ending whatever background work
     /// held it. A side question still waiting is failed, since the new
-    /// process will never answer it.
+    /// process will never answer it. A restart that is refused changes nothing
+    /// and says why.
     static func restartNow(_ tab: TaskTab) {
         guard let session = runningSession(of: tab), canRestartNow(session), let task = tab.task else { return }
-        session.abandonUnansweredSideQuestions()
-        AgentLauncher.restartHeadless(task: task, tab: tab)
+        switch AgentLauncher.restartHeadless(task: task, tab: tab) {
+        case .restarting: session.abandonUnansweredSideQuestions()
+        case .refused(let refusal): session.refuseRestart(refusal)
+        case .nothingToResume: break
+        }
     }
 
     private static func update(_ tab: TaskTab, to paths: [String]) {
@@ -124,7 +128,7 @@ enum AdditionalDirectoryStore {
         }
         session.restartWhenIdle { [weak tab] in
             guard let tab, let task = tab.task else { return false }
-            return AgentLauncher.restartHeadless(task: task, tab: tab)
+            return AgentLauncher.restartHeadless(task: task, tab: tab) == .restarting
         }
     }
 }
