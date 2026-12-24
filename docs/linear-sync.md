@@ -64,7 +64,9 @@ Linear limits `searchIssues` to 30 requests per minute, apart from the general b
 
 ## Issues browser
 
-Issues reads the selected workspace directly. Current Cycle asks for issues whose cycle is active across the workspace’s teams. Assigned to Me asks for the API key owner’s issues, including completed work outside the cache’s retention window. Both lists exclude archived and trashed issues. Plume requests 100 issues per page, newest update first, and deduplicates by issue ID.
+Issues reads the selected workspace directly. Current Cycle asks for issues whose cycle is active across the workspace’s teams. Assigned to Me asks for the API key owner’s issues, including completed work outside the cache’s retention window. Both lists exclude archived and trashed issues. Plume requests 100 issues per page, newest update first, and deduplicates by issue ID. A first visit shows each page as it arrives and stops after 3 pages (`IssuesState.pagesPerLoad`). Load More, at the end of the list, reads up to 3 more. A refresh keeps the old rows until it finishes, then shows the newest 3 pages. Sorting covers the loaded rows only.
+
+Reading an issue updates its row in the list. It restarts a list request in progress only when the read adds the issue to the list or removes it. A saved change always restarts one, because the request may have read the issue before the change.
 
 An issue tab loads the full description, labels, attachments, comments, change history, and the owning team’s workflow states, members, projects, and current and future cycles. The activity timeline combines issue creation, changes and comments by date. Plume reads both directions of issue relations and deduplicates related issues by ID. Each connection has its own cursor. Further requests skip connections that have returned their final page.
 
@@ -73,6 +75,10 @@ Plume uses the team’s [estimate settings](https://linear.app/docs/issue-proper
 The label menu combines team and workspace labels by ID. It includes child labels with their group names and excludes groups themselves. Plume sends only the ID to add or remove, so a concurrent change to another label survives. Due dates use Linear’s calendar day (`YYYY-MM-DD`) without a time zone. The returned cycle’s `isActive` determines Current Cycle membership, including when Linear assigns a cycle automatically.
 
 Plume sends each change by issue ID to the selected workspace. It merges detail and update responses into the sync cache and shows new comments after Linear accepts them. The cache stores the description summary only. Comments and full descriptions stay in memory.
+
+A write can succeed even though its reply never arrives, so Plume reads the issue again after a failed write too. Each comment carries an ID that Plume generates. Posting the same text again after a failure reuses the ID, so Linear can't store the comment twice. Linear documents no error code for an ID already in use. When Linear refuses a comment, Plume looks the ID up and treats a match as success.
+
+`DraftStore` keeps an unsent comment, with the ID of its last attempt, per workspace, Linear user and issue. The draft outlives the issue's tab, its window and the app. Removing the account or connecting a different Linear user deletes it. Replacing the key of the same user keeps drafts and reloads the list and open issues.
 
 Read access is enough to browse. To edit properties or post a comment, use a key that permits the operation on that team. An HTTP 403 on a write leaves sync and reads available.
 
@@ -89,8 +95,9 @@ The fixture replaces the browser’s client only. Other Linear features still us
 - `standard` includes APP-123 with a timeline, related issues, a project, comments, labels and a link, an unassigned issue, another team member’s issue, a completed issue, and assigned work outside the cycle.
 - `long-list` adds 40 issues with distinct update times so you can check sorting and scrolling.
 - `standard` uses extended T-shirt sizes and allows zero. `fibonacci` uses five numeric values. `no-estimates` disables estimates. APP-123 starts in Cycle 24. Move it to Cycle 25 to see it leave Current Cycle.
+- `assigned-history` adds 450 completed issues to Assigned to Me, enough for Load More.
 - `empty` returns no issues. `error` fails the list request. `read-only` rejects writes.
-- `PLUME_ISSUES_FAIL=list|detail|update|comment` fails one operation. `PLUME_ISSUES_DELAY_MS=500` delays each operation.
+- `PLUME_ISSUES_FAIL` takes a comma-separated list of operations to fail: `list`, `detail`, `update` or `comment`. `update-reply` and `comment-reply` save the change, then lose the reply. `PLUME_ISSUES_DELAY_MS=500` delays each operation.
 - `PLUME_ISSUES_REMOTE_COMMENT="Please review"` adds another member’s comment after the first detail read. Refresh to see it.
 
 Add scenarios to `LinearBrowserFixture.init` and cover them in `LinearBrowserFixtureTests`. The fixture uses Linear’s “Entity not found: Issue” message. Other refusals use local approximations.
