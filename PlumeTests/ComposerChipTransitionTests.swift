@@ -5,7 +5,7 @@ import Testing
 @testable import Plume
 
 /// Which chip changes animate, and how: a change that keeps every line break
-/// slides the rest of its line, and anything else crossfades.
+/// slides the rest of its line, and anything else doesn't animate.
 struct ComposerChipTransitionTests {
     typealias T = ComposerChipTransition
 
@@ -75,7 +75,7 @@ struct ComposerChipTransitionTests {
         #expect(mayChange("a @X-1 b", at: 6, deleting: 1, typing: "", chips: [NSRange(location: 2, length: 4)]))
     }
 
-    // MARK: plan
+    // MARK: slides
 
     private let visible = CGRect(x: 0, y: 0, width: 300, height: 100)
     private let columnEnd: CGFloat = 290
@@ -96,15 +96,14 @@ struct ComposerChipTransitionTests {
         (0..<count).map { T.ChangedSpan(old: NSRange(location: $0 * 10, length: 4), new: NSRange(location: $0 * 10, length: 4), touchesEdit: false) }
     }
 
-    private func plan(old: [T.SpanGeometry], new: [T.SpanGeometry], newLines: [T.LineGeometry]? = nil, motion: Bool = true, touches: Bool = false) -> T.Plan? {
+    private func slides(old: [T.SpanGeometry], new: [T.SpanGeometry], newLines: [T.LineGeometry]? = nil, touches: Bool = false) -> [T.LineSlide]? {
         var spans = changed(old.count)
         if touches { spans[0].touchesEdit = true }
-        return T.plan(
+        return T.slides(
             old: T.Geometry(lines: threeLines, spans: old),
             new: T.Geometry(lines: newLines ?? threeLines, spans: new),
             spans: spans,
             edit: nil,
-            allowsMotion: motion,
             visibleRect: visible,
             columnEnd: columnEnd
         )
@@ -112,8 +111,7 @@ struct ComposerChipTransitionTests {
 
     @Test(arguments: [(oldEnd: 80.0, newEnd: 120.0), (oldEnd: 120.0, newEnd: 80.0)])
     func aChipGrowingOrShrinkingSlidesTheRestOfItsLine(oldEnd: CGFloat, newEnd: CGFloat) throws {
-        let result = try #require(plan(old: [span(50, oldEnd)], new: [span(50, newEnd)]))
-        guard case .slide(let lines) = result else { Issue.record("expected a slide, got \(result)"); return }
+        let lines = try #require(slides(old: [span(50, oldEnd)], new: [span(50, newEnd)]))
         #expect(lines.count == 1)
         #expect(lines[0].hole == CGRect(x: 50, y: 0, width: 250, height: 16))
         #expect(lines[0].chips == [T.ChipSlide(old: CGRect(x: 50, y: 0, width: oldEnd - 50, height: 16), new: CGRect(x: 50, y: 0, width: newEnd - 50, height: 16))])
@@ -122,37 +120,22 @@ struct ComposerChipTransitionTests {
     }
 
     @Test func twoChipsOnALineSlideTheTextBetweenThem() throws {
-        let result = try #require(plan(old: [span(20, 40), span(100, 120)], new: [span(20, 60), span(120, 150)]))
-        guard case .slide(let lines) = result else { Issue.record("expected a slide, got \(result)"); return }
+        let lines = try #require(slides(old: [span(20, 40), span(100, 120)], new: [span(20, 60), span(120, 150)]))
         #expect(lines[0].runs.map(\.dx) == [20, 30])
         #expect(lines[0].runs.first?.source == CGRect(x: 60, y: 0, width: 60, height: 16))
     }
 
-    @Test func newLineBreaksCrossfade() throws {
+    @Test func newLineBreaksDoNotSlide() {
         let rewrapped = [line(0, start: 0, length: 18), line(1, start: 18, length: 22), line(2, start: 40, paragraph: 40)]
-        let result = try #require(plan(old: [span(50, 80)], new: [span(50, 120)], newLines: rewrapped))
-        #expect(result == .crossfade(region: CGRect(x: 0, y: 0, width: 300, height: 32)))
+        #expect(slides(old: [span(50, 80)], new: [span(50, 120)], newLines: rewrapped) == nil)
     }
 
-    @Test func aChipAcrossLinesCrossfades() throws {
-        let result = try #require(plan(old: [span(50, 80)], new: [span(200, 40, endLine: 1)]))
-        guard case .crossfade = result else { Issue.record("expected a crossfade, got \(result)"); return }
+    @Test func aChipAcrossLinesDoesNotSlide() {
+        #expect(slides(old: [span(50, 80)], new: [span(200, 40, endLine: 1)]) == nil)
     }
 
-    @Test func aTallerParagraphCrossfadesToTheBottom() throws {
-        let taller = [line(0, start: 0), line(1, start: 20), line(2, start: 30, length: 10), line(3, start: 40, paragraph: 40)]
-        let result = try #require(plan(old: [span(50, 80)], new: [span(50, 120)], newLines: taller))
-        #expect(result == .crossfade(region: CGRect(x: 0, y: 0, width: 300, height: 100)))
-    }
-
-    @Test func withoutMotionEveryChangeCrossfades() throws {
-        let result = try #require(plan(old: [span(50, 80)], new: [span(50, 120)], motion: false))
-        #expect(result == .crossfade(region: CGRect(x: 0, y: 0, width: 300, height: 32)))
-    }
-
-    @Test func anEditInsideASpanCrossfades() throws {
-        let result = try #require(plan(old: [span(50, 80)], new: [span(50, 120)], touches: true))
-        guard case .crossfade = result else { Issue.record("expected a crossfade, got \(result)"); return }
+    @Test func anEditInsideASpanDoesNotSlide() {
+        #expect(slides(old: [span(50, 80)], new: [span(50, 120)], touches: true) == nil)
     }
 
     @Test func baseRectsLeaveTheHolesOut() {

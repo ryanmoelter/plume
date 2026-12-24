@@ -102,7 +102,7 @@ struct ComposerChipTransitionHostedTests {
 
         #expect(harness.view.referenceChips.isEmpty)
         #expect(harness.transition.captureCount == 2)
-        #expect(harness.transition.lastPlan != nil)
+        #expect(harness.transition.lastSlides != nil)
         #expect(harness.transition.isRunning)
         #expect(harness.transition.hidesText)
         #expect(!harness.overlay.isEmpty)
@@ -174,28 +174,63 @@ struct ComposerChipTransitionHostedTests {
         harness.view.setSelectedRange(NSRange(location: (text as NSString).range(of: "PLUME").location + 2, length: 0))
         try #require(harness.transition.isRunning)
 
-        let changedTop = try #require(harness.transition.lastPlan?.holes.map(\.minY).min())
+        let changedTop = try #require(harness.transition.lastSlides?.map(\.hole.minY).min())
         let (inked, mismatched) = try compareOverlay(harness, above: changedTop)
         #expect(inked > 300)
         #expect(Double(mismatched) < Double(inked) * 0.02, "mismatched \(mismatched) of \(inked) inked pixels")
     }
 
-    @Test func aTransitionSurvivesTheComposerResizing() async throws {
+    @Test func resizingTheComposerEndsTheSlide() async throws {
         let harness = try await Self.makeHarness()
         defer { harness.close() }
         try enterChip(harness)
         try #require(harness.transition.isRunning)
-        let captures = harness.transition.captureCount
 
         harness.host.setFrameSize(NSSize(width: 400, height: 120))
         harness.host.layoutSubtreeIfNeeded()
 
+        #expect(!harness.transition.isRunning)
+        #expect(!harness.transition.hidesText)
+        #expect(harness.overlay.isEmpty)
+    }
+
+    @Test func aColorOnlyRestyleKeepsTheSlide() async throws {
+        let harness = try await Self.makeHarness()
+        defer { harness.close() }
+        let text = "See @PLUME-1 here.\nAnd @PLUME-1 there."
+        harness.setText(text, caret: (text as NSString).length)
+        harness.host.layoutSubtreeIfNeeded()
+        harness.view.setSelectedRange(NSRange(location: (text as NSString).range(of: "PLUME").location + 2, length: 0))
+        try #require(harness.transition.isRunning)
+        let chips = harness.view.referenceChips
+        try #require(chips.count == 1)
+
+        harness.coordinator.referencePalette = ReferenceChipPalette(colors: Palette(colorScheme: .light, definitions: nil), colorScheme: .light, linearStrategy: .themePalette)
+        harness.coordinator.apply(text: text, fontSize: 13, to: harness.view)
+
+        #expect(harness.view.referenceChips != chips)
         #expect(harness.transition.isRunning)
         #expect(harness.transition.hidesText)
-        #expect(harness.transition.captureCount == captures + 1)
-        let (inked, mismatched) = try compareOverlay(harness)
-        #expect(inked > 50)
-        #expect(Double(mismatched) < Double(inked) * 0.1, "mismatched \(mismatched) of \(inked) inked pixels")
+    }
+
+    /// The render server can draw the pieces' first frame at a time before
+    /// the animations begin, and that frame must show the old chip.
+    @Test func aFrameFromBeforeTheSlideBeginsShowsTheOldChip() async throws {
+        let harness = try await Self.makeHarness()
+        defer { harness.close() }
+        try enterChip(harness)
+        let chip = try #require(harness.transition.lastSlides?.first?.chips.first)
+        let content = harness.overlay.content
+        let clips = (content.sublayers ?? []).filter(\.masksToBounds)
+        let begin = try #require(clips.first?.animation(forKey: "opacity")).beginTime
+        content.speed = 0
+        content.timeOffset = begin - 0.005
+        CATransaction.flush()
+
+        let shown = clips.compactMap { $0.presentation() }
+        try #require(shown.count == 2)
+        #expect(shown.map(\.opacity) == [1, 0])
+        #expect(shown.map(\.bounds.width) == [chip.old.width, chip.old.width])
     }
 
     /// Each chip crop sits in a clip whose width goes from the chip's old
@@ -205,10 +240,7 @@ struct ComposerChipTransitionHostedTests {
         let harness = try await Self.makeHarness()
         defer { harness.close() }
         try enterChip(harness)
-        guard case .slide(let lines) = harness.transition.lastPlan, let chip = lines.first?.chips.first else {
-            Issue.record("expected a slide, got \(String(describing: harness.transition.lastPlan))")
-            return
-        }
+        let chip = try #require(harness.transition.lastSlides?.first?.chips.first)
         try #require(chip.new.width < chip.old.width)
 
         let clips = (harness.overlay.content.sublayers ?? []).filter(\.masksToBounds)
@@ -266,10 +298,7 @@ struct ComposerChipTransitionHostedTests {
 
         #expect(harness.view.referenceChips.count == 1)
         #expect(harness.transition.isRunning)
-        guard case .slide = harness.transition.lastPlan else {
-            Issue.record("expected a slide, got \(String(describing: harness.transition.lastPlan))")
-            return
-        }
+        #expect(harness.transition.lastSlides != nil)
     }
 
     @Test func typingProseCapturesNothing() async throws {
@@ -295,16 +324,13 @@ struct ComposerChipTransitionHostedTests {
         harness.host.layoutSubtreeIfNeeded()
         try enterChip(harness)
         try #require(harness.transition.isRunning)
-        let changes = harness.host.backingChanges.count
 
         let container = NSView(frame: root.bounds)
         root.addSubview(container)
         container.addSubview(harness.host)
         harness.host.viewDidChangeBackingProperties()
 
-        #expect(harness.host.backingChanges.count == changes + 1)
-        #expect(harness.host.backingChanges.last?.hasPrefix("scale 2.0 -> 2.0") == true)
-        #expect(harness.transition.isRunning, "\(harness.transition.finishCallers)")
+        #expect(harness.transition.isRunning)
         #expect(harness.transition.hidesText)
     }
 

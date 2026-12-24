@@ -2,7 +2,9 @@ import AppKit
 import QuartzCore
 import os
 
-/// Animates a composer chip turning into text and back, or changing size.
+/// Animates a composer chip turning into text and back, or changing size,
+/// when the change slides along its line. Any other change, and every change
+/// with reduced motion, applies at once.
 /// `MarkdownTextView` and `MarkdownTextCoordinator` call it, and only the
 /// composer sets one, so a markdown tab never animates its chips.
 @MainActor
@@ -26,7 +28,10 @@ protocol ComposerChipTransitioning: AnyObject {
 /// Draws a transition from two bitmaps of the text view, the one before the
 /// change and the one after, on layers in `ComposerChipTransitionOverlay`.
 /// The live text view sits underneath at its final layout, hidden until the
-/// animation ends, so the text itself is never moved by hand.
+/// animation ends, so the text itself is never moved by hand. A change that
+/// moves line breaks or the text's height applies at once: SwiftUI gives the
+/// composer its new height a frame or two late, so no capture would match
+/// what the composer shows.
 @MainActor
 final class ComposerChipTransitionController: ComposerChipTransitioning {
     private weak var textView: MarkdownTextView?
@@ -38,28 +43,20 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
     }
 
     static let duration: CFTimeInterval = 0.18
-    static let reducedMotionDuration: CFTimeInterval = 0.12
 
     #if DEBUG
     /// Replaces the duration, for tests that act mid-transition.
     var durationOverride: CFTimeInterval?
     private(set) var captureCount = 0
-    private(set) var lastPlan: ComposerChipTransition.Plan?
-    /// Who ended each transition, innermost frame first.
-    private(set) var finishCallers: [String] = []
+    private(set) var lastSlides: [ComposerChipTransition.LineSlide]?
     /// Whether the before image hid the text at each after capture.
     private(set) var coveredAtCapture: [Bool] = []
-
-    private static func symbolName(_ frame: String) -> String {
-        let fields = frame.split(separator: " ", omittingEmptySubsequences: true)
-        guard fields.count > 3 else { return frame }
-        return String(fields[3])
-    }
     #endif
 
     var isEnabled: Bool {
         guard let textView else { return false }
         return textView.markdownMetrics != nil && textView.window != nil
+            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && AppSettings.shared.animateChatMotion
     }
 
     var isRunning: Bool { running != nil }
@@ -69,8 +66,7 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         var geometry: ComposerChipTransition.Geometry
         var spans: [ComposerChipTransition.ChangedSpan]
         var edit: ComposerChipTransition.Edit?
-        /// Where the text view's origin sat in the window when captured.
-        var windowOrigin: CGPoint
+        var contentHeight: CGFloat
     }
 
     private struct Pending {
@@ -93,10 +89,10 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
     private struct Running {
         var token: Int
         var selection: [NSRange]
-        var before: Before
+        /// What the scroll view showed when captured.
+        var visibleRect: CGRect
         var startTime: CFTimeInterval
         var duration: CFTimeInterval
-        var allowsMotion: Bool
     }
 
     // MARK: Hooks
@@ -170,30 +166,27 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
 
     func finish() {
         armed = nil
-        guard running != nil else { return }
+        guard let running else { return }
         #if DEBUG
-        let caller = Thread.callStackSymbols.dropFirst().prefix(3).map(Self.symbolName).joined(separator: " < ")
-        finishCallers.append(caller)
-        Log.app.debug("chip-transition finish caller=\(caller, privacy: .public)")
+        let elapsed = CACurrentMediaTime() - running.startTime
+        Log.app.debug("chip-transition finish after \(elapsed, format: .fixed(precision: 3)) of \(running.duration, format: .fixed(precision: 3)) s")
         #endif
-        running = nil
+        self.running = nil
         reveal()
+    }
+
+    /// The captures cover only what the composer showed, so a scroll or a
+    /// resize ends the animation.
+    func finishIfScrolledOrResized() {
+        guard let running, textView?.enclosingScrollView?.documentVisibleRect != running.visibleRect else { return }
+        finish()
     }
 
     private func reveal() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         overlay.clear()
-        overlay.content.removeAllAnimations()
         hiddenView?.alphaValue = 1
-        placedOrigin = nil
-        glideEnd = nil
-        currentGlide = nil
-        outgoing = nil
-        outgoingCut = false
-        ticker?.invalidate()
-        ticker = nil
-        updateOffset()
         CATransaction.commit()
     }
 
@@ -207,118 +200,6 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         if running?.token == token { finish() }
     }
 
-    /// Keeps the pieces over the text they stand for as the text view
-    /// scrolls or the composer resizes. While a transition runs, a move on
-    /// screen glides the pieces there from where they were instead, so they
-    /// end on the live text without a jump.
-    func updateOffset() {
-        guard let textView else { return }
-        let origin = textView.convert(NSPoint.zero, to: overlay)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        overlay.placeContent(at: origin)
-        if let glideEnd {
-            let onScreen = textView.convert(NSPoint.zero, to: nil)
-            if let placedOrigin, placedOrigin != onScreen {
-                let from = overlay.convert(placedOrigin, from: nil)
-                glide(by: CGPoint(x: from.x - origin.x, y: from.y - origin.y), until: glideEnd)
-            }
-            placedOrigin = onScreen
-        }
-        updateFade(origin: origin)
-        CATransaction.commit()
-    }
-
-    private struct Glide {
-        var offset: CGPoint
-        var begin: CFTimeInterval
-        var end: CFTimeInterval
-
-        /// How far the pieces still sit from their place at `time`.
-        func offset(at time: CFTimeInterval) -> CGPoint {
-            guard end > begin else { return .zero }
-            let left = 1 - PieceAnimator.motionProgress(min(1, max(0, (time - begin) / (end - begin))))
-            return CGPoint(x: offset.x * left, y: offset.y * left)
-        }
-    }
-
-    private var currentGlide: Glide?
-
-    #if DEBUG
-    /// Where the pieces show in the window, glide included.
-    var shownOrigin: CGPoint? {
-        guard let placedOrigin else { return nil }
-        let offset = currentGlide?.offset(at: CACurrentMediaTime()) ?? .zero
-        let placed = overlay.convert(placedOrigin, from: nil)
-        return overlay.convert(CGPoint(x: placed.x + offset.x, y: placed.y + offset.y), to: nil)
-    }
-
-    /// The running transition's progress, for logs, since it stays running
-    /// past its duration until Core Animation reports the end.
-    var runningDescription: String {
-        guard let running else { return "no" }
-        let elapsed = CACurrentMediaTime() - running.startTime
-        return String(format: "%.3f of %.3f s", elapsed, running.duration)
-    }
-    #endif
-
-    private func glide(by offset: CGPoint, until end: CFTimeInterval) {
-        let content = overlay.content
-        let now = CACurrentMediaTime()
-        let inFlight = currentGlide?.offset(at: now) ?? .zero
-        let start = CGPoint(x: offset.x + inFlight.x, y: offset.y + inFlight.y)
-        guard end - now > 0.01 else {
-            currentGlide = nil
-            return content.removeAllAnimations()
-        }
-        currentGlide = Glide(offset: start, begin: now, end: end)
-        for (key, value) in [("transform.translation.x", start.x), ("transform.translation.y", start.y)] {
-            let animation = CABasicAnimation(keyPath: key)
-            animation.fromValue = value
-            animation.toValue = 0
-            animation.beginTime = content.convertTime(now, from: nil)
-            animation.duration = end - now
-            animation.timingFunction = PieceAnimator.motion
-            content.add(animation, forKey: key)
-        }
-    }
-
-    /// The part of the text view the composer will show once its height
-    /// fits the new text. Nil uses the visible rect.
-    var restingRect: (() -> CGRect)?
-
-    /// Where the pieces' origin was last placed in the window, while the
-    /// overlay shows.
-    private var placedOrigin: CGPoint?
-    private var glideEnd: CFTimeInterval?
-    /// The old text of a crossfade, faded where the composer's bottom edge
-    /// cuts it.
-    private var outgoing: CALayer?
-    /// Whether the crop of the old text drops lines below it, which the
-    /// after capture, ending at the shrunk composer's bottom, has no room for.
-    private var outgoingCut = false
-    private var ticker: CADisplayLink?
-
-    /// A composer that shrinks below the old text cuts it at its bottom
-    /// edge. A fade there reads as the text leaving, where a hard edge reads
-    /// as a line cut in half.
-    private func updateFade(origin: CGPoint) {
-        guard let outgoing else { return }
-        let height = outgoing.bounds.height
-        let bottom = min(overlay.bounds.maxY - origin.y - outgoing.frame.minY, height)
-        guard outgoingCut || bottom < height - 0.5, height > 0 else {
-            outgoing.mask = nil
-            return
-        }
-        let mask = outgoing.mask as? CAGradientLayer ?? CAGradientLayer()
-        mask.frame = outgoing.bounds
-        mask.colors = [CGColor(gray: 0, alpha: 1), CGColor(gray: 0, alpha: 1), CGColor(gray: 0, alpha: 0)]
-        mask.locations = [0, max(0, bottom - Self.overflowFade) / height, max(0, bottom) / height].map { NSNumber(value: Double($0)) }
-        outgoing.mask = mask
-    }
-
-    static let overflowFade: CGFloat = 12
-
     // MARK: Capture
 
     private static func key(_ chip: ComposerReferenceChip, withLimit: Bool = true) -> ComposerChipTransition.Chip {
@@ -331,16 +212,21 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
     }
 
     private func captureBefore(spans: [ComposerChipTransition.ChangedSpan], edit: ComposerChipTransition.Edit?, in textView: MarkdownTextView) -> Before? {
-        let visible = textView.visibleRect
-        guard visible.width > 0, visible.height > 0 else { return nil }
         // The whole view hides while the overlay shows, so the captures
         // cover all of what it shows.
-        let rect = visible
+        let rect = textView.visibleRect
+        guard rect.width > 0, rect.height > 0 else { return nil }
         let geometry = readGeometry(in: textView, rect: rect, ranges: spans.map(\.old))
         guard geometry.spans.contains(where: { $0.startLine != nil || $0.endLine != nil }),
               let capture = capture(textView, rect)
         else { return nil }
-        return Before(capture: capture, geometry: geometry, spans: spans, edit: edit, windowOrigin: textView.convert(NSPoint.zero, to: nil))
+        return Before(capture: capture, geometry: geometry, spans: spans, edit: edit, contentHeight: contentHeight(of: textView))
+    }
+
+    private func contentHeight(of textView: NSTextView) -> CGFloat {
+        guard let layoutManager = textView.textLayoutManager else { return 0 }
+        layoutManager.ensureLayout(for: layoutManager.documentRange)
+        return layoutManager.usageBoundsForTextContainer.height
     }
 
     private func capture(_ textView: NSView, _ rect: CGRect) -> Capture? {
@@ -418,47 +304,80 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
 
     // MARK: Animation
 
-    private var allowsMotion: Bool {
-        !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && AppSettings.shared.animateChatMotion
-    }
-
     private func start(from before: Before, in textView: MarkdownTextView) {
-        let motion = allowsMotion
-        var duration = (motion ? Self.duration : Self.reducedMotionDuration) * SwitchTransitionStyle.slowFactor
+        let startTime = CACurrentMediaTime()
+        let visible = textView.visibleRect
+        guard visible.width > 0, visible.height > 0,
+              let scrollView = textView.enclosingScrollView,
+              abs(contentHeight(of: textView) - before.contentHeight) < 0.5,
+              let lines = ComposerChipTransition.slides(
+                  old: before.geometry,
+                  new: readGeometry(in: textView, rect: visible, ranges: before.spans.map(\.new)),
+                  spans: before.spans,
+                  edit: before.edit,
+                  visibleRect: visible,
+                  columnEnd: ComposerDecorations.columnEnd(of: textView)
+              )
+        else { return }
+        cover(textView, with: before.capture)
+        guard let after = captureAfter(textView, visible) else { return reveal() }
+        var duration = Self.duration * SwitchTransitionStyle.slowFactor
         #if DEBUG
         if let durationOverride { duration = durationOverride }
+        lastSlides = lines
+        let captureMs = (CACurrentMediaTime() - startTime) * 1000
+        Log.app.debug("chip-transition slide captureMs=\(captureMs, format: .fixed(precision: 1))")
         #endif
-        install(Running(
-            token: 0,
-            selection: textView.selectedRanges.map(\.rangeValue),
-            before: before,
-            startTime: CACurrentMediaTime(),
+
+        nextToken += 1
+        let token = nextToken
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        CATransaction.setCompletionBlock { [weak self] in self?.finish(token: token) }
+        overlay.clear()
+        let animator = PieceAnimator(
             duration: duration,
-            allowsMotion: motion
-        ), in: textView)
+            beginTime: overlay.content.convertTime(startTime, from: nil),
+            layer: overlay.content,
+            before: before.capture,
+            after: after
+        )
+        for base in ComposerChipTransition.baseRects(in: after.rect, excluding: lines.map(\.hole)) {
+            animator.add(animator.piece(after, base))
+        }
+        for line in lines {
+            for chip in line.chips { animator.slide(chip) }
+            for run in line.runs { animator.slide(run) }
+        }
+        CATransaction.commit()
+        running = Running(
+            token: token,
+            selection: textView.selectedRanges.map(\.rangeValue),
+            visibleRect: scrollView.documentVisibleRect,
+            startTime: startTime,
+            duration: duration
+        )
+        // The completion block may never run if the window stops drawing, and
+        // a text view left hidden would hide the draft.
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.25) { [weak self] in
+            self?.finish(token: token)
+        }
     }
 
     /// The text view already shows the new chips, and capturing them can
     /// commit a frame. Until the pieces go up, that frame shows the before
-    /// image over the hidden text instead. A rebuild keeps its pieces.
-    private func coverWithBefore(_ state: Running) {
-        guard overlay.isEmpty, let textView else { return }
+    /// image over the hidden text instead.
+    private func cover(_ textView: MarkdownTextView, with before: Capture) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        placedOrigin = state.before.windowOrigin
-        glideEnd = state.startTime + state.duration
-        updateOffset()
+        overlay.content.position = textView.convert(NSPoint.zero, to: overlay)
         let layer = CALayer()
-        layer.contents = state.before.capture.image
-        layer.contentsScale = state.before.capture.scale
-        layer.frame = state.before.capture.rect
+        layer.contents = before.image
+        layer.contentsScale = before.scale
+        layer.frame = before.rect
         overlay.content.addSublayer(layer)
         hiddenView?.alphaValue = 0
         CATransaction.commit()
-        // Some moves, like SwiftUI placing the composer late, reach no
-        // hook here, so the pieces also check their place every frame.
-        ticker = textView.displayLink(target: Ticker(self), selector: #selector(Ticker.tick))
-        ticker?.add(to: .main, forMode: .common)
     }
 
     private func captureAfter(_ textView: MarkdownTextView, _ rect: CGRect) -> Capture? {
@@ -466,102 +385,6 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         coveredAtCapture.append(hidesText && !overlay.isEmpty)
         #endif
         return capture(textView, rect)
-    }
-
-    private func abandon() {
-        #if DEBUG
-        Log.app.debug("chip-transition abandon running=\(self.running != nil, privacy: .public)")
-        #endif
-        running = nil
-        reveal()
-    }
-
-    /// Re-takes the after image when the composer grows or shrinks
-    /// mid-transition, and carries on from the same moment.
-    func composerDidResize() {
-        guard let running, let textView else { return }
-        install(running, in: textView)
-    }
-
-    private func install(_ state: Running, in textView: MarkdownTextView) {
-        let clock = ContinuousClock()
-        let started = clock.now
-        let visible = restingRect?() ?? textView.visibleRect
-        guard visible.width > 0, visible.height > 0 else { return abandon() }
-        coverWithBefore(state)
-        let geometry = readGeometry(in: textView, rect: visible, ranges: state.before.spans.map(\.new))
-        guard let plan = ComposerChipTransition.plan(
-            old: state.before.geometry,
-            new: geometry,
-            spans: state.before.spans,
-            edit: state.before.edit,
-            allowsMotion: state.allowsMotion,
-            visibleRect: visible,
-            columnEnd: ComposerDecorations.columnEnd(of: textView)
-        ), let after = captureAfter(textView, visible) else { return abandon() }
-        #if DEBUG
-        lastPlan = plan
-        let elapsed = (clock.now - started).components
-        let captureMs = Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15
-        let kind = if case .slide = plan { "slide" } else { "crossfade" }
-        Log.app.debug("chip-transition plan=\(kind, privacy: .public) captureMs=\(captureMs, format: .fixed(precision: 1))")
-        #endif
-
-        // A new token, so removing the last layers' animations, which runs
-        // their completion block, finishes nothing.
-        nextToken += 1
-        var state = state
-        state.token = nextToken
-        let token = state.token
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        CATransaction.setCompletionBlock { [weak self] in self?.finish(token: token) }
-        overlay.clear()
-        outgoing = nil
-        outgoingCut = false
-        let animator = PieceAnimator(
-            duration: state.duration,
-            beginTime: overlay.content.convertTime(state.startTime, from: nil),
-            layer: overlay.content,
-            before: state.before.capture,
-            after: after
-        )
-        for base in ComposerChipTransition.baseRects(in: after.rect, excluding: plan.holes) {
-            animator.add(animator.piece(after, base))
-        }
-        switch plan {
-        case .slide(let lines):
-            for line in lines {
-                for chip in line.chips { animator.slide(chip) }
-                for run in line.runs { animator.slide(run) }
-            }
-        case .crossfade(let region):
-            outgoing = animator.crossfade(region)
-            outgoingCut = state.before.capture.rect.maxY > region.maxY + 0.5 && region.maxY >= after.rect.maxY - 0.5
-        }
-        updateOffset()
-        CATransaction.commit()
-        running = state
-        // The completion block may never run if the window stops drawing, and
-        // a text view left hidden would hide the draft.
-        let remaining = max(0, state.startTime + state.duration - CACurrentMediaTime())
-        DispatchQueue.main.asyncAfter(deadline: .now() + remaining + 0.25) { [weak self] in
-            self?.finish(token: token)
-        }
-    }
-}
-
-/// Holds the controller weakly, since a display link retains its target.
-@MainActor
-private final class Ticker: NSObject {
-    weak var controller: ComposerChipTransitionController?
-
-    init(_ controller: ComposerChipTransitionController) {
-        self.controller = controller
-    }
-
-    @objc func tick() {
-        controller?.updateOffset()
     }
 }
 
@@ -577,28 +400,13 @@ private struct Capture {
 @MainActor
 private struct PieceAnimator {
     let duration: CFTimeInterval
-    /// In `layer`'s time, so a rebuilt transition resumes mid-way.
+    /// In `layer`'s time.
     let beginTime: CFTimeInterval
     let layer: CALayer
     let before: Capture
     let after: Capture
 
     static let motion = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
-
-    /// `motion`'s progress at `time`, both 0–1, for an animation that must
-    /// start where a running one has got to.
-    static func motionProgress(_ time: Double) -> Double {
-        let (x1, y1, x2, y2) = (0.2, 0.8, 0.2, 1.0)
-        func bezier(_ s: Double, _ a: Double, _ b: Double) -> Double {
-            3 * (1 - s) * (1 - s) * s * a + 3 * (1 - s) * s * s * b + s * s * s
-        }
-        var low = 0.0, high = 1.0
-        for _ in 0..<30 {
-            let mid = (low + high) / 2
-            if bezier(mid, x1, x2) < time { low = mid } else { high = mid }
-        }
-        return bezier((low + high) / 2, y1, y2)
-    }
     /// A fade-out that lags the fade-in, so text both sides share never
     /// dims halfway through.
     static let fadeOut = CAMediaTimingFunction(name: .easeIn)
@@ -636,6 +444,9 @@ private struct PieceAnimator {
         animation.toValue = to
         animation.duration = duration
         animation.beginTime = beginTime
+        // The render server can draw a frame timed before `beginTime`, which
+        // would otherwise show the final values.
+        animation.fillMode = .backwards
         animation.timingFunction = timing
         layer.add(animation, forKey: keyPath)
     }
@@ -676,21 +487,6 @@ private struct PieceAnimator {
         animate(piece, "transform.translation.x", from: -run.dx, to: 0)
         add(piece)
     }
-
-    /// Returns the old text's piece.
-    func crossfade(_ region: CGRect) -> CALayer? {
-        let old = piece(before, region)
-        if let old {
-            old.opacity = 0
-            animate(old, "opacity", from: 1, to: 0, timing: Self.fadeOut)
-            add(old)
-        }
-        if let new = piece(after, region) {
-            animate(new, "opacity", from: 0, to: 1)
-            add(new)
-        }
-        return old
-    }
 }
 
 /// Shows a chip transition over the composer's clip view. It never takes a
@@ -720,12 +516,5 @@ final class ComposerChipTransitionOverlay: NSView {
 
     func clear() {
         content.sublayers = nil
-    }
-
-    func placeContent(at origin: CGPoint) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        content.position = origin
-        CATransaction.commit()
     }
 }

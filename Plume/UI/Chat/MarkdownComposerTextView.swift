@@ -726,51 +726,21 @@ final class ScrollableComposerTextView: NSView {
         ])
         addSubview(chipTransitionOverlay)
         composerTextView.chipTransition = chipTransition
-        chipTransition.restingRect = { [weak self] in self?.restingTextRect() ?? .zero }
-    }
-
-    /// What the composer shows now, together with where the clip view
-    /// settles once the composer takes the height of its text: it keeps its
-    /// scroll, less whatever the new height no longer needs.
-    private func restingTextRect() -> CGRect {
-        let visible = composerTextView.visibleRect
-        let height = contentHeight(forWidth: bounds.width)
-        let y = max(0, min(visible.minY, composerTextView.frame.height - height))
-        return CGRect(x: visible.minX, y: y, width: visible.width, height: height)
-            .union(visible)
-            .intersection(composerTextView.bounds)
     }
 
     override func layout() {
         super.layout()
-        let clipFrame = convert(scrollView.contentView.frame, from: scrollView)
-        let resized = chipTransitionOverlay.frame.size != clipFrame.size
-        chipTransitionOverlay.frame = clipFrame
-        chipTransition.updateOffset()
-        if resized { chipTransition.composerDidResize() }
+        chipTransitionOverlay.frame = convert(scrollView.contentView.frame, from: scrollView)
+        chipTransition.finishIfScrolledOrResized()
     }
 
-    #if DEBUG
-    /// Each backing-properties change: the scale before and after, and the
-    /// frames that led to it.
-    private(set) var backingChanges: [String] = []
-    #endif
     private var backingScale: CGFloat?
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         let scale = window?.backingScaleFactor
-        #if DEBUG
-        let stack = Thread.callStackSymbols.dropFirst().prefix(14).map { frame in
-            let fields = frame.split(separator: " ", omittingEmptySubsequences: true)
-            return fields.count > 3 ? String(fields[3]) : frame
-        }.joined(separator: " < ")
-        let change = "scale \(backingScale.map { "\($0)" } ?? "nil") -> \(scale.map { "\($0)" } ?? "nil") overlay \(chipTransitionOverlay.layer?.contentsScale ?? 0) text \(composerTextView.layer?.contentsScale ?? 0) running \(chipTransition.runningDescription) stack \(stack)"
-        backingChanges.append(change)
-        Log.app.debug("composer backing \(change, privacy: .public)")
-        #endif
         defer { backingScale = scale }
-        guard scale != backingScale else { return chipTransition.updateOffset() }
+        guard scale != backingScale else { return }
         chipTransition.finish()
     }
 
@@ -798,7 +768,7 @@ final class ScrollableComposerTextView: NSView {
     }
 
     @objc private func clipViewDidScroll(_ notification: Notification) {
-        chipTransition.updateOffset()
+        chipTransition.finishIfScrolledOrResized()
         guard composerTextView.markdownMetrics != nil else { return }
         composerTextView.setNeedsDisplay(composerTextView.visibleRect)
     }

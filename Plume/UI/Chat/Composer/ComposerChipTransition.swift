@@ -6,7 +6,7 @@ import Foundation
 ///
 /// A change that leaves every visible line break where it was slides: the
 /// changed chips crossfade while their width opens or closes, and the rest of
-/// each line follows. Anything else crossfades the region the change reflows.
+/// each line follows. Anything else doesn't animate.
 nonisolated enum ComposerChipTransition {
     struct Edit: Equatable, Sendable {
         /// What the edit replaces, in the old text.
@@ -196,37 +196,22 @@ nonisolated enum ComposerChipTransition {
         var runs: [RunSlide]
     }
 
-    enum Plan: Equatable, Sendable {
-        case slide([LineSlide])
-        case crossfade(region: CGRect)
-
-        var holes: [CGRect] {
-            switch self {
-            case .slide(let lines): lines.map(\.hole)
-            case .crossfade(let region): [region]
-            }
-        }
-    }
-
-    /// Nil when no changed span is on screen before or after.
-    static func plan(
+    /// Nil when the change can't slide, or no changed span is on screen
+    /// before or after.
+    static func slides(
         old: Geometry,
         new: Geometry,
         spans: [ChangedSpan],
         edit: Edit?,
-        allowsMotion: Bool,
         visibleRect: CGRect,
         columnEnd: CGFloat
-    ) -> Plan? {
+    ) -> [LineSlide]? {
         let isVisible = zip(old.spans, new.spans).contains { o, n in
             o.startLine != nil || o.endLine != nil || n.startLine != nil || n.endLine != nil
         }
         guard isVisible, old.spans.count == spans.count, new.spans.count == spans.count else { return nil }
-        if allowsMotion, !spans.contains(where: \.touchesEdit), sameLineBreaks(old, new, edit: edit),
-           let slides = lineSlides(old: old, new: new, columnEnd: columnEnd, visibleRect: visibleRect) {
-            return .slide(slides)
-        }
-        return .crossfade(region: crossfadeRegion(old: old, new: new, edit: edit, visibleRect: visibleRect))
+        guard !spans.contains(where: \.touchesEdit), sameLineBreaks(old, new, edit: edit) else { return nil }
+        return lineSlides(old: old, new: new, columnEnd: columnEnd, visibleRect: visibleRect)
     }
 
     private static func sameLine(_ old: LineGeometry, _ new: LineGeometry, edit: Edit?) -> Bool {
@@ -280,35 +265,6 @@ nonisolated enum ComposerChipTransition {
             ))
         }
         return slides
-    }
-
-    private static func crossfadeRegion(old: Geometry, new: Geometry, edit: Edit?, visibleRect: CGRect) -> CGRect {
-        let common = min(old.lines.count, new.lines.count)
-        var firstChanged = common
-        for index in 0..<common where !sameLine(old.lines[index], new.lines[index], edit: edit) {
-            firstChanged = index
-            break
-        }
-        let spanLines = (old.spans + new.spans).compactMap(\.startLine)
-        let firstLine = min(firstChanged, spanLines.min() ?? firstChanged)
-        let tops = [old, new].compactMap { geometry in
-            geometry.lines.indices.contains(firstLine) ? geometry.lines[firstLine].rect.minY : geometry.lines.last?.rect.maxY
-        }
-        let top = max(visibleRect.minY, tops.min() ?? visibleRect.minY)
-
-        func paragraphBottom(_ geometry: Geometry) -> CGFloat? {
-            guard let last = geometry.spans.compactMap({ $0.endLine ?? $0.startLine }).max() else { return nil }
-            let paragraph = geometry.lines[last].paragraph
-            let lines = geometry.lines.indices.filter { geometry.lines[$0].paragraph == paragraph }
-            // A paragraph running past what was captured may reach further.
-            guard let lastLine = lines.last, lastLine < geometry.lines.count - 1 else { return nil }
-            return geometry.lines[lastLine].rect.maxY
-        }
-        var bottom = visibleRect.maxY
-        if let oldBottom = paragraphBottom(old), let newBottom = paragraphBottom(new), abs(oldBottom - newBottom) < 0.5 {
-            bottom = min(visibleRect.maxY, max(oldBottom, newBottom))
-        }
-        return CGRect(x: visibleRect.minX, y: top, width: visibleRect.width, height: max(0, bottom - top))
     }
 
     /// `rect` less `holes`, as rects. Each hole runs from its left edge to
