@@ -52,6 +52,8 @@ struct LinkedRequestChip: View, ThemedView {
 /// number, then the checks and review glyphs the status did not take.
 struct RequestChipContent: View {
     let model: LinkedRequestChip.Model
+    /// The sidebar marks its current chip with a tint instead.
+    var boldsCurrent = true
 
     var body: some View {
         HStack(spacing: 3) {
@@ -59,7 +61,7 @@ struct RequestChipContent: View {
             Text(verbatim: model.label)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .fontWeight(model.isCurrent ? .semibold : nil)
+                .fontWeight(model.isCurrent && boldsCurrent ? .semibold : nil)
                 .emphasis(model.isCurrent ? .primary : .secondary)
             if let summary = model.summary {
                 ForEach(PullRequestRowContent.trailing(summary), id: \.role) { PullRequestGlyphImage(glyph: $0) }
@@ -298,14 +300,26 @@ struct LinkedIssueChips: View {
     }
 }
 
-/// The forge's mark under an issue's status glyph, tucked a little behind it
-/// with a gap cut around the glyph. It marks an issue that has a pull request.
+/// The forge's mark under an issue's status glyph. It marks an issue that
+/// has a pull request.
 struct ForgeMarkBelow: ViewModifier {
     let forge: ForgeKind?
 
-    /// How far the mark reaches past the glyph's bottom.
-    private static let drop: CGFloat = 12
-    private static let gap: CGFloat = 1
+    func body(content: Content) -> some View {
+        content.modifier(ForgeMarkTucked(forge: forge, edge: .bottom, reach: 12, gap: 1))
+    }
+}
+
+/// The forge's mark tucked behind a status glyph, with a gap cut around the
+/// glyph, reaching past it at one edge.
+struct ForgeMarkTucked: ViewModifier {
+    let forge: ForgeKind?
+    let edge: Edge
+    /// How far the mark reaches past the glyph's `edge`.
+    let reach: CGFloat
+    let gap: CGFloat
+    /// Leaves the mark's room without one, so what follows lines up.
+    var reservesRoom = false
 
     func body(content: Content) -> some View {
         content
@@ -313,14 +327,14 @@ struct ForgeMarkBelow: ViewModifier {
                 ZStack {
                     if let markImageName = forge?.markImageName {
                         Color.clear
-                            .overlay(alignment: .bottom) {
+                            .overlay(alignment: alignment) {
                                 CircleSizedMark(imageName: markImageName)
-                                    .offset(y: Self.drop)
+                                    .offset(offset)
                             }
                             .overlay {
                                 Circle()
                                     .fill(.black)
-                                    .padding(-Self.gap)
+                                    .padding(-gap)
                                     .blendMode(.destinationOut)
                             }
                             .compositingGroup()
@@ -331,6 +345,24 @@ struct ForgeMarkBelow: ViewModifier {
                 }
                 .animation(InfoPaneLayout.sectionAnimation, value: forge)
             }
-            .padding(.bottom, forge?.markImageName == nil ? 0 : Self.drop)
+            .padding(Edge.Set(edge), forge?.markImageName == nil && !reservesRoom ? 0 : reach)
+    }
+
+    private var alignment: Alignment {
+        switch edge {
+        case .top: .top
+        case .bottom: .bottom
+        case .leading: .leading
+        case .trailing: .trailing
+        }
+    }
+
+    private var offset: CGSize {
+        switch edge {
+        case .top: CGSize(width: 0, height: -reach)
+        case .bottom: CGSize(width: 0, height: reach)
+        case .leading: CGSize(width: -reach, height: 0)
+        case .trailing: CGSize(width: reach, height: 0)
+        }
     }
 }
