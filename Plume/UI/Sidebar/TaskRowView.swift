@@ -19,6 +19,7 @@ struct TaskRowView: View {
     @State private var isHoveringCapToggle = false
     /// The last change to the row's lines, which their animations run to the end by.
     @State private var lineChange = RowLineChange()
+    @State private var lineChangeBegan: Date?
     /// Whether the left button is down over the hovered group.
     @State private var isPressingGroup = false
     @State private var pressMonitor = AgentGroupPressMonitor()
@@ -260,6 +261,10 @@ struct TaskRowView: View {
         let line: TaskRowDetails.Line
     }
 
+    private func nextLineChange(to slots: [String]) -> RowLineChange {
+        lineChange.next(to: slots, elapsed: lineChangeBegan.map { Date.now.timeIntervalSince($0) })
+    }
+
     /// Each line, and each chip row under one, so lines slide for both.
     private func drawnRowIDs(_ lines: [DrawnLine]) -> [String] {
         lines.flatMap { $0.line.hasChipRow ? [$0.id, "\($0.id) chips"] : [$0.id] }
@@ -369,7 +374,7 @@ struct TaskRowView: View {
             + (progress?.sidebarStep == nil ? [] : ["progress"])
             + (hasActivity ? ["activity"] : [])
         let change = lineChange.current == slots || lineChange.current.isEmpty
-            ? lineChange : RowLineChange(from: lineChange.current, to: slots)
+            ? lineChange : nextLineChange(to: slots)
         VStack(alignment: .leading, spacing: Self.lineSpacing) {
             // Above the title's line, so the task's badge stays beside the title.
             if let starter = titleMark?.starter {
@@ -496,7 +501,12 @@ struct TaskRowView: View {
             if !isOverCap { showsAllAgents = false }
         }
         .onChange(of: slots, initial: true) { old, new in
-            lineChange = RowLineChange(from: old, to: new)
+            guard old != new else {
+                lineChange = RowLineChange(from: old, to: new)
+                return
+            }
+            lineChange = nextLineChange(to: new)
+            lineChangeBegan = .now
         }
         // A line that leaves under the pointer reports no exit.
         .onChange(of: lineIDs) { _, ids in

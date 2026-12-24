@@ -67,6 +67,7 @@ private struct HeldByMoves<Amount: VectorArithmetic & Sendable, Held: ViewModifi
 
 /// When a row's lines move and arrive, from their IDs before and after.
 nonisolated struct RowLineChange: Equatable {
+    private var before: [String] = []
     var current: [String] = []
     var hasLeaving = false
     var movesLate = false
@@ -74,6 +75,7 @@ nonisolated struct RowLineChange: Equatable {
     init() {}
 
     init(from old: [String], to new: [String]) {
+        before = old
         current = new
         let (oldIDs, newIDs) = (Set(old), Set(new))
         hasLeaving = !oldIDs.isSubset(of: newIDs)
@@ -83,6 +85,18 @@ nonisolated struct RowLineChange: Equatable {
             let shift = place - index
             return shift < 0 || shift > 0 && old[index...].contains { !newIDs.contains($0) }
         }
+    }
+
+    /// The change to `new`, `elapsed` after this one began. Until this one's
+    /// lines arrive, the next also waits for what this one has fading out.
+    func next(to new: [String], elapsed: TimeInterval?) -> RowLineChange {
+        var next = RowLineChange(from: current, to: new)
+        guard let elapsed, elapsed < arrivalDelay else { return next }
+        let whole = RowLineChange(from: before, to: new)
+        next.before = before
+        next.hasLeaving = next.hasLeaving || whole.hasLeaving
+        next.movesLate = next.movesLate || whole.movesLate
+        return next
     }
 
     var moveDelay: TimeInterval { movesLate ? RowLineMotion.phase : 0 }
@@ -210,13 +224,26 @@ struct RowLineSlide<Graph: View>: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var travel = RowLineMoves<RowLineTravel>()
     @State private var arrival: Date?
+    /// False for a line there from the start, which never fades in.
+    @State private var fadesIn = false
+    @State private var waits = RowLineMoves<CGFloat>()
 
     func body(content: Content) -> some View {
         content
             // What animates inside doesn't take the slide for its own.
             .geometryGroup()
             .easing(travel) { [graph] in HeldPlace(remaining: $0, graph: graph) }
-            .onAppear { arrival = .now }
+            .easing(waits) { HeldBack(waits: $0) }
+            .onAppear {
+                arrival = .now + change.arrivalDelay
+                fadesIn = !change.current.isEmpty
+            }
+            // A line yet to fade in waits again, for what leaves now.
+            .onChange(of: change.current) {
+                guard fadesIn, !hasArrived else { return }
+                arrival = .now + change.arrivalDelay
+                waits.add(1, animation: RowLineMotion.fadeIn.delay(change.arrivalDelay))
+            }
             .onGeometryChange(for: Place.self) { [room] proxy in
                 let space = NamedCoordinateSpace.named(RowLines.space)
                 let origin = proxy.frame(in: space).origin
@@ -232,7 +259,7 @@ struct RowLineSlide<Graph: View>: ViewModifier {
 
     /// A line still waiting to fade in takes its place at once.
     private var hasArrived: Bool {
-        arrival.map { Date.now.timeIntervalSince($0) >= change.arrivalDelay } ?? false
+        arrival.map { $0 <= .now } ?? false
     }
 }
 
@@ -246,6 +273,15 @@ private struct HeldPlace<Graph: View>: ViewModifier {
                 graph(node, remaining).transaction { $0.animation = nil }
             }
         }
+    }
+}
+
+private struct HeldBack: ViewModifier {
+    let waits: CGFloat
+
+    func body(content: Content) -> some View {
+        // `waits` eases already, and hiding is at once.
+        content.animation(nil) { $0.opacity(max(0, 1 - waits)) }
     }
 }
 

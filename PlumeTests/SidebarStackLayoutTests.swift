@@ -208,6 +208,15 @@ struct RowLineChangeTests {
         #expect(RowLineChange(from: ["a", "old"], to: ["new", "a"]).movesLate)
         #expect(!RowLineChange(from: ["a", "old"], to: ["a"]).movesLate)
     }
+
+    @Test func aChangeWaitsForWhatTheLastOneHasLeaving() {
+        let first = RowLineChange(from: ["a", "old", "b"], to: ["a", "b"])
+        let during = first.next(to: ["a", "b", "b chips"], elapsed: phase / 2)
+        #expect(during.shrinkDelay == phase && during.moveDelay == phase)
+        #expect(during.next(to: ["a", "b"], elapsed: phase / 2).hasLeaving, "still the first change's line")
+        let after = first.next(to: ["a", "b", "b chips"], elapsed: first.arrivalDelay)
+        #expect(after.shrinkDelay == 0 && after.moveDelay == 0)
+    }
 }
 
 /// Chips fold from the end, and the count takes room of its own.
