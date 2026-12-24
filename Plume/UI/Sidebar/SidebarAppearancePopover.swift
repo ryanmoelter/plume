@@ -269,12 +269,16 @@ private struct SidebarIconPicker: View {
     @Environment(\.theme) private var theme
     @State private var draft = ""
     @State private var original: String?
+    @State private var suggestions = SymbolSuggestions()
+    @FocusState private var fieldIsFocused: Bool
 
     private static let cellWidth: CGFloat = 28
     private static let cellHeight: CGFloat = 24
+    /// Ends the list above the popover's footer, partway through a row so it reads as scrollable.
+    private static let suggestionListHeight: CGFloat = 140
 
     static func isSymbol(_ name: String) -> Bool {
-        NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil
+        DrawableSymbols.contains(name)
     }
 
     private var trimmedDraft: String {
@@ -310,13 +314,22 @@ private struct SidebarIconPicker: View {
                 .emphasis(.secondary)
             HStack(spacing: 6) {
                 preview
-                TextField("Icon name", text: $draft, prompt: Text("SF Symbol name"))
+                TextField(
+                    "Icon name",
+                    text: Binding(get: { draft }, set: type),
+                    prompt: Text("SF Symbol name")
+                )
                     .textFieldStyle(.roundedBorder)
+                    .focused($fieldIsFocused)
+                    .onKeyPress(.downArrow) { moveSelection(by: 1) }
+                    .onKeyPress(.upArrow) { moveSelection(by: -1) }
+                    .onKeyPress(.return, action: pickSelection)
+                    .onKeyPress(.escape, action: closeSuggestions)
                     .plumeID(
                         AccessibilityID.sidebarIconNameField,
                         label: plumeLabel,
                         value: draft,
-                        setValue: { draft = $0 }
+                        setValue: type
                     )
                 Button(action: revert) {
                     Image(systemName: "arrow.uturn.backward")
@@ -335,18 +348,35 @@ private struct SidebarIconPicker: View {
                 .plumeID(AccessibilityID.sidebarIconClearButton, label: plumeLabel, invoke: clear)
                 .disabled(iconName == nil && draft.isEmpty)
             }
-            if !recent.isEmpty {
-                sectionHeader("Recent")
-                grid(recent)
+            VStack(alignment: .leading, spacing: 10) {
+                if !recent.isEmpty {
+                    sectionHeader("Recent")
+                    grid(recent)
+                }
+                sectionHeader("Popular")
+                grid(popular)
             }
-            sectionHeader("Popular")
-            grid(popular)
+            .overlay(alignment: .top) {
+                if suggestions.isShowing {
+                    suggestionList
+                        .offset(y: -4)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.12), value: suggestions.isShowing)
         }
         .onAppear {
             draft = iconName ?? ""
             original = iconName
         }
+        .task {
+            await Task.detached { _ = SymbolNameIndex.bundled }.value
+        }
+        .onChange(of: fieldIsFocused) { _, isFocused in
+            if !isFocused { suggestions.dismiss() }
+        }
         .onChange(of: draft) { _, _ in
+            if draft != suggestions.text { suggestions.dismiss() }
             let name = trimmedDraft
             if name.isEmpty {
                 iconName = nil
@@ -379,6 +409,67 @@ private struct SidebarIconPicker: View {
             }
         }
         .frame(width: Self.cellWidth, height: Self.cellHeight)
+    }
+
+    private var suggestionList: some View {
+        ComposerSuggestionPanel(
+            items: suggestions.matches.map(SymbolSuggestion.init),
+            selectedIndex: suggestions.selectedIndex ?? -1,
+            onSelect: { draft = suggestions.matches[$0] },
+            isTopOfPanel: false,
+            footer: suggestions.matches.isEmpty ? "No matching symbols" : nil,
+            maxListHeight: Self.suggestionListHeight
+        ) { index, suggestion in
+            HStack(spacing: 8) {
+                symbol(suggestion.name)
+                    .frame(width: Self.cellWidth)
+                Text(suggestion.name)
+                    .font(theme.typography.caption.monoMedium)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 0)
+            }
+            .help(suggestion.name)
+            .plumeID(
+                AccessibilityID.sidebarIconSuggestionRow,
+                label: "\(plumeLabel) \(suggestion.name)",
+                value: index == suggestions.selectedIndex ? "selected" : nil,
+                invoke: { draft = suggestion.name }
+            )
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        // The panel steps out past a composer's text; here it lines up with the field.
+        .padding(.horizontal, ComposerPanelMetrics.suggestionTextInset(contentInset: theme.dimensions.panelContentInset))
+        .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
+        .plumeID(AccessibilityID.sidebarIconSuggestions, label: plumeLabel)
+    }
+
+    private func type(_ text: String) {
+        // The field also writes its unchanged text back when editing ends.
+        guard text != draft else { return }
+        suggestions.update(text: text)
+        draft = text
+    }
+
+    private func moveSelection(by delta: Int) -> KeyPress.Result {
+        if suggestions.isShowing {
+            suggestions.moveSelection(by: delta)
+        } else {
+            suggestions.update(text: draft)
+        }
+        return suggestions.isShowing ? .handled : .ignored
+    }
+
+    private func pickSelection() -> KeyPress.Result {
+        guard let name = suggestions.pick else { return .ignored }
+        draft = name
+        return .handled
+    }
+
+    private func closeSuggestions() -> KeyPress.Result {
+        guard suggestions.isShowing else { return .ignored }
+        suggestions.dismiss()
+        return .handled
     }
 
     private func grid(_ names: [String]) -> some View {
@@ -427,4 +518,9 @@ private struct SidebarIconPicker: View {
             invoke: { draft = name }
         )
     }
+}
+
+private struct SymbolSuggestion: Identifiable {
+    let name: String
+    var id: String { name }
 }

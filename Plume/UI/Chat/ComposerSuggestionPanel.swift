@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The box a composer autocomplete list sits in, above the message field, or
-/// below it when the composer opens downward.
+/// The box an autocomplete list sits in: above the message field, below it when
+/// the composer opens downward, or under the sidebar's icon name field.
 /// Purely chrome: the rows come from `row`, and matching, selection and key
 /// handling live with the caller.
 struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView {
@@ -17,10 +17,11 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
     /// Set when the list opens below the field, where the panel's bottom edge
     /// is owed the same inset.
     var isBottomOfPanel = false
-    /// A caption under the rows, set off by a divider.
+    /// A caption under the rows, set off by a divider when there are any.
     var footer: String?
     /// An indeterminate progress caption on the edge away from the composer.
     var status: String?
+    var maxListHeight: CGFloat = 200
     @ViewBuilder let row: (Int, Item) -> Row
 
     var body: some View {
@@ -35,8 +36,11 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
                 statusCaption
             }
             if let footer {
-                Divider()
+                if !items.isEmpty {
+                    Divider()
+                }
                 caption(footer)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .clipShape(shape)
@@ -102,7 +106,7 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
                 proxy.scrollTo(newValue)
             }
         }
-        .frame(maxHeight: 200)
+        .frame(maxHeight: maxListHeight)
     }
 
     private var textInset: CGFloat {
