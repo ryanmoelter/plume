@@ -95,9 +95,14 @@ struct DraftStoreTests {
         relaunched.pruneRestored(keeping: [])
         #expect(relaunched.issueDraft(for: owner("alex")) == draft)
         #expect(relaunched.issueDraft(for: owner("sam")).text.isEmpty)
-        relaunched.keepIssueDrafts(of: [
-            LinearAccount(orgID: "org", orgName: "Org", urlKey: "org", viewerName: "Sam", viewerID: "sam")
-        ])
+
+        let sam = LinearAccount(orgID: "org", orgName: "Org", urlKey: "org", viewerName: "Sam", viewerID: "sam")
+        let loading = DraftStore(file: file, writeDelay: .seconds(60))
+        loading.keepIssueDrafts(of: [sam])
+        await loading.waitForLoad()
+        #expect(loading.issueDraft(for: owner("alex")).text.isEmpty)
+
+        relaunched.keepIssueDrafts(of: [sam])
         #expect(relaunched.issueDraft(for: owner("alex")).text.isEmpty)
     }
 

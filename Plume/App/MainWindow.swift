@@ -8,7 +8,9 @@ struct IssuesUpkeep: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: issues.accounts) { _, accounts in issues.discardDisconnectedAccounts(accounts) }
+            .onChange(of: issues.accounts, initial: true) { _, accounts in
+                issues.discardDisconnectedAccounts(accounts)
+            }
             .onChange(of: issues.keyRevisions) { issues.reloadAfterKeyChange() }
             .onChange(of: tasks.flatMap { $0.liveTabs.compactMap(\.issueTarget) }, initial: true) { _, targets in
                 issues.keepOpen(targets)

@@ -98,9 +98,8 @@ private struct IssuesList: View, ThemedView {
                     ScrollView {
                         listColumn(
                             LazyVStack(alignment: .leading, spacing: 0) {
-                                if let error = state.listError {
-                                    Text(error).emphasis(.secondary).padding(.vertical, 8)
-                                        .plumeID("issues-error", label: "List", value: error)
+                                if let error = state.listError, state.loadMoreError == nil {
+                                    listError(error)
                                 }
                                 if rows.isEmpty, state.listError == nil {
                                     Text(emptyMessage)
@@ -117,6 +116,7 @@ private struct IssuesList: View, ThemedView {
                                     }
                                 }
                                 if state.hasMore {
+                                    if let error = state.loadMoreError { listError(error) }
                                     Button(state.loading ? "Loading…" : "Load More", action: state.loadMore)
                                         .buttonStyle(.borderless)
                                         .frame(maxWidth: .infinity)
@@ -145,6 +145,11 @@ private struct IssuesList: View, ThemedView {
         } else {
             Color.clear
         }
+    }
+
+    private func listError(_ error: String) -> some View {
+        Text(error).emphasis(.secondary).padding(.vertical, 8)
+            .plumeID("issues-error", label: "List", value: error)
     }
 
     private var emptyMessage: String {

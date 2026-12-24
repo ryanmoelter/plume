@@ -69,7 +69,7 @@ final class IssuesState {
     private var lists: [ListKey: IssueList] = [:]
     private var details: [DetailKey: IssueDetailState] = [:]
     @ObservationIgnored private(set) var request: Task<Void, Never>?
-    @ObservationIgnored private var loadingMore = false
+    private var loadingMore = false
     @ObservationIgnored private var seenKeyRevisions: [String: Int]
 
     init(store: LinearStore = .shared, drafts: DraftStore = .shared) {
@@ -86,6 +86,7 @@ final class IssuesState {
     }
 
     var hasMore: Bool { list?.rest != nil }
+    var loadMoreError: String? { loadingMore ? listError : nil }
 
     var loadingFirstPage: Bool {
         guard account != nil else { return !accounts.isEmpty }
@@ -173,7 +174,7 @@ final class IssuesState {
         listError = nil
         request = Task {
             do {
-                var list = IssueList()
+                var pages: [LinearBrowserPage] = []
                 var cursor = start
                 for _ in 0..<Self.pagesPerLoad {
                     let page = try await store.browserIssues(orgID: account.id, filter: key.filter, cursor: cursor)
@@ -181,16 +182,23 @@ final class IssuesState {
                     if account.viewerID == nil, key.filter == .assignedToMe, let viewerID = page.issues.first?.assigneeID {
                         inferredViewerIDs[account] = viewerID
                     }
-                    if showsEachPage { list = lists[key] ?? list }
-                    append(page, to: &list, for: key)
-                    if showsEachPage { lists[key] = list }
+                    if showsEachPage {
+                        append(page, to: &lists[key, default: IssueList()], for: key)
+                    } else {
+                        pages.append(page)
+                    }
                     for row in page.issues {
                         details[DetailKey(account: account, id: row.id)]?.accept(row)
                     }
                     cursor = page.nextCursor
                     if cursor == nil { break }
                 }
-                lists[key] = list
+                if !showsEachPage {
+                    // Built only now, so it has what open issues read meanwhile.
+                    var list = IssueList()
+                    for page in pages { append(page, to: &list, for: key) }
+                    lists[key] = list
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 listError = error.issuesMessage

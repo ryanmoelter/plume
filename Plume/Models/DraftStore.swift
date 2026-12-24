@@ -94,6 +94,7 @@ final class DraftStore {
     /// typing before the load must not discard the tab's restored images.
     @ObservationIgnored private var attachmentsEditedBeforeLoad: Set<UUID> = []
     @ObservationIgnored private var pruneAfterLoad: Set<UUID>?
+    @ObservationIgnored private var issueAccountsAfterLoad: [LinearAccount]?
     /// Set when the file could be neither read nor moved aside, so no write
     /// replaces what the user may still recover from it.
     @ObservationIgnored private var isFileKept = false
@@ -202,13 +203,15 @@ final class DraftStore {
 
     func setIssueDraft(_ draft: IssueDraft) {
         guard issueDraft(for: draft.owner) != draft else { return }
-        issueDrafts[draft.owner.id] = draft.text.isEmpty ? nil : draft
+        issueDrafts[draft.owner.id] = draft.text.isEmpty && draft.attempt == nil ? nil : draft
         noteEdit(draft.owner.id)
         scheduleWrite()
     }
 
     /// Drops the comment drafts of every Linear user but those in `accounts`.
+    /// Called before the file is read, it drops the file's once the load lands.
     func keepIssueDrafts(of accounts: [LinearAccount]) {
+        if !isLoaded { issueAccountsAfterLoad = accounts }
         for draft in issueDrafts.values where !accounts.contains(where: draft.owner.belongs(to:)) {
             setIssueDraft(IssueDraft(owner: draft.owner))
         }
@@ -262,6 +265,7 @@ final class DraftStore {
     func reset() {
         isLoaded = true
         pruneAfterLoad = nil
+        issueAccountsAfterLoad = nil
         editedBeforeLoad.removeAll()
         attachmentsEditedBeforeLoad.removeAll()
         drafts.removeAll()
@@ -337,6 +341,10 @@ final class DraftStore {
         if let kept = pruneAfterLoad {
             pruneAfterLoad = nil
             pruneRestored(keeping: kept)
+        }
+        if let accounts = issueAccountsAfterLoad {
+            issueAccountsAfterLoad = nil
+            keepIssueDrafts(of: accounts)
         }
         if writeAfterLoad {
             writeAfterLoad = false

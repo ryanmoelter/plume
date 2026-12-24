@@ -443,7 +443,7 @@ struct IssuesStateTests {
         #expect(session.draft == "Once only")
 
         await fixture.setFailure("detail")
-        session.draft = "Once only, edited"
+        session.draft = ""
         session.draft = "Once only"
         session.post()
         await session.request?.value
@@ -565,7 +565,7 @@ struct IssuesStateTests {
     }
 
     @Test func aLongListShowsPagesAsTheyArriveAndStopsAtABound() async throws {
-        let (state, gate, _, _) = try await makeGatedState("assigned-history")
+        let (state, gate, fixture, _) = try await makeGatedState("assigned-history")
         await gate.allow(1, "list")
         state.choose(.assignedToMe)
         while state.rows.isEmpty { await Task.yield() }
@@ -585,8 +585,16 @@ struct IssuesStateTests {
         #expect(state.listValue == "Assigned to Me · 301+")
         #expect(await gate.calls("list") == 1 + IssuesState.pagesPerLoad)
 
+        await fixture.setFailure("list")
         state.loadMore()
         await state.request?.value
+        #expect(state.loadMoreError != nil)
+        #expect(state.rows.count == 301)
+
+        await fixture.setFailure(nil)
+        state.loadMore()
+        await state.request?.value
+        #expect(state.loadMoreError == nil)
         #expect(state.rows.count == 453)
         #expect(Set(state.rows.map(\.id)).count == 453)
         #expect(!state.hasMore)
@@ -596,6 +604,27 @@ struct IssuesStateTests {
         #expect(state.rows.count == 453)
         await state.request?.value
         #expect(state.rows.count == 300)
+    }
+
+    @Test func aRefreshKeepsWhatAnOpenIssueReadMeanwhile() async throws {
+        let (state, gate, fixture, _) = try await makeGatedState("assigned-history")
+        state.choose(.assignedToMe)
+        await state.request?.value
+        let session = try await open(state, "APP-1000")
+
+        await gate.allow(1, "list")
+        let calls = await gate.calls("list")
+        state.reload()
+        let refresh = try #require(state.request)
+        while await gate.calls("list") < calls + 2 { await Task.yield() }
+        _ = try await fixture.update(issueID: "APP-1000", change: .priority(1))
+        session.reload()
+        await session.request?.value
+        #expect(!refresh.isCancelled)
+
+        await gate.open("list")
+        await refresh.value
+        #expect(state.rows.first { $0.id == "APP-1000" }?.priority == 1)
     }
 
     // MARK: - Key changes
