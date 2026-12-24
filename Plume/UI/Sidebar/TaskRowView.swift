@@ -178,20 +178,17 @@ struct TaskRowView: View {
         let tabs = nestedAgentTabs.map(\.item)
         let tabDirectories = task.agentTabDirectories(of: tabs)
         let parents = TaskRowDetails.parentIndices(of: tabs, topLevel: TaskStore.topLevelAgentTabs(of: task))
-        let scopes = TaskRowDetails.checkoutScopes(
+        let named = TaskRowDetails.issueNamingDirectories(
             directories: tabDirectories,
             parents: parents,
             depths: nestedAgentTabs.map(\.depth)
         )
         return nestedAgentTabs.indices.map { index in
             let tab = nestedAgentTabs[index].item
-            // Only the checkout this agent's links pair with names issues,
-            // so none shows without its pull request.
-            let paired = scopes.agents[index] ?? (parents[index] == nil ? scopes.task : nil)
             return linkSet(
                 { LinearStore.shared.links(for: tab, in: task) },
                 pinned: showsPullRequests ? TaskStore.pinnedPullRequests(of: tab) : [],
-                directories: [paired]
+                directories: [named[index]]
             )
         }
     }

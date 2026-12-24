@@ -353,6 +353,21 @@ enum TaskRowDetails {
         return (task, agents)
     }
 
+    /// The checkout whose pull requests name issues for each agent: the one
+    /// its links pair with, so none shows without its pull request. A child
+    /// in its parent's folder takes its parent's, so the two sets match and
+    /// the child repeats nothing.
+    static func issueNamingDirectories(directories: [String?], parents: [Int?], depths: [Int] = []) -> [String?] {
+        let scopes = checkoutScopes(directories: directories, parents: parents, depths: depths)
+        func named(_ index: Int, hops: Int) -> String? {
+            if let own = scopes.agents[index] { return own }
+            guard let parent = parents[index] else { return scopes.task }
+            guard hops < directories.count, directories[parent] == directories[index] else { return nil }
+            return named(parent, hops: hops + 1)
+        }
+        return directories.indices.map { named($0, hops: 0) }
+    }
+
     /// For each agent, whether its folder's pull request shows in the links
     /// rather than in its directory lines: shown by the task's links, by its
     /// own, or by its parent's in the same folder, whose line it would

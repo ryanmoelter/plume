@@ -130,8 +130,8 @@ struct SidebarLinkedWorkTests {
             [linked("P-1"), linked("P-2"), linked("P-3"), linked("P-4"), linked("P-5")],
             checkouts: [checkout(number: 1, branch: "p-1-model", stack: stack)]
         )
-        // Graph order is top first, so the root's branch comes last.
-        #expect(outline(result.lines) == ["[stack 4]", "  P-4", "  ^#4", "  ^#3{P-2 P-3}", "  P-1(#2 #1)", "P-5"])
+        // Graph order is top first, but the checkout's own chip leads.
+        #expect(outline(result.lines) == ["[stack 4]", "  P-4", "  ^#4", "  ^#3{P-2 P-3}", "  P-1(#1 #2)", "P-5"])
         #expect(result.shownDirectories == ["/a"])
     }
 
@@ -223,6 +223,29 @@ struct SidebarLinkedWorkTests {
         let scopes = TaskRowDetails.checkoutScopes(directories: ["/a", "/b"], parents: [nil, 0], depths: [0, 0])
         #expect(scopes.task == nil)
         #expect(scopes.agents == ["/a", "/b"])
+    }
+
+    @Test func theCheckoutsOwnPullRequestIsTheFirstChip() throws {
+        let stack = try stack([("p-1-a", 1), ("p-1-b", 2), ("p-1-c", 3)])
+        let result = work([linked("P-1")], checkouts: [checkout(number: 1, branch: "p-1-a", stack: stack)])
+        #expect(outline(result.lines) == ["[stack 3]", "  P-1(#1 #3 #2)"])
+    }
+
+    @Test func aChildInItsParentsFolderRepeatsNoIssueTheBranchNames() {
+        let directories: [String?] = ["/repo", "/repo"]
+        let named = TaskRowDetails.issueNamingDirectories(directories: directories, parents: [nil, 0], depths: [0, 1])
+        let checkouts = ["/repo": checkout("/repo", number: 1, branch: "p-2-fix")]
+        let sets = named.map { directory in
+            let requests = SidebarLinkedWork.requests(
+                checkouts: directory.flatMap { checkouts[$0] }.map { [$0] } ?? [],
+                pinned: [],
+                details: { _ in nil }
+            )
+            return TaskRowDetails.LinkSet(issues: LinearPullRequestMatcher.adding(requests, to: [linked("P-1")], teamKeys: ["P"]))
+        }
+        let placement = TaskRowDetails.linkPlacement(sets, parents: [nil, 0], depths: [0, 1])
+        #expect(placement.task.issues.map(\.identifier) == ["P-1", "P-2"])
+        #expect(placement.agents[1].issues.isEmpty)
     }
 
     @Test func theTaskPairsTheFolderEveryTopLevelAgentShares() {

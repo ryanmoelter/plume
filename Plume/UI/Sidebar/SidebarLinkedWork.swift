@@ -150,8 +150,16 @@ enum SidebarLinkedWork {
         // can always leave it out.
         let ownIDs = Set(checkouts.compactMap { $0.item?.id })
         let ownURLs = Set(checkouts.compactMap { $0.item?.url?.absoluteString })
+        func isOwn(_ item: InfoPanePullRequestItem) -> Bool {
+            ownIDs.contains(item.id) || item.url.map { ownURLs.contains($0.absoluteString) } == true
+        }
         for index in entries.indices {
-            entries[index].isOwn = entries[index].requests.contains { ownIDs.contains($0.id) || $0.url.map { ownURLs.contains($0.absoluteString) } == true }
+            entries[index].isOwn = entries[index].requests.contains(where: isOwn)
+            // First, so the line's chip limit never folds it.
+            if case .linearIssue(let identifier, let state, let requests, let inStack) = entries[index].line {
+                let ordered = requests.filter(isOwn) + requests.filter { !isOwn($0) }
+                entries[index].line = .linearIssue(identifier: identifier, state: state, requests: ordered, inStack: inStack)
+            }
         }
         let lines = capped(entries, cap: cap)
         let shown = lines.flatMap { line in Entry(line: line, rank: 0).requests }
