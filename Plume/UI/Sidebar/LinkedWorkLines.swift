@@ -19,6 +19,9 @@ private struct SidebarChipStyle: ViewModifier, ThemedView {
 }
 
 /// A line's chips, and a count for each number of them that may fold.
+///
+/// Only a chip's own appearance animates: the line around it lays out at
+/// once, so no text ever draws in two places.
 private struct FoldingChips<Item: Identifiable, Chip: View>: View {
     let items: [Item]
     @ViewBuilder let chip: (Item) -> Chip
@@ -27,6 +30,7 @@ private struct FoldingChips<Item: Identifiable, Chip: View>: View {
         ForEach(items) {
             chip($0)
                 .foldablePart(.chip)
+                .transition(.asymmetric(insertion: .opacity.animation(AgentGroupBar.fade), removal: .identity))
         }
         if !items.isEmpty {
             ForEach(1...items.count, id: \.self) { count in

@@ -128,13 +128,15 @@ struct SidebarStackNodeAnchor: PreferenceKey {
 private struct SidebarStackMember: ViewModifier {
     let place: SidebarStackPlace
     let index: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         let room = SidebarStackGraph.room(for: place)
         content
             .padding(.leading, CGFloat(place.lane - 1) * SidebarStackGraph.laneStep)
-            .padding(.top, room.above)
-            .padding(.bottom, room.below)
+            .animation(reduceMotion ? nil : RowLineMotion.animation) {
+                $0.padding(.top, room.above).padding(.bottom, room.below)
+            }
             .overlayPreferenceValue(SidebarStackNodeAnchor.self) { node in
                 if let node {
                     Color.clear.anchorPreference(key: SidebarStackAnchors.self, value: .bounds) { block in

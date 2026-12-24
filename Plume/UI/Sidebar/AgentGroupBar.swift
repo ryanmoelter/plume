@@ -13,9 +13,6 @@ enum AgentGroupBar {
     /// Stronger than the info pane's divider tone, which vanishes over the
     /// selected row's wash.
     static let emphasis: Emphasis = .disabled
-    /// How far past the row's own frame its bars may draw. The row clips to
-    /// its frame, which would cut off a bar widening into the gutter.
-    static let drawingOutset: CGFloat = hoveredWidth
 
     static let focusedWidth: CGFloat = 2
     static let pressedWidth: CGFloat = 2.5

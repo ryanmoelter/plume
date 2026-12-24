@@ -80,6 +80,7 @@ struct TaskActivityRow: View, ThemedView {
             // These symbols carry little ink at this size — the working
             // ellipsis is three dots — so they take the extra weight to read.
             .font(.caption.weight(.bold))
+            .transition(.rowLine)
         }
     }
 }

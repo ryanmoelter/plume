@@ -351,6 +351,11 @@ struct TaskRowView: View {
             rawLines,
             soleAgent: nestedAgentTabs.count == 1 ? TaskRowDetails.childMark(of: nestedAgentTabs[0].item) : nil
         )
+        let slots = (titleMark?.starter == nil ? [] : ["starter"])
+            + (task.taskDescription.isEmpty ? [] : ["description"])
+            + lineIDs
+            + (cap.toggleTitle == nil ? [] : ["toggle"])
+            + (progress?.sidebarStep == nil ? [] : ["progress"])
         VStack(alignment: .leading, spacing: Self.lineSpacing) {
             // Above the title's line, so the task's badge stays beside the title.
             if let starter = titleMark?.starter {
@@ -364,6 +369,7 @@ struct TaskRowView: View {
                         )
                     )
                 }
+                .transition(.rowLine)
             }
             HStack(alignment: .top, spacing: 6) {
                 VStack(alignment: .leading, spacing: Self.lineSpacing) {
@@ -376,10 +382,15 @@ struct TaskRowView: View {
                         isDetachedChild: titleMark?.isDetached == true,
                         isInactive: isInactive
                     )
+                    .rowLineSlide(slots)
                     descriptionLine
+                        .rowLineSlide(slots)
+                        .transition(.rowLine)
                     ForEach(lines.prefix(badgeLineCount).filter { TaskRowDetails.isDrawn($0.line) }) { drawn in
                         let index = drawn.index
                         groupedDetailLine(drawn, look: looks[index], owner: owners[index], wipeKey: wipeKeys[index], icons: icons, groups: groups, firstDrawnLine: firstDrawnLine)
+                            .rowLineSlide(slots)
+                            .transition(.rowLine)
                     }
                 }
                 Spacer(minLength: 4)
@@ -390,6 +401,7 @@ struct TaskRowView: View {
                     delegatedWorkHidesUnread: false,
                     glyphWidth: hasSeveralAgents ? Self.badgeColumnWidth : nil
                 )
+                .rowLineSlide(slots)
             }
             // On the line rather than the badge, which draws no view while blank.
             .plumeID(AccessibilityID.taskStatusBadge, label: TitleStore.shared.displayTitle(for: task), value: status.rawValue)
@@ -397,10 +409,14 @@ struct TaskRowView: View {
             ForEach(lines.dropFirst(badgeLineCount).filter { TaskRowDetails.isDrawn($0.line) }) { drawn in
                 let index = drawn.index
                 groupedDetailLine(drawn, look: looks[index], owner: owners[index], wipeKey: wipeKeys[index], icons: icons, groups: groups, firstDrawnLine: firstDrawnLine)
+                    .rowLineSlide(slots)
+                    .transition(.rowLine)
             }
 
             if let title = cap.toggleTitle, let symbol = cap.toggleSymbol {
                 agentCapToggle(title: title, symbol: symbol)
+                    .rowLineSlide(slots)
+                    .transition(.rowLine)
             }
 
             if let progress, let step = progress.sidebarStep {
@@ -411,12 +427,15 @@ struct TaskRowView: View {
                 .font(.caption)
                 .emphasis(.secondary)
                 .plumeID(AccessibilityID.taskProgress, label: step.text, value: progress.count)
+                .rowLineSlide(slots)
+                .transition(.rowLine)
             }
 
             // A folded header's activity shows here until it unfolds.
             TaskActivityRow(
                 tabIDs: (hasSeveralAgents ? [] : agentTabIDs) + folded.hiddenTabIDs
             )
+            .rowLineSlide(slots)
         }
         .sidebarStackLines()
         .agentGroupBars(isEnabled: hasSeveralAgents, style: barStyle(groups))
@@ -434,9 +453,7 @@ struct TaskRowView: View {
         .plumeID(AccessibilityID.taskRow, label: TitleStore.shared.displayTitle(for: task), value: isSelected ? "selected" : nil, invoke: selectRow)
         // Adding or closing an agent tab changes how many groups the row
         // shows, so its height eases rather than snapping the rows below it.
-        .padding(.horizontal, AgentGroupBar.drawingOutset)
-        .animatedHeight(alignment: .top)
-        .padding(.horizontal, -AgentGroupBar.drawingOutset)
+        .easesShrinking()
         .linearIssueWatch(working)
         .stackWatches(directories: directories, fetchesPullRequests: showsPullRequests)
         .task(id: pinned) { LinkedPullRequestStore.shared.retain(pinned, owner: task.id) }
