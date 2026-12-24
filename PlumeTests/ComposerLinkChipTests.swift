@@ -21,16 +21,24 @@ struct ComposerLinkChipTests {
         .file(path: "/repo/Notes.md"): "Notes.md",
     ]
 
-    private func chips(_ text: String, caret: Int = 0, titled: Bool = true) -> [ComposerReferenceChip] {
+    private func chips(
+        _ text: String,
+        caret: Int = 0,
+        titled: Bool = true,
+        failed: Bool = false,
+        teamKeys: Set<String> = []
+    ) -> [ComposerReferenceChip] {
         var parser = ComposerLink.Parser()
         let markup = MentionMarkup.whole(text)
-        let links = ComposerLink.outsideCode(parser.links(in: text, base: URL(fileURLWithPath: "/repo", isDirectory: true)), markup: markup)
+        let base = URL(fileURLWithPath: "/repo", isDirectory: true)
+        let links = ComposerLink.outsideCode(parser.links(in: text, base: base, teamKeys: teamKeys), markup: markup)
         return ComposerReferenceChip.chips(
             for: links,
             excluding: MentionReference.references(in: text, markup: markup),
             caret: NSRange(location: caret, length: 0),
             palette: palette,
             title: { titled ? titles[$0] : nil },
+            hasNoResult: { _ in failed },
             icon: { _ in nil }
         )
     }
@@ -45,8 +53,65 @@ struct ComposerLinkChipTests {
         #expect(chips(text).map(\.title) == ["Add chips", "Fix layout", "claude.ai/code/artifact/abc-123"])
     }
 
-    @Test func aLinkWithNoTitleYetStaysText() {
-        #expect(chips("\(issueURL) \(pullURL) [n](Notes.md)", titled: false).isEmpty)
+    @Test func aPendingLinkShowsItsOwnText() {
+        let text = "\(issueURL) <\(pullURL)> [the   notes](Notes.md) PLUME-2"
+        let pending = chips(text, titled: false, teamKeys: ["PLUME"])
+        #expect(pending.map(\.title) == [issueURL, pullURL, "the notes", "PLUME-2"])
+        #expect(pending.map(\.glyph) == [
+            .symbol("circle.dashed"), .symbol("arrow.triangle.pull"), .symbol("doc"), .symbol("circle.dashed"),
+        ])
+    }
+
+    @Test func aPendingIssuesTooltipNamesItOnce() {
+        #expect(chips("PLUME-2", titled: false, teamKeys: ["PLUME"]).first?.toolTip?.title == nil)
+    }
+
+    @Test func aLinkWhoseLookupFailedStaysText() {
+        let text = "\(issueURL) \(pullURL) [n](Notes.md) PLUME-2"
+        #expect(chips(text, titled: false, failed: true, teamKeys: ["PLUME"]).isEmpty)
+    }
+
+    // MARK: - Bare issue IDs
+
+    @Test func aBareIDWithAKnownTeamKeyIsAChip() {
+        let text = "Fix PLUME-1 and OTHER-2"
+        let found = chips(text, teamKeys: ["PLUME"])
+        #expect(found.map(\.range) == [NSRange(location: 4, length: 7)])
+        #expect(found.map(\.title) == ["Add chips"])
+    }
+
+    @Test func aBareIDNeedsTeamKeys() {
+        #expect(chips("Fix PLUME-1 now").isEmpty)
+    }
+
+    @Test(arguments: ["`PLUME-1`", "```\nPLUME-1\n```", "[PLUME-1](https://example.com)", "https://example.com/PLUME-1"])
+    func aBareIDInCodeOrALinkIsLeftAlone(_ text: String) {
+        #expect(chips(text, teamKeys: ["PLUME"]).isEmpty)
+    }
+
+    @Test func aBareIDUnderAReferenceIsLeftToIt() {
+        #expect(chips("see @PLUME-1 now", teamKeys: ["PLUME"]).isEmpty)
+    }
+
+    @Test func aBareIDTheCaretIsInStaysText() {
+        #expect(chips("PLUME-1 next", caret: 7, teamKeys: ["PLUME"]).isEmpty)
+    }
+
+    @Test func turningBareIDsOffStopsChippingThemInDraftsAndMessages() {
+        let settings = AppSettings(defaults: ScratchDefaults.make(suiteName: "ComposerLinkChipTests-\(UUID().uuidString)")!)
+        #expect(settings.bareIssueTeamKeys(["PLUME"]) == ["PLUME"])
+        settings.showsBareIssueIDsAsChips = false
+
+        #expect(chips("PLUME-1 now", teamKeys: settings.bareIssueTeamKeys(["PLUME"])).isEmpty)
+        let cache = ChatPieceCache()
+        _ = cache.pieces(
+            for: [ChatMessage(id: "a", role: .assistant, blocks: [.markdown("PLUME-1 [x](\(pullURL))")], timestamp: nil, isLive: false)],
+            status: .awaitingReply,
+            hiddenToolUseIDs: [],
+            dimensions: Dimensions(bodySize: 13),
+            teamKeys: settings.bareIssueTeamKeys(["PLUME"])
+        )
+        #expect(cache.referenceTargets == [.pullRequest(owner: "o", repo: "r", number: 7)])
     }
 
     @Test func anArtifactShowsTheAuthorsLabel() {
@@ -150,6 +215,7 @@ struct ComposerLinkChipTests {
         var fileExists = false
         var pullState = PullRequestState.open
         var askedPulls: [Int] = []
+        var pullMissing = false
     }
 
     private func composer(_ fake: Fake) -> (MarkdownComposerTextView.Coordinator, ComposerNSTextView, ReferenceChipStore) {
@@ -159,7 +225,9 @@ struct ComposerLinkChipTests {
             pullRequests: { keys in
                 fake.askedPulls += keys.map(\.number)
                 return Dictionary(uniqueKeysWithValues: keys.map {
-                    ($0, .found(.init(number: $0.number, title: "Fix layout", state: fake.pullState, isDraft: false)))
+                    ($0, fake.pullMissing
+                        ? .missing
+                        : .found(.init(number: $0.number, title: "Fix layout", state: fake.pullState, isDraft: false)))
                 })
             },
             fileKinds: { paths in fake.fileExists ? Dictionary(uniqueKeysWithValues: paths.map { ($0, false) }) : [:] },
@@ -190,10 +258,35 @@ struct ComposerLinkChipTests {
         let (coordinator, view, _) = composer(fake)
 
         coordinator.apply(text: "[notes](Notes.md) now", fontSize: 13, to: view, caret: 21)
-        #expect(view.referenceChips.isEmpty)
+        #expect(view.referenceChips.map(\.title) == ["notes"])
         await coordinator.linkSource.settled()
 
         #expect(view.referenceChips.map(\.title) == ["Notes.md"])
+    }
+
+    @Test func aPendingChipReturnsToTextWhenItsLookupFails() async {
+        let fake = Fake()
+        fake.pullMissing = true
+        let (coordinator, view, _) = composer(fake)
+
+        coordinator.apply(text: "\(pullURL) now", fontSize: 13, to: view, caret: 0)
+        #expect(view.referenceChips.map(\.title) == [pullURL])
+        await coordinator.linkSource.settled()
+
+        #expect(view.referenceChips.isEmpty)
+    }
+
+    @Test func aBareIDChipsOnceItsTeamKeyIsSet() async {
+        let fake = Fake()
+        let (coordinator, view, _) = composer(fake)
+        coordinator.apply(text: "PLUME-1 now", fontSize: 13, to: view, caret: 0)
+        #expect(view.referenceChips.isEmpty)
+
+        coordinator.bareIssueTeamKeys = ["PLUME"]
+        coordinator.apply(text: "PLUME-1 now", fontSize: 13, to: view, caret: 0)
+        await coordinator.linkSource.settled()
+
+        #expect(view.referenceChips.map(\.title) == ["PLUME-1"])
     }
 
     @Test func aFailedLookupIsAskedAgainOnceDue() async {

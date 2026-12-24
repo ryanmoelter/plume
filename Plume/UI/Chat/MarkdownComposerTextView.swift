@@ -82,6 +82,8 @@ struct MarkdownComposerTextView: NSViewRepresentable {
     /// Where references in the draft are looked up. Nil draws no chips.
     var referenceResolver: ComposerReferenceResolver?
     var referencePalette: ReferenceChipPalette?
+    /// Read in the caller's body, like `accentTint`.
+    var bareIssueTeamKeys: Set<String> = AppSettings.shared.bareIssueTeamKeys(LinearStore.shared.teamKeys)
     /// The mention token being searched, drawn in the accent color. Nil
     /// while no mention menu is open.
     var activeMention: NSRange?
@@ -109,6 +111,7 @@ struct MarkdownComposerTextView: NSViewRepresentable {
         context.coordinator.isActive = context.environment.appearsActive
         context.coordinator.referenceResolver = referenceResolver
         context.coordinator.referencePalette = referencePalette
+        context.coordinator.bareIssueTeamKeys = bareIssueTeamKeys
         context.coordinator.activeMention = activeMention
         context.coordinator.apply(text: text, fontSize: fontSize, to: textView)
         view.setVerticalInset(verticalInset)
@@ -149,6 +152,8 @@ struct MarkdownComposerTextView: NSViewRepresentable {
         context.coordinator.isActive = context.environment.appearsActive
         let referencesChanged = context.coordinator.referenceResolver != referenceResolver
             || context.coordinator.referencePalette != referencePalette
+            || context.coordinator.bareIssueTeamKeys != bareIssueTeamKeys
+        context.coordinator.bareIssueTeamKeys = bareIssueTeamKeys
         context.coordinator.referenceResolver = referenceResolver
         context.coordinator.referencePalette = referencePalette
         let mentionChanged = context.coordinator.activeMention != activeMention
@@ -221,6 +226,11 @@ struct MarkdownComposerTextView: NSViewRepresentable {
             }
         }
         var referencePalette: ReferenceChipPalette?
+        var bareIssueTeamKeys: Set<String> = [] {
+            didSet {
+                if oldValue != bareIssueTeamKeys { parsedReferences = nil }
+            }
+        }
         var referenceLookupDelay: Duration = .milliseconds(150)
         private var attemptedReferences: Set<MentionReference.Kind> = []
         /// What the running lookup was started for.
@@ -266,7 +276,8 @@ struct MarkdownComposerTextView: NSViewRepresentable {
                 palette: referencePalette,
                 textTint: textTint,
                 directory: referenceResolver.directory,
-                resolution: referenceResolver.cached
+                resolution: referenceResolver.cached,
+                hasFailed: attemptedReferences.contains
             )
             lookUp(found.misses.filter { !attemptedReferences.contains($0) }, with: referenceResolver)
             let finished = parsed.links.filter { !ComposerReferenceChip.isBeingTyped($0.range, caret: caret) }
@@ -280,6 +291,7 @@ struct MarkdownComposerTextView: NSViewRepresentable {
                 directory: referenceResolver.directory,
                 artifactTitle: { ChatPieceCache.forTab(referenceResolver.tabID).artifactTitle(forArtifact: $0) },
                 title: linkSource.store.title,
+                hasNoResult: linkSource.store.hasNoResult,
                 icon: linkSource.store.icon
             )
             return (found.chips + linked).sorted { $0.range.location < $1.range.location }
@@ -290,7 +302,7 @@ struct MarkdownComposerTextView: NSViewRepresentable {
             if let parsedReferences, parsedReferences.text == text {
                 return (parsedReferences.references, parsedReferences.links)
             }
-            var links = linkSource.links(in: text, directory: directory)
+            var links = linkSource.links(in: text, directory: directory, teamKeys: bareIssueTeamKeys)
             let mayReference = text.contains { $0 == "@" || $0 == "#" || $0 == "!" }
             let markup = mayReference || !links.isEmpty ? MentionMarkup.whole(text) : .none
             links = ComposerLink.outsideCode(links, markup: markup)
@@ -310,18 +322,18 @@ struct MarkdownComposerTextView: NSViewRepresentable {
             referenceLookup = Task { [weak self] in
                 try? await Task.sleep(for: delay)
                 guard let self else { return }
-                var found = false
+                var answered = false
                 for kind in kinds where !attemptedReferences.contains(kind) {
                     guard !Task.isCancelled else { break }
-                    let resolution = await resolver.resolve(kind)
+                    _ = await resolver.resolve(kind)
                     // A cancelled lookup can answer nil for want of an answer,
                     // so only a live one marks the reference as tried.
                     guard !Task.isCancelled else { break }
                     attemptedReferences.insert(kind)
-                    if resolution != nil { found = true }
+                    answered = true
                 }
                 if !Task.isCancelled { pendingReferences = [] }
-                if found { restyle() }
+                if answered { restyle() }
             }
         }
 

@@ -83,8 +83,8 @@ struct ComposerReferenceResolver: Equatable {
 }
 
 extension ComposerReferenceChip {
-    /// The draft's references as chips, for those `resolution` knows. A
-    /// reference the caret sits inside or just after is still being typed,
+    /// The draft's references as chips. One `resolution` doesn't know yet
+    /// shows its own text, unless its lookup has failed. A reference the caret sits inside or just after is still being typed,
     /// so it stays plain text.
     @MainActor
     static func chips(
@@ -92,14 +92,16 @@ extension ComposerReferenceChip {
         caret: NSRange,
         palette: ReferenceChipPalette,
         textTint: NSColor = ThemeChrome.accentNSColor(),
-        resolution: (MentionReference.Kind) -> ResolvedMention?
+        resolution: (MentionReference.Kind) -> ResolvedMention?,
+        hasFailed: (MentionReference.Kind) -> Bool = { _ in false }
     ) -> (chips: [ComposerReferenceChip], misses: [MentionReference.Kind]) {
         chips(
             for: MentionReference.references(in: text),
             caret: caret,
             palette: palette,
             textTint: textTint,
-            resolution: resolution
+            resolution: resolution,
+            hasFailed: hasFailed
         )
     }
 
@@ -112,7 +114,8 @@ extension ComposerReferenceChip {
         palette: ReferenceChipPalette,
         textTint: NSColor = ThemeChrome.accentNSColor(),
         directory: String? = nil,
-        resolution: (MentionReference.Kind) -> ResolvedMention?
+        resolution: (MentionReference.Kind) -> ResolvedMention?,
+        hasFailed: (MentionReference.Kind) -> Bool = { _ in false }
     ) -> (chips: [ComposerReferenceChip], misses: [MentionReference.Kind]) {
         var chips: [ComposerReferenceChip] = []
         var misses: [MentionReference.Kind] = []
@@ -120,15 +123,16 @@ extension ComposerReferenceChip {
         for reference in references {
             let range = reference.range
             if isBeingTyped(range, caret: caret) { continue }
-            guard let resolved = resolution(reference.kind) else {
+            let resolved = resolution(reference.kind)
+            if resolved == nil {
                 misses.append(reference.kind)
-                continue
+                if hasFailed(reference.kind) { continue }
             }
             let number: Int? = switch reference.kind {
             case .pullRequest(let number), .mergeRequest(let number): number
             default: nil
             }
-            let icon = resolved.state.chipIcon(number: number)
+            let icon = resolved?.state.chipIcon(number: number) ?? .placeholder(for: reference.kind)
             chips.append(ComposerReferenceChip(
                 range: range,
                 glyph: icon.glyph,
@@ -136,8 +140,8 @@ extension ComposerReferenceChip {
                 wash: wash,
                 brand: reference.kind.brand,
                 textTint: textTint,
-                title: title(of: reference.kind, resolved),
-                toolTip: toolTip(of: reference.kind, resolved, directory: directory)
+                title: resolved.flatMap { title(of: reference.kind, $0) },
+                toolTip: resolved.flatMap { toolTip(of: reference.kind, $0, directory: directory) }
             ))
         }
         return (chips, misses)

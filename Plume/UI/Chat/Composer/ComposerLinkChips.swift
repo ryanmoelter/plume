@@ -2,13 +2,14 @@ import AppKit
 import Observation
 import SwiftUI
 
-/// A link in the draft, bare or `[label](url)`, to something the sent chat
-/// shows as a chip.
+/// A link in the draft, bare or `[label](url)`, or a bare `PLUME-123`, that
+/// the sent chat shows as a chip.
 nonisolated struct ComposerLink: Equatable {
     /// The whole link as written.
     var range: NSRange
     var target: ReferenceTarget
-    var url: URL
+    /// Nil for a bare issue ID.
+    var url: URL?
     /// Nil for a bare link.
     var label: String?
     var destination: String
@@ -20,14 +21,19 @@ nonisolated struct ComposerLink: Equatable {
         /// The last parse's lines, so a keystroke parses only the edited one.
         private var lines: [String: [ComposerLink]] = [:]
         private var base: URL?
+        private var teamKeys: Set<String> = []
 
-        mutating func links(in text: String, base: URL?) -> [ComposerLink] {
-            if base != self.base {
+        mutating func links(in text: String, base: URL?, teamKeys: Set<String> = []) -> [ComposerLink] {
+            if base != self.base || teamKeys != self.teamKeys {
                 lines = [:]
                 self.base = base
+                self.teamKeys = teamKeys
             }
             let ns = text as NSString
-            guard ns.range(of: "://").location != NSNotFound || ns.range(of: "](").location != NSNotFound else {
+            let mayLink = { (text: String) in
+                text.contains("://") || text.contains("](") || (!teamKeys.isEmpty && text.contains("-"))
+            }
+            guard mayLink(text) else {
                 lines = [:]
                 return []
             }
@@ -35,8 +41,8 @@ nonisolated struct ComposerLink: Equatable {
             var kept: [String: [ComposerLink]] = [:]
             var links: [ComposerLink] = []
             ns.enumerateSubstrings(in: NSRange(location: 0, length: ns.length), options: .byLines) { line, range, _, _ in
-                guard let line, line.contains("://") || line.contains("](") else { return }
-                let found = kept[line] ?? previous[line] ?? ComposerLink.links(inLine: line, base: base)
+                guard let line, mayLink(line) else { return }
+                let found = kept[line] ?? previous[line] ?? ComposerLink.links(inLine: line, base: base, teamKeys: teamKeys)
                 kept[line] = found
                 links += found.map { link in
                     var link = link
@@ -49,7 +55,7 @@ nonisolated struct ComposerLink: Equatable {
         }
     }
 
-    private static func links(inLine line: String, base: URL?) -> [ComposerLink] {
+    private static func links(inLine line: String, base: URL?, teamKeys: Set<String>) -> [ComposerLink] {
         let ns = line as NSString
         func link(_ range: NSRange, label: String?, destination: NSRange) -> ComposerLink? {
             let destination = ns.substring(with: destination)
@@ -64,7 +70,12 @@ nonisolated struct ComposerLink: Equatable {
         let bare = MarkdownHighlighter.bareLinkRanges(in: line).compactMap {
             link($0.range, label: nil, destination: $0.url)
         }
-        return (labeled + bare).sorted { $0.range.location < $1.range.location }
+        let mentions = teamKeys.isEmpty ? [] : MarkdownHighlighter.bareLinearMentionRanges(in: line)
+            .filter { teamKeys.contains(LinearIdentifier.teamKey(of: $0.identifier)) }
+            .map {
+                ComposerLink(range: $0.range, target: .linear(identifier: $0.identifier), destination: $0.identifier)
+            }
+        return (labeled + bare + mentions).sorted { $0.range.location < $1.range.location }
     }
 
     static func outsideCode(_ links: [ComposerLink], markup: MentionMarkup) -> [ComposerLink] {
@@ -73,9 +84,10 @@ nonisolated struct ComposerLink: Equatable {
 }
 
 extension ComposerReferenceChip {
-    /// `links` as chips. An artifact is always one; anything else waits for
-    /// its title. As with a reference, a link the caret sits inside or just
-    /// after stays plain text, as does one overlapping a reference.
+    /// `links` as chips. Until its title arrives a chip shows the link's own
+    /// text, and one whose lookup found nothing stays text. As with a
+    /// reference, a link the caret sits inside or just after stays plain
+    /// text, as does one overlapping a reference.
     @MainActor
     static func chips(
         for links: [ComposerLink],
@@ -86,6 +98,7 @@ extension ComposerReferenceChip {
         directory: String? = nil,
         artifactTitle: (String) -> String? = { _ in nil },
         title: (ReferenceTarget) -> String?,
+        hasNoResult: (ReferenceTarget) -> Bool = { _ in false },
         icon: (ReferenceTarget) -> ReferenceChipIcon?
     ) -> [ComposerReferenceChip] {
         guard !links.isEmpty else { return [] }
@@ -94,17 +107,22 @@ extension ComposerReferenceChip {
             let range = link.range
             if isBeingTyped(range, caret: caret) { return nil }
             if references.contains(where: { NSIntersectionRange($0.range, range).length > 0 }) { return nil }
+            let known = title(link.target)
             let named: String? = if case .artifact(let id) = link.target {
                 artifactTitle(id) ?? ArtifactChipTitles.fallback(label: link.label, destination: link.destination)
+            } else if let known {
+                known
             } else {
-                title(link.target)
+                hasNoResult(link.target) ? nil : link.label ?? link.destination
             }
             guard let shown = named.map(ReferenceChipText.collapsedTitle), !shown.isEmpty else { return nil }
             let icon = icon(link.target) ?? .placeholder(for: link.target)
             let toolTip: ToolTip = if case .file = link.target {
                 ToolTip(target: link.target, directory: directory, url: link.url)
-            } else {
+            } else if case .artifact = link.target {
                 ToolTip(target: link.target, title: shown, url: link.url)
+            } else {
+                ToolTip(target: link.target, title: known.map(ReferenceChipText.collapsedTitle), url: link.url)
             }
             return ComposerReferenceChip(
                 range: range,
@@ -134,8 +152,8 @@ final class ComposerLinkSource {
     private var wantedAt = Date.distantPast
     private var observation = 0
 
-    func links(in text: String, directory: String?) -> [ComposerLink] {
-        parser.links(in: text, base: directory.map { URL(fileURLWithPath: $0, isDirectory: true) })
+    func links(in text: String, directory: String?, teamKeys: Set<String>) -> [ComposerLink] {
+        parser.links(in: text, base: directory.map { URL(fileURLWithPath: $0, isDirectory: true) }, teamKeys: teamKeys)
     }
 
     /// Waits `delay` first, and so the store is never written during a view
@@ -152,7 +170,7 @@ final class ComposerLinkSource {
             store.want(targets, owner: owner)
             observeTitles()
             // Another owner's lookup may have answered already, which bumps nothing.
-            if targets.contains(where: { store.title(for: $0) != nil }) { onTitlesChange() }
+            if targets.contains(where: { store.title(for: $0) != nil || store.hasNoResult(for: $0) }) { onTitlesChange() }
         }
     }
 
@@ -180,8 +198,11 @@ final class ComposerLinkSource {
         let current = observation
         withObservationTracking {
             _ = store.revision(for: owner)
-            // An icon can change under the same title, which bumps no revision.
-            for target in targets { _ = store.icon(for: target) }
+            // An icon can change, or a lookup fail, without bumping a revision.
+            for target in targets {
+                _ = store.icon(for: target)
+                _ = store.hasNoResult(for: target)
+            }
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, observation == current else { return }
