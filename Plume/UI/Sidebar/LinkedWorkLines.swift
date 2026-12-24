@@ -134,6 +134,7 @@ struct LinkedLine<Glyph: View, Content: View, Chips: View>: View, ThemedView {
     @ViewBuilder let glyph: Glyph
     @ViewBuilder let content: Content
     @Environment(\.theme) var theme
+    @Environment(\.rowLineChange) private var change
 
     private static var markReach: CGFloat { 7 }
     private static var spacing: CGFloat { 4 }
@@ -172,7 +173,7 @@ struct LinkedLine<Glyph: View, Content: View, Chips: View>: View, ThemedView {
                     chips
                 }
                 .padding(.top, 1)
-                .transition(.rowLine)
+                .transition(.rowLine(change))
             }
         }
         .font(.caption)

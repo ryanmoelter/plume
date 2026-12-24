@@ -1,154 +1,120 @@
 import SwiftUI
 
-/// A stack line's place, front icon and extent, by its index in the row.
-struct SidebarStackAnchors: PreferenceKey {
-    struct Entry {
-        var place: SidebarStackPlace
-        /// The cell of the front icon.
-        var node: Anchor<CGRect>
-        var block: Anchor<CGRect>
-        var visibility: CGFloat = 1
-    }
-
-    static let defaultValue: [Int: Entry] = [:]
-
-    static func reduce(value: inout [Int: Entry], nextValue: () -> [Int: Entry]) {
-        value.merge(nextValue()) { existing, _ in existing }
-    }
-}
-
 /// The line through a stack's icons in a task row: solid between two
 /// branches, dotted where it passes hidden ones, each fork bending into its
-/// parent's lane.
-enum SidebarStackGraph {
+/// parent's lane. Each line draws the pieces that cross it, so they move and
+/// fade with it.
+nonisolated enum SidebarStackGraph {
     /// How far right each fork's icon sits.
     static let laneStep: CGFloat = 10
     static let nodeGap: CGFloat = 1.5
     /// Around a checked-out line's icons, which its lines stop short of.
     static let currentOutset: CGFloat = 2
+    static let lineWidth: CGFloat = 1
+    static let dotDiameter: CGFloat = 1.5
+    static let dotPitch: CGFloat = 3
+    /// Between a stub of hidden branches and the line above, which it doesn't join.
+    static let stubGap: CGFloat = 3
 
     /// Extra height a line takes so the graph above and below its icon reads.
     /// A chip row already leaves enough below.
     static func room(for place: SidebarStackPlace, hasChipRow: Bool) -> (above: CGFloat, below: CGFloat) {
-        let above: CGFloat = place.hasHiddenAbove ? 5 : 0
-        if let edge = place.edge, edge.runsUp { return (max(above, edge.isDotted || edge.bends ? 5 : 2), 0) }
-        guard let edge = place.edge, !hasChipRow else { return (above, 0) }
+        // The outset hides as much of a stub as it covers.
+        let stub: CGFloat = 5 + (place.isCurrent ? currentOutset : 0)
+        let above = place.hasHiddenAbove ? stub + stubGap : 0
+        guard let edge = place.edge else { return (above, 0) }
+        if edge.runsUp { return (max(above, edge.isDotted || edge.bends ? 5 : 2), 0) }
+        guard !hasChipRow else { return (above, 0) }
+        if edge.end == .belowLastLine { return (above, stub) }
         return (above, edge.isDotted || edge.bends ? 5 : 2)
     }
 
-    /// One dash is a dot: no length, and the round cap draws it.
-    static let dots = StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [0, 3])
-
     /// What a circle symbol draws in its cell.
-    static func ring(in cell: CGRect) -> CGRect {
+    @MainActor static func ring(in cell: CGRect) -> CGRect {
         let diameter = cell.width * LinearProgressGlyphMetrics.ringShareOfBox
         return CGRect(x: cell.midX - diameter / 2, y: cell.midY - diameter / 2, width: diameter, height: diameter)
     }
 
-    /// A line's own edges, in the row's coordinates.
-    struct Edges {
-        var solid = Path()
-        var dotted = Path()
-    }
-
-    struct Node {
-        var place: SidebarStackPlace
-        var icon: CGRect
-        var block: CGRect
-
-        /// Lane 1's center, whatever lane the icon is in.
-        var trunkX: CGFloat { icon.midX - CGFloat(place.lane - 1) * laneStep }
-        var gap: CGFloat { nodeGap + (place.isCurrent ? currentOutset : 0) }
-    }
-
-    /// The edges leaving the node at `index`, among the row's `nodes`.
-    static func edges(from index: Int, nodes: [Int: Node]) -> Edges {
-        var edges = Edges()
-        guard let node = nodes[index] else { return edges }
-        let top = node.icon.minY - node.gap
-        if node.place.hasHiddenAbove, node.block.minY < top {
-            // From the icon out, so a dot always sits next to it.
-            edges.dotted.move(to: CGPoint(x: node.icon.midX, y: top))
-            edges.dotted.addLine(to: CGPoint(x: node.icon.midX, y: node.block.minY))
-        }
-        guard let edge = node.place.edge else { return edges }
-        if edge.runsUp {
-            guard case .line(let offset) = edge.end, let parent = nodes[index + offset] else { return edges }
-            let start = CGPoint(x: node.icon.midX, y: top)
-            let end = CGPoint(x: parent.icon.midX, y: parent.icon.maxY + parent.gap)
-            guard end.y < start.y else { return edges }
-            let flip = CGAffineTransform(scaleX: 1, y: -1)
-            let path = StackGraphLayout.edge(from: start.applying(flip), to: end.applying(flip), joinY: -node.block.minY).applying(flip)
-            if edge.isDotted { edges.dotted.addPath(path) } else { edges.solid.addPath(path) }
-            return edges
-        }
-        let start = CGPoint(x: node.icon.midX, y: node.icon.maxY + node.gap)
-        let end: CGPoint
-        switch edge.end {
-        case .line(let offset):
-            guard let parent = nodes[index + offset] else { return edges }
-            end = CGPoint(x: parent.icon.midX, y: parent.icon.minY - parent.gap)
-        case .belowLastLine:
-            var last = index
-            while nodes[last + 1] != nil { last += 1 }
-            end = CGPoint(x: node.trunkX, y: nodes[last]?.block.maxY ?? node.block.maxY)
-        }
-        guard end.y > start.y else { return edges }
-        // The parent's lane already has a line down it, whose dots a second
-        // set would fill in.
-        let stop = edge.isDotted && edge.bends ? CGPoint(x: end.x, y: min(end.y, node.block.maxY)) : end
-        let path = StackGraphLayout.edge(from: start, to: stop, joinY: node.block.maxY)
-        if edge.isDotted { edges.dotted.addPath(path) } else { edges.solid.addPath(path) }
-        return edges
-    }
-
-    /// Strokes opaque lines into one layer at `opacity`, so where edges
-    /// overlap they don't darken, and a solid one clears the dots it covers.
-    static func draw(_ edges: [(edges: Edges, visibility: CGFloat)], color: Color, opacity: Double, in context: GraphicsContext) {
-        var context = context
-        context.opacity = opacity
-        context.drawLayer { layer in
-            for (edges, visibility) in edges {
-                layer.stroke(edges.dotted, with: .color(color.opacity(visibility)), style: dots)
+    /// Dots evenly along `points`, as near `dotPitch` apart as leaves none
+    /// short of the end. `includesEnd` is false where the next line's first
+    /// dot sits there.
+    static func dots(along points: [CGPoint], includesEnd: Bool) -> [CGPoint] {
+        let lengths = zip(points, points.dropFirst()).map { hypot($1.x - $0.x, $1.y - $0.y) }
+        let length = lengths.reduce(0, +)
+        guard length > 0 else { return [] }
+        let count = max(1, Int((length / dotPitch).rounded()))
+        var (segment, passed) = (0, CGFloat(0))
+        return (0..<(includesEnd ? count + 1 : count)).map { index in
+            let distance = length * CGFloat(index) / CGFloat(count)
+            while segment < lengths.count - 1, passed + lengths[segment] < distance {
+                passed += lengths[segment]
+                segment += 1
             }
-            layer.blendMode = .destinationOut
-            for (edges, visibility) in edges {
-                layer.stroke(edges.solid, with: .color(.black.opacity(visibility)), style: StrokeStyle(lineWidth: dots.lineWidth + 1))
-            }
-            layer.blendMode = .normal
-            for (edges, visibility) in edges {
-                layer.stroke(edges.solid, with: .color(color.opacity(visibility)), style: StrokeStyle(lineWidth: 1, lineCap: .round))
-            }
+            let share = lengths[segment] > 0 ? min(1, (distance - passed) / lengths[segment]) : 0
+            let (from, to) = (points[segment], points[segment + 1])
+            return CGPoint(x: from.x + (to.x - from.x) * share, y: from.y + (to.y - from.y) * share)
         }
     }
 }
 
-private struct SidebarStackLines: View, ThemedView {
-    @Environment(\.theme) var theme
-    let entries: [Int: SidebarStackAnchors.Entry]
+/// One piece of the graph, in the coordinates of the line that draws it.
+nonisolated struct SidebarStackPieceShape: Shape {
+    let piece: SidebarStackPlace.Piece
+    let lane: Int
+    let isCurrent: Bool
+    /// The front icon's ring.
+    let icon: CGRect
+    /// The line's extent, with the room it takes for the graph.
+    let top: CGFloat
+    let bottom: CGFloat
+    /// The space down to the next line, which a piece that goes on fills.
+    let spacing: CGFloat
 
-    var body: some View {
-        GeometryReader { proxy in
-            let nodes = entries.mapValues {
-                SidebarStackGraph.Node(place: $0.place, icon: SidebarStackGraph.ring(in: proxy[$0.node]), block: proxy[$0.block])
-            }
-            Canvas { context, _ in
-                SidebarStackGraph.draw(
-                    nodes.keys.sorted().map { (SidebarStackGraph.edges(from: $0, nodes: nodes), visibility(of: $0)) },
-                    color: colors.foreground,
-                    opacity: colors.emphasis[.disabled],
-                    in: context
-                )
-            }
+    private var end: CGFloat { piece.ends ? bottom : bottom + spacing }
+
+    /// Down the page.
+    var points: [CGPoint] {
+        let x = icon.midX + CGFloat(piece.lane - lane) * SidebarStackGraph.laneStep
+        let gap = SidebarStackGraph.nodeGap + (isCurrent ? SidebarStackGraph.currentOutset : 0)
+        switch piece.span {
+        case .through:
+            return down(from: CGPoint(x: x, y: top), to: CGPoint(x: x, y: end))
+        case .above:
+            let start = CGPoint(x: x, y: piece.ends ? top + SidebarStackGraph.stubGap : top)
+            return down(from: start, to: CGPoint(x: icon.midX, y: icon.minY - gap))
+        case .below:
+            return down(from: CGPoint(x: icon.midX, y: icon.maxY + gap), to: CGPoint(x: x, y: end))
         }
-        .allowsHitTesting(false)
     }
 
-    /// An edge shows no more than the lines it joins.
-    private func visibility(of index: Int) -> CGFloat {
-        guard let entry = entries[index] else { return 0 }
-        guard case .line(let offset) = entry.place.edge?.end, let parent = entries[index + offset] else { return entry.visibility }
-        return min(entry.visibility, parent.visibility)
+    /// Where a piece that leaves the stack is at full strength and where it
+    /// is clear, one dot past its last.
+    var fade: (start: CGFloat, end: CGFloat)? {
+        guard piece.fades, let first = points.first, let last = points.last else { return nil }
+        return piece.span == .above
+            ? (last.y, first.y - SidebarStackGraph.dotPitch)
+            : (first.y, last.y + SidebarStackGraph.dotPitch)
+    }
+
+    private func down(from start: CGPoint, to end: CGPoint) -> [CGPoint] {
+        guard end.y > start.y else { return [] }
+        guard let bend = StackGraphLayout.Bend(from: start, to: end, joinY: min(end.y, bottom)) else { return [start, end] }
+        let curve = stride(from: 0, through: 1, by: 1.0 / 24).map { bend.point(at: $0) }
+        return bend.end.y < end.y ? curve + [end] : curve
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let points = points
+        guard points.count > 1 else { return Path() }
+        guard piece.isDotted else {
+            return Path { $0.addLines(points) }.strokedPath(StrokeStyle(lineWidth: SidebarStackGraph.lineWidth, lineJoin: .round))
+        }
+        let diameter = SidebarStackGraph.dotDiameter
+        return Path { path in
+            for dot in SidebarStackGraph.dots(along: points, includesEnd: piece.ends || piece.span == .above) {
+                path.addEllipse(in: CGRect(x: dot.x - diameter / 2, y: dot.y - diameter / 2, width: diameter, height: diameter))
+            }
+        }
     }
 }
 
@@ -158,45 +124,102 @@ struct SidebarStackNodeAnchor: PreferenceKey {
     static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
 }
 
+private struct SidebarStackPieces: View, ThemedView {
+    /// Told apart by the lines it joins, so one to a new line arrives with it.
+    private struct DrawnPiece: Identifiable {
+        struct ID: Hashable {
+            var span: SidebarStackPlace.Piece.Span
+            var lane: Int
+            var isDotted: Bool
+            var ends: Bool
+            var child: String
+            var parent: String?
+        }
+
+        let id: ID
+        let piece: SidebarStackPlace.Piece
+    }
+
+    let place: SidebarStackPlace
+    let lineID: (Int) -> String
+    let room: (above: CGFloat, below: CGFloat)
+    let node: Anchor<CGRect>
+    /// How much of its move the line has yet to make.
+    let travel: RowLineTravel
+    let spacing: CGFloat
+    @Environment(\.theme) var theme
+    @Environment(\.rowLineChange) private var change
+
+    var body: some View {
+        GeometryReader { proxy in
+            let (top, bottom) = (-room.above - travel.top, proxy.size.height + room.below - travel.bottom)
+            ZStack {
+                ForEach(drawnPieces) { drawn in
+                    let shape = SidebarStackPieceShape(
+                        piece: drawn.piece, lane: place.lane, isCurrent: place.isCurrent,
+                        icon: SidebarStackGraph.ring(in: proxy[node]), top: top, bottom: bottom, spacing: spacing
+                    )
+                    shape
+                        .fill(style(of: shape, height: proxy.size.height))
+                        .transition(.rowLine(change))
+                }
+            }
+            // A leaving piece goes on moving with its line.
+            .geometryGroup()
+            // One layer, so pieces that overlap draw no darker than one.
+            .compositingGroup()
+            .opacity(colors.emphasis[.disabled])
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func style(of shape: SidebarStackPieceShape, height: CGFloat) -> AnyShapeStyle {
+        guard let fade = shape.fade, height > 0 else { return AnyShapeStyle(colors.foreground) }
+        return AnyShapeStyle(LinearGradient(
+            colors: [colors.foreground, colors.foreground.opacity(0)],
+            startPoint: UnitPoint(x: 0, y: fade.start / height),
+            endPoint: UnitPoint(x: 0, y: fade.end / height)
+        ))
+    }
+
+    private var drawnPieces: [DrawnPiece] {
+        place.pieces.map { piece in
+            DrawnPiece(
+                id: DrawnPiece.ID(
+                    span: piece.span, lane: piece.lane, isDotted: piece.isDotted, ends: piece.ends,
+                    child: lineID(piece.child), parent: piece.parent.map(lineID)
+                ),
+                piece: piece
+            )
+        }
+    }
+}
+
 private struct SidebarStackMember: ViewModifier {
     let place: SidebarStackPlace
     let hasChipRow: Bool
-    let index: Int
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let spacing: CGFloat
+    let lineID: (Int) -> String
 
     func body(content: Content) -> some View {
         let room = SidebarStackGraph.room(for: place, hasChipRow: hasChipRow)
         content
-            .padding(.leading, CGFloat(place.lane - 1) * SidebarStackGraph.laneStep)
-            .animation(reduceMotion ? nil : RowLineMotion.animation) {
-                $0.padding(.top, room.above).padding(.bottom, room.below)
-            }
-            .overlayPreferenceValue(SidebarStackNodeAnchor.self) { node in
+            .modifier(RowLineSlide(room: room) { node, travel in
                 if let node {
-                    Color.clear.anchorPreference(key: SidebarStackAnchors.self, value: .bounds) { block in
-                        [index: SidebarStackAnchors.Entry(place: place, node: node, block: block)]
-                    }
+                    SidebarStackPieces(place: place, lineID: lineID, room: room, node: node, travel: travel, spacing: spacing)
                 }
-            }
+            })
+            .padding(.leading, CGFloat(place.lane - 1) * SidebarStackGraph.laneStep)
+            .padding(.top, room.above)
+            .padding(.bottom, room.below)
     }
 }
 
 extension View {
-    /// Places a line in its stack's lane and reports it to `sidebarStackLines`.
-    @ViewBuilder
-    func sidebarStackMember(_ place: SidebarStackPlace?, hasChipRow: Bool, at index: Int) -> some View {
-        if let place {
-            modifier(SidebarStackMember(place: place, hasChipRow: hasChipRow, index: index))
-        } else {
-            self
-        }
-    }
-
-    /// Draws the graph of the stacks reported inside this view.
-    func sidebarStackLines() -> some View {
-        overlayPreferenceValue(SidebarStackAnchors.self) { entries in
-            if !entries.isEmpty { SidebarStackLines(entries: entries) }
-        }
-        .transformPreference(SidebarStackAnchors.self) { $0 = [:] }
+    /// Slides a line, placed in its stack's lane with its share of the
+    /// stack's graph if it is in one. `lineID` names the line so many
+    /// lines below this one, and `spacing` separates the two.
+    func sidebarStackMember(_ place: SidebarStackPlace?, hasChipRow: Bool, spacing: CGFloat, lineID: @escaping (Int) -> String) -> some View {
+        modifier(SidebarStackMember(place: place ?? SidebarStackPlace(), hasChipRow: hasChipRow, spacing: spacing, lineID: lineID))
     }
 }

@@ -145,7 +145,10 @@ extension AgentGroupBar {
 
     private static func frame(of group: AgentGroupBarFrames.Group, in proxy: GeometryProxy) -> CGRect? {
         guard let first = group.lines.first else { return nil }
-        return group.lines.dropFirst().reduce(proxy[first]) { $0.union(proxy[$1]) }
+        let bounds = group.lines.dropFirst().reduce(proxy[first]) { $0.union(proxy[$1]) }
+        // Lines are in place before the row has grown around them.
+        let height = min(bounds.maxY, proxy.size.height) - bounds.minY
+        return height > 0 ? CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: height) : nil
     }
 }
 

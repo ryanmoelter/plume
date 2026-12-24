@@ -2,7 +2,7 @@ import Foundation
 
 /// Where one of a stack's lines sits in the graph a task row draws through
 /// its leading icons.
-struct SidebarStackPlace: Equatable {
+nonisolated struct SidebarStackPlace: Equatable {
     /// The line running from an icon to the branch it is stacked on: down,
     /// or up when an earlier line already shows that branch.
     struct Edge: Equatable {
@@ -24,6 +24,31 @@ struct SidebarStackPlace: Equatable {
         }
     }
 
+    /// What one line draws of an edge, or of the stub to hidden branches
+    /// above it. Lines are counted from this one.
+    struct Piece: Hashable {
+        enum Span: Hashable {
+            /// Between the line's top and its icon.
+            case above
+            /// Between its icon and its bottom.
+            case below
+            case through
+        }
+
+        var span: Span
+        /// The lane it crosses the line's edge in.
+        var lane: Int
+        var isDotted: Bool
+        /// Nothing goes on from it in the next line.
+        var ends = false
+        /// It leaves the stack here, so it fades out.
+        var fades = false
+        /// The line the edge leaves.
+        var child = 0
+        /// The line it reaches. Nil for hidden branches.
+        var parent: Int?
+    }
+
     /// 1 is where a line outside a stack has its icon; each fork sits one right.
     var lane = 1
     var edge: Edge?
@@ -31,6 +56,7 @@ struct SidebarStackPlace: Equatable {
     var hasHiddenAbove = false
     /// The checked-out branch is this line rather than one of its chips.
     var isCurrent = false
+    var pieces: [Piece] = []
 
     /// The graph around a stack's lines, top to bottom. `rows` are the
     /// stack's branches in `StackFacts` order, and `lines` the branches each
@@ -142,7 +168,53 @@ struct SidebarStackPlace: Equatable {
                 next = parentLine(of: line)
             }
         }
+        let pieces = pieces(of: places)
+        for index in lines.indices { places[index].pieces = pieces[index] }
         return places
+    }
+
+    private static func pieces(of places: [SidebarStackPlace]) -> [[Piece]] {
+        var pieces = places.map { _ in [Piece]() }
+
+        func add(_ span: Piece.Span, on line: Int, lane: Int, from child: Int, to parent: Int?, isDotted: Bool, ends: Bool = false, fades: Bool = false) {
+            pieces[line].append(Piece(
+                span: span, lane: lane, isDotted: isDotted, ends: ends, fades: fades, child: child - line, parent: parent.map { $0 - line }
+            ))
+        }
+
+        for (index, place) in places.enumerated() {
+            if place.hasHiddenAbove {
+                add(.above, on: index, lane: place.lane, from: index, to: nil, isDotted: true, ends: true, fades: true)
+            }
+            guard let edge = place.edge else { continue }
+            switch edge.end {
+            case .line(let offset) where offset < 0:
+                let parent = index + offset
+                let lane = places[parent].lane
+                add(.below, on: parent, lane: lane, from: index, to: parent, isDotted: edge.isDotted)
+                for line in (parent + 1)..<index { add(.through, on: line, lane: lane, from: index, to: parent, isDotted: edge.isDotted) }
+                add(.above, on: index, lane: lane, from: index, to: parent, isDotted: edge.isDotted)
+            case .line, .belowLastLine:
+                let parent: Int? = if case .line(let offset) = edge.end { index + offset } else { nil }
+                let lane = parent.map { places[$0].lane } ?? 1
+                // The parent's lane already has a line down it, whose dots a
+                // second set would fill in.
+                let joins = edge.isDotted && edge.bends
+                let last = joins ? index : parent.map { $0 - 1 } ?? places.count - 1
+                for line in index...last {
+                    add(line == index ? .below : .through, on: line, lane: lane, from: index, to: parent, isDotted: edge.isDotted,
+                        ends: joins || parent == nil && line == last,
+                        fades: parent == nil && line == places.count - 1)
+                }
+                if let parent, !joins { add(.above, on: parent, lane: lane, from: index, to: parent, isDotted: edge.isDotted) }
+            }
+        }
+        // Dots under a solid line would thicken it.
+        return pieces.map { line in
+            line.filter { piece in
+                !piece.isDotted || !line.contains { !$0.isDotted && $0.span == piece.span && $0.lane == piece.lane }
+            }
+        }
     }
 
     /// What a driver reads: the lane, and the edges that are drawn.

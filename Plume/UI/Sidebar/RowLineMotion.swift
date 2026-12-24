@@ -2,131 +2,247 @@ import SwiftUI
 
 /// How a sidebar row's lines arrive and leave.
 ///
-/// A line that arrives opens its slot first and fades in once most of the
-/// slot is there, so its text is never cut or drawn over the line below. A
-/// line that leaves goes at once, and the gap closes behind it. With Reduce
-/// Motion an arriving line only fades.
-enum RowLineMotion {
-    static let animation: Animation = .easeOut(duration: 0.25)
-    /// How open a slot is before its line starts to show.
-    static let fadeStart: CGFloat = 0.75
+/// A line that leaves fades out where it was while the row grows, if it has
+/// to. An arriving line then fades in at its final place, once there is room
+/// for it. A line that stays only slides, after the fade out if it would
+/// cross a leaving line. With Reduce Motion nothing slides or grows: lines
+/// only fade.
+nonisolated enum RowLineMotion {
+    /// Each of fading out, moving and fading in.
+    static let phase: TimeInterval = 0.15
+    static let fadeOut: Animation = .easeIn(duration: phase)
+    static let fadeIn: Animation = .easeOut(duration: phase)
 
-    static func opacity(at progress: CGFloat, reduceMotion: Bool) -> CGFloat {
-        guard !reduceMotion else { return progress }
-        return max(0, (progress - fadeStart) / (1 - fadeStart))
+    static func move(delay: TimeInterval, reduceMotion: Bool) -> Animation {
+        // Not nil, which would drop the delay and move over a fading line.
+        (reduceMotion ? Animation.linear(duration: 0.001) : .easeOut(duration: phase)).delay(delay)
     }
 }
 
+/// How far something has moved in all, which its layout already shows and
+/// `animation` lets it catch up with.
+private nonisolated struct RowLineMoves<Amount: VectorArithmetic & Sendable>: Equatable {
+    private(set) var total = Amount.zero
+    private(set) var animation: Animation?
+
+    mutating func add(_ amount: Amount, animation: Animation?) {
+        total += amount
+        self.animation = animation
+    }
+}
+
+private extension View {
+    /// Applies `held` with how much of `moves` it has yet to make. Only that
+    /// eases: in `withAnimation`, the rows below would ease a second time
+    /// after this row's height.
+    func easing<Amount, Held: ViewModifier>(
+        _ moves: RowLineMoves<Amount>, held: @escaping (Amount) -> Held
+    ) -> some View {
+        animation(moves.animation) {
+            $0.modifier(HeldByMoves(total: moves.total, eased: moves.total, held: held))
+        }
+    }
+}
+
+private struct HeldByMoves<Amount: VectorArithmetic & Sendable, Held: ViewModifier>: ViewModifier, Animatable {
+    let total: Amount
+    var eased: Amount
+    let held: (Amount) -> Held
+
+    nonisolated var animatableData: Amount {
+        get { eased }
+        set { eased = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content.modifier(held(total - eased))
+    }
+}
+
+/// When a row's lines move and arrive, from their IDs before and after.
+nonisolated struct RowLineChange: Equatable {
+    var current: [String] = []
+    var hasLeaving = false
+    var movesLate = false
+
+    init() {}
+
+    init(from old: [String], to new: [String]) {
+        current = new
+        let (oldIDs, newIDs) = (Set(old), Set(new))
+        hasLeaving = !oldIDs.isSubset(of: newIDs)
+        guard hasLeaving else { return }
+        movesLate = old.indices.contains { index in
+            guard let place = new.firstIndex(of: old[index]) else { return false }
+            let shift = place - index
+            return shift < 0 || shift > 0 && old[index...].contains { !newIDs.contains($0) }
+        }
+    }
+
+    var moveDelay: TimeInterval { movesLate ? RowLineMotion.phase : 0 }
+    var arrivalDelay: TimeInterval { moveDelay + RowLineMotion.phase }
+    /// A shorter row would let the next one over a line still fading out.
+    var shrinkDelay: TimeInterval { hasLeaving ? RowLineMotion.phase : 0 }
+}
+
+extension EnvironmentValues {
+    @Entry var rowLineChange = RowLineChange()
+}
+
 extension AnyTransition {
-    /// Runs on its own animation, so a container can change without one.
-    static var rowLine: AnyTransition {
+    /// Runs on its own animations, so a container can change without one.
+    static func rowLine(_ change: RowLineChange) -> AnyTransition {
         .asymmetric(
-            insertion: .modifier(active: RowLineArrival(progress: 0), identity: RowLineArrival(progress: 1))
-                .animation(RowLineMotion.animation),
-            removal: .identity
+            insertion: .opacity.animation(RowLineMotion.fadeIn.delay(change.arrivalDelay)),
+            removal: .opacity.animation(RowLineMotion.fadeOut)
         )
     }
 }
 
 extension View {
-    /// Slides a line into its new place when others leave, and keeps what
-    /// changes inside it from moving along with that.
-    func rowLineSlide(_ lineIDs: [String]) -> some View {
-        modifier(RowLineSlide(lineIDs: lineIDs))
+    /// Slides a line to its new place in the row when others arrive or leave.
+    func rowLineSlide() -> some View {
+        modifier(RowLineSlide { _, _ in EmptyView() })
     }
 
-    /// Eases the height down when lines leave. Arriving ones grow it themselves.
-    func easesShrinking() -> some View {
-        modifier(ShrinkEasing())
-    }
-}
-
-private struct RowLineArrival: ViewModifier, Animatable {
-    var progress: CGFloat
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
-    }
-
-    func body(content: Content) -> some View {
-        let opacity = RowLineMotion.opacity(at: progress, reduceMotion: reduceMotion)
-        let isArriving = progress < 1
-        SlotLayout(openness: reduceMotion ? 1 : progress) { content }
-            .opacity(opacity)
-            // What is drawn around the lines covers the slot, not the whole line in it.
-            .transformAnchorPreference(key: AgentGroupBarFrames.self, value: .bounds) { groups, slot in
-                guard isArriving else { return }
-                for key in groups.keys { groups[key]?.lines = [slot] }
-            }
-            .transformAnchorPreference(key: SidebarWashPreference.self, value: .bounds) { source, slot in
-                if isArriving, !source.lines.isEmpty { source.lines = [slot] }
-            }
-            .transformPreference(SidebarStackAnchors.self) { anchors in
-                guard isArriving else { return }
-                for key in anchors.keys { anchors[key]?.visibility *= opacity }
-            }
+    /// Eases the height of a row's lines, whose `rowLineSlide`s and
+    /// transitions follow `change`.
+    func rowLines(_ change: RowLineChange) -> some View {
+        modifier(RowLines(change: change))
     }
 }
 
-private struct RowLineSlide: ViewModifier {
-    let lineIDs: [String]
+private struct RowLines: ViewModifier {
+    nonisolated static let space = "rowLines"
+
+    let change: RowLineChange
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var growth = RowLineMoves<CGFloat>()
 
     func body(content: Content) -> some View {
         content
-            .transaction(value: lineIDs) { $0.animation = nil }
+            .environment(\.rowLineChange, change)
+            .fixedSize(horizontal: false, vertical: true)
+            .coordinateSpace(.named(Self.space))
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { old, new in
+                guard old.height != new.height, old.width == new.width else { return }
+                let delay = new.height < old.height ? change.shrinkDelay : 0
+                growth.add(new.height - old.height, animation: RowLineMotion.move(delay: delay, reduceMotion: reduceMotion))
+            }
+            // A leaving line goes on moving with its row.
             .geometryGroup()
-            .animation(reduceMotion ? nil : RowLineMotion.animation, value: lineIDs)
+            .easing(growth) { HeldHeight(missing: $0) }
     }
 }
 
-private struct ShrinkEasing: ViewModifier {
+/// A line's place in its row, and its top and bottom from there.
+nonisolated struct RowLineTravel: Equatable {
+    var x: CGFloat = 0
+    var y: CGFloat = 0
+    var top: CGFloat = 0
+    var bottom: CGFloat = 0
+}
+
+nonisolated extension RowLineTravel: VectorArithmetic {
+    static let zero = RowLineTravel()
+
+    static func + (a: Self, b: Self) -> Self {
+        Self(x: a.x + b.x, y: a.y + b.y, top: a.top + b.top, bottom: a.bottom + b.bottom)
+    }
+
+    static func - (a: Self, b: Self) -> Self {
+        Self(x: a.x - b.x, y: a.y - b.y, top: a.top - b.top, bottom: a.bottom - b.bottom)
+    }
+
+    mutating func scale(by factor: Double) {
+        self = Self(x: x * factor, y: y * factor, top: top * factor, bottom: bottom * factor)
+    }
+
+    var magnitudeSquared: Double { x * x + y * y + top * top + bottom * bottom }
+}
+
+struct RowLineSlide<Graph: View>: ViewModifier {
+    private nonisolated struct Place: Equatable {
+        var travel: RowLineTravel
+        var rowWidth: CGFloat?
+    }
+
+    /// Extra height the row gives the line, around this view.
+    var room: (above: CGFloat, below: CGFloat) = (0, 0)
+    /// Drawn over the line, and told how much its own edges have yet to move.
+    @ViewBuilder let graph: (Anchor<CGRect>?, RowLineTravel) -> Graph
+
+    @Environment(\.rowLineChange) private var change
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// The height lost since mounting.
-    @State private var lost: CGFloat = 0
+    @State private var travel = RowLineMoves<RowLineTravel>()
+    @State private var arrival: Date?
 
     func body(content: Content) -> some View {
-        ShrinkLayout(lost: lost, easedLost: lost) {
-            content
-                .fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { old, new in
-                    guard new < old else { return }
-                    withAnimation(reduceMotion ? nil : RowLineMotion.animation) { lost += old - new }
-                }
+        content
+            // What animates inside doesn't take the slide for its own.
+            .geometryGroup()
+            .easing(travel) { [graph] in HeldPlace(remaining: $0, graph: graph) }
+            .onAppear { arrival = .now }
+            .onGeometryChange(for: Place.self) { [room] proxy in
+                let space = NamedCoordinateSpace.named(RowLines.space)
+                let origin = proxy.frame(in: space).origin
+                return Place(
+                    travel: RowLineTravel(x: origin.x, y: origin.y, top: -room.above, bottom: proxy.size.height + room.below),
+                    rowWidth: proxy.bounds(of: space)?.width
+                )
+            } action: { old, new in
+                guard old.travel != new.travel, old.rowWidth == new.rowWidth, hasArrived else { return }
+                travel.add(new.travel - old.travel, animation: RowLineMotion.move(delay: change.moveDelay, reduceMotion: reduceMotion))
+            }
+    }
+
+    /// A line still waiting to fade in takes its place at once.
+    private var hasArrived: Bool {
+        arrival.map { Date.now.timeIntervalSince($0) >= change.arrivalDelay } ?? false
+    }
+}
+
+private struct HeldPlace<Graph: View>: ViewModifier {
+    let remaining: RowLineTravel
+    let graph: (Anchor<CGRect>?, RowLineTravel) -> Graph
+
+    func body(content: Content) -> some View {
+        HeldPlaceLayout(remaining: remaining) {
+            content.overlayPreferenceValue(SidebarStackNodeAnchor.self) { node in
+                graph(node, remaining).transaction { $0.animation = nil }
+            }
         }
     }
 }
 
-/// Its content at full height, in a slot `openness` of the way open.
-private struct SlotLayout: Layout {
-    let openness: CGFloat
+private struct HeldHeight: ViewModifier {
+    let missing: CGFloat
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard let size = subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)) else { return .zero }
-        return CGSize(width: size.width, height: size.height * openness)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: nil))
+    func body(content: Content) -> some View {
+        HeldHeightLayout(missing: missing) { content }
     }
 }
 
-/// Its content, and below it the height it lost that `easedLost` has yet to
-/// catch up with. Only the loss eases, so growth inside shows as it comes.
-private struct ShrinkLayout: Layout {
-    let lost: CGFloat
-    var easedLost: CGFloat
+/// A layout, so frames read inside it are where it draws.
+private struct HeldPlaceLayout: Layout {
+    let remaining: RowLineTravel
 
-    var animatableData: CGFloat {
-        get { easedLost }
-        set { easedLost = newValue }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(proposal) ?? .zero
     }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: CGPoint(x: bounds.minX - remaining.x, y: bounds.minY - remaining.y), proposal: proposal)
+    }
+}
+
+/// Its content, `missing` some of its height.
+private struct HeldHeightLayout: Layout {
+    let missing: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard let size = subviews.first?.sizeThatFits(proposal) else { return .zero }
-        return CGSize(width: size.width, height: size.height + max(0, lost - easedLost))
+        return CGSize(width: size.width, height: max(0, size.height - missing))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {

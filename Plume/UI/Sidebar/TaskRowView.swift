@@ -17,6 +17,8 @@ struct TaskRowView: View {
     /// exit lands after the enter.
     @State private var hoveredLines: Set<String> = []
     @State private var isHoveringCapToggle = false
+    /// The last change to the row's lines, which their animations run to the end by.
+    @State private var lineChange = RowLineChange()
     /// Whether the left button is down over the hovered group.
     @State private var isPressingGroup = false
     @State private var pressMonitor = AgentGroupPressMonitor()
@@ -358,11 +360,16 @@ struct TaskRowView: View {
             rawLines,
             soleAgent: nestedAgentTabs.count == 1 ? TaskRowDetails.childMark(of: nestedAgentTabs[0].item) : nil
         )
+        let activityTabIDs = (hasSeveralAgents ? [] : agentTabIDs) + folded.hiddenTabIDs
+        let hasActivity = TaskActivityRow.hasActivity(tabIDs: activityTabIDs)
         let slots = (titleMark?.starter == nil ? [] : ["starter"])
             + (task.taskDescription.isEmpty ? [] : ["description"])
             + drawnRowIDs(lines)
             + (cap.toggleTitle == nil ? [] : ["toggle"])
             + (progress?.sidebarStep == nil ? [] : ["progress"])
+            + (hasActivity ? ["activity"] : [])
+        let change = lineChange.current == slots || lineChange.current.isEmpty
+            ? lineChange : RowLineChange(from: lineChange.current, to: slots)
         VStack(alignment: .leading, spacing: Self.lineSpacing) {
             // Above the title's line, so the task's badge stays beside the title.
             if let starter = titleMark?.starter {
@@ -376,7 +383,7 @@ struct TaskRowView: View {
                         )
                     )
                 }
-                .transition(.rowLine)
+                .transition(.rowLine(change))
             }
             HStack(alignment: .top, spacing: 6) {
                 VStack(alignment: .leading, spacing: Self.lineSpacing) {
@@ -389,15 +396,13 @@ struct TaskRowView: View {
                         isDetachedChild: titleMark?.isDetached == true,
                         isInactive: isInactive
                     )
-                    .rowLineSlide(slots)
+                    .rowLineSlide()
                     descriptionLine
-                        .rowLineSlide(slots)
-                        .transition(.rowLine)
+                        .transition(.rowLine(change))
                     ForEach(lines.prefix(badgeLineCount).filter { TaskRowDetails.isDrawn($0.line) }) { drawn in
                         let index = drawn.index
-                        groupedDetailLine(drawn, look: looks[index], owner: owners[index], wipeKey: wipeKeys[index], icons: icons, groups: groups, firstDrawnLine: firstDrawnLine)
-                            .rowLineSlide(slots)
-                            .transition(.rowLine)
+                        groupedDetailLine(drawn, look: looks[index], lineIDs: lineIDs, owner: owners[index], wipeKey: wipeKeys[index], icons: icons, groups: groups, firstDrawnLine: firstDrawnLine)
+                            .transition(.rowLine(change))
                     }
                 }
                 Spacer(minLength: 4)
@@ -408,22 +413,21 @@ struct TaskRowView: View {
                     delegatedWorkHidesUnread: false,
                     glyphWidth: hasSeveralAgents ? Self.badgeColumnWidth : nil
                 )
-                .rowLineSlide(slots)
+                .rowLineSlide()
             }
             // On the line rather than the badge, which draws no view while blank.
             .plumeID(AccessibilityID.taskStatusBadge, label: TitleStore.shared.displayTitle(for: task), value: status.rawValue)
 
             ForEach(lines.dropFirst(badgeLineCount).filter { TaskRowDetails.isDrawn($0.line) }) { drawn in
                 let index = drawn.index
-                groupedDetailLine(drawn, look: looks[index], owner: owners[index], wipeKey: wipeKeys[index], icons: icons, groups: groups, firstDrawnLine: firstDrawnLine)
-                    .rowLineSlide(slots)
-                    .transition(.rowLine)
+                groupedDetailLine(drawn, look: looks[index], lineIDs: lineIDs, owner: owners[index], wipeKey: wipeKeys[index], icons: icons, groups: groups, firstDrawnLine: firstDrawnLine)
+                    .transition(.rowLine(change))
             }
 
             if let title = cap.toggleTitle, let symbol = cap.toggleSymbol {
                 agentCapToggle(title: title, symbol: symbol)
-                    .rowLineSlide(slots)
-                    .transition(.rowLine)
+                    .rowLineSlide()
+                    .transition(.rowLine(change))
             }
 
             if let progress, let step = progress.sidebarStep {
@@ -434,17 +438,18 @@ struct TaskRowView: View {
                 .font(.caption)
                 .emphasis(.secondary)
                 .plumeID(AccessibilityID.taskProgress, label: step.text, value: progress.count)
-                .rowLineSlide(slots)
-                .transition(.rowLine)
+                .rowLineSlide()
+                .transition(.rowLine(change))
             }
 
             // A folded header's activity shows here until it unfolds.
-            TaskActivityRow(
-                tabIDs: (hasSeveralAgents ? [] : agentTabIDs) + folded.hiddenTabIDs
-            )
-            .rowLineSlide(slots)
+            if hasActivity {
+                TaskActivityRow(tabIDs: activityTabIDs)
+                    .rowLineSlide()
+                    .transition(.rowLine(change))
+            }
         }
-        .sidebarStackLines()
+        .rowLines(change)
         .agentGroupBars(isEnabled: hasSeveralAgents, style: barStyle(groups))
         .padding(.vertical, 2)
         .contentShape(.rect)
@@ -458,9 +463,6 @@ struct TaskRowView: View {
             progress: progress
         ))
         .plumeID(AccessibilityID.taskRow, label: TitleStore.shared.displayTitle(for: task), value: isSelected ? "selected" : nil, invoke: selectRow)
-        // Adding or closing an agent tab changes how many groups the row
-        // shows, so its height eases rather than snapping the rows below it.
-        .easesShrinking()
         .linearIssueWatch(working)
         .stackWatches(directories: directories, fetchesPullRequests: showsPullRequests)
         .task(id: pinned) { LinkedPullRequestStore.shared.retain(pinned, owner: task.id) }
@@ -492,6 +494,9 @@ struct TaskRowView: View {
         }
         .onChange(of: TaskRowDetails.headerCount(allLines) > AgentRowCap.limit) { _, isOverCap in
             if !isOverCap { showsAllAgents = false }
+        }
+        .onChange(of: slots, initial: true) { old, new in
+            lineChange = RowLineChange(from: old, to: new)
         }
         // A line that leaves under the pointer reports no exit.
         .onChange(of: lineIDs) { _, ids in
@@ -647,6 +652,7 @@ struct TaskRowView: View {
                 .truncationMode(.tail)
                 .help(task.taskDescription)
                 .plumeID(AccessibilityID.taskDescription, label: TitleStore.shared.displayTitle(for: task), value: task.taskDescription)
+                .rowLineSlide()
         }
     }
 
@@ -721,6 +727,7 @@ struct TaskRowView: View {
     private func groupedDetailLine(
         _ drawn: DrawnLine,
         look: LinkedLineLook,
+        lineIDs: [String],
         owner: String?,
         wipeKey: String,
         icons: ProjectLineIcons?,
@@ -729,7 +736,9 @@ struct TaskRowView: View {
     ) -> some View {
         let (line, index) = (drawn.line, drawn.index)
         let member = detailLine(line, at: index, look: look, owner: owner, wipeKey: wipeKey, icons: icons, groups: groups)
-            .sidebarStackMember(look.stack, hasChipRow: line.hasChipRow, at: index)
+            .sidebarStackMember(look.stack, hasChipRow: line.hasChipRow, spacing: Self.lineSpacing) { offset in
+                lineIDs.indices.contains(index + offset) ? lineIDs[index + offset] : ""
+            }
             .animation(AgentGroupBar.fade, value: groups.isEmphasized(index))
             .agentGroupMember(groups.nesting[index])
             .sidebarSelectionWashMember(groups.isWashed(index), group: groups.washed)

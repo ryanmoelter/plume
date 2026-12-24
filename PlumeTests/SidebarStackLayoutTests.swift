@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 import Testing
 @testable import Plume
@@ -89,83 +88,125 @@ struct SidebarStackLayoutTests {
         #expect(outline(linear, [["a"], ["a"]]) == ["^1|", "1"])
     }
 
-    /// Alpha down the middle of a 10 x 40 canvas, sampled at 1x per point.
-    private func alphas(_ edges: [(edges: SidebarStackGraph.Edges, visibility: CGFloat)]) throws -> [CGFloat] {
-        let canvas = Canvas { context, _ in SidebarStackGraph.draw(edges, color: .black, opacity: 0.35, in: context) }
-        let renderer = ImageRenderer(content: canvas.frame(width: 10, height: 40))
-        renderer.scale = 1
-        let bitmap = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
-        return (0..<40).map { bitmap.colorAt(x: 4, y: $0)?.alphaComponent ?? 0 }
-    }
-
-    private func line(from top: CGFloat, to bottom: CGFloat) -> Path {
-        Path { $0.move(to: CGPoint(x: 4.5, y: top)); $0.addLine(to: CGPoint(x: 4.5, y: bottom)) }
-    }
-
-    @Test func overlappingEdgesDrawNoDarkerThanOne() throws {
-        let long = SidebarStackGraph.Edges(solid: line(from: 2, to: 38))
-        let short = SidebarStackGraph.Edges(solid: line(from: 20, to: 38))
-        let alphas = try alphas([(long, 1), (short, 1)])
-        #expect(abs(alphas[10] - 0.35) < 0.02)
-        #expect(abs(alphas[30] - alphas[10]) < 0.01)
-        let arriving = try self.alphas([(long, 1), (short, 0.5)])
-        #expect(abs(arriving[30] - alphas[10]) < 0.01)
-        #expect(abs(try self.alphas([(long, 0.5)])[10] - 0.175) < 0.02)
-    }
-
-    @Test func aSolidEdgeClearsTheDotsItCovers() throws {
-        let solid = SidebarStackGraph.Edges(solid: line(from: 2, to: 38))
-        let dotted = SidebarStackGraph.Edges(dotted: line(from: 2, to: 38))
-        // Past the solid line's ends the dots' round caps still show.
-        #expect(try alphas([(solid, 1), (dotted, 1)])[4..<36] == alphas([(solid, 1)])[4..<36])
-    }
-
-    @Test func aDottedForkStopsWhereItJoinsItsParentsLane() {
-        let rows: [(name: String, parent: String?)] = [("x2", "x1"), ("x1", "a"), ("c", "b"), ("b", "a"), ("a", nil)]
-        let places = SidebarStackPlace.places(rows: rows, lines: [["x2"], ["c"], ["a"]])
-        #expect(places[1].edge?.bends == true && places[1].edge?.isDotted == true)
-        let nodes = Dictionary(uniqueKeysWithValues: places.enumerated().map { index, place in
-            let y = CGFloat(index) * 20
-            let icon = CGRect(x: CGFloat(place.lane - 1) * SidebarStackGraph.laneStep, y: y + 3, width: 8, height: 8)
-            // The last line sits lower, so its trunk runs on past the join.
-            return (index, SidebarStackGraph.Node(
-                place: place, icon: index == 2 ? icon.offsetBy(dx: 0, dy: 10) : icon, block: CGRect(x: 0, y: y, width: 100, height: 20)
-            ))
-        })
-        #expect(SidebarStackGraph.edges(from: 1, nodes: nodes).dotted.currentPoint == CGPoint(x: 4, y: 40))
-    }
-
-    @Test func anEdgeUpRunsBetweenTheIcons() {
-        func node(_ place: SidebarStackPlace, y: CGFloat) -> SidebarStackGraph.Node {
-            let icon = CGRect(x: CGFloat(place.lane - 1) * SidebarStackGraph.laneStep, y: y + 6, width: 8, height: 8)
-            return SidebarStackGraph.Node(place: place, icon: icon, block: CGRect(x: 0, y: y, width: 100, height: 20))
+    /// Each line's pieces: `^`, `v` or `|` for above, below or through, then
+    /// the lane, `:` when dotted, `.` when it ends, `~` when it fades, and the lines it joins.
+    private func pieces(_ rows: [(name: String, parent: String?)], _ lines: [Set<String>]) -> [Set<String>] {
+        SidebarStackPlace.places(rows: rows, lines: lines).enumerated().map { index, place in
+            Set(place.pieces.map { piece in
+                let span = switch piece.span {
+                case .above: "^"
+                case .below: "v"
+                case .through: "|"
+                }
+                let parent = piece.parent.map { "\(index + $0)" } ?? "?"
+                return span + "\(piece.lane)" + (piece.isDotted ? ":" : "") + (piece.ends ? "." : "") + (piece.fades ? "~" : "") + " \(index + piece.child)>\(parent)"
+            })
         }
-        let up = SidebarStackPlace(lane: 2, edge: .init(end: .line(-1), bends: true))
-        let bounds = SidebarStackGraph.edges(from: 1, nodes: [0: node(SidebarStackPlace(), y: 0), 1: node(up, y: 20)]).solid.boundingRect
-        #expect(bounds.minX == 4 && bounds.maxX == 4 + SidebarStackGraph.laneStep)
-        #expect(bounds.minY == 14 + SidebarStackGraph.nodeGap)
-        #expect(bounds.maxY == 26 - SidebarStackGraph.nodeGap)
     }
 
-    @Test func edgesStopShortOfTheIconsTheyJoin() {
-        func node(_ place: SidebarStackPlace, lane: Int, y: CGFloat) -> SidebarStackGraph.Node {
-            let x = CGFloat(lane - 1) * SidebarStackGraph.laneStep
-            return SidebarStackGraph.Node(
-                place: place, icon: CGRect(x: x, y: y + 3, width: 8, height: 8), block: CGRect(x: 0, y: y, width: 100, height: 20)
-            )
-        }
-        let places = SidebarStackPlace.places(rows: [("b", "a"), ("a", nil)], lines: [["b"], ["a"]])
-        let nodes = [4: node(places[0], lane: 1, y: 0), 5: node(places[1], lane: 1, y: 20)]
-        let bounds = SidebarStackGraph.edges(from: 4, nodes: nodes).solid.boundingRect
-        #expect(bounds.minX == 4 && bounds.maxX == 4)
-        #expect(bounds.minY == 11 + SidebarStackGraph.nodeGap)
-        #expect(bounds.maxY == 23 - SidebarStackGraph.nodeGap)
-        #expect(SidebarStackGraph.edges(from: 5, nodes: nodes).solid.isEmpty)
+    @Test func eachLineDrawsWhatCrossesIt() {
+        #expect(pieces(linear, [["b"], ["a"]]) == [["^1:.~ 0>?", "v1 0>1"], ["^1 0>1"]])
+        #expect(pieces(forked, [["x2"], ["x1"], ["c"], ["b"], ["a"]]) == [
+            ["v1 0>1"], ["^1 0>1", "v1 1>4"], ["|1 1>4", "v2 2>3"], ["|1 1>4", "^2 2>3", "v1 3>4"], ["^1 1>4", "^1 3>4"],
+        ])
+    }
 
-        let fork = SidebarStackPlace(lane: 2, edge: .init(end: .belowLastLine, isDotted: true, bends: true))
-        let stub = SidebarStackGraph.edges(from: 0, nodes: [0: node(fork, lane: 2, y: 0)])
-        #expect(stub.solid.isEmpty)
-        #expect(stub.dotted.currentPoint == CGPoint(x: 4, y: 20))
+    @Test func aDottedForkEndsOnItsParentsLane() {
+        #expect(pieces(forked, [["x2"], ["c"], ["a"]]) == [["v1: 0>2"], ["|1: 0>2", "v1:. 1>2"], ["^1: 0>2"]])
+    }
+
+    @Test func aSolidPieceReplacesTheDotsItCovers() {
+        let rows: [(name: String, parent: String?)] = [("d", "hidden"), ("hidden", "a"), ("c", "a"), ("a", nil)]
+        #expect(pieces(rows, [["d"], ["c"], ["a"]]).last == ["^1 1>2"])
+    }
+
+    @Test func hiddenBranchesPastTheLastLineRunToItsBottom() {
+        #expect(pieces(linear, [["c"], ["b"]]) == [["^1:.~ 0>?", "v1 0>1"], ["^1 0>1", "v1:.~ 1>?"]])
+    }
+
+    @Test func anEdgeUpIsDrawnByTheLinesItPasses() {
+        let rows: [(name: String, parent: String?)] = [("leaf", "root"), ("x", "root"), ("y", "root"), ("root", nil)]
+        #expect(pieces(rows, [["leaf", "root"], ["x"], ["y"]]) == [["v1 1>0", "v1 2>0"], ["^1 1>0", "|1 2>0"], ["^1 2>0"]])
+    }
+
+    /// A 20 pt line with an 8 pt icon 6 pt down, and 1 pt to the next line.
+    private func points(_ piece: SidebarStackPlace.Piece, lane: Int = 1, isCurrent: Bool = false) -> [CGPoint] {
+        SidebarStackPieceShape(
+            piece: piece, lane: lane, isCurrent: isCurrent, icon: CGRect(x: 0, y: 6, width: 8, height: 8), top: 0, bottom: 20, spacing: 1
+        ).points
+    }
+
+    @Test func piecesMeetTheNextLineAndStopShortOfTheIcon() {
+        #expect(points(.init(span: .above, lane: 1, isDotted: false)) == [CGPoint(x: 4, y: 0), CGPoint(x: 4, y: 6 - SidebarStackGraph.nodeGap)])
+        #expect(points(.init(span: .below, lane: 1, isDotted: false)) == [CGPoint(x: 4, y: 14 + SidebarStackGraph.nodeGap), CGPoint(x: 4, y: 21)])
+        #expect(points(.init(span: .through, lane: 1, isDotted: false), lane: 2) == [CGPoint(x: -6, y: 0), CGPoint(x: -6, y: 21)])
+        let current = points(.init(span: .below, lane: 1, isDotted: false), isCurrent: true)
+        #expect(current.first?.y == 14 + SidebarStackGraph.nodeGap + SidebarStackGraph.currentOutset)
+    }
+
+    @Test func aStubStaysClearOfTheLineAbove() {
+        #expect(points(.init(span: .above, lane: 1, isDotted: true, ends: true)).first?.y == SidebarStackGraph.stubGap)
+    }
+
+    @Test func aStubFadesFromTheIconOut() throws {
+        let above = SidebarStackPieceShape(
+            piece: .init(span: .above, lane: 1, isDotted: true, ends: true, fades: true),
+            lane: 1, isCurrent: false, icon: CGRect(x: 0, y: 12, width: 8, height: 8), top: 0, bottom: 30, spacing: 1
+        )
+        #expect(try #require(above.fade) == (start: 12 - SidebarStackGraph.nodeGap, end: 0))
+        var piece = above.piece
+        piece.fades = false
+        #expect(SidebarStackPieceShape(piece: piece, lane: 1, isCurrent: false, icon: above.icon, top: 0, bottom: 30, spacing: 1).fade == nil)
+    }
+
+    @Test func aStubKeepsItsLengthOnTheCheckedOutLine() {
+        var place = SidebarStackPlace(edge: .init(end: .belowLastLine, isDotted: true), hasHiddenAbove: true)
+        let room = SidebarStackGraph.room(for: place, hasChipRow: false)
+        place.isCurrent = true
+        let currentRoom = SidebarStackGraph.room(for: place, hasChipRow: false)
+        #expect(currentRoom.above - room.above == SidebarStackGraph.currentOutset)
+        #expect(currentRoom.below - room.below == SidebarStackGraph.currentOutset)
+    }
+
+    @Test func aForksLastDotSitsOnItsParentsLine() throws {
+        let points = points(.init(span: .below, lane: 1, isDotted: true, ends: true), lane: 2)
+        let dots = SidebarStackGraph.dots(along: points, includesEnd: true)
+        let last = try #require(dots.last)
+        #expect(abs(last.x + 6) < 0.001 && abs(last.y - 20) < 0.001)
+        #expect(dots.first == points.first)
+    }
+
+    @Test func dotsKeepTheirPitchAcrossLines() {
+        func dots(_ from: CGFloat, _ to: CGFloat, includesEnd: Bool) -> [CGFloat] {
+            SidebarStackGraph.dots(along: [CGPoint(x: 0, y: from), CGPoint(x: 0, y: to)], includesEnd: includesEnd).map(\.y)
+        }
+        let all = dots(0, 10, includesEnd: false) + dots(10, 24, includesEnd: true)
+        let pitches = zip(all, all.dropFirst()).map { $1 - $0 }
+        #expect(pitches.allSatisfy { abs($0 - SidebarStackGraph.dotPitch) < 0.5 })
+        #expect(all.last == 24)
+    }
+}
+
+/// When a row's lines move and arrive: never over a line still fading out.
+struct RowLineChangeTests {
+    private let phase = RowLineMotion.phase
+
+    @Test func arrivingLinesWaitForTheirRoom() {
+        let change = RowLineChange(from: ["a", "b"], to: ["a", "n", "b"])
+        #expect(change.moveDelay == 0 && change.arrivalDelay == phase && change.shrinkDelay == 0)
+    }
+
+    @Test func aReplacedLineLeavesTheOthersInPlace() {
+        let change = RowLineChange(from: ["a", "old", "b"], to: ["a", "new", "b"])
+        #expect(change.moveDelay == 0 && change.arrivalDelay == phase && change.shrinkDelay == phase)
+        #expect(!RowLineChange(from: ["old", "b"], to: ["new", "new chips", "b"]).movesLate, "b moves away from the old line")
+    }
+
+    @Test func linesWaitForOnesTheyWouldCross() {
+        let up = RowLineChange(from: ["old", "b"], to: ["b", "new"])
+        #expect(up.moveDelay == phase && up.arrivalDelay == 2 * phase)
+        #expect(RowLineChange(from: ["a", "old"], to: ["new", "a"]).movesLate)
+        #expect(!RowLineChange(from: ["a", "old"], to: ["a"]).movesLate)
     }
 }
 
