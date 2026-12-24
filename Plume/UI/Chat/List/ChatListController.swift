@@ -312,9 +312,10 @@ final class ChatListController: NSObject {
     /// A row the reader closed, still closing up under a held anchor
     /// (`followOnceClosed`).
     private var closingRow: ClosingRow?
-    /// Set while a message the reader opened holds them off the bottom they
-    /// were following, until they scroll or something else moves the list.
-    private var interruptedFollow: InterruptedFollow?
+    /// The `followDistance` of a reader who was following the bottom until
+    /// something they opened held the list still. Closing a message follows
+    /// again from it. Only their own scroll or a jump clears it.
+    private var interruptedFollow: CGFloat?
     private var easedOffset: CGFloat?
     private var isOwnScroll = false
     private var isLayingOut = false
@@ -424,13 +425,9 @@ final class ChatListController: NSObject {
         var isExpanding: Bool
         var wasFollowing: Bool
         var previousIDs: Set<String>
-        var interruptedFollow: InterruptedFollow?
-    }
-
-    private struct InterruptedFollow {
-        /// The piece held as the message opened.
-        let pieceID: String
-        let followDistance: CGFloat
+        /// A close still on its way to the bottom when the row was toggled,
+        /// and the piece it held.
+        var resuming: (closing: ClosingRow, anchorID: String)?
     }
 
     private struct ClosingRow {
@@ -439,7 +436,10 @@ final class ChatListController: NSObject {
         let remaining: Set<String>
         /// The faded piece a closing message leaves above its toggle row, and
         /// the reader's distance from it before the rows below it closed.
-        let foldedTail: (id: String, distance: CGFloat)?
+        var foldedTail: (id: String, distance: CGFloat)?
+        /// How far the faded piece started above the viewport's top as the
+        /// reader closed the message, before any height left.
+        var initialTailDistance: CGFloat = 0
         var hasMeasuredTail = false
         /// How far above the bottom the reader ends up following.
         var followDistance: CGFloat = 0
@@ -1098,24 +1098,30 @@ final class ChatListController: NSObject {
     /// below a reader at the bottom would otherwise push up the very text
     /// they asked to read.
     func hold(pieceID: String, overridingFollow: Bool) {
-        guard easedOffset == nil, overridingFollow || !isFollowing else { return }
+        let resuming = closingRow?.endsAtBottom == true ? closingRow : nil
+        guard easedOffset == nil, overridingFollow || !(isFollowing || resuming != nil) else { return }
         let offset = scrollView.contentView.bounds.origin.y
         guard model.visibleIDs(offset: offset).contains(pieceID) else { return }
         closingRow = nil
-        interruptedFollow = isFollowing ? InterruptedFollow(pieceID: pieceID, followDistance: followDistance) : nil
+        interruptedFollow = resuming?.followDistance ?? (isFollowing ? followDistance : interruptedFollow)
         isFollowing = false
         followDistance = 0
         readerAnchor = (id: pieceID, distance: offset - model.slotTop(of: pieceID))
     }
 
     /// `hold` for a message closing above its toggle row, which follows the
-    /// bottom again if opening the message is what stopped that, or if the
-    /// close leaves the reader there.
+    /// bottom again if something the reader opened is what stopped that, or if
+    /// the close leaves the reader there.
     func holdClosing(rowID: String) {
         guard !isFollowing else { return }
-        let interrupted = interruptedFollow
+        if interruptedFollow != nil, easedOffset != nil {
+            // Only the scroll that shows what a row opened keeps the memory,
+            // so this is that one.
+            animator.cancelScroll()
+            easedOffset = nil
+        }
         toggle(rowID: rowID, turnKey: nil, isExpanding: false)
-        pendingToggle?.interruptedFollow = interrupted
+        pendingToggle?.wasFollowing = false
     }
 
     /// A turn's row or group opening or closing, when the reader can see it.
@@ -1126,7 +1132,7 @@ final class ChatListController: NSObject {
     func toggle(rowID: String, turnKey: String?, isExpanding: Bool) {
         pendingToggle = nil
         toggledItem = nil
-        closingRow = nil
+        if closingRow?.endsAtBottom != true { closingRow = nil }
         jumpsIntoNextBuild = false
         if case .itemOffset(rowID, _)? = animator.scroll?.target {
             animator.cancelScroll()
@@ -1138,8 +1144,9 @@ final class ChatListController: NSObject {
             rowID: rowID,
             turnKey: turnKey,
             isExpanding: isExpanding,
-            wasFollowing: isFollowing,
-            previousIDs: Set(inputs.pieces.map(\.id))
+            wasFollowing: isFollowing || closingRow != nil,
+            previousIDs: Set(inputs.pieces.map(\.id)),
+            resuming: closingRow.flatMap { closing in readerAnchor.map { (closing, $0.id) } }
         )
         if !isFollowing { hold(pieceID: rowID, overridingFollow: true) }
     }
@@ -1156,8 +1163,16 @@ final class ChatListController: NSObject {
             after: rowIndex, in: inputs.pieces, turnKey: toggle.turnKey, previousIDs: toggle.previousIDs
         )
         if toggle.wasFollowing {
-            guard !ChatToggleScroll.endsAtBottom(end, in: inputs.pieces) else { return }
             let offset = scrollView.contentView.bounds.origin.y
+            guard !ChatToggleScroll.endsAtBottom(end, in: inputs.pieces) else {
+                if let (closing, anchorID) = toggle.resuming, model.index(of: anchorID) != nil {
+                    closingRow = closing
+                    interruptedFollow = nil
+                    readerAnchor = (id: anchorID, distance: offset - model.slotTop(of: anchorID))
+                }
+                return
+            }
+            if isFollowing { interruptedFollow = followDistance }
             isFollowing = false
             followDistance = 0
             readerAnchor = (id: toggle.rowID, distance: offset - model.slotTop(of: toggle.rowID))
@@ -1171,14 +1186,29 @@ final class ChatListController: NSObject {
             let offset = scrollView.contentView.bounds.origin.y
             let foldedTail = messageIsExpanded == nil ? nil : inputs.pieces[..<rowIndex]
                 .last { $0.collapsedTail != nil && model.index(of: $0.id) != nil }
-                .map { (id: $0.id, distance: offset - model.slotTop(of: $0.id)) }
+                .map { (id: $0.id, distance: offset - model.slotTop(of: $0.id) - vanishingHeight(from: $0.id, to: toggle.rowID, above: offset)) }
             var closing = ClosingRow(remaining: Set(remaining + [Self.leadingInsetID, Self.dockID]), foldedTail: foldedTail)
-            if let foldedTail, let interrupted = toggle.interruptedFollow, interrupted.pieceID == foldedTail.id {
-                readerAnchor = foldedTail
-                closing.followDistance = interrupted.followDistance
+            if let foldedTail { closing.initialTailDistance = offset - model.slotTop(of: foldedTail.id) }
+            if messageIsExpanded != nil, let interruptedFollow {
+                if let foldedTail { readerAnchor = foldedTail }
+                closing.followDistance = interruptedFollow
                 closing.endsAtBottom = true
+                self.interruptedFollow = nil
             }
             closingRow = closing
+        }
+    }
+
+    /// How much of the height above `offset` leaves with the rows between two
+    /// pieces that go at once, without a departure to close it.
+    private func vanishingHeight(from first: String, to last: String, above offset: CGFloat) -> CGFloat {
+        guard let start = model.index(of: first), let end = model.index(of: last), start < end else { return 0 }
+        let staying = Set(inputs.pieces.map(\.id))
+        return (start + 1..<end).reduce(0) { height, index in
+            let id = model.id(at: index)
+            guard !staying.contains(id), departing[id] == nil else { return height }
+            let top = model.slotTop(of: id)
+            return height + max(0, min(offset, model.slotTop(of: model.id(at: index + 1))) - top)
         }
     }
 
@@ -1238,13 +1268,17 @@ final class ChatListController: NSObject {
     /// Whether a message closing above its toggle row brings the end of the
     /// list on screen, with that row still showing, if the text above the
     /// closing rows holds still. Holding the row instead would leave the
-    /// reader as far above the bottom as the message was long.
+    /// reader as far above the bottom as the message was long. Only for a
+    /// reader who can see the faded piece as they close: one further down the
+    /// message keeps the toggle row under the pointer.
     private func endsOnScreen(_ closing: ClosingRow, holding tail: (id: String, distance: CGFloat), toggleID: String) -> Bool {
         func endsOnScreen(isMeasured: (String) -> Bool) -> Bool {
             guard let settled = model.settledPosition(of: toggleID, among: closing.remaining, isMeasured: isMeasured) else { return false }
             return model.slotTop(of: tail.id) + tail.distance >= settled.maxOffset - 0.5
                 && settled.top >= settled.maxOffset + inputs.leadingInset
         }
+        let foldedBottom = model.topInset(of: tail.id) + model.targetHeight(of: tail.id) - closing.initialTailDistance
+        guard foldedBottom > inputs.leadingInset + 0.5 else { return false }
         guard endsOnScreen(isMeasured: model.hasMeasurement), let row = model.index(of: toggleID) else { return false }
         // The rows that come on screen can be past the realized window, with
         // heights from before the pane or the font changed.
@@ -1288,7 +1322,9 @@ final class ChatListController: NSObject {
         guard abs(desired - current) > 0.5 else { return }
         // Lands once the rows are open: landing while the list is still
         // short would read as the bottom.
+        let interrupted = interruptedFollow
         scroll(to: .itemOffset(item.rowID, distance: desired), animated: true, duration: max(0.3, openingRemaining))
+        if !isFollowing { interruptedFollow = interrupted }
     }
 
     /// Sets the follow state a finished scroll leaves behind.
@@ -1300,6 +1336,7 @@ final class ChatListController: NSObject {
         case .bottom:
             isFollowing = true
             followDistance = 0
+            interruptedFollow = nil
             readerAnchor = nil
             setDetached(false)
         case let .item(id):
@@ -2041,8 +2078,11 @@ final class ChatListController: NSObject {
     /// Takes height closing above the viewport off the reader's anchor when
     /// it counts from that row or one above, so the rows on screen hold still.
     private func keepReader(closing height: CGFloat, of id: String) {
-        guard height > 0, let anchor = readerAnchor, let anchored = model.index(of: anchor.id),
-              let row = model.index(of: id), anchored <= row else { return }
+        guard height > 0, let row = model.index(of: id) else { return }
+        if let tail = closingRow?.foldedTail, let index = model.index(of: tail.id), index <= row {
+            closingRow?.foldedTail?.distance -= height
+        }
+        guard let anchor = readerAnchor, let anchored = model.index(of: anchor.id), anchored <= row else { return }
         readerAnchor = (id: anchor.id, distance: anchor.distance - height)
     }
 
