@@ -4,7 +4,7 @@ import Foundation
 /// socket and nothing touches the registry or adb. `docs/vm-testing.md` is the reference.
 nonisolated extension Devices {
     enum VMCommand: Equatable {
-        case claim(worktree: String?, owner: String?, ttl: TimeInterval, json: Bool)
+        case claim(worktree: String?, owner: String?, ttl: TimeInterval, json: Bool, slot: String? = nil)
         case release(key: String, owner: String?, force: Bool)
         case releaseMine(owner: String?)
         case renew(key: String, owner: String?, ttl: TimeInterval)
@@ -55,13 +55,31 @@ nonisolated extension Devices {
         let socket = try vmSocket(environment: environment)
         let log: (String) -> Void = { console.printError("==> \($0)") }
         switch command {
-        case .claim(let worktreeFlag, let ownerFlag, let ttl, let json):
+        case .claim(let worktreeFlag, let ownerFlag, let ttl, let json, let wanted):
             let claimant = try claimant(ownerFlag: ownerFlag, environment: environment, devices: devices)
             let worktree = worktreeFlag.map { CLIPath.resolved(CLIPath.absolute($0)) } ?? claimant.worktree
             let response = try sendVM(
-                .claimVM(.init(owner: claimant.owner, worktree: worktree, branch: claimant.branch, ttl: ttl)), socket: socket, app: app
+                .claimVM(.init(owner: claimant.owner, worktree: worktree, branch: claimant.branch, ttl: ttl, slot: wanted)),
+                socket: socket, app: app
             )
             guard let claimed = response.vm else { throw CLIFailure("Plume named no VM slot") }
+            // A Plume older than named slots ignores the name and takes any free one.
+            if let wanted, claimed.key != wanted {
+                let refusal = "the running Plume can't claim a named slot; update it, or claim without \(wanted)"
+                if response.created != false {
+                    do {
+                        _ = try sendVM(.releaseVM(.init(key: claimed.key, owner: claimant.owner, force: false)), socket: socket, app: app)
+                    } catch {
+                        let ownerArgument = ownerFlag.map { " --owner=\($0)" } ?? ""
+                        throw CLIFailure(
+                            "\(refusal). It leased \(claimed.key) instead, and releasing that failed (\(describe(error))); "
+                                + "run 'plume devices release \(claimed.key)\(ownerArgument)'"
+                        )
+                    }
+                }
+                guard response.created == false else { throw CLIFailure(refusal) }
+                throw CLIFailure("\(refusal). You already hold \(claimed.key), and its lease was renewed for \(Int(ttl))s")
+            }
             let reused = response.created == false
             if claimed.state != .ready { log("\(reused ? "renewed" : "claimed") \(claimed.key); booting \(claimed.clone)") }
             let ready = try waitForVM(

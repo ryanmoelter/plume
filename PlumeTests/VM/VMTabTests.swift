@@ -88,7 +88,7 @@ struct VMTabTests {
     @Test func thePickerClaimsTheSlotItAsksFor() async throws {
         let manager = VMManager(backend: FakeVMBackend())
         #expect(try await manager.claim(owner: .label("a"), worktree: nil, branch: nil, preferred: 2).slot == 2)
-        await #expect(throws: VMManager.Failure.slotTaken("vm:2")) {
+        await #expect(throws: VMManager.Failure.notOwner(key: "vm:2", holder: "a")) {
             try await manager.claim(owner: .label("b"), worktree: nil, branch: nil, preferred: 2)
         }
         await #expect(throws: VMManager.Failure.holdsOther(held: "vm:2", wanted: "vm:1")) {

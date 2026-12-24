@@ -67,6 +67,7 @@ final class VMManager {
         case busy(key: String, state: VMSlotState)
         case heldElsewhere(String)
         case slotTaken(String)
+        case resetting(String)
         case holdsOther(held: String, wanted: String)
         case ownerClosed
         case stillRunning(String)
@@ -96,6 +97,8 @@ final class VMManager {
                 "another Plume is running \(key)'s clone"
             case .slotTaken(let key):
                 "\(key) is in use"
+            case .resetting(let key):
+                "\(key) is being reset; claim it once the reset finishes"
             case .holdsOther(let held, let wanted):
                 "you already hold \(held), not \(wanted); release it first"
             case .ownerClosed:
@@ -188,8 +191,8 @@ final class VMManager {
 
     /// Leases a slot and boots it in the background, answering at once. A claim by an owner that
     /// already holds a slot renews it for `ttl`, or the lease's own TTL, and boots it again if its
-    /// boot failed. `preferred` asks for one slot, as a VM tab's picker does, and fails rather than
-    /// take another, including when the owner already holds a different one. The host checks run
+    /// boot failed. `preferred` asks for one slot and fails rather than take another, including when
+    /// the owner already holds a different one. The host checks run
     /// off the main actor, and everything after them reads the slots afresh.
     func claim(
         owner: DeviceLeaseOwner,
@@ -198,6 +201,25 @@ final class VMManager {
         ttl: TimeInterval? = nil,
         preferred: Int? = nil
     ) async throws -> (slot: Int, reused: Bool) {
+        while true {
+            // Outside admission, so the wait holds up no other claim.
+            if let preferred { await finishStopping(preferred) }
+            if let claimed = try await admittedClaim(
+                owner: owner, worktree: requestedWorktree, branch: branch, ttl: ttl, preferred: preferred
+            ) {
+                return claimed
+            }
+        }
+    }
+
+    /// Nil when the `preferred` slot was released since the wait for it, and is still stopping.
+    private func admittedClaim(
+        owner: DeviceLeaseOwner,
+        worktree requestedWorktree: String?,
+        branch: String?,
+        ttl: TimeInterval?,
+        preferred: Int?
+    ) async throws -> (slot: Int, reused: Bool)? {
         await beginAdmission()
         defer { endAdmission() }
         guard isEnabled() else { throw Failure.labsDisabled }
@@ -238,7 +260,10 @@ final class VMManager {
         let free: Slot
         if let preferred {
             guard let wanted = slot(preferred) else { throw Failure.unknownKey(VMPaths.key(preferred)) }
-            guard isFree(wanted) else { throw Failure.slotTaken(wanted.key) }
+            guard isFree(wanted) else {
+                if isStopping(wanted.number) { return nil }
+                throw refusal(of: wanted, elsewhere: elsewhere)
+            }
             free = wanted
         } else {
             guard let first = slots.first(where: isFree) else { throw Failure.poolFull }
@@ -247,7 +272,8 @@ final class VMManager {
         try await admitBoot(free.number, retrying: true)
         guard isFree(slot(free.number)!) else {
             await releaseAdmission(free.number)
-            throw Failure.slotTaken(free.key)
+            if preferred != nil, isStopping(free.number) { return nil }
+            throw refusal(of: slot(free.number)!, elsewhere: elsewhere)
         }
         if let tabID = owner.tabID, forgottenTabs.contains(tabID) {
             await releaseAdmission(free.number)
@@ -267,6 +293,24 @@ final class VMManager {
         }
         boot(free.number)
         return (free.number, false)
+    }
+
+    /// Waits out the stop of a released slot, which holds no lease but isn't claimable yet.
+    private func finishStopping(_ number: Int) async {
+        while isStopping(number) { await stopTasks[number]?.value }
+    }
+
+    /// Released, with a stop still to wait for.
+    private func isStopping(_ number: Int) -> Bool {
+        guard let slot = slot(number) else { return false }
+        return slot.lease == nil && slot.state == .stopping && stopTasks[number] != nil
+    }
+
+    private func refusal(of slot: Slot, elsewhere: Set<Int>) -> Failure {
+        if let holder = slot.lease?.owner { return .notOwner(key: slot.key, holder: holder.description) }
+        if elsewhere.contains(slot.number) { return .heldElsewhere(slot.key) }
+        if slot.state == .resetting { return .resetting(slot.key) }
+        return .slotTaken(slot.key)
     }
 
     private func beginAdmission() async {
