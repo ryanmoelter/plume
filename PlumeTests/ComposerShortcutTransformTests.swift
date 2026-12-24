@@ -180,6 +180,15 @@ struct ComposerShortcutTransformTests {
         ("docs now", "see https://a.dev/docs now"),
         ("a.dev", "see <https://a.dev/docs> now"),
         ("alt", "![alt](shot.png)"),
+        ("Foo_(bar", "[plan](https://en.wikipedia.org/wiki/Foo_(bar))"),
+        ("foo", "[`foo`](Notes.md)"),
+        ("alt", "[![alt](shot.png)](Notes.md)"),
+        ("[plan](Notes.md)", "see [plan](Notes.md) now"),
+        ("[plan](https://a.dev/Foo_(bar))", "[plan](https://a.dev/Foo_(bar))"),
+        ("[`foo`](Notes.md)", "[`foo`](Notes.md)"),
+        ("see [plan](Notes.md) now", "see [plan](Notes.md) now"),
+        ("see https://a.dev now", "see https://a.dev now"),
+        ("<https://a.dev>", "<https://a.dev>"),
     ])
     func pastingAURLInsideALinkReplacesTheSelectionInTheComposer(part: String, text: String) {
         #expect(pasteInComposer(over: part, of: text) == nil)
@@ -188,6 +197,20 @@ struct ComposerShortcutTransformTests {
     @Test func pastingAURLOverALinksWholeLabelRetargetsItInTheComposer() {
         #expect(pasteInComposer(over: "my plan", of: "see [my plan](Notes.md) now") == "see [my plan](https://b.dev/x)| now")
         #expect(pasteInComposer(over: "plan", of: "[plan](<My Notes.md>)") == "[plan](https://b.dev/x)|")
+        #expect(pasteInComposer(over: "plan", of: "[plan](https://en.wikipedia.org/wiki/Foo_(bar)) now") == "[plan](https://b.dev/x)| now")
+        #expect(pasteInComposer(over: "`foo`", of: "[`foo`](Notes.md)") == "[`foo`](https://b.dev/x)|")
+        #expect(pasteInComposer(over: "plan", of: "[plan](Notes.md \"My notes\")") == "[plan](https://b.dev/x \"My notes\")|")
+        #expect(pasteInComposer(over: "![alt](shot.png)", of: "[![alt](shot.png)](Notes.md)") == "[![alt](shot.png)](https://b.dev/x)|")
+    }
+
+    @Test func pastingAURLOverAWholeImageLinksItInTheComposer() {
+        #expect(pasteInComposer(over: "![alt](shot.png)", of: "![alt](shot.png)") == "[![alt](shot.png)](https://b.dev/x)|")
+    }
+
+    @Test func linkSyntaxInCodeIsNotALinkToPasteOver() {
+        #expect(pasteInComposer(over: "`[x](y)`", of: "see `[x](y)`") == "see [`[x](y)`](https://b.dev/x)|")
+        #expect(pasteInComposer(over: "see `[x](y)`", of: "see `[x](y)`") == "[see `[x](y)`](https://b.dev/x)|")
+        #expect(pasteInComposer(over: "x", of: "`[x](y)`") == "`[[x](https://b.dev/x)|](y)`")
     }
 
     @Test func pastingAURLBesideALinkStillLinksInTheComposer() {
@@ -199,6 +222,9 @@ struct ComposerShortcutTransformTests {
         let selection = (text as NSString).range(of: "Notes.md")
         #expect(ComposerInlineFormatting.pasteLink("https://b.dev/x", in: text, selection: selection).map(render)
             == "[plan]([Notes.md](https://b.dev/x)|)")
+        let whole = NSRange(location: 0, length: (text as NSString).length)
+        #expect(ComposerInlineFormatting.pasteLink("https://b.dev/x", in: text, selection: whole).map(render)
+            == "[[plan](Notes.md)](https://b.dev/x)|")
     }
 
     // MARK: - Fence
