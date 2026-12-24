@@ -728,8 +728,8 @@ enum AgentLauncher {
 
     /// A resume runs from where the session was launched, not from where the
     /// tab is now. The CLI moves a session back into a worktree it entered with
-    /// `EnterWorktree` itself, and versions before 2.1.346 may refuse to resume
-    /// from inside that worktree. A session `/cd` moved is the exception: a
+    /// `EnterWorktree` itself, and refuses to resume from inside that worktree
+    /// when git can't confirm it is one. A session `/cd` moved is the exception: a
     /// resume doesn't restore that move, so it runs from the folder moved to,
     /// unless that folder is inside such a worktree.
     ///
