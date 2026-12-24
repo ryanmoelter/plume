@@ -107,7 +107,8 @@ struct ComposerChipTransitionSwiftUITests {
 
     /// Closing the mention menu re-applies the text in the next update,
     /// and the chip's title wraps it onto a second line, so the composer
-    /// grows mid-transition. Neither may end it early.
+    /// grows mid-transition. Neither may end it early, and the top line
+    /// stays in view while the composer catches up.
     @Test func aCrossfadeRunsItsFullDurationThroughAResize() async throws {
         let harness = try await Self.makeHarness(text: Self.wrappingText)
         defer { harness.close() }
@@ -117,6 +118,9 @@ struct ComposerChipTransitionSwiftUITests {
         let height = harness.host.frame.height
 
         try harness.press(" ", keyCode: 49)
+        let scroll = harness.view.visibleRect.minY
+        let overlay = try #require(harness.host.subviews.compactMap { $0 as? ComposerChipTransitionOverlay }.first)
+        let placed = overlay.content.position.y
         let finishes = harness.transition.finishCallers.count
         harness.draft.activeMention = nil
         guard case .crossfade = harness.transition.lastPlan else {
@@ -124,6 +128,10 @@ struct ComposerChipTransitionSwiftUITests {
             return
         }
         try await Task.sleep(for: .milliseconds(250))
+        // The new line scrolls the text until the composer grows, and the
+        // pieces stay on the text as it will rest instead.
+        #expect(scroll > 0)
+        #expect(placed == 0)
 
         #expect(harness.host.frame.height > height)
         #expect(harness.transition.isRunning)

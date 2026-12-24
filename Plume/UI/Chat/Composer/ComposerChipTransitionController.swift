@@ -183,6 +183,8 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         CATransaction.setDisableActions(true)
         overlay.clear()
         hiddenView?.alphaValue = 1
+        shownRect = nil
+        updateOffset()
         CATransaction.commit()
     }
 
@@ -200,8 +202,19 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
     /// scrolls or the composer resizes.
     func updateOffset() {
         guard let textView else { return }
-        overlay.placeContent(at: textView.convert(NSPoint.zero, to: overlay))
+        var origin = textView.convert(NSPoint.zero, to: overlay)
+        if let shownRect { origin.y += textView.visibleRect.minY - shownRect.minY }
+        overlay.placeContent(at: origin)
     }
+
+    /// The part of the text view the composer will show once its height
+    /// fits the new text. Nil uses the visible rect.
+    var restingRect: (() -> CGRect)?
+
+    /// What the pieces show while a transition runs. New text that
+    /// outgrows the composer scrolls it until the composer grows, and
+    /// following that scroll would cut off the top line meanwhile.
+    private var shownRect: CGRect?
 
     // MARK: Capture
 
@@ -325,10 +338,11 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
     /// The text view already shows the new chips, and capturing them can
     /// commit a frame. Until the pieces go up, that frame shows the before
     /// image over the hidden text instead. A rebuild keeps its pieces.
-    private func coverWithBefore(_ before: Capture) {
+    private func coverWithBefore(_ before: Capture, showing rect: CGRect) {
         guard overlay.isEmpty else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        shownRect = rect
         updateOffset()
         let layer = CALayer()
         layer.contents = before.image
@@ -364,9 +378,9 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
     private func install(_ state: Running, in textView: MarkdownTextView) {
         let clock = ContinuousClock()
         let started = clock.now
-        let visible = textView.visibleRect
+        let visible = restingRect?() ?? textView.visibleRect
         guard visible.width > 0, visible.height > 0 else { return abandon() }
-        coverWithBefore(state.before.capture)
+        coverWithBefore(state.before.capture, showing: visible)
         let geometry = readGeometry(in: textView, rect: visible, ranges: state.before.spans.map(\.new))
         guard let plan = ComposerChipTransition.plan(
             old: state.before.geometry,
@@ -395,6 +409,7 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         CATransaction.setDisableActions(true)
         CATransaction.setCompletionBlock { [weak self] in self?.finish(token: token) }
         overlay.clear()
+        shownRect = visible
         updateOffset()
         let animator = PieceAnimator(
             duration: state.duration,

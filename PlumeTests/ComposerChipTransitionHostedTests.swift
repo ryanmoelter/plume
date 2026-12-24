@@ -283,6 +283,31 @@ struct ComposerChipTransitionHostedTests {
         #expect(!harness.transition.hidesText)
     }
 
+    /// SwiftUI can move the composer to another container in the same
+    /// window, which also reports a backing-properties change at the same
+    /// scale.
+    @Test func aMoveWithinTheWindowKeepsTheTransition() async throws {
+        let harness = try await Self.makeHarness()
+        defer { harness.close() }
+        let root = NSView(frame: harness.host.frame)
+        harness.window.contentView = root
+        root.addSubview(harness.host)
+        harness.host.layoutSubtreeIfNeeded()
+        try enterChip(harness)
+        try #require(harness.transition.isRunning)
+        let changes = harness.host.backingChanges.count
+
+        let container = NSView(frame: root.bounds)
+        root.addSubview(container)
+        container.addSubview(harness.host)
+        harness.host.viewDidChangeBackingProperties()
+
+        #expect(harness.host.backingChanges.count == changes + 1)
+        #expect(harness.host.backingChanges.last?.hasPrefix("scale 2.0 -> 2.0") == true)
+        #expect(harness.transition.isRunning, "\(harness.transition.finishCallers)")
+        #expect(harness.transition.hidesText)
+    }
+
     @Test func theMarkdownTabHasNoTransition() {
         #expect(MarkdownEditorView(frame: NSRect(x: 0, y: 0, width: 400, height: 300)).textView.chipTransition == nil)
     }

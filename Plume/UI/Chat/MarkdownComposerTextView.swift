@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import os
 
 /// A WYSIWYM-styled multiline text editor for the chat composer.
 ///
@@ -725,6 +726,19 @@ final class ScrollableComposerTextView: NSView {
         ])
         addSubview(chipTransitionOverlay)
         composerTextView.chipTransition = chipTransition
+        chipTransition.restingRect = { [weak self] in self?.restingTextRect() ?? .zero }
+    }
+
+    /// Where the clip view settles once the composer takes the height of
+    /// its text: it keeps its scroll, less whatever the new height no
+    /// longer needs. Taller of the current and coming heights, so neither
+    /// cuts the transition short.
+    private func restingTextRect() -> CGRect {
+        let visible = composerTextView.visibleRect
+        let height = contentHeight(forWidth: bounds.width)
+        let y = max(0, min(visible.minY, composerTextView.frame.height - height))
+        return CGRect(x: visible.minX, y: y, width: visible.width, height: max(visible.height, height))
+            .intersection(composerTextView.bounds)
     }
 
     override func layout() {
@@ -736,14 +750,39 @@ final class ScrollableComposerTextView: NSView {
         if resized { chipTransition.composerDidResize() }
     }
 
+    #if DEBUG
+    /// Each backing-properties change: the scale before and after, and the
+    /// frames that led to it.
+    private(set) var backingChanges: [String] = []
+    #endif
+    private var backingScale: CGFloat?
+
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        let scale = window?.backingScaleFactor
+        #if DEBUG
+        let stack = Thread.callStackSymbols.dropFirst().prefix(14).map { frame in
+            let fields = frame.split(separator: " ", omittingEmptySubsequences: true)
+            return fields.count > 3 ? String(fields[3]) : frame
+        }.joined(separator: " < ")
+        let change = "scale \(backingScale.map { "\($0)" } ?? "nil") -> \(scale.map { "\($0)" } ?? "nil") overlay \(chipTransitionOverlay.layer?.contentsScale ?? 0) text \(composerTextView.layer?.contentsScale ?? 0) running \(chipTransition.isRunning) stack \(stack)"
+        backingChanges.append(change)
+        Log.app.debug("composer backing \(change, privacy: .public)")
+        #endif
+        defer { backingScale = scale }
+        guard scale != backingScale else { return }
         chipTransition.finish()
     }
 
+    private weak var shownWindow: NSWindow?
+
+    /// SwiftUI can re-add the composer to a container in the same window,
+    /// which reaches here and `viewDidChangeBackingProperties` with nothing
+    /// changed, so only a new window or scale ends a chip transition.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        chipTransition.finish()
+        if window !== shownWindow { chipTransition.finish() }
+        shownWindow = window
         NotificationCenter.default.removeObserver(self, name: NSWindow.didResizeNotification, object: nil)
         guard let window else { return }
         NotificationCenter.default.addObserver(
