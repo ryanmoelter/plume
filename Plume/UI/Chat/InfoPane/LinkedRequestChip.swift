@@ -54,6 +54,8 @@ struct RequestChipContent: View {
     let model: LinkedRequestChip.Model
     /// The sidebar marks its current chip with a tint instead.
     var boldsCurrent = true
+    /// The strength of the glyphs that carry no verdict.
+    var glyphEmphasis: Emphasis = .primary
 
     var body: some View {
         HStack(spacing: 3) {
@@ -64,7 +66,7 @@ struct RequestChipContent: View {
                 .fontWeight(model.isCurrent && boldsCurrent ? .semibold : nil)
                 .emphasis(model.isCurrent ? .primary : .secondary)
             if let summary = model.summary {
-                ForEach(PullRequestRowContent.trailing(summary), id: \.role) { PullRequestGlyphImage(glyph: $0) }
+                ForEach(PullRequestRowContent.trailing(summary), id: \.role) { PullRequestGlyphImage(glyph: $0, emphasis: glyphEmphasis) }
             }
             if model.needsRestack {
                 Image(systemName: StackGraphLayout.restackSymbol)
@@ -77,7 +79,7 @@ struct RequestChipContent: View {
     @ViewBuilder
     private var leading: some View {
         if let summary = model.summary {
-            PullRequestGlyphImage(glyph: PullRequestRowContent.leading(summary))
+            PullRequestGlyphImage(glyph: PullRequestRowContent.leading(summary), emphasis: glyphEmphasis)
         } else if model.hasPullRequest {
             Image(systemName: "arrow.triangle.pull").emphasis(.subtle)
         } else {

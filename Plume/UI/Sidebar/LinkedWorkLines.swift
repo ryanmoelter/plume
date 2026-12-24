@@ -51,7 +51,7 @@ struct SidebarRequestChips: View {
     var body: some View {
         FoldingChips(items: requests) { item in
             let model = Self.model(item)
-            RequestChipContent(model: model, boldsCurrent: false)
+            RequestChipContent(model: model, boldsCurrent: false, glyphEmphasis: item.isCurrent ? .primary : .secondary)
                 .modifier(SidebarChipStyle(isCurrent: item.isCurrent))
                 .help(model.help)
                 .plumeID(
