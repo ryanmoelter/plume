@@ -15,7 +15,7 @@
   - When a Claude usage limit resets
   - When a reply gets stopped early
 - Support Opus 5.6 and Sonnet 5.6
-- Start subagents in from any supported provider from any other provider
+- Start subagents on any supported provider from any other provider
   - Similar to child sessions
 - Antigravity support (Beta)
   - Chat with Antigravity in Plume, with its quota in the sidebar and statusline
