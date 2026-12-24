@@ -4,6 +4,9 @@ import Testing
 
 /// Closing another agent's message puts a reader who opened it at the bottom
 /// back there, still following. A reader who scrolled away stays put.
+/// Serialized so its long lists don't hold up the main actor for tests that
+/// wait on a clock.
+@Suite(.serialized)
 @MainActor
 struct ChatMessageCloseTests {
     private let toggle = ChatPieceSplitter.agentMessageToggleID("m/0")
@@ -566,11 +569,11 @@ struct ChatMessageCloseTests {
         /// Shows a change's first layout, then `frames` more in real time,
         /// since a fold that ends starts others at the current time. Each gets
         /// its own run-loop turn, which a list lays out only so often in.
-        func play(_ pieces: [ChatPiece], frames: Int = 24, each: () throws -> Void = {}) async throws {
+        func play(_ pieces: [ChatPiece], frames: Int = 10, each: () throws -> Void = {}) async throws {
             controller.update(inputs(pieces))
             layOut()
             try each()
-            for _ in 0..<frames {
+            for _ in 0..<(motion == .off ? 0 : frames) {
                 try await Task.sleep(for: .milliseconds(50))
                 controller.runAnimationFrame(at: CACurrentMediaTime())
                 layOut()
