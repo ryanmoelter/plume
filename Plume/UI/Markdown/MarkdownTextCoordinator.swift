@@ -44,6 +44,7 @@ class MarkdownTextCoordinator: NSObject, NSTextViewDelegate {
             : NSFont.composerBody(ofSize: fontSize)
         let isWholeText = textView.string != text || self.fontSize != fontSize
             || (textView as? MarkdownTextView)?.bodyFont != bodyFont
+        if isWholeText { (textView as? MarkdownTextView)?.chipTransition?.finish() }
         self.fontSize = fontSize
         var selectedRanges = textView.selectedRanges
         if textView.string != text {
@@ -137,8 +138,18 @@ class MarkdownTextCoordinator: NSObject, NSTextViewDelegate {
     /// the lines that changed.
     private var styleSnapshot: MarkdownComposerStyler.Snapshot?
 
-    private func style(_ textView: NSTextView, text: String, caret: NSRange, accent: NSColor, incrementally: Bool = true) {
+    /// `animatesChips` lets a chip change animate. Otherwise a change ends
+    /// any animation running.
+    private func style(_ textView: NSTextView, text: String, caret: NSRange, accent: NSColor, incrementally: Bool = true, animatesChips: Bool = false) {
         let chips = titleFitter.applyingLimits(to: referenceChips(in: text, caret: caret), in: text)
+        if let markdown = textView as? MarkdownTextView, let transition = markdown.chipTransition, transition.isEnabled,
+           markdown.referenceChips != chips {
+            if animatesChips {
+                transition.chipsWillChange(from: markdown.referenceChips, to: chips, in: markdown)
+            } else {
+                transition.finish()
+            }
+        }
         let unchanged = (textView as? MarkdownTextView)?.takeUnchangedEnds()
         styleSnapshot = MarkdownComposerStyler.style(
             textView.textStorage!,
@@ -162,11 +173,12 @@ class MarkdownTextCoordinator: NSObject, NSTextViewDelegate {
     func restyle() {
         guard let textView, !textView.hasMarkedText() else { return }
         let selectedRanges = textView.selectedRanges
-        style(textView, text: textView.string, caret: textView.selectedRange(), accent: ThemeChrome.accentNSColor(isActive: isActive))
+        style(textView, text: textView.string, caret: textView.selectedRange(), accent: ThemeChrome.accentNSColor(isActive: isActive), animatesChips: true)
         layOutRestyledText(in: textView)
         textView.selectedRanges = selectedRanges
         textView.needsDisplay = true
         contentDidReflow()
+        textView.chipTransition?.chipsDidSettle(in: textView)
     }
 
     func updatePlaceholderVisibility(_ textView: NSTextView) {
@@ -193,7 +205,7 @@ class MarkdownTextCoordinator: NSObject, NSTextViewDelegate {
         let newText = textView.string
         textDidChange(to: newText, in: textView)
         lastKeystrokeCost.restyle = debugDuration {
-            style(textView, text: newText, caret: textView.selectedRange(), accent: ThemeChrome.accentNSColor(isActive: isActive))
+            style(textView, text: newText, caret: textView.selectedRange(), accent: ThemeChrome.accentNSColor(isActive: isActive), animatesChips: true)
         }
         lastKeystrokeCost.layout = debugDuration {
             layOutRestyledText(in: textView)
@@ -204,6 +216,7 @@ class MarkdownTextCoordinator: NSObject, NSTextViewDelegate {
         textView.needsDisplay = true
         contentDidReflow()
         textDidSettle(in: textView)
+        if let markdown = textView as? MarkdownTextView { markdown.chipTransition?.chipsDidSettle(in: markdown) }
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {}

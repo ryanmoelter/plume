@@ -11,6 +11,9 @@ class MarkdownTextView: NSTextView {
 
     weak var markdownCoordinator: MarkdownTextCoordinator?
 
+    /// Animates chips changing. Nil draws every change at once.
+    weak var chipTransition: ComposerChipTransitioning?
+
     /// The metrics markdown is presented with, or nil in command mode, which
     /// draws no decorations and edits as plain text.
     var markdownMetrics: ComposerMarkdownMetrics? {
@@ -48,6 +51,7 @@ class MarkdownTextView: NSTextView {
     override func setFrameSize(_ newSize: NSSize) {
         let widthChanged = newSize.width != frame.width
         super.setFrameSize(newSize)
+        if widthChanged { chipTransition?.finish() }
         guard widthChanged, laysOutWholeText else { return }
         needsFullLayout = true
         guard !inLiveResize else { return }
@@ -306,6 +310,7 @@ class MarkdownTextView: NSTextView {
     }
 
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting stillSelectingFlag: Bool) {
+        defer { chipTransition?.selectionDidChange(selectedRanges) }
         guard editsMarkdown, !stillSelectingFlag, ranges.count == 1, let proposed = ranges.first?.rangeValue else {
             super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelectingFlag)
             return

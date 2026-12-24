@@ -481,6 +481,19 @@ final class ComposerNSTextView: MarkdownTextView {
     /// backspaced out of the way the `!` that started it was typed.
     var onDeleteBackwardWhenEmpty: (() -> Void)?
 
+    override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?) -> Bool {
+        chipTransition?.finish()
+        guard super.shouldChangeText(in: affectedCharRange, replacementString: replacementString) else { return false }
+        if let replacementString {
+            chipTransition?.prepare(
+                edit: .init(range: affectedCharRange, replacementLength: (replacementString as NSString).length),
+                replacement: replacementString,
+                in: self
+            )
+        }
+        return true
+    }
+
     // MARK: - Spelling under titled chips
 
     override var referenceChips: [ComposerReferenceChip] {
@@ -645,6 +658,8 @@ extension ComposerAutocompleteHandler {
 final class ScrollableComposerTextView: NSView {
     let composerTextView = ComposerNSTextView()
     private let scrollView = NSScrollView()
+    private let chipTransitionOverlay = ComposerChipTransitionOverlay()
+    private(set) lazy var chipTransition = ComposerChipTransitionController(textView: composerTextView, overlay: chipTransitionOverlay)
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -708,10 +723,27 @@ final class ScrollableComposerTextView: NSView {
             scrollView.topAnchor.constraint(equalTo: topAnchor),
             scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+        addSubview(chipTransitionOverlay)
+        composerTextView.chipTransition = chipTransition
+    }
+
+    override func layout() {
+        super.layout()
+        let clipFrame = convert(scrollView.contentView.frame, from: scrollView)
+        // A composer that grows reveals lines the captures don't hold.
+        if chipTransitionOverlay.frame.size != clipFrame.size { chipTransition.finish() }
+        chipTransitionOverlay.frame = clipFrame
+        chipTransition.updateOffset()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        chipTransition.finish()
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        chipTransition.finish()
         NotificationCenter.default.removeObserver(self, name: NSWindow.didResizeNotification, object: nil)
         guard let window else { return }
         NotificationCenter.default.addObserver(
@@ -727,6 +759,7 @@ final class ScrollableComposerTextView: NSView {
     }
 
     @objc private func clipViewDidScroll(_ notification: Notification) {
+        chipTransition.updateOffset()
         guard composerTextView.markdownMetrics != nil else { return }
         composerTextView.setNeedsDisplay(composerTextView.visibleRect)
     }
