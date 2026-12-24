@@ -65,7 +65,7 @@ struct ChatPageList: View, ThemedView {
     /// Read here, not just inside `rebuildPieces()`, so SwiftUI tracks it and
     /// rebuilds once Linear's team catalog finishes loading.
     private var linearTeamKeys: Set<String> {
-        LinearStore.shared.teamKeys
+        AppSettings.shared.bareIssueTeamKeys(LinearStore.shared.teamKeys)
     }
 
     private func rebuildPieces() {
