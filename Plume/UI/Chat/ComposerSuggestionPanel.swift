@@ -17,7 +17,8 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
     /// Set when the list opens below the field, where the panel's bottom edge
     /// is owed the same inset.
     var isBottomOfPanel = false
-    /// A caption under the rows, set off by a divider when there are any.
+    /// A caption under the rows, set off by a divider, or a message in
+    /// place of them when there are none.
     var footer: String?
     /// An indeterminate progress caption on the edge away from the composer.
     var status: String?
@@ -39,7 +40,7 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
                 if !items.isEmpty {
                     Divider()
                 }
-                caption(footer)
+                caption(footer, emphasis: items.isEmpty ? .secondary : .subtle)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
@@ -71,11 +72,11 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
             .padding(isBottomOfPanel ? .bottom : .top, verticalPadding)
     }
 
-    private func caption(_ text: String, showsProgress: Bool = false) -> some View {
+    private func caption(_ text: String, showsProgress: Bool = false, emphasis: Emphasis = .subtle) -> some View {
         let spinnerWidth: CGFloat = 12
         return Text(text)
             .font(typography.caption.font)
-            .emphasis(.subtle)
+            .emphasis(emphasis)
             .padding(.leading, showsProgress ? spinnerWidth + 6 : 0)
             .overlay(alignment: .leading) {
                 if showsProgress {

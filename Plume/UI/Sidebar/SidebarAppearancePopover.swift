@@ -275,7 +275,7 @@ private struct SidebarIconPicker: View {
     private static let cellWidth: CGFloat = 28
     private static let cellHeight: CGFloat = 24
     /// Ends the list above the popover's footer, partway through a row so it reads as scrollable.
-    private static let suggestionListHeight: CGFloat = 140
+    private static let suggestionListHeight: CGFloat = 150
 
     static func isSymbol(_ name: String) -> Bool {
         DrawableSymbols.contains(name)
@@ -415,16 +415,16 @@ private struct SidebarIconPicker: View {
         ComposerSuggestionPanel(
             items: suggestions.matches.map(SymbolSuggestion.init),
             selectedIndex: suggestions.selectedIndex ?? -1,
-            onSelect: { draft = suggestions.matches[$0] },
+            onSelect: { choose(suggestions.matches[$0]) },
             isTopOfPanel: false,
             footer: suggestions.matches.isEmpty ? "No matching symbols" : nil,
             maxListHeight: Self.suggestionListHeight
         ) { index, suggestion in
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 symbol(suggestion.name)
                     .frame(width: Self.cellWidth)
                 Text(suggestion.name)
-                    .font(theme.typography.caption.monoMedium)
+                    .font(theme.typography.caption.font)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 0)
@@ -434,7 +434,7 @@ private struct SidebarIconPicker: View {
                 AccessibilityID.sidebarIconSuggestionRow,
                 label: "\(plumeLabel) \(suggestion.name)",
                 value: index == suggestions.selectedIndex ? "selected" : nil,
-                invoke: { draft = suggestion.name }
+                invoke: { choose(suggestion.name) }
             )
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -451,6 +451,11 @@ private struct SidebarIconPicker: View {
         draft = text
     }
 
+    private func choose(_ name: String) {
+        draft = name
+        suggestions.dismiss()
+    }
+
     private func moveSelection(by delta: Int) -> KeyPress.Result {
         if suggestions.isShowing {
             suggestions.moveSelection(by: delta)
@@ -462,7 +467,7 @@ private struct SidebarIconPicker: View {
 
     private func pickSelection() -> KeyPress.Result {
         guard let name = suggestions.pick else { return .ignored }
-        draft = name
+        choose(name)
         return .handled
     }
 
