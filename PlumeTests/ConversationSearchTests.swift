@@ -749,6 +749,7 @@ struct ConversationSearchPreviewTests {
 /// query's own search, and Return on an archived hit moves its task to the
 /// live results at once.
 @MainActor
+@Suite(.hangGuard)
 struct ConversationSearchFollowUpTests {
     private let directory = FileManager.default.temporaryDirectory
         .appending(path: "conversation-search-follow-up-\(UUID().uuidString)")
