@@ -122,6 +122,16 @@ final class StackStore {
         directory.flatMap { pullRequestMaps[$0] }
     }
 
+    /// A lookup will answer for enough branches to make a stack of pull
+    /// requests, and has not yet.
+    func awaitsStackPullRequests(for directory: String?) -> Bool {
+        guard let directory, let watch = watches[directory], watch.fetchesPullRequests,
+              let snapshot = snapshots[directory], snapshot.pushed.count >= 2,
+              pullRequestMaps[directory] == nil, lookupFailures[directory] == nil
+        else { return false }
+        return client(watch.forge, watch.originURL) != nil
+    }
+
     func pullRequestLookupFailed(for directory: String?) -> Bool {
         directory.map { lookupFailures[$0] != nil } ?? false
     }

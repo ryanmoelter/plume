@@ -976,6 +976,22 @@ struct StackStoreTests {
         store.reset()
     }
 
+    @Test func aStackAwaitsItsPullRequestsUntilTheLookupAnswers() async {
+        let store = StackStore(load: { _, _ in Self.load }, client: { _, _ in StallingForgeClient() }, pollScheduler: ManualTimeoutScheduler())
+        store.configuration = { ProjectsConfiguration() }
+        store.watch("/repo", fetchesPullRequests: true)
+        for _ in 0..<1000 where store.snapshot(for: "/repo") == nil { await Task.yield() }
+        #expect(store.awaitsStackPullRequests(for: "/repo"))
+        store.reset()
+
+        let answered = StackStore(load: { _, _ in Self.load }, client: { _, _ in nil }, pollScheduler: ManualTimeoutScheduler())
+        answered.configuration = { ProjectsConfiguration() }
+        answered.watch("/repo", fetchesPullRequests: true)
+        await answered.settle()
+        #expect(!answered.awaitsStackPullRequests(for: "/repo"))
+        answered.reset()
+    }
+
     @Test func withNothingPushedTheForgeIsNeverAsked() async {
         var load = Self.load
         load.snapshot?.pushed = []
@@ -1198,5 +1214,12 @@ private final class LoadSequence: Sendable {
 
     func next() -> StackLoad {
         loads.withLock { loads in loads.count > 1 ? loads.removeFirst() : loads[0] }
+    }
+}
+
+nonisolated private struct StallingForgeClient: ForgeClient {
+    func fetchPullRequests(forBranches branches: [String], in repository: String) async throws -> [String: PullRequest?] {
+        try await Task.sleep(for: .seconds(3600))
+        return [:]
     }
 }

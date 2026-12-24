@@ -142,7 +142,9 @@ struct TaskRowView: View {
                 directory: directory,
                 pullRequest: pullRequest,
                 stack: showsPullRequests ? InfoPaneFacts.stack(directory: directory, branch: pullRequest, showsPullRequests: true) : nil,
+                branch: branch(for: directory),
                 isLoading: state == nil || state == .loading
+                    || (showsPullRequests && StackStore.shared.awaitsStackPullRequests(for: directory))
             )
         }
         return checkouts
@@ -152,43 +154,24 @@ struct TaskRowView: View {
         LinkedPullRequestStore.shared.detail(for: reference)
     }
 
-    /// Each agent tab's working issues, with those its checkout's and pinned
-    /// pull requests name, and its pinned pull requests.
-    private func linkSets(
-        of nestedAgentTabs: [(item: TaskTab, depth: Int)],
-        checkouts: [String: SidebarLinkedWork.Checkout]
-    ) -> [TaskRowDetails.LinkSet] {
-        func linkSet(_ links: () -> [LinkedLinearIssue], pinned: [PullRequestReference], directories: [String?]) -> TaskRowDetails.LinkSet {
+    /// Each agent tab's working issues and pinned pull requests. The issues
+    /// its pull requests name come in where `SidebarLinkedWork.lines` pairs
+    /// them.
+    private func linkSets(of nestedAgentTabs: [(item: TaskTab, depth: Int)]) -> [TaskRowDetails.LinkSet] {
+        func linkSet(_ links: () -> [LinkedLinearIssue], pinned: [PullRequestReference]) -> TaskRowDetails.LinkSet {
             guard showsLinear else { return TaskRowDetails.LinkSet(pinned: pinned) }
-            let requests = SidebarLinkedWork.requests(
-                checkouts: directories.compactMap { $0.flatMap { checkouts[$0] } },
-                pinned: pinned,
-                details: pinnedDetail
-            )
-            let issues = LinearPullRequestMatcher.adding(requests, to: links(), teamKeys: LinearStore.shared.teamKeys)
-            return TaskRowDetails.LinkSet(issues: issues.filter { $0.role == .working }, pinned: pinned)
+            return TaskRowDetails.LinkSet(issues: links().filter { $0.role == .working }, pinned: pinned)
         }
         guard !nestedAgentTabs.isEmpty else {
             return [linkSet(
                 { LinearStore.shared.legacyLinks(for: task) },
-                pinned: showsPullRequests ? TaskStore.legacyPinnedPullRequests(of: task) : [],
-                directories: directories
+                pinned: showsPullRequests ? TaskStore.legacyPinnedPullRequests(of: task) : []
             )]
         }
-        let tabs = nestedAgentTabs.map(\.item)
-        let tabDirectories = task.agentTabDirectories(of: tabs)
-        let parents = TaskRowDetails.parentIndices(of: tabs, topLevel: TaskStore.topLevelAgentTabs(of: task))
-        let named = TaskRowDetails.issueNamingDirectories(
-            directories: tabDirectories,
-            parents: parents,
-            depths: nestedAgentTabs.map(\.depth)
-        )
-        return nestedAgentTabs.indices.map { index in
-            let tab = nestedAgentTabs[index].item
-            return linkSet(
-                { LinearStore.shared.links(for: tab, in: task) },
-                pinned: showsPullRequests ? TaskStore.pinnedPullRequests(of: tab) : [],
-                directories: [named[index]]
+        return nestedAgentTabs.map { nested in
+            linkSet(
+                { LinearStore.shared.links(for: nested.item, in: task) },
+                pinned: showsPullRequests ? TaskStore.pinnedPullRequests(of: nested.item) : []
             )
         }
     }
@@ -205,7 +188,8 @@ struct TaskRowView: View {
             pinned: links.pinned,
             details: pinnedDetail,
             checkouts: directories.filter(scoped.contains).compactMap { checkouts[$0] },
-            otherCheckouts: directories.filter { !scoped.contains($0) }.compactMap { checkouts[$0] }
+            otherCheckouts: directories.filter { !scoped.contains($0) }.compactMap { checkouts[$0] },
+            teamKeys: showsLinear ? LinearStore.shared.teamKeys : []
         )
     }
 
@@ -213,7 +197,7 @@ struct TaskRowView: View {
         nestedAgentTabs: [(item: TaskTab, depth: Int)],
         links: [TaskRowDetails.LinkSet],
         checkouts: [String: SidebarLinkedWork.Checkout]
-    ) -> [TaskRowDetails.Line] {
+    ) -> (lines: [TaskRowDetails.Line], issueIDs: Set<String>) {
         let tabs = nestedAgentTabs.map(\.item)
         let parents = TaskRowDetails.parentIndices(of: tabs, topLevel: TaskStore.topLevelAgentTabs(of: task))
         let placement = nestedAgentTabs.isEmpty
@@ -226,7 +210,7 @@ struct TaskRowView: View {
                 group.pullRequestInLinks = work.shownDirectories.contains(directory)
                 return group
             }
-            return TaskRowDetails.lines(groups: groups) + work.lines
+            return (TaskRowDetails.lines(groups: groups) + work.lines, work.issueIDs)
         }
         let tabDirectories = task.agentTabDirectories(of: tabs)
         let scopes = TaskRowDetails.checkoutScopes(
@@ -247,11 +231,12 @@ struct TaskRowView: View {
                 agents: agentWork.map(\.shownDirectories)
             )
         )
-        return TaskRowDetails.lines(
+        let lines = TaskRowDetails.lines(
             agents: agents,
             taskLines: taskWork.lines,
             activity: Set(tabs.map(\.id).filter { TaskActivityRow.hasActivity(tabIDs: [$0]) })
         )
+        return (lines, agentWork.reduce(taskWork.issueIDs) { $0.union($1.issueIDs) })
     }
 
     /// The remote-control and device icons of a task with one agent tab. Its
@@ -315,10 +300,11 @@ struct TaskRowView: View {
         let progress = sidebarProgress
         let hasSeveralAgents = agentTabIDs.count > 1
         let checkouts = checkouts()
-        let links = linkSets(of: nestedAgentTabs, checkouts: checkouts)
-        let working = Set(links.flatMap(\.issues).map(\.identifier))
+        let links = linkSets(of: nestedAgentTabs)
+        let details = detailLines(nestedAgentTabs: nestedAgentTabs, links: links, checkouts: checkouts)
+        let working = Set(links.flatMap(\.issues).map(\.identifier)).union(details.issueIDs)
         let pinned = Self.distinct(links.flatMap(\.pinned))
-        let allLines = detailLines(nestedAgentTabs: nestedAgentTabs, links: links, checkouts: checkouts)
+        let allLines = details.lines
         let folded = AgentRowCap.fold(allLines, isExpanded: showsAllAgents, focusedTabID: focusedAgentTabID)
         let cap = folded.layout
         let rawLines = folded.lines

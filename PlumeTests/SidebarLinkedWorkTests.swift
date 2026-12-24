@@ -58,14 +58,18 @@ struct SidebarLinkedWorkTests {
         _ issues: [LinkedLinearIssue],
         pinned: [PullRequestReference] = [],
         details: [Int: MentionCandidate.PullRequestEntry] = [:],
-        checkouts: [SidebarLinkedWork.Checkout] = []
+        checkouts: [SidebarLinkedWork.Checkout] = [],
+        otherCheckouts: [SidebarLinkedWork.Checkout] = [],
+        teamKeys: Set<String> = []
     ) -> SidebarLinkedWork.Result {
         SidebarLinkedWork.lines(
             issues: issues,
             states: { _ in nil },
             pinned: pinned,
             details: { details[$0.number].map { .pullRequest($0) } },
-            checkouts: checkouts
+            checkouts: checkouts,
+            otherCheckouts: otherCheckouts,
+            teamKeys: teamKeys
         )
     }
 
@@ -174,16 +178,17 @@ struct SidebarLinkedWorkTests {
         #expect(result.lines == [.linkOverflow(2, mark: .mixed)])
     }
 
-    @Test func checkoutAndPinnedPullRequestsNameIssuesToAdd() throws {
+    @Test func drawnPullRequestsBringTheIssuesTheyName() throws {
         let stack = try stack([("p-7-root", 1), ("p-8-top", 2)])
-        let requests = SidebarLinkedWork.requests(
+        let result = work(
+            [linked("P-1")],
+            pinned: [ref(3)],
+            details: [3: entry(3, title: "P-9: fix", branch: "fix")],
             checkouts: [checkout(number: 1, branch: "p-7-root", stack: stack)],
-            pinned: [ref(3), ref(4)],
-            details: { $0.number == 3 ? .pullRequest(entry(3, title: "P-9: fix")) : nil }
+            teamKeys: ["P"]
         )
-        let added = LinearPullRequestMatcher.adding(requests, to: [linked("P-1")], teamKeys: ["P"])
-        #expect(added.map(\.identifier) == ["P-1", "P-7", "P-8", "P-9"])
-        #expect(added.allSatisfy { $0.role == .working })
+        #expect(outline(result.lines) == ["[stack 2]", "  P-8(#2)", "  P-7(#1)", "P-1", "P-9(#3)"])
+        #expect(result.issueIDs == ["P-1", "P-7", "P-8", "P-9"])
     }
 
     @Test func anUnpushedStackBranchForSeveralIssuesStillShowsThem() throws {
@@ -210,13 +215,44 @@ struct SidebarLinkedWorkTests {
 
     @Test func aStackLeftOutNamesNoIssues() throws {
         let stack = try stack([("p-7-root", 1), ("p-8-top", 2)])
-        let requests = SidebarLinkedWork.requests(
+        let result = work(
+            [linked("P-1")],
             checkouts: [checkout("/a", number: 1, branch: "p-7-root", stack: stack), checkout("/b", number: 9, branch: "other")],
-            pinned: [],
-            details: { _ in nil }
+            teamKeys: ["P"]
         )
-        let added = LinearPullRequestMatcher.adding(requests, to: [linked("P-1")], teamKeys: ["P"])
-        #expect(added.map(\.identifier) == ["P-1", "P-7"])
+        #expect(result.issueIDs == ["P-1", "P-7"])
+    }
+
+    @Test func aPinShownByAnotherCheckoutNamesNoIssue() {
+        let result = work(
+            [linked("P-1")],
+            pinned: [ref(20)],
+            details: [20: entry(20, branch: "p-20-x")],
+            checkouts: [checkout("/a")],
+            otherCheckouts: [checkout("/b", number: 20, branch: "p-20-x")],
+            teamKeys: ["P"]
+        )
+        #expect(outline(result.lines) == ["P-1"])
+    }
+
+    @Test func aChildPairingNoCheckoutGetsNoIssueItsParentsBranchNames() {
+        let result = work(
+            [linked("P-1"), linked("P-9")],
+            otherCheckouts: [checkout("/repo", number: 5, branch: "p-5-x")],
+            teamKeys: ["P"]
+        )
+        #expect(outline(result.lines) == ["P-1", "P-9"])
+    }
+
+    @Test func aPinWaitsOnlyForALoadingCheckoutThatMayBeIt() {
+        var loading = SidebarLinkedWork.Checkout(directory: "/b", branch: "b-work", isLoading: true)
+        let pinned = [ref(4)]
+        let details = [4: entry(4, branch: "other")]
+        #expect(outline(work([], pinned: pinned, details: details, otherCheckouts: [loading]).lines) == ["pin#4"])
+        loading.branch = "other"
+        #expect(work([], pinned: pinned, details: details, otherCheckouts: [loading]).lines.isEmpty)
+        loading.branch = nil
+        #expect(work([], pinned: pinned, details: details, otherCheckouts: [loading]).lines.isEmpty)
     }
 
     @Test func aSoleTopLevelAgentBesideADetachedChildPairsItsOwnFolder() {
@@ -232,20 +268,11 @@ struct SidebarLinkedWorkTests {
     }
 
     @Test func aChildInItsParentsFolderRepeatsNoIssueTheBranchNames() {
-        let directories: [String?] = ["/repo", "/repo"]
-        let named = TaskRowDetails.issueNamingDirectories(directories: directories, parents: [nil, 0], depths: [0, 1])
-        let checkouts = ["/repo": checkout("/repo", number: 1, branch: "p-2-fix")]
-        let sets = named.map { directory in
-            let requests = SidebarLinkedWork.requests(
-                checkouts: directory.flatMap { checkouts[$0] }.map { [$0] } ?? [],
-                pinned: [],
-                details: { _ in nil }
-            )
-            return TaskRowDetails.LinkSet(issues: LinearPullRequestMatcher.adding(requests, to: [linked("P-1")], teamKeys: ["P"]))
-        }
+        let sets = [TaskRowDetails.LinkSet(issues: [linked("P-1")]), TaskRowDetails.LinkSet(issues: [linked("P-1")])]
         let placement = TaskRowDetails.linkPlacement(sets, parents: [nil, 0], depths: [0, 1])
-        #expect(placement.task.issues.map(\.identifier) == ["P-1", "P-2"])
         #expect(placement.agents[1].issues.isEmpty)
+        let task = work(placement.task.issues, checkouts: [checkout("/repo", number: 1, branch: "p-2-fix")], teamKeys: ["P"])
+        #expect(outline(task.lines) == ["P-1", "P-2(#1)"])
     }
 
     @Test func theTaskPairsTheFolderEveryTopLevelAgentShares() {

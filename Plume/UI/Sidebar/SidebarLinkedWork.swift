@@ -19,19 +19,31 @@ enum SidebarLinkedWork {
         /// Nil until the store has an answer.
         var pullRequest: InfoPaneFacts.PullRequestFacts?
         var stack: InfoPaneFacts.StackFacts?
-        /// The store has not answered for the pull request yet.
+        var branch: String?
+        /// The stores have not answered for the pull request, or for the
+        /// stack's, yet.
         var isLoading = false
 
         init(
             directory: String,
             pullRequest: InfoPaneFacts.PullRequestFacts? = nil,
             stack: InfoPaneFacts.StackFacts? = nil,
+            branch: String? = nil,
             isLoading: Bool = false
         ) {
             self.directory = directory
             self.pullRequest = pullRequest
             self.stack = stack
+            self.branch = branch
             self.isLoading = isLoading
+        }
+
+        /// Whether, once loaded, this checkout's or its stack's pull request
+        /// may turn out to be `reference`. Unknown branches may.
+        func mayHold(_ reference: PullRequestReference, detail: LinkedPullRequestStore.Detail?) -> Bool {
+            guard isLoading else { return false }
+            guard let branch, case .pullRequest(let pull) = detail, let head = pull.headBranch else { return true }
+            return head == branch || stack?.rows.contains { $0.name == head } == true
         }
 
         var itemID: String { "directory:\(directory)" }
@@ -46,6 +58,9 @@ enum SidebarLinkedWork {
         /// The checkouts whose own pull request these lines show, so their
         /// directory lines leave it out.
         var shownDirectories: Set<String> = []
+        /// The working issues paired, the ones these pull requests name
+        /// included.
+        var issueIDs: Set<String> = []
     }
 
     /// How many chips a line shows before it counts the rest.
@@ -72,33 +87,13 @@ enum SidebarLinkedWork {
         return groupedStack(candidate.stack)
     }
 
-    /// What the checkouts' and pinned pull requests say about themselves, so
-    /// `LinearPullRequestMatcher.adding` can add the issues they name. Pass
-    /// the checkouts `lines` pairs for the same links.
-    static func requests(
-        checkouts: [Checkout],
-        pinned: [PullRequestReference],
-        details: (PullRequestReference) -> LinkedPullRequestStore.Detail?
-    ) -> [LinearPullRequestMatcher.Request] {
-        var requests: [LinearPullRequestMatcher.Request] = []
-        for checkout in checkouts {
-            if let facts = checkout.pullRequest, case .pullRequest(let pull) = facts.state {
-                requests.append(.init(branch: facts.headBranch, title: pull.title))
-            }
-        }
-        requests += (pairedStack(checkouts)?.rows ?? []).map { .init(branch: $0.name, title: $0.pullRequest?.title) }
-        for reference in pinned {
-            if case .pullRequest(let pull) = details(reference) {
-                requests.append(.init(branch: pull.headBranch, title: pull.title))
-            }
-        }
-        return requests
-    }
-
-    /// `issues` are working ones, paired with `checkouts`' pull requests.
-    /// `otherCheckouts` show their pull requests elsewhere in the row, so a
-    /// pin of one takes no line. Until every checkout's pull request has
-    /// loaded, no pinned one shows, rather than one that may then vanish.
+    /// `issues` are working ones, paired with `checkouts`' pull requests,
+    /// and with the issues those pull requests name in `teamKeys`' teams.
+    /// Only the pull requests these lines draw name issues, so an added
+    /// issue always shows with its pull request. `otherCheckouts` show
+    /// their pull requests elsewhere in the row, so a pin of one takes no
+    /// line, and until a loading checkout's pull request may still be the
+    /// pin's, the pin waits rather than show and then vanish.
     static func lines(
         issues: [LinkedLinearIssue],
         states: (String) -> LinearIssueFetchState?,
@@ -106,20 +101,29 @@ enum SidebarLinkedWork {
         details: (PullRequestReference) -> LinkedPullRequestStore.Detail?,
         checkouts: [Checkout],
         otherCheckouts: [Checkout] = [],
+        teamKeys: Set<String> = [],
         cap: Int = cap
     ) -> Result {
         let branchItems = checkouts.compactMap(\.item)
-        let waiting = (checkouts + otherCheckouts).contains(where: \.isLoading)
-        let branchURLs = (checkouts + otherCheckouts).compactMap { $0.item?.url?.absoluteString }
-        let linked = (waiting ? [] : pinned)
-            .filter { reference in !branchURLs.contains { reference.matches(url: $0) } }
+        let allCheckouts = checkouts + otherCheckouts
+        let branchURLs = allCheckouts.compactMap { $0.item?.url?.absoluteString }
+        let linked = pinned
+            .filter { reference in
+                !branchURLs.contains { reference.matches(url: $0) }
+                    && !allCheckouts.contains { $0.mayHold(reference, detail: details(reference)) }
+            }
             .map { reference in
                 var facts = InfoPaneFacts.LinkedPullRequestFacts(reference: reference, role: .pinned)
                 if case .pullRequest(let pull) = details(reference) { facts.pullRequest = pull }
                 return facts
             }
         let stack = pairedStack(checkouts)
-        let working = InfoPaneFacts.linearIssues(links: issues.filter { $0.role == .working }, state: states)
+        let named = LinearPullRequestMatcher.adding(
+            drawnRequests(checkouts: checkouts, stack: stack, linked: linked),
+            to: issues.filter { $0.role == .working },
+            teamKeys: teamKeys
+        )
+        let working = InfoPaneFacts.linearIssues(links: named.filter { $0.role == .working }, state: states)
         let work = InfoPaneLinkedWork(
             linear: InfoPaneFacts.LinearFacts(main: working, mentioned: []),
             items: branchItems + InfoPanePullRequestItem.items(branch: nil, linked: linked),
@@ -163,7 +167,7 @@ enum SidebarLinkedWork {
         }
         let lines = capped(entries, cap: cap)
         let shown = lines.flatMap { line in Entry(line: line, rank: 0).requests }
-        var result = Result(lines: lines)
+        var result = Result(lines: lines, issueIDs: Set(working.map(\.id)))
         for checkout in checkouts {
             guard let item = checkout.item else { continue }
             if shown.contains(where: { $0.id == item.id || ($0.url != nil && $0.url == item.url) }) {
@@ -171,6 +175,22 @@ enum SidebarLinkedWork {
             }
         }
         return result
+    }
+
+    private static func drawnRequests(
+        checkouts: [Checkout],
+        stack: InfoPaneFacts.StackFacts?,
+        linked: [InfoPaneFacts.LinkedPullRequestFacts]
+    ) -> [LinearPullRequestMatcher.Request] {
+        var requests: [LinearPullRequestMatcher.Request] = []
+        for checkout in checkouts {
+            if let facts = checkout.pullRequest, case .pullRequest(let pull) = facts.state {
+                requests.append(.init(branch: facts.headBranch, title: pull.title))
+            }
+        }
+        requests += (stack?.rows ?? []).map { .init(branch: $0.name, title: $0.pullRequest?.title) }
+        requests += linked.compactMap { $0.pullRequest.map { .init(branch: $0.headBranch, title: $0.title) } }
+        return requests
     }
 
     private struct Entry {
