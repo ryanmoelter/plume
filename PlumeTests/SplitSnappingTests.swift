@@ -131,14 +131,14 @@ struct SplitDividerDragTests {
         let (task, context) = try makeTask()
         _ = context
         let drag = SplitDividerDrag()
-        drag.begin(in: task)
+        drag.begin(in: task, atDividerX: 750)
         drag.move(toDividerX: 760, velocity: 0, in: layout(0.5))
         let start = Date()
         drag.spring.step(to: start)
         drag.spring.step(to: start.addingTimeInterval(1.0 / 60))
         drag.end(in: task, layout: layout(0.5))
         let drawn = try #require(layout(task.splitFraction).movingDivider(by: drag.offset).dividerX)
-        drag.begin(in: task)
+        drag.begin(in: task, atDividerX: drawn)
         #expect(drag.offset == 0)
         drag.move(toDividerX: drawn + 5, velocity: 0, in: layout(task.splitFraction))
         #expect(drag.rawFraction == Double(drawn + 5) / 1500)
@@ -223,6 +223,34 @@ struct SplitDividerDragTests {
         }
         #expect(drawn.allSatisfy { $0 <= 750 })
         #expect(drawn.last == 750)
+    }
+
+    @Test func grabbingADividerOnASnapPointKeepsItThere() throws {
+        let (task, context) = try makeTask()
+        _ = context
+        let drag = SplitDividerDrag()
+        drag.begin(in: task, atDividerX: 750)
+        drag.move(toDividerX: 756, velocity: 1000, in: layout(0.5))
+        #expect(drag.pinned == 750)
+        #expect(drag.spring.value == 750)
+        #expect(!drag.spring.isMoving)
+    }
+
+    @Test(.enabled(if: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion))
+    func catchingUpNeverMovesTheDividerBackward() {
+        let drag = SplitDividerDrag()
+        drag.move(toDividerX: 760, velocity: 0, in: layout(0.5))
+        settle(drag)
+        drag.move(toDividerX: 800, velocity: 3000, in: layout(0.5))
+        var date = Date()
+        var drawn: [CGFloat] = []
+        for _ in 0..<60 {
+            drag.spring.step(to: date)
+            drawn.append(drag.base + drag.offset)
+            date.addTimeInterval(1.0 / 60)
+        }
+        #expect(zip(drawn, drawn.dropFirst()).allSatisfy { $0 <= $1 })
+        #expect(drawn.last == 800)
     }
 
     @Test func clearDropsTheOffsetAtOnce() {

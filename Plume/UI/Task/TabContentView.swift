@@ -40,8 +40,8 @@ struct TabContentView: View {
                     pane(for: tab, size: proxy.size)
                 }
                 if let dividerX = layout.dividerX {
-                    SplitDivider(x: dividerX) {
-                        dividerDrag?.begin(in: task)
+                    SplitDivider(x: dividerX) { start in
+                        dividerDrag?.begin(in: task, atDividerX: start)
                     } onChanged: { x, velocity in
                         dividerDrag?.move(toDividerX: x, velocity: velocity, in: layout)
                     } onEnded: {
@@ -244,7 +244,8 @@ private struct SplitDivider: View {
     static let hitWidth: CGFloat = 9
 
     let x: CGFloat
-    let onBegan: () -> Void
+    /// Where the divider is drawn when the drag starts.
+    let onBegan: (CGFloat) -> Void
     /// The divider's position and the pointer's velocity, in points per second.
     let onChanged: (CGFloat, CGFloat) -> Void
     let onEnded: () -> Void
@@ -272,7 +273,7 @@ private struct SplitDivider: View {
                 .onChanged { value in
                     if dragStartX == nil {
                         SplitDividerCursor.shared.set(.drag, held: true)
-                        onBegan()
+                        onBegan(x)
                     }
                     let start = dragStartX ?? x
                     dragStartX = start
