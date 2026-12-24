@@ -730,10 +730,10 @@ final class ScrollableComposerTextView: NSView {
     override func layout() {
         super.layout()
         let clipFrame = convert(scrollView.contentView.frame, from: scrollView)
-        // A composer that grows reveals lines the captures don't hold.
-        if chipTransitionOverlay.frame.size != clipFrame.size { chipTransition.finish() }
+        let resized = chipTransitionOverlay.frame.size != clipFrame.size
         chipTransitionOverlay.frame = clipFrame
         chipTransition.updateOffset()
+        if resized { chipTransition.composerDidResize() }
     }
 
     override func viewDidChangeBackingProperties() {

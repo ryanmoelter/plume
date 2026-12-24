@@ -69,8 +69,21 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
     private var editVersion: Int?
     private var pending: Pending?
     private var armed: Before?
-    private var running: (token: Int, selection: [NSRange])?
+    /// The text version the last restyle settled at. A restyle past it with
+    /// no prepared capture follows an edit `prepare` never saw, so the
+    /// layout already shows the new text.
+    private var settledVersion: Int?
+    private var running: Running?
     private var nextToken = 0
+
+    private struct Running {
+        var token: Int
+        var selection: [NSRange]
+        var before: Before
+        var startTime: CFTimeInterval
+        var duration: CFTimeInterval
+        var allowsMotion: Bool
+    }
 
     // MARK: Hooks
 
@@ -110,7 +123,7 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         }
         editVersion = nil
         pending = nil
-        guard isEnabled, !textView.hasMarkedText() else { return }
+        guard isEnabled, !textView.hasMarkedText(), textView.textVersion == settledVersion else { return }
         let spans = ComposerChipTransition.changedSpans(old: old.map { Self.key($0) }, new: new.map { Self.key($0) }, edit: nil)
         guard !spans.isEmpty else { return }
         finish()
@@ -122,6 +135,7 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
             self.editVersion = nil
             pending = nil
         }
+        settledVersion = textView.textVersion
         guard let before = armed else { return }
         armed = nil
         start(from: before, in: textView)
@@ -167,16 +181,10 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
 
     private func captureBefore(spans: [ComposerChipTransition.ChangedSpan], edit: ComposerChipTransition.Edit?, in textView: MarkdownTextView) -> Before? {
         let visible = textView.visibleRect
-        guard visible.width > 0, visible.height > 0, let first = spans.map(\.old.location).min() else { return nil }
-        let location = min(first, edit?.range.location ?? .max)
-        // From the line above, which a chip that narrows can move up onto.
-        var top = visible.minY
-        if let line = lineRect(at: location, in: textView) {
-            top = lineRect(atY: line.minY - 1, in: textView)?.minY ?? line.minY
-        }
-        top = max(visible.minY, floor(top))
-        guard top < visible.maxY else { return nil }
-        let rect = CGRect(x: visible.minX, y: top, width: visible.width, height: visible.maxY - top)
+        guard visible.width > 0, visible.height > 0 else { return nil }
+        // The whole view hides while the overlay shows, so the captures
+        // cover all of what it shows.
+        let rect = visible
         let geometry = readGeometry(in: textView, rect: rect, ranges: spans.map(\.old))
         guard geometry.spans.contains(where: { $0.startLine != nil || $0.endLine != nil }),
               let capture = capture(textView, rect)
@@ -186,9 +194,13 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
 
     private func capture(_ textView: NSView, _ rect: CGRect) -> Capture? {
         guard let rep = textView.bitmapImageRepForCachingDisplay(in: rect) else { return nil }
+        // A capture honors the view's alpha, which a running transition holds at 0.
+        let alpha = textView.alphaValue
+        textView.alphaValue = 1
         textView.effectiveAppearance.performAsCurrentDrawingAppearance {
             textView.cacheDisplay(in: rect, to: rep)
         }
+        textView.alphaValue = alpha
         #if DEBUG
         captureCount += 1
         #endif
@@ -197,33 +209,6 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
     }
 
     // MARK: Geometry
-
-    private func lineRect(at location: Int, in textView: MarkdownTextView) -> CGRect? {
-        guard let layoutManager = textView.textLayoutManager,
-              let contentManager = layoutManager.textContentManager
-        else { return nil }
-        let length = (textView.string as NSString).length
-        let clamped = max(0, min(location, length - 1))
-        guard length > 0,
-              let textLocation = contentManager.location(layoutManager.documentRange.location, offsetBy: clamped),
-              let fragment = layoutManager.textLayoutFragment(for: textLocation)
-        else { return nil }
-        let offset = contentManager.offset(from: fragment.rangeInElement.location, to: textLocation)
-        guard let line = fragment.textLineFragments.first(where: { NSLocationInRange(offset, $0.characterRange) })
-            ?? fragment.textLineFragments.last
-        else { return nil }
-        return lineRect(line, in: fragment, textView: textView)
-    }
-
-    private func lineRect(atY y: CGFloat, in textView: MarkdownTextView) -> CGRect? {
-        let origin = textView.textContainerOrigin
-        guard y >= origin.y, let layoutManager = textView.textLayoutManager,
-              let fragment = layoutManager.textLayoutFragment(for: CGPoint(x: 0, y: y - origin.y))
-        else { return nil }
-        return fragment.textLineFragments
-            .map { lineRect($0, in: fragment, textView: textView) }
-            .first { $0.minY <= y && $0.maxY > y }
-    }
 
     private func lineRect(_ line: NSTextLineFragment, in fragment: NSTextLayoutFragment, textView: NSTextView) -> CGRect {
         let frame = fragment.layoutFragmentFrame
@@ -291,23 +276,43 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
     }
 
     private func start(from before: Before, in textView: MarkdownTextView) {
+        let motion = allowsMotion
+        var duration = (motion ? Self.duration : Self.reducedMotionDuration) * SwitchTransitionStyle.slowFactor
+        #if DEBUG
+        if let durationOverride { duration = durationOverride }
+        #endif
+        install(Running(
+            token: 0,
+            selection: textView.selectedRanges.map(\.rangeValue),
+            before: before,
+            startTime: CACurrentMediaTime(),
+            duration: duration,
+            allowsMotion: motion
+        ), in: textView)
+    }
+
+    /// Re-takes the after image when the composer grows or shrinks
+    /// mid-transition, and carries on from the same moment.
+    func composerDidResize() {
+        guard let running, let textView else { return }
+        install(running, in: textView)
+    }
+
+    private func install(_ state: Running, in textView: MarkdownTextView) {
         let clock = ContinuousClock()
         let started = clock.now
         let visible = textView.visibleRect
-        let top = before.capture.rect.minY
-        guard visible.maxY > top else { return }
-        let rect = CGRect(x: visible.minX, y: top, width: visible.width, height: visible.maxY - top)
-        let geometry = readGeometry(in: textView, rect: rect, ranges: before.spans.map(\.new))
-        let motion = allowsMotion
+        guard visible.width > 0, visible.height > 0 else { return finish() }
+        let geometry = readGeometry(in: textView, rect: visible, ranges: state.before.spans.map(\.new))
         guard let plan = ComposerChipTransition.plan(
-            old: before.geometry,
+            old: state.before.geometry,
             new: geometry,
-            spans: before.spans,
-            edit: before.edit,
-            allowsMotion: motion,
+            spans: state.before.spans,
+            edit: state.before.edit,
+            allowsMotion: state.allowsMotion,
             visibleRect: visible,
             columnEnd: ComposerDecorations.columnEnd(of: textView)
-        ), let after = capture(textView, rect) else { return }
+        ), let after = capture(textView, visible) else { return finish() }
         #if DEBUG
         lastPlan = plan
         let elapsed = (clock.now - started).components
@@ -316,18 +321,24 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         Log.app.debug("chip-transition plan=\(kind, privacy: .public) captureMs=\(captureMs, format: .fixed(precision: 1))")
         #endif
 
-        var duration = (motion ? Self.duration : Self.reducedMotionDuration) * SwitchTransitionStyle.slowFactor
-        #if DEBUG
-        if let durationOverride { duration = durationOverride }
-        #endif
+        // A new token, so removing the last layers' animations, which runs
+        // their completion block, finishes nothing.
         nextToken += 1
-        let token = nextToken
+        var state = state
+        state.token = nextToken
+        let token = state.token
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         CATransaction.setCompletionBlock { [weak self] in self?.finish(token: token) }
         overlay.clear()
         updateOffset()
-        let animator = PieceAnimator(duration: duration, layer: overlay.content, before: before.capture, after: after)
+        let animator = PieceAnimator(
+            duration: state.duration,
+            beginTime: overlay.content.convertTime(state.startTime, from: nil),
+            layer: overlay.content,
+            before: state.before.capture,
+            after: after
+        )
         for base in ComposerChipTransition.baseRects(in: after.rect, excluding: plan.holes) {
             animator.add(animator.piece(after, base))
         }
@@ -342,10 +353,11 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         }
         textView.alphaValue = 0
         CATransaction.commit()
-        running = (token, textView.selectedRanges.map(\.rangeValue))
+        running = state
         // The completion block may never run if the window stops drawing, and
         // a text view left hidden would hide the draft.
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.25) { [weak self] in
+        let remaining = max(0, state.startTime + state.duration - CACurrentMediaTime())
+        DispatchQueue.main.asyncAfter(deadline: .now() + remaining + 0.25) { [weak self] in
             self?.finish(token: token)
         }
     }
@@ -363,6 +375,8 @@ private struct Capture {
 @MainActor
 private struct PieceAnimator {
     let duration: CFTimeInterval
+    /// In `layer`'s time, so a rebuilt transition resumes mid-way.
+    let beginTime: CFTimeInterval
     let layer: CALayer
     let before: Capture
     let after: Capture
@@ -404,30 +418,40 @@ private struct PieceAnimator {
         animation.fromValue = from
         animation.toValue = to
         animation.duration = duration
+        animation.beginTime = beginTime
         animation.timingFunction = timing
         layer.add(animation, forKey: keyPath)
     }
 
+    /// Both crops sit in a clip that moves and resizes from the chip's old
+    /// region to its new one, so neither draws over the text sliding beside
+    /// it.
     func slide(_ chip: ComposerChipTransition.ChipSlide) {
         if let old = piece(before, chip.old) {
-            let dx = chip.new.minX - chip.old.minX
-            old.opacity = 0
-            old.transform = CATransform3DMakeTranslation(dx, 0, 0)
-            animate(old, "opacity", from: 1, to: 0, timing: Self.fadeOut)
-            animate(old, "transform.translation.x", from: 0, to: dx)
-            add(old)
+            let clip = self.clip(old, from: chip.old, chip: chip)
+            clip.opacity = 0
+            animate(clip, "opacity", from: 1, to: 0, timing: Self.fadeOut)
+            add(clip)
         }
-        guard let new = piece(after, chip.new) else { return }
+        if let new = piece(after, chip.new) {
+            let clip = self.clip(new, from: chip.new, chip: chip)
+            animate(clip, "opacity", from: 0, to: 1)
+            add(clip)
+        }
+    }
+
+    /// `piece`, cropped from `source`, in a clip that ends on the chip's new
+    /// region.
+    private func clip(_ piece: CALayer, from source: CGRect, chip: ComposerChipTransition.ChipSlide) -> CALayer {
         let clip = CALayer()
         clip.masksToBounds = true
         clip.anchorPoint = .zero
-        clip.frame = new.frame
-        new.frame.origin = .zero
-        clip.addSublayer(new)
-        animate(clip, "opacity", from: 0, to: 1)
-        animate(clip, "bounds.size.width", from: chip.old.width, to: clip.bounds.width)
+        clip.frame = CGRect(x: chip.new.minX, y: source.minY, width: chip.new.width, height: source.height)
+        piece.frame.origin = CGPoint(x: piece.frame.minX - source.minX, y: piece.frame.minY - source.minY)
+        clip.addSublayer(piece)
+        animate(clip, "bounds.size.width", from: chip.old.width, to: chip.new.width)
         animate(clip, "transform.translation.x", from: chip.old.minX - chip.new.minX, to: 0)
-        add(clip)
+        return clip
     }
 
     func slide(_ run: ComposerChipTransition.RunSlide) {

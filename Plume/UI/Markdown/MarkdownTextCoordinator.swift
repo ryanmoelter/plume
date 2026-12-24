@@ -73,6 +73,7 @@ class MarkdownTextCoordinator: NSObject, NSTextViewDelegate {
         }
         textView.selectedRanges = selectedRanges
         updatePlaceholderVisibility(textView)
+        if let markdown = textView as? MarkdownTextView { markdown.chipTransition?.chipsDidSettle(in: markdown) }
     }
 
     /// A restyle invalidates every line's layout, and TextKit 2 then

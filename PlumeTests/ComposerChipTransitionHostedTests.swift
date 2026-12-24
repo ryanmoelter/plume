@@ -109,14 +109,9 @@ struct ComposerChipTransitionHostedTests {
         #expect(harness.view.textLayoutManager != nil)
     }
 
-    /// At their final values the pieces draw what the live text view draws,
-    /// which proves the crops land where they came from.
-    @Test func theOverlayAtRestDrawsTheTextView() async throws {
-        let harness = try await Self.makeHarness()
-        defer { harness.close() }
-        try enterChip(harness)
-        try #require(harness.transition.isRunning)
-
+    /// The overlay's layers at their model values beside the live text
+    /// view, as alpha per pixel, for the rows above `maxY`.
+    private func compareOverlay(_ harness: Harness, above maxY: CGFloat? = nil) throws -> (inked: Int, mismatched: Int) {
         let view = harness.view
         let rect = view.visibleRect
         let expected = try #require(view.bitmapImageRepForCachingDisplay(in: rect))
@@ -143,13 +138,107 @@ struct ComposerChipTransitionHostedTests {
         try #require(overlay.layer).render(in: context.cgContext)
         context.flushGraphics()
 
-        let want = Self.alphas(expected)
+        let rows = maxY.map { Int((($0 - rect.minY) * scale).rounded(.down)) } ?? expected.pixelsHigh
+        let want = Self.alphas(expected).prefix(max(0, rows))
         let got = Self.alphas(rendered)
-        let inked = want.joined().filter { $0 > 0.3 }.count
+        var inked = 0
         var mismatched = 0
-        for y in want.indices { for x in want[y].indices where abs(want[y][x] - got[y][x]) > 0.5 { mismatched += 1 } }
+        for (y, row) in want.enumerated() {
+            for x in row.indices {
+                if row[x] > 0.3 { inked += 1 }
+                if abs(row[x] - got[y][x]) > 0.5 { mismatched += 1 }
+            }
+        }
+        return (inked, mismatched)
+    }
+
+    /// At their final values the pieces draw what the live text view draws,
+    /// which proves the crops land where they came from.
+    @Test func theOverlayAtRestDrawsTheTextView() async throws {
+        let harness = try await Self.makeHarness()
+        defer { harness.close() }
+        try enterChip(harness)
+        try #require(harness.transition.isRunning)
+
+        let (inked, mismatched) = try compareOverlay(harness)
         #expect(inked > 50)
         #expect(Double(mismatched) < Double(inked) * 0.1, "mismatched \(mismatched) of \(inked) inked pixels")
+    }
+
+    /// The lines above a change are never animated, so the overlay draws
+    /// them from the start exactly as the text view does.
+    @Test func linesAboveTheChangeStayDrawn() async throws {
+        let harness = try await Self.makeHarness()
+        defer { harness.close() }
+        let text = "First line of the draft.\nSecond line of it.\nThird line, still prose.\nTracked in @PLUME-1 for now."
+        harness.setText(text, caret: (text as NSString).length)
+        harness.host.layoutSubtreeIfNeeded()
+        try #require(harness.view.referenceChips.first?.title != nil)
+        harness.view.setSelectedRange(NSRange(location: (text as NSString).range(of: "PLUME").location + 2, length: 0))
+        try #require(harness.transition.isRunning)
+
+        let changedTop = try #require(harness.transition.lastPlan?.holes.map(\.minY).min())
+        let (inked, mismatched) = try compareOverlay(harness, above: changedTop)
+        #expect(inked > 300)
+        #expect(Double(mismatched) < Double(inked) * 0.02, "mismatched \(mismatched) of \(inked) inked pixels")
+    }
+
+    @Test func aTransitionSurvivesTheComposerResizing() async throws {
+        let harness = try await Self.makeHarness()
+        defer { harness.close() }
+        try enterChip(harness)
+        try #require(harness.transition.isRunning)
+        let captures = harness.transition.captureCount
+
+        harness.host.setFrameSize(NSSize(width: 400, height: 120))
+        harness.host.layoutSubtreeIfNeeded()
+
+        #expect(harness.transition.isRunning)
+        #expect(harness.view.alphaValue == 0)
+        #expect(harness.transition.captureCount == captures + 1)
+        let (inked, mismatched) = try compareOverlay(harness)
+        #expect(inked > 50)
+        #expect(Double(mismatched) < Double(inked) * 0.1, "mismatched \(mismatched) of \(inked) inked pixels")
+    }
+
+    /// Each chip crop sits in a clip whose width goes from the chip's old
+    /// width to its new one, so the outgoing crop of a narrowing chip never
+    /// reaches over the text sliding in after it.
+    @Test func bothChipCropsAreClippedToTheChangingWidth() async throws {
+        let harness = try await Self.makeHarness()
+        defer { harness.close() }
+        try enterChip(harness)
+        guard case .slide(let lines) = harness.transition.lastPlan, let chip = lines.first?.chips.first else {
+            Issue.record("expected a slide, got \(String(describing: harness.transition.lastPlan))")
+            return
+        }
+        try #require(chip.new.width < chip.old.width)
+
+        let clips = (harness.overlay.content.sublayers ?? []).filter(\.masksToBounds)
+        #expect(clips.count == 2)
+        for clip in clips {
+            let width = try #require(clip.animation(forKey: "bounds.size.width") as? CABasicAnimation)
+            #expect((width.fromValue as? CGFloat) == chip.old.width)
+            #expect(clip.bounds.width == chip.new.width)
+        }
+    }
+
+    /// An edit `prepare` never saw, like an input method's commit, leaves
+    /// only the new layout to capture, which can't serve as the before.
+    @Test func anUnpreparedEditDoesNotAnimate() async throws {
+        let harness = try await Self.makeHarness()
+        defer { harness.close() }
+        harness.setText("Tracked in @PLUME-1", caret: 19)
+        harness.host.layoutSubtreeIfNeeded()
+        try #require(harness.view.referenceChips.isEmpty)
+
+        harness.view.textStorage?.replaceCharacters(in: NSRange(location: 19, length: 0), with: " ")
+        harness.view.setSelectedRange(NSRange(location: 20, length: 0))
+        harness.coordinator.restyle()
+
+        #expect(harness.view.referenceChips.count == 1)
+        #expect(harness.transition.captureCount == 0)
+        #expect(!harness.transition.isRunning)
     }
 
     @Test func aKeyMidTransitionShowsTheLiveTextAtOnce() async throws {
