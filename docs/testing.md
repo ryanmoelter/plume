@@ -5,8 +5,11 @@ How to run Plume's tests, read their failures, and write new ones.
 ## Running tests
 
 ```
-xcodebuild -scheme Plume -destination 'platform=macOS' test -only-testing:PlumeTests
+xcodebuild -scheme Plume -destination 'platform=macOS' test -only-testing:PlumeTests \
+  -test-timeouts-enabled YES -default-test-execution-time-allowance 300
 ```
+
+The last two flags end a hung test as a failure that names it. Without them, a hang in a suite with no `.timeLimit` stalls the run forever. xcodebuild ends the hang by killing the test host, so the run loses the results of the other tests in flight. Fix the hang and run again before trusting the counts.
 
 `PlumeUITests` launches the app, so a full `test` run is slow. Prefer `-only-testing:PlumeTests` while iterating.
 
@@ -87,10 +90,13 @@ A full run starves everything a wall clock assumes is free. Swift Testing runs e
 - **A timeout that is part of the behavior goes through `TimeoutScheduler`.** The product takes `scheduler: any TimeoutScheduler = DispatchTimeoutScheduler()`, and the test passes a `ManualTimeoutScheduler`. That fires only on `advance(by:)`, so a test can advance to just short of the timeout, assert nothing fired yet, then cross it. `waitUntilScheduled()` waits for the code to arm its timeout. A scheduler the test never advances means the timeout never fires, so only the event under test can end the wait. `AgentProcess`, `SleepHelperVersionQuery`, `StackStore`'s polls and `TranscriptStore`'s carried-subagent expiry are examples.
 - **A test that waits for something to happen awaits that event**: a callback such as `TranscriptStore.didRead`, an `AsyncStream` fed from a closure, `waitForObservedCondition` on observable state, or a line a child process prints. It sets no deadline of its own.
 - **A child process that must outlive a step waits on a file the test creates**, never on `sleep N`. A shell loop that also exits once its scratch directory is gone cleans up after a failed test.
-- **The hang guard is `@Suite(.hangGuard)`**, a five-minute `.timeLimit`. It ends a wait whose event never comes. The limit only cancels the test, so every wait must end on cancellation. `AsyncStream` iteration and `waitForObservedCondition` do. A continuation of your own needs `withTaskCancellationHandler`.
+- **The hang guard is `@Suite(.hangGuard)`**, a five-minute `.timeLimit`. It ends a wait whose event never comes. The limit only cancels the test, so every wait must end on cancellation. `AsyncStream` iteration and `waitForObservedCondition` do. For a callback that fires once, use `waitForCallback`. Any other continuation of your own needs `withTaskCancellationHandler`. A wait that ignores cancellation makes xcodebuild kill the test host, which loses the results of the other tests in flight.
+- **Never assume the order in which parallel child tasks run.** Two queries can reach a fake in either order, so pick a held call by what it asked for, not by its index.
+- **Background work the product starts can land between any two steps.** Set up the test's end state so that work can't undo it. A launch refresh that re-indexes an open tab, for example, must find the tab closed.
 
 ## Writing tests
 
+- **ghostty can't create a surface while the display is asleep.** `SurfaceCommandTests` fails at once with a message that says so. Run it with the display awake.
 - **Tests that run `git commit` must set `commit.gpgsign false` on the scratch repo.** A signing config that prompts an external agent is unreachable from a test host: the commit hangs ~60s, then fails with exit 128. `WorkspaceProvisionerTests.makeRepository` does this.
 - Swift Testing runs suites in parallel in one process, so tests sharing libghostty state can contaminate each other's results.
 - **A test that waits for a hosted SwiftUI view to lay out must lay it out itself and count turns, never a wall clock.** In a full run the main actor can go most of a minute between two turns of a polling loop (54 s and 90 s were measured in `ControlHierarchyTests`), so a deadline in seconds can expire before the window has laid out once. `ControlHierarchyTests.settle` calls `layoutSubtreeIfNeeded()` on every turn, which runs SwiftUI's geometry and appear callbacks without waiting for a display cycle.
