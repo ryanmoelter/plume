@@ -216,8 +216,6 @@ cmd_launch() {
   cat <<MSG
 $VM_KEY is running $(basename "$app") on $branch. Drive it with:
   scripts/debug/plume-control.py --socket "$CONTROL_SOCKET" hierarchy
-Right after launch, menu chords read disabled until a tab chip is invoked. Run this once before sending chords:
-  scripts/debug/plume-control.py --socket "$CONTROL_SOCKET" invoke target='{"id":"tab-chip","index":0}'
 MSG
 }
 

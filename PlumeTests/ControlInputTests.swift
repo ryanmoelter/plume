@@ -32,6 +32,74 @@ struct ControlInputTests {
         #expect(throws: ControlError.self) { try InProcessControlBackend.shortcut(from: KeyParams(key: "leftish")) }
     }
 
+    /// SwiftUI's main menu writes its items in `menuNeedsUpdate`, so a press
+    /// has to make AppKit call it, as a press on the keyboard does.
+    @Test func aChordRunsTheActionTheMenuDelegateWrites() throws {
+        let menu = DelegatedMenu()
+        #expect(try menu.press(key: "]", modifiers: ["command"]) == ["Next Task, current"])
+        #expect(try menu.press(key: "]", modifiers: ["command", "shift"]) == ["Next Tab, current"])
+    }
+
+    @Test func readingAMenuItemUpdatesItFirst() throws {
+        let menu = DelegatedMenu()
+        let item = try #require(InProcessControlBackend.menuItem(matching: MenuShortcut("]"), in: menu.main))
+        #expect(item.title == "Next Task, current")
+    }
+
+    @Test func anUppercaseKeyEquivalentImpliesShift() {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Search With Google", action: nil, keyEquivalent: "L")
+        menu.addItem(withTitle: "Open Location", action: nil, keyEquivalent: "l")
+        func title(_ modifiers: EventModifiers) -> String? {
+            InProcessControlBackend.menuItem(matching: MenuShortcut("l", modifiers: modifiers), in: menu)?.title
+        }
+        #expect(title(.command) == "Open Location")
+        #expect(title([.command, .shift]) == "Search With Google")
+    }
+
+    /// A main menu whose items are out of date until its delegate updates them.
+    @MainActor private final class DelegatedMenu: NSObject, NSMenuDelegate {
+        let main = NSMenu()
+        private let submenu = NSMenu(title: "Tab")
+        private let window = NSWindow(contentRect: .zero, styleMask: .titled, backing: .buffered, defer: true)
+        private var ran: [String] = []
+
+        override init() {
+            super.init()
+            window.isReleasedWhenClosed = false
+            submenu.delegate = self
+            main.addItem(withTitle: "Tab", action: nil, keyEquivalent: "").submenu = submenu
+            fill(state: "stale")
+        }
+
+        func menuNeedsUpdate(_ menu: NSMenu) { fill(state: "current") }
+
+        func press(key: String, modifiers: [String]) throws -> [String] {
+            fill(state: "stale")
+            ran = []
+            let shortcut = try InProcessControlBackend.shortcut(from: KeyParams(key: key, modifiers: modifiers))
+            let code = try #require(SyntheticKey.keyCode(for: shortcut.key))
+            let event = try #require(SyntheticKey.menuEvent(
+                .keyDown, code: code,
+                flags: MenuShortcut.appKitFlags(shortcut.modifiers), in: window
+            ))
+            #expect(main.performKeyEquivalent(with: event))
+            return ran
+        }
+
+        private func fill(state: String) {
+            submenu.removeAllItems()
+            for (title, modifiers) in [("Next Tab", [.command, .shift]), ("Next Task", .command)] as [(String, NSEvent.ModifierFlags)] {
+                let item = NSMenuItem(title: "\(title), \(state)", action: #selector(run), keyEquivalent: "]")
+                item.keyEquivalentModifierMask = modifiers
+                item.target = self
+                submenu.addItem(item)
+            }
+        }
+
+        @objc private func run(_ item: NSMenuItem) { ran.append(item.title) }
+    }
+
     @Test func resizeDecodesAndClamps() throws {
         let request = try JSONDecoder().decode(
             ControlServerRequest.self,

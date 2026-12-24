@@ -46,7 +46,7 @@ scripts/vm/plume-vm launch --seed 1
 c() { scripts/debug/plume-control.py --socket "<controlSocket from launch>" "$@"; }
 ```
 
-`launch` prints the `--socket` line and a one-time `invoke` of the selected `tab-chip`; run that before sending chords. Drive the VM like a scratch instance, but skip `--assert-frontmost`, which checks the host. Release the VM when you finish: `scripts/vm/plume-vm release vm:<n>`. Never leave one claimed.
+`launch` prints the `--socket` line. Drive the VM like a scratch instance, but skip `--assert-frontmost`, which checks the host. Release the VM when you finish: `scripts/vm/plume-vm release vm:<n>`. Never leave one claimed.
 
 ## Inspect before you screenshot
 

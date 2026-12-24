@@ -339,11 +339,16 @@ final class InProcessControlBackend: ControlBackend {
     func key(_ params: KeyParams) async throws -> KeyResult {
         let shortcut = try Self.shortcut(from: params)
         let window = try window(for: params.windowNumber)
-        let item = Self.menuItem(matching: shortcut)
-        let code = try await SyntheticKey.perform(shortcut, in: window)
+        let item = NSApp.mainMenu.flatMap { Self.menuItem(matching: shortcut, in: $0) }
+        // A disabled item leaves the chord to the focused view, and an inactive
+        // app's text input takes only the plain event.
+        let isMenuChord = item.map { $0.isEnabled || NSApp.isActive } ?? false
+        // Read before the press, whose action can change or replace the item.
+        let handledBy = item.map(Self.path(of:)), handledByEnabled = item?.isEnabled
+        let code = try await SyntheticKey.perform(shortcut, isMenuChord: isMenuChord, in: window)
         return KeyResult(
             chord: Self.chordName(shortcut, typed: params.key), keyCode: Int(code), windowNumber: window.windowNumber,
-            handledBy: item.map(Self.path(of:)), handledByEnabled: item?.isEnabled,
+            handledBy: handledBy, handledByEnabled: handledByEnabled,
             firstResponder: window.firstResponder.map { String(describing: type(of: $0)) }
         )
     }
@@ -390,9 +395,7 @@ final class InProcessControlBackend: ControlBackend {
         guard let main = NSApp.mainMenu else { throw ControlError.notFound("main menu") }
         var items: [MenuItemDescription] = []
         func visit(_ menu: NSMenu) {
-            // AppKit recomputes enabled state only when a menu opens, which a
-            // hidden instance never does, so every item would read disabled.
-            menu.update()
+            Self.refresh(menu)
             for item in menu.items {
                 if !item.isSeparatorItem {
                     items.append(
@@ -409,6 +412,14 @@ final class InProcessControlBackend: ControlBackend {
         }
         visit(main)
         return MenuResult(items: items)
+    }
+
+    /// Brings a main menu's items up to date with the app. SwiftUI writes an
+    /// item's enabled state only when AppKit asks its menu delegate to update,
+    /// which it does when a menu opens and before matching a key press.
+    private static func refresh(_ menu: NSMenu) {
+        menu.delegate?.menuNeedsUpdate?(menu)
+        menu.update()
     }
 
     static func shortcut(from params: KeyParams) throws -> MenuShortcut {
@@ -441,17 +452,21 @@ final class InProcessControlBackend: ControlBackend {
     /// modifier mask rather than by title. Enabled state is reported
     /// separately: `performKeyEquivalent` re-validates as it dispatches, so an
     /// item can answer a chord that reads disabled here.
-    private static func menuItem(matching shortcut: MenuShortcut) -> NSMenuItem? {
-        guard let main = NSApp.mainMenu else { return nil }
+    static func menuItem(matching shortcut: MenuShortcut, in main: NSMenu) -> NSMenuItem? {
         let wanted = MenuShortcut.appKitFlags(shortcut.modifiers)
         func search(_ menu: NSMenu) -> NSMenuItem? {
-            menu.update()
+            refresh(menu)
             for item in menu.items {
-                if item.keyEquivalent.lowercased() == shortcut.menuItemKeyEquivalent.lowercased(),
-                   MenuShortcut.deviceIndependentFlags(item.keyEquivalentModifierMask) == wanted {
+                let key = item.keyEquivalent
+                // An uppercase key equivalent implies Shift, as in Services.
+                let mask = item.keyEquivalentModifierMask.union(key == key.lowercased() ? [] : .shift)
+                // A Globe chord, like Start Dictation's, is not the bare key.
+                if !mask.contains(.function), key.lowercased() == shortcut.menuItemKeyEquivalent.lowercased(),
+                   MenuShortcut.deviceIndependentFlags(mask) == wanted {
                     return item
                 }
-                if let submenu = item.submenu, let found = search(submenu) { return found }
+                // A service can share a chord with one of the app's own items.
+                if let submenu = item.submenu, submenu !== NSApp.servicesMenu, let found = search(submenu) { return found }
             }
             return nil
         }
