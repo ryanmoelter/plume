@@ -191,6 +191,7 @@ struct ChatBubbleFadeTests {
     private func makeList() -> (ChatListController, NSWindow) {
         let controller = ChatListController()
         controller.foldSpeedOverride = 1
+        controller.reducesMotionOverride = false
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 400, height: 1200),
             styleMask: [.titled],
