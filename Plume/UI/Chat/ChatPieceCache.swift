@@ -30,16 +30,33 @@ final class ChatPieceCache {
     private var entries: [String: MessageEntry] = [:]
     private let sources = SourceTable()
     private var artifactTitles: ArtifactChipTitles?
-    func artifactTitle(forArtifact id: String) -> String? { artifactTitles?.title(forArtifact: id) }
 
+    /// A tab's artifact titles as its last build had them, for its composer.
+    /// Outlives the tab's cache, which `forTab` may drop while the composer
+    /// still shows.
     @Observable
-    final class Revision {
-        fileprivate(set) var value = 0
+    final class TabArtifactTitles {
+        @ObservationIgnored fileprivate(set) var titles = ArtifactChipTitles(messages: [])
+        /// Moves after `titles` changes, on a later main-actor turn, because a
+        /// build may run during a view update.
+        fileprivate(set) var revision = 0
+
+        fileprivate func update(_ titles: ArtifactChipTitles) {
+            guard titles != self.titles else { return }
+            self.titles = titles
+            Task { revision += 1 }
+        }
     }
 
-    /// Moves when a build changes any artifact's title, a turn after it,
-    /// because a build may run during a view update.
-    let artifactTitlesRevision = Revision()
+    private var tabArtifactTitles: TabArtifactTitles?
+    private static var artifactTitlesByTab: [UUID: TabArtifactTitles] = [:]
+
+    static func artifactTitles(forTab tabID: UUID) -> TabArtifactTitles {
+        if let titles = artifactTitlesByTab[tabID] { return titles }
+        let titles = TabArtifactTitles()
+        artifactTitlesByTab[tabID] = titles
+        return titles
+    }
     /// Each piece's outline weight, with the content it was computed from.
     private var outlineWeights: [String: (content: ChatPiece.Content, weight: CGFloat)] = [:]
 
@@ -128,6 +145,7 @@ final class ChatPieceCache {
         }
         if let cache = byTab[tabID] { return cache }
         let cache = ChatPieceCache()
+        cache.tabArtifactTitles = artifactTitles(forTab: tabID)
         byTab[tabID] = cache
         return cache
     }
@@ -154,6 +172,7 @@ final class ChatPieceCache {
 
     static func forget(tabID: UUID) {
         byTab.removeValue(forKey: tabID)
+        artifactTitlesByTab.removeValue(forKey: tabID)
         recentTabs.removeAll { $0 == tabID }
     }
 
@@ -218,9 +237,7 @@ final class ChatPieceCache {
         )
         build.releaseDropped()
         entries = build.entries
-        if artifactTitles != self.artifactTitles ?? ArtifactChipTitles(messages: []) {
-            Task { [artifactTitlesRevision] in artifactTitlesRevision.value += 1 }
-        }
+        tabArtifactTitles?.update(artifactTitles)
         self.artifactTitles = artifactTitles
         parseCount += build.parseCount
         splitCount += build.splitCount

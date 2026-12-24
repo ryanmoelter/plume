@@ -448,6 +448,30 @@ struct ComposerLinkChipTests {
         #expect(glyph(title: "Fix layout") == merged.glyph)
     }
 
+    /// `ChatPieceCache` keeps only the most recent tabs' caches.
+    @Test func anArtifactTitleSurvivesItsTabsCacheBeingDropped() async throws {
+        let (coordinator, view, _) = composer(Fake())
+        let tabID = try #require(coordinator.referenceResolver?.tabID)
+        defer { ChatPieceCache.forget(tabID: tabID) }
+        func dropCache() {
+            let others = (0..<8).map { _ in UUID() }
+            for other in others { _ = ChatPieceCache.forTab(other) }
+            for other in others { ChatPieceCache.forget(tabID: other) }
+        }
+        let text = "[mine](\(artifactURL)) now"
+        coordinator.apply(text: text, fontSize: 13, to: view, caret: 0)
+        await coordinator.linkSource.settled()
+        dropCache()
+
+        buildPieces(.forTab(tabID), publishing: "Release plan")
+        try await settleArtifactTitles { view.referenceChips.first?.title == "Release plan" }
+        #expect(view.referenceChips.map(\.title) == ["Release plan"])
+
+        dropCache()
+        coordinator.apply(text: text + "!", fontSize: 13, to: view, caret: 0)
+        #expect(view.referenceChips.map(\.title) == ["Release plan"])
+    }
+
     private func buildPieces(_ cache: ChatPieceCache, publishing title: String, status: TaskStatus = .awaitingReply) {
         let publish = ToolCall(
             id: "t",

@@ -203,7 +203,7 @@ final class ComposerLinkSource {
     /// Nil when no wanted target is an artifact.
     private var artifactTitlesRevision: Int? {
         guard let tabID, targets.contains(where: { if case .artifact = $0 { true } else { false } }) else { return nil }
-        return ChatPieceCache.forTab(tabID).artifactTitlesRevision.value
+        return ChatPieceCache.artifactTitles(forTab: tabID).revision
     }
 
     private func observeTitles() {
