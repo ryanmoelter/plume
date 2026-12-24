@@ -2,7 +2,7 @@ import SwiftUI
 
 /// A working Linear issue under a task's name: logo, state glyph, title,
 /// identifier, then its pull requests as chips. The title gives way first,
-/// so the identifier and the chips always show.
+/// down to a floor, then the chips fold into a count.
 struct LinearIssueLine: View {
     let identifier: String
     let state: LinearIssueFetchState?
@@ -19,12 +19,14 @@ struct LinearIssueLine: View {
                 LinearIssueGlyph(issue, changeKey: identifier)
                     .font(.caption)
                     .imageScale(.small)
-                FadeWipeText(issue.title, key: identifier) {
-                    Text($0)
-                        .font(.caption)
-                        .emphasis(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                TitleFloor {
+                    FadeWipeText(issue.title, key: identifier) {
+                        Text($0)
+                            .font(.caption)
+                            .emphasis(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
                 }
             }
             Text(identifier)
@@ -46,6 +48,7 @@ struct LinearIssueLine: View {
                     .help(reason)
             }
             SidebarRequestChips(requests: requests, issue: identifier)
+                .layoutPriority(1)
         }
         .animation(AgentGroupBar.fade, value: requests.map(\.id))
         .help(state?.issue.map { "\($0.stateName): \($0.title)" } ?? "")

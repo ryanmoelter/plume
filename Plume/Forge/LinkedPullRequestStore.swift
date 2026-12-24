@@ -139,8 +139,8 @@ final class LinkedPullRequestStore {
     /// Publishes `detail` for a pinned `reference` with no `gh` call. It
     /// stays retained by `owner` and reads as asked for good, so neither a
     /// prune nor a refresh replaces it.
-    func seedFixture(_ reference: PullRequestReference, detail: Detail, owner: UUID) {
-        retainedByOwner[owner, default: []].append(reference)
+    func seedFixture(_ reference: PullRequestReference, detail: Detail?, owner: UUID) {
+        if retainedByOwner[owner]?.contains(reference) != true { retainedByOwner[owner, default: []].append(reference) }
         details[reference] = detail
         askedAt[reference] = .distantFuture
     }

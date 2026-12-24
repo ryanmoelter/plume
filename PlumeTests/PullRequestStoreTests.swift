@@ -198,4 +198,13 @@ struct PullRequestStoreFixtureLifetimeTests {
         store.release("/tmp/plume-fixtures/demo")
         #expect(store.state(for: "/tmp/plume-fixtures/demo") == .noPR)
     }
+
+    @Test func aSeededBranchSurvivesWatchAndRelease() {
+        let store = PullRequestStore()
+        let pull = PullRequest(number: 1, state: .open, isDraft: false, url: "https://github.com/o/r/pull/1", title: "T")
+        store.seedFixture(directory: "/tmp/plume-fixtures/demo", state: .pullRequest(pull), branch: "plume-1-x")
+        store.watch("/tmp/plume-fixtures/demo")
+        store.release("/tmp/plume-fixtures/demo")
+        #expect(store.pullRequestSource(for: "/tmp/plume-fixtures/demo")?.branch == "plume-1-x")
+    }
 }

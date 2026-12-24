@@ -42,8 +42,8 @@ import SwiftData
 ///   chat from a transcript written under Application Support, so selecting
 ///   one mounts the info pane.
 /// - `linked-work`: how the info pane and the sidebar pair issues with pull
-///   requests, one task each. "Queue edits offline" has every pairing: PLUME-210 with its
-///   branch's #2101 and pinned draft #2102, PLUME-212 with merged #2103,
+///   requests, one task each. "Queue edits offline" has every pairing:
+///   PLUME-210 with its branch's #2101 and pinned draft #2102, PLUME-212 with merged #2103,
 ///   PLUME-211 with none, #2104 whose branch names PLUME-214, #2107 for none,
 ///   and mentions of PLUME-213 with #2105, and of #2106. "Plan the beta" has
 ///   eight issues, past the cap. "Split the parser" has a stack: three
@@ -57,9 +57,24 @@ import SwiftData
 ///   #2603 for PLUME-262. "Sync settings" flips without a stack: its branch's
 ///   #2701 for PLUME-270 and PLUME-271, and #2702 for PLUME-271, beside
 ///   PLUME-272 with #2703, which stays put, and #2704 for none.
+///
+/// `PLUME_FIXTURE_LINK_DELAY=<seconds>` holds back every pull request: the
+/// folders', the stacks' and the pinned ones load that long after launch, so
+/// a recording catches them arriving.
 @MainActor
 enum ChildSessionFixtures {
     private static let root = "/tmp/plume-fixtures/child-sessions"
+
+    private static let linkDelay = ProcessInfo.processInfo.environment["PLUME_FIXTURE_LINK_DELAY"]
+        .flatMap(TimeInterval.init).flatMap { $0 > 0 ? $0 : nil }
+
+    /// Runs `seed` now, or after `PLUME_FIXTURE_LINK_DELAY` with `loading`
+    /// standing in until then.
+    private static func seedPullRequests(_ seed: @escaping @MainActor () -> Void, loading: () -> Void) {
+        guard let linkDelay else { return seed() }
+        loading()
+        DispatchQueue.main.asyncAfter(deadline: .now() + linkDelay) { MainActor.assumeIsolated(seed) }
+    }
     private static let project = "\(root)/Plume"
 
     private struct Folder {
@@ -111,18 +126,19 @@ enum ChildSessionFixtures {
                 branch.pullRequest.map { (branch.name, $0) }
             })
             let folder = worktree(name, branch: current, pullRequest: pulls[current].map { .pullRequest($0) } ?? .noPR)
-            StackStore.shared.seedFixture(
-                directory: folder.path,
-                snapshot: StackSnapshot(
-                    trunk: "main",
-                    current: current,
-                    branches: Dictionary(uniqueKeysWithValues: branches.map {
-                        ($0.name, StackEntry(parent: $0.parent, base: "\($0.parent)-base"))
-                    }),
-                    pushed: Set(pulls.keys)
-                ),
-                pullRequests: pulls
+            let snapshot = StackSnapshot(
+                trunk: "main",
+                current: current,
+                branches: Dictionary(uniqueKeysWithValues: branches.map {
+                    ($0.name, StackEntry(parent: $0.parent, base: "\($0.parent)-base"))
+                }),
+                pushed: Set(pulls.keys)
             )
+            seedPullRequests {
+                StackStore.shared.seedFixture(directory: folder.path, snapshot: snapshot, pullRequests: pulls)
+            } loading: {
+                StackStore.shared.seedFixture(directory: folder.path, snapshot: snapshot, pullRequests: [:])
+            }
             let tab = newTask(title, in: folder).1
             seedTranscript(for: tab, reply: reply)
             return tab
@@ -320,7 +336,11 @@ enum ChildSessionFixtures {
             directory: folder.path,
             facts: CheckoutFacts(projectRoot: folder.projectRoot, checkoutRoot: folder.path)
         )
-        PullRequestStore.shared.seedFixture(directory: folder.path, state: folder.pullRequest, branch: folder.branch)
+        seedPullRequests {
+            PullRequestStore.shared.seedFixture(directory: folder.path, state: folder.pullRequest, branch: folder.branch)
+        } loading: {
+            PullRequestStore.shared.seedFixture(directory: folder.path, state: .loading)
+        }
         return folder
     }
 
@@ -371,7 +391,12 @@ enum ChildSessionFixtures {
         )
         entry.checkContexts = [CheckContext(name: "build", conclusion: "SUCCESS")]
         entry.headBranch = headBranch
-        LinkedPullRequestStore.shared.seedFixture(reference, detail: .pullRequest(entry), owner: UUID())
+        let owner = UUID()
+        seedPullRequests {
+            LinkedPullRequestStore.shared.seedFixture(reference, detail: .pullRequest(entry), owner: owner)
+        } loading: {
+            LinkedPullRequestStore.shared.seedFixture(reference, detail: nil, owner: owner)
+        }
         return reference
     }
 

@@ -134,11 +134,14 @@ final class PullRequestStore {
             // A fixture outlives its row: the lazy `List` releases whatever
             // scrolls out of view, and dropping the seeded state there would
             // blank the row when it came back.
-            if !fixtureDirectories.contains(directory) { states.removeValue(forKey: directory) }
+            if !fixtureDirectories.contains(directory) {
+                states.removeValue(forKey: directory)
+                pullRequestSources.removeValue(forKey: directory)
+            }
 #else
             states.removeValue(forKey: directory)
-#endif
             pullRequestSources.removeValue(forKey: directory)
+#endif
         } else {
             watches[directory] = existing
         }

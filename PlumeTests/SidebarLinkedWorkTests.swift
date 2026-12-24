@@ -135,7 +135,7 @@ struct SidebarLinkedWorkTests {
             checkouts: [checkout(number: 1, branch: "p-1-model", stack: stack)]
         )
         // Graph order is top first, but the checkout's own chip leads.
-        #expect(outline(result.lines) == ["[stack 4]", "  P-4", "  ^#4", "  ^#3{P-2 P-3}", "  P-1(#1 #2)", "P-5"])
+        #expect(outline(result.lines) == ["[stack 5]", "  P-4", "  ^#4", "  ^#3{P-2 P-3}", "  P-1(#1 #2)", "P-5"])
         #expect(result.shownDirectories == ["/a"])
     }
 
@@ -273,6 +273,18 @@ struct SidebarLinkedWorkTests {
         #expect(placement.agents[1].issues.isEmpty)
         let task = work(placement.task.issues, checkouts: [checkout("/repo", number: 1, branch: "p-2-fix")], teamKeys: ["P"])
         #expect(outline(task.lines) == ["P-1", "P-2(#1)"])
+    }
+
+    @Test func narrowLinesTryFewerChipsDownToNone() {
+        #expect(SidebarLinkedWork.chipCounts(5) == [2, 1, 0])
+        #expect(SidebarLinkedWork.chipCounts(1) == [1, 0])
+        #expect(SidebarLinkedWork.chipCounts(0) == [0])
+    }
+
+    @Test func aStackCountsItsBranchesAsTheInfoPaneDoes() throws {
+        let stack = try stack([("p-1-a", 1), ("p-1-b", 2), ("p-1-c", nil)])
+        let result = work([linked("P-1")], checkouts: [checkout(number: 1, branch: "p-1-a", stack: stack)])
+        #expect(result.lines.first == .stack(trunk: "main", count: 3))
     }
 
     @Test func theTaskPairsTheFolderEveryTopLevelAgentShares() {

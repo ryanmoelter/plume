@@ -46,11 +46,13 @@ struct PullRequestLine: View {
             if let forge { ForgeMarkCell(forge: forge) }
             glyph(PullRequestRowContent.leading(summary))
             if let title = summary.title {
-                FadeWipeText(title, key: titleKey) {
-                    Text($0)
-                        .emphasis(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                TitleFloor {
+                    FadeWipeText(title, key: titleKey) {
+                        Text($0)
+                            .emphasis(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
                 }
             }
             Text(verbatim: (forge ?? summary.forge).requestNumberLabel(summary.number))

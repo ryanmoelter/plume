@@ -30,6 +30,45 @@ private struct ChipsOverflow: View {
     }
 }
 
+/// A line's chips, as many as the width left after the title's floor
+/// allows: each that doesn't fit folds into the count, and with no room
+/// even for that, none show. They take their width before the title, so
+/// give them a higher `layoutPriority` than it.
+private struct CollapsingChips<Item: Identifiable, Chip: View>: View {
+    let items: [Item]
+    @ViewBuilder let chip: (Item) -> Chip
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            ForEach(SidebarLinkedWork.chipCounts(items.count), id: \.self) { shownCount in
+                let shown = SidebarLinkedWork.chips(items, limit: shownCount)
+                HStack(spacing: 4) {
+                    ForEach(shown.chips, content: chip)
+                    ChipsOverflow(count: shown.hiddenCount)
+                }
+            }
+            Color.clear.frame(width: 0, height: 0)
+        }
+    }
+}
+
+/// Reports its content's own width as its minimum, up to `floor`, so a
+/// truncating title keeps a few characters rather than vanish.
+struct TitleFloor: Layout {
+    var floor: CGFloat = 56
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let title = subviews.first else { return .zero }
+        let ideal = title.sizeThatFits(.unspecified)
+        let width = max(min(ideal.width, floor), min(proposal.width ?? ideal.width, ideal.width))
+        return CGSize(width: width, height: title.sizeThatFits(ProposedViewSize(width: width, height: proposal.height)).height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
 /// An issue's pull requests, on its line.
 struct SidebarRequestChips: View {
     let requests: [InfoPanePullRequestItem]
@@ -37,8 +76,7 @@ struct SidebarRequestChips: View {
     let issue: String
 
     var body: some View {
-        let shown = SidebarLinkedWork.chips(requests)
-        ForEach(shown.chips) { item in
+        CollapsingChips(items: requests) { item in
             RequestChipContent(model: LinkedRequestChip.Model(item, menuEntries: [], expands: false))
                 .modifier(SidebarChipStyle())
                 .help(LinkedRequestChip.Model(item, menuEntries: [], expands: false).help)
@@ -48,7 +86,6 @@ struct SidebarRequestChips: View {
                     value: item.summary.map(PullRequestRowContent.accessibilityText) ?? "loading"
                 )
         }
-        ChipsOverflow(count: shown.hiddenCount)
     }
 }
 
@@ -58,8 +95,7 @@ struct SidebarIssueChips: View {
     let requestLabel: String
 
     var body: some View {
-        let shown = SidebarLinkedWork.chips(issues)
-        ForEach(shown.chips) { issue in
+        CollapsingChips(items: issues) { issue in
             IssueChipContent(issue: issue)
                 .modifier(SidebarChipStyle())
                 .help(issue.title.map { "\(issue.identifier) \($0)" } ?? issue.identifier)
@@ -69,7 +105,6 @@ struct SidebarIssueChips: View {
                     value: issue.statusWord ?? issue.stateName ?? ""
                 )
         }
-        ChipsOverflow(count: shown.hiddenCount)
     }
 }
 
@@ -95,6 +130,7 @@ struct LinkedPullRequestLine: View {
                     .fixedSize()
             }
             SidebarIssueChips(issues: issues, requestLabel: item.numberLabel)
+                .layoutPriority(1)
         }
         .animation(AgentGroupBar.fade, value: issues.map(\.id))
         .help(item.url?.absoluteString ?? "")
@@ -124,7 +160,7 @@ struct SidebarStackLine: View {
         }
         .font(.caption)
         .emphasis(.subtle)
-        .help("A stack of \(count) on \(trunk)")
+        .help("A stack of \(count) branches on \(trunk)")
         .plumeID(
             AccessibilityID.taskStackLine,
             label: owner.map { "Stack · \($0)" } ?? "Stack",

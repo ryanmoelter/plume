@@ -66,6 +66,12 @@ enum SidebarLinkedWork {
     /// How many chips a line shows before it counts the rest.
     static let chipLimit = 2
 
+    /// How many chips each fallback of a line shows, most first, down to
+    /// none: just the count.
+    static func chipCounts(_ count: Int, limit: Int = chipLimit) -> [Int] {
+        Array((0...min(count, limit)).reversed())
+    }
+
     static func chips<Chip>(_ chips: [Chip], limit: Int = chipLimit) -> (chips: [Chip], hiddenCount: Int) {
         (Array(chips.prefix(limit)), max(0, chips.count - limit))
     }
@@ -218,7 +224,7 @@ enum SidebarLinkedWork {
         work: InfoPaneLinkedWork,
         states: (String) -> LinearIssueFetchState?
     ) -> [Entry] {
-        var entries = [Entry(line: .stack(trunk: stack.trunk, count: stack.pullRequestURLs.count), rank: 0, isHeader: true)]
+        var entries = [Entry(line: .stack(trunk: stack.trunk, count: stack.count), rank: 0, isHeader: true)]
         var issueEntry: [String: Int] = [:]
         var seen: Set<String> = []
         for row in stack.rows {
