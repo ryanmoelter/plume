@@ -1,5 +1,5 @@
-import CoreGraphics
-import Foundation
+import AppKit
+import SwiftUI
 import Testing
 
 @testable import Plume
@@ -475,9 +475,75 @@ struct DeviceSessionTests {
         h.session.rotate(clockwise: false)
         await waitUntil { h.session.pendingTurn == nil }
         #expect(h.session.rotation == .portrait)
+        #expect(h.session.turnFailure?.message == "stuck")
+
+        h.fake.onRotate = nil
         h.session.rotate(clockwise: false)
-        await waitUntil { h.fake.rotations.count == 2 }
+        #expect(h.session.turnFailure == nil)
+        await waitUntil { h.session.rotation == .landscape }
         #expect(h.fake.rotations == [.landscape, .landscape])
+        #expect(h.session.turnFailure == nil)
+    }
+
+    @Test func onlyTheLatestTurnReportsAFailure() async {
+        let h = Harness()
+        await h.connected()
+        h.fake.onRotate = {
+            guard $0 == .landscape else { return }
+            try? await Task.sleep(for: .seconds(60))
+            throw DeviceConnectionError(message: "stuck")
+        }
+        h.session.rotate(clockwise: false)
+        await waitUntil { h.fake.rotations.count == 1 }
+        h.session.rotate(clockwise: false)
+        await waitUntil { h.session.rotation == .reversePortrait }
+        for _ in 0..<100 { await Task.yield() }
+        #expect(h.session.turnFailure == nil)
+    }
+
+    @Test func otherWorkInterruptingATurnIsNotAFailure() async {
+        let h = Harness()
+        await h.connected()
+        h.fake.onRotate = { _ in try await Task.sleep(for: .seconds(60)) }
+        h.session.rotate(clockwise: false)
+        await waitUntil { h.fake.rotations.count == 1 }
+        h.session.setAutoRotate(true)
+        await waitUntil { h.session.pendingTurn == nil }
+        #expect(h.session.pendingTurn == nil)
+        #expect(h.session.turnFailure == nil)
+    }
+
+    /// A rebuilt surface would drop the keyboard focus.
+    @Test func aTurnKeepsTheSurfaceAndTheToolbarPlacement() async throws {
+        let h = Harness()
+        await h.connected()
+        let host = NSHostingView(rootView: AndroidDeviceView(session: h.session))
+        host.frame = CGRect(x: 0, y: 0, width: 600, height: 700)
+        let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        let surface = try #require(Self.surface(in: host))
+        let origin = surface.convert(surface.bounds, to: nil)
+        #expect(window.makeFirstResponder(surface))
+
+        h.session.rotate(clockwise: false)
+        await waitUntil { h.session.rotation == .landscape }
+        let sink = FakeSink(size: CGSize(width: 100, height: 100))
+        h.session.addSink(sink)
+        // The swapped size is what a physical device sends.
+        h.fake.push(makeFrame(rotation: .landscape, deviceSize: CGSize(width: 2400, height: 1080)))
+        await waitUntil { h.session.deviceSize?.width == 2400 }
+        try await Task.sleep(for: .milliseconds(50))
+        host.layoutSubtreeIfNeeded()
+        #expect(h.session.deviceSize?.width == 2400)
+        #expect(Self.surface(in: host) === surface)
+        #expect(window.firstResponder === surface)
+        #expect(surface.convert(surface.bounds, to: nil) == origin)
+    }
+
+    private static func surface(in view: NSView) -> DeviceSurfaceView? {
+        (view as? DeviceSurfaceView) ?? view.subviews.lazy.compactMap { surface(in: $0) }.first
     }
 
     // MARK: Physical devices

@@ -85,7 +85,7 @@ struct EmulatorTurnTests {
     @Test func aTurnReturnsOnlyOnceTheEmulatorIsThere() async throws {
         // 80 already rounds to landscape.
         let emulator = Emulator([0, 40, 80, 90])
-        try await EmulatorTurn.run(to: .landscape, set: { await emulator.turn(to: $0) }, zDegrees: { await emulator.read() })
+        try await EmulatorTurn.run(to: .landscape, timeLimit: .seconds(120), set: { await emulator.turn(to: $0) }, zDegrees: { await emulator.read() })
         #expect(await emulator.target == .landscape)
         #expect(await emulator.reads == 4)
     }

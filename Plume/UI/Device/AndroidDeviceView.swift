@@ -8,14 +8,12 @@ struct AndroidDeviceView: View, ThemedView {
     let session: DeviceSession
     @State private var confirmingShutDown = false
     @State private var confirmingEndReservation = false
+    private static let turnFailureDuration: Duration = .seconds(6)
 
     /// A live reservation's identity row and buttons need the width of a top bar.
     private func placement(for size: CGSize) -> DeviceToolbarPlacement {
         guard !session.hasLiveReservation else { return .top }
-        return DeviceToolbarPlacement.choose(
-            tabSize: size,
-            deviceAspect: DeviceToolbarPlacement.aspect(of: session.deviceSize, rotation: session.rotation)
-        )
+        return DeviceToolbarPlacement.choose(tabSize: size, deviceAspect: session.toolbarAspect)
     }
 
     private var viewport: some View {
@@ -25,6 +23,24 @@ struct AndroidDeviceView: View, ThemedView {
                 .plumeID(AccessibilityID.deviceSurface, value: stateDescription)
             overlay
         }
+        .overlay(alignment: .bottomLeading) { turnFailureNotice }
+    }
+
+    private var turnFailureNotice: some View {
+        ZStack {
+            if let failure = session.turnFailure {
+                FailureToast(text: failure.message, isOpaque: true, dismiss: session.dismissTurnFailure)
+                    .plumeID(AccessibilityID.deviceTurnFailureNotice, value: failure.message, invoke: session.dismissTurnFailure)
+                    .padding(8)
+                    .transition(.opacity)
+                    .task(id: failure.id) {
+                        try? await Task.sleep(for: Self.turnFailureDuration)
+                        if !Task.isCancelled { session.dismissTurnFailure() }
+                    }
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: session.turnFailure?.id)
+        .plumeTheme(bodySize: CGFloat(AppSettings.defaultChatFontSize), setsAmbientFont: false)
     }
 
     var body: some View {

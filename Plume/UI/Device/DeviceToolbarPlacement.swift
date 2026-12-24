@@ -8,8 +8,9 @@ nonisolated enum DeviceToolbarPlacement: Equatable {
     static let topThickness: CGFloat = 36
     static let leadingThickness: CGFloat = 40
 
-    /// `deviceAspect` is the displayed frame's width over height, rotation applied. Nil or non-positive
-    /// means unknown, which keeps the toolbar on top. A tie also stays on top.
+    /// `deviceAspect` is width over height with the device upright, so turning it never moves a button
+    /// from under the pointer. Nil or non-positive means unknown, which keeps the toolbar on top. A tie
+    /// also stays on top.
     static func choose(tabSize: CGSize, deviceAspect: CGFloat?) -> DeviceToolbarPlacement {
         guard let aspect = deviceAspect, aspect > 0, tabSize.width > 0, tabSize.height > 0 else { return .top }
         let top = fittedArea(aspect: aspect, in: CGSize(width: tabSize.width, height: tabSize.height - topThickness))
@@ -17,12 +18,13 @@ nonisolated enum DeviceToolbarPlacement: Equatable {
         return leading > top ? .leading : .top
     }
 
-    static func aspect(of size: CGSize?, rotation: DeviceRotation) -> CGFloat? {
-        guard let size, size.width > 0, size.height > 0 else { return nil }
-        switch rotation {
-        case .portrait, .reversePortrait: return size.width / size.height
-        case .landscape, .reverseLandscape: return size.height / size.width
-        }
+    /// The aspect to choose from once a device reports `size`. A physical device swaps its width and
+    /// height when it turns, which keeps `current`; a display of another shape replaces it.
+    static func aspect(of size: CGSize?, keeping current: CGFloat?) -> CGFloat? {
+        guard let size, size.width > 0, size.height > 0 else { return current }
+        let aspect = size.width / size.height
+        if let current, abs(aspect * current - 1) < 0.02 { return current }
+        return aspect
     }
 
     private static func fittedArea(aspect: CGFloat, in size: CGSize) -> CGFloat {

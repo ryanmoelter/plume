@@ -79,13 +79,11 @@ struct DeviceToolbarPlacementTests {
     }
 
     @Test func landscapeDeviceLimitedByWidthKeepsToolbarOnTop() {
-        let landscape = DeviceToolbarPlacement.aspect(of: CGSize(width: 1080, height: 2400), rotation: .landscape)
-        #expect(DeviceToolbarPlacement.choose(tabSize: CGSize(width: 500, height: 600), deviceAspect: landscape) == .top)
+        #expect(DeviceToolbarPlacement.choose(tabSize: CGSize(width: 500, height: 600), deviceAspect: 1 / phone) == .top)
     }
 
     @Test func landscapeDeviceLimitedByHeightTakesTheSide() {
-        let landscape = DeviceToolbarPlacement.aspect(of: CGSize(width: 1080, height: 2400), rotation: .landscape)
-        #expect(DeviceToolbarPlacement.choose(tabSize: CGSize(width: 1200, height: 500), deviceAspect: landscape) == .leading)
+        #expect(DeviceToolbarPlacement.choose(tabSize: CGSize(width: 1200, height: 500), deviceAspect: 1 / phone) == .leading)
     }
 
     @Test func unknownAspectOrSizeStaysOnTop() {
@@ -93,10 +91,13 @@ struct DeviceToolbarPlacementTests {
         #expect(DeviceToolbarPlacement.choose(tabSize: .zero, deviceAspect: phone) == .top)
     }
 
-    @Test func aspectFollowsRotation() {
-        let size = CGSize(width: 1000, height: 2000)
-        #expect(DeviceToolbarPlacement.aspect(of: size, rotation: .portrait) == 0.5)
-        #expect(DeviceToolbarPlacement.aspect(of: size, rotation: .reverseLandscape) == 2)
-        #expect(DeviceToolbarPlacement.aspect(of: nil, rotation: .portrait) == nil)
+    @Test func aspectIgnoresATurnButFollowsAnotherDisplay() {
+        let upright = DeviceToolbarPlacement.aspect(of: CGSize(width: 1000, height: 2000), keeping: nil)
+        #expect(upright == 0.5)
+        #expect(DeviceToolbarPlacement.aspect(of: CGSize(width: 2000, height: 1000), keeping: upright) == 0.5)
+        #expect(DeviceToolbarPlacement.aspect(of: CGSize(width: 1600, height: 808), keeping: upright) == 0.5)
+        #expect(DeviceToolbarPlacement.aspect(of: nil, keeping: upright) == 0.5)
+        #expect(DeviceToolbarPlacement.aspect(of: CGSize(width: 2000, height: 2000), keeping: upright) == 1)
+        #expect(DeviceToolbarPlacement.aspect(of: nil, keeping: nil) == nil)
     }
 }

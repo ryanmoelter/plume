@@ -72,9 +72,16 @@ final class DeviceSession {
         }
     }
     /// Natural-orientation device pixels, the space touches are sent in.
-    private(set) var deviceSize: CGSize?
+    private(set) var deviceSize: CGSize? {
+        didSet {
+            let aspect = DeviceToolbarPlacement.aspect(of: deviceSize, keeping: toolbarAspect)
+            if aspect != toolbarAspect { toolbarAspect = aspect }
+        }
+    }
+    private(set) var toolbarAspect: CGFloat?
     private(set) var rotation: DeviceRotation = .portrait
     @ObservationIgnored private(set) var pendingTurn: PendingTurn?
+    private(set) var turnFailure: TurnFailure?
     private(set) var isStreaming = false
     /// The remote device's reservation, kept after it ends so the view can still read it.
     private(set) var reservation: RemoteReservation?
@@ -824,15 +831,16 @@ final class DeviceSession {
         guard isConnected, let connection else { return }
         let turn = PendingTurn(target: (pendingTurn?.target ?? rotation).rotated(clockwise: clockwise))
         pendingTurn = turn
+        turnFailure = nil
         runWork { [weak self] in
             // A later click replaces this turn, and then answers for the rotation itself.
             defer { if self?.pendingTurn?.id == turn.id { self?.pendingTurn = nil } }
             do {
                 try await connection.rotate(to: turn.target)
             } catch {
-                if self?.pendingTurn?.id == turn.id {
-                    EmulatorLog.error("rotating the device failed: \(error.localizedDescription)")
-                }
+                guard let self, self.connection === connection, self.pendingTurn?.id == turn.id, !Task.isCancelled else { return }
+                EmulatorLog.error("rotating the device failed: \(error.localizedDescription)")
+                turnFailure = TurnFailure(message: error.localizedDescription)
                 return
             }
             guard let self, self.connection === connection else { return }
@@ -840,6 +848,10 @@ final class DeviceSession {
             if self.rotatesBothWays, self.pendingTurn?.id == turn.id { self.rotation = turn.target }
             if self.isRemote { await self.refreshAutoRotate(from: connection) }
         }
+    }
+
+    func dismissTurnFailure() {
+        turnFailure = nil
     }
 
     func setAutoRotate(_ enabled: Bool) {
@@ -882,7 +894,10 @@ final class DeviceSession {
 
     private func choose(_ target: DeviceTarget?, displayName: String?) {
         guard target != self.target || displayName != self.displayName else { return }
-        if target != self.target { resetVideoQuality(ceiling: nil) }
+        if target != self.target {
+            resetVideoQuality(ceiling: nil)
+            toolbarAspect = nil
+        }
         self.target = target
         self.displayName = displayName
         onDeviceChange?(target, displayName)
@@ -890,6 +905,7 @@ final class DeviceSession {
 
     private func connect(to device: ResolvedDevice) {
         disconnect()
+        turnFailure = nil
         state = .connecting
         let connection = makeConnection(applyingVideoQuality(to: device))
         self.connection = connection
@@ -1126,6 +1142,12 @@ final class DeviceSession {
 struct PendingTurn {
     let id = UUID()
     let target: DeviceRotation
+}
+
+/// Why the latest turn didn't happen, until it fades or the user dismisses it.
+struct TurnFailure {
+    let id = UUID()
+    let message: String
 }
 
 private struct WeakSink {

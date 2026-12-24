@@ -34,32 +34,3 @@ struct RestartRefusalToast: View {
         }
     }
 }
-
-/// Callers name it with `plumeID` and the text as the value, since the text is
-/// SwiftUI's own and a driver cannot read it as AppKit text.
-private struct FailureToast: View, ThemedView {
-    @Environment(\.theme) var theme
-
-    let text: String
-    let dismiss: () -> Void
-
-    var body: some View {
-        Button(action: dismiss) {
-            HStack(spacing: 6) {
-                Image(systemName: "exclamationmark.triangle")
-                    .imageScale(.small)
-                Text(text)
-                    .lineLimit(2)
-            }
-            .font(typography.caption.font)
-            .foregroundStyle(colors.danger)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .glassEffect(Glass.regular.tint(colors.surfaceTint), in: .capsule)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .buttonStyle(.plain)
-        .help("Dismiss")
-        .transition(.opacity)
-    }
-}
