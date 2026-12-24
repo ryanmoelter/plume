@@ -144,6 +144,11 @@ nonisolated enum PullRequestRowContent {
         return text + " " + facts.joined(separator: ", ")
     }
 
+    /// The same over its address, for a line that may truncate the title.
+    static func tooltip(_ pull: PullRequestSummary?, number: Int, forge: ForgeKind?, url: String?) -> String {
+        [tooltip(pull, number: number, forgeName: PullRequestMenuEntries.forgeName(forge)), url].compactMap { $0 }.joined(separator: "\n")
+    }
+
     static func stateWord(_ pull: PullRequestSummary) -> String {
         switch pull.state {
         case .merged: "merged"

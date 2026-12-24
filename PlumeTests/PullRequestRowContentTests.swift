@@ -92,6 +92,17 @@ struct PullRequestRowContentTests {
         #expect(trailing(pull(state: .merged, checks: passing)).isEmpty)
     }
 
+    @Test func aLinesTooltipEndsWithTheAddress() {
+        let url = "https://github.com/a/b/pull/12"
+        let pull = PullRequestSummary(number: 12, title: "Make Sparkle the only updater", state: .open, isDraft: false, hasReviewers: true)
+        #expect(
+            PullRequestRowContent.tooltip(pull, number: 12, forge: .github, url: url)
+                == "PR #12 on GitHub, Make Sparkle the only updater. Open, awaiting review\n\(url)"
+        )
+        #expect(PullRequestRowContent.tooltip(nil, number: 12, forge: .github, url: url) == "PR #12 on GitHub\n\(url)")
+        #expect(PullRequestRowContent.tooltip(nil, number: 3, forge: .gitlab, url: nil) == "MR !3 on GitLab")
+    }
+
     @Test func theTooltipNamesForgeTitleStateAndReview() {
         var draft = pull(isDraft: true, hasReviewers: true)
         draft.title = "Make Sparkle the only updater"

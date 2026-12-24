@@ -237,7 +237,7 @@ struct LinkedPullRequestLine: View {
             look: look,
             chips: issues.isEmpty ? nil : SidebarIssueChips(issues: issues, requestLabel: item.numberLabel)
         )
-        .help(look.help(item.url?.absoluteString ?? ""))
+        .help(look.help(PullRequestRowContent.tooltip(item.summary, number: item.number, forge: item.forge, url: item.url?.absoluteString)))
         .plumeID(
             AccessibilityID.taskLinkedPullRequestLine,
             label: owner.map { "\(item.numberLabel) · \($0)" } ?? item.numberLabel,

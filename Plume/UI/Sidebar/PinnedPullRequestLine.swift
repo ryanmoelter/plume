@@ -11,7 +11,7 @@ struct PinnedPullRequestLine: View {
 
     var body: some View {
         PullRequestLine(summary: summary, numberLabel: reference.numberLabel, titleKey: reference, look: look)
-            .help(reference.url)
+            .help(PullRequestRowContent.tooltip(summary, number: reference.number, forge: reference.forge, url: reference.url))
             .plumeID(
                 AccessibilityID.taskPinnedPullRequestLine,
                 label: owner.map { "\(reference.numberLabel) · \($0)" } ?? reference.numberLabel,

@@ -414,7 +414,7 @@ struct PullRequestItemRows: View {
 
 /// The open and copy actions every pull request row's menu offers.
 enum PullRequestMenuEntries {
-    static func forgeName(_ forge: ForgeKind?) -> String {
+    nonisolated static func forgeName(_ forge: ForgeKind?) -> String {
         forge == .gitlab ? "GitLab" : "GitHub"
     }
 
