@@ -11,16 +11,24 @@ nonisolated enum SplitSnapping {
     static let spring = Spring(duration: 0.2, bounce: 0)
 
     /// Where a divider dragged to `leading` settles: the snap point whose
-    /// region holds it, or `leading` itself. A snap point the pane floors
-    /// make unreachable never snaps, and regions shrink so they never
-    /// overlap and none covers more than half the range the divider can
-    /// move in.
+    /// region holds it, or `leading` itself.
     static func snappedLeadingWidth(
         _ leading: CGFloat, available: CGFloat, minimumPaneWidth: CGFloat, regionWidth: CGFloat = regionWidth
     ) -> CGFloat {
+        snapPoint(for: leading, available: available, minimumPaneWidth: minimumPaneWidth, regionWidth: regionWidth)
+            ?? leading
+    }
+
+    /// The snap point whose region holds `leading`, if any. A snap point the
+    /// pane floors make unreachable never snaps, and regions shrink so they
+    /// never overlap and none covers more than half the range the divider
+    /// can move in.
+    static func snapPoint(
+        for leading: CGFloat, available: CGFloat, minimumPaneWidth: CGFloat, regionWidth: CGFloat = regionWidth
+    ) -> CGFloat? {
         let low = minimumPaneWidth
         let high = available - minimumPaneWidth
-        guard high > low else { return leading }
+        guard high > low else { return nil }
         let points = ratios.map { (available * CGFloat($0)).rounded() }.filter { (low...high).contains($0) }
         var halfRegion = min(regionWidth / 2, (high - low) / 4)
         for (lower, upper) in zip(points, points.dropFirst()) {
@@ -28,14 +36,18 @@ nonisolated enum SplitSnapping {
         }
         guard let nearest = points.min(by: { abs($0 - leading) < abs($1 - leading) }),
               abs(nearest - leading) <= halfRegion
-        else { return leading }
+        else { return nil }
         return nearest
     }
 }
 
-/// A divider drag in progress, and the spring that eases what is drawn from
-/// the pointer's position toward the snapped one. What is drawn is the raw
-/// position plus `spring.offset`, whose target is snapped minus raw.
+/// A divider drag in progress, and the spring that moves what is drawn.
+///
+/// Entering a snap region pins the divider: the spring runs on its position,
+/// toward the snap point, starting with the drag's velocity, and the pointer
+/// moving inside the region doesn't move it. Leaving the region springs the
+/// gap between the divider and the pointer back to zero, so the divider
+/// catches up. Velocity carries across both hand-overs, so nothing jerks.
 @MainActor
 @Observable
 final class SplitDividerDrag {
@@ -44,28 +56,64 @@ final class SplitDividerDrag {
     let spring = SnapSpring()
     /// The task the drag and spring belong to, so another task never draws them.
     private(set) var taskID: UUID?
+    /// The snap point the divider is pinned to. While set, the spring's value
+    /// is the divider's position; otherwise it is the offset from the base.
+    private(set) var pinned: CGFloat?
+    /// The leading width the offset is measured from: the pointer's during a
+    /// drag, the committed one after it.
+    private(set) var base: CGFloat = 0
+
+    /// What to move the divider by from where the pointer, or the committed
+    /// fraction, puts it.
+    var offset: CGFloat {
+        pinned == nil ? spring.value : spring.value - base
+    }
 
     /// The grab starts from where the divider is drawn, so a settling spring
     /// stops there rather than leaving the divider off the pointer.
     func begin(in task: WorkTask) {
         taskID = task.id
+        pinned = nil
         spring.stop()
     }
 
-    /// `layout` supplies only the width and pane floors.
-    func move(toDividerX x: CGFloat, in layout: SplitLayout) {
+    /// `layout` supplies only the width and pane floors. `velocity` is the
+    /// pointer's, in points per second.
+    func move(toDividerX x: CGFloat, velocity: CGFloat, in layout: SplitLayout) {
         rawFraction = layout.fraction(forDividerAt: x.rounded())
-        guard let (raw, snapped) = leadingWidths(in: layout) else { return }
-        spring.retarget(snapped - raw)
+        guard let (raw, point) = leadingWidths(in: layout) else { return }
+        let drawn = pinned == nil ? raw + spring.value : spring.value
+        let pointerVelocity = Double(velocity.clamped(to: -Self.maximumEntryVelocity...Self.maximumEntryVelocity))
+        base = raw
+        switch (pinned, point) {
+        case (nil, let point?):
+            pinned = point
+            spring.start(from: drawn, velocity: spring.velocity + pointerVelocity, to: point)
+        case (_?, nil):
+            pinned = nil
+            spring.start(from: drawn - raw, velocity: spring.velocity - pointerVelocity, to: 0)
+        case (let old?, let point?) where old != point:
+            pinned = point
+            spring.start(from: drawn, velocity: spring.velocity, to: point)
+        default:
+            break
+        }
     }
 
-    /// Commits the snapped position, not the one mid-spring, and keeps the
-    /// divider where it is drawn so the spring settles from there.
+    /// Commits the snap point when the divider is pinned, and keeps it where
+    /// it is drawn so the spring settles from there.
     func end(in task: WorkTask, layout: SplitLayout) {
-        guard let (raw, snapped) = leadingWidths(in: layout) else { return }
-        TaskStore.setSplitFraction(layout.fraction(forDividerAt: snapped), in: task)
+        guard let (raw, point) = leadingWidths(in: layout) else { return }
+        let committed = point ?? raw
+        TaskStore.setSplitFraction(layout.fraction(forDividerAt: committed), in: task)
         rawFraction = nil
-        spring.rebase(by: snapped - raw)
+        if pinned != nil {
+            spring.start(from: spring.value - committed, velocity: spring.velocity, to: 0)
+        } else {
+            spring.start(from: raw + spring.value - committed, velocity: spring.velocity, to: 0)
+        }
+        pinned = nil
+        base = committed
     }
 
     /// Returns to the committed position. This and `resetToEven` jump rather
@@ -73,31 +121,33 @@ final class SplitDividerDrag {
     /// spring resizes the panes' terminals.
     func cancel() {
         rawFraction = nil
+        pinned = nil
         spring.stop()
     }
 
     func resetToEven(in task: WorkTask) {
-        rawFraction = nil
-        spring.stop()
+        cancel()
         TaskStore.setSplitFraction(0.5, in: task)
     }
 
     /// Drops the drag and the spring with no animation, as a task switch does.
     func clear() {
         taskID = nil
-        rawFraction = nil
-        spring.stop()
+        cancel()
     }
+
+    /// A flick shouldn't fling the divider far past the snap point.
+    private static let maximumEntryVelocity: CGFloat = 3000
 
     /// Measured against `layout`'s current width, so a resize mid-drag
     /// still commits a snap point of the new width.
-    private func leadingWidths(in layout: SplitLayout) -> (raw: CGFloat, snapped: CGFloat)? {
+    private func leadingWidths(in layout: SplitLayout) -> (raw: CGFloat, point: CGFloat?)? {
         guard let rawFraction else { return nil }
         let raw = layout.clampedDividerX((layout.availableWidth * CGFloat(rawFraction)).rounded())
-        let snapped = SplitSnapping.snappedLeadingWidth(
-            raw, available: layout.availableWidth, minimumPaneWidth: layout.minimumPaneWidth
+        let point = SplitSnapping.snapPoint(
+            for: raw, available: layout.availableWidth, minimumPaneWidth: layout.minimumPaneWidth
         )
-        return (raw, snapped)
+        return (raw, point)
     }
 }
 
@@ -105,32 +155,29 @@ final class SplitDividerDrag {
 @MainActor
 @Observable
 final class SnapSpring {
-    private(set) var offset: CGFloat = 0
+    private(set) var value: CGFloat = 0
     private(set) var isMoving = false
+    /// Points per second.
+    @ObservationIgnored private(set) var velocity: Double = 0
 
     @ObservationIgnored private var target: CGFloat = 0
-    @ObservationIgnored private var velocity: Double = 0
     @ObservationIgnored private var lastStep: Date?
 
-    func retarget(_ newTarget: CGFloat) {
+    func start(from newValue: CGFloat, velocity newVelocity: Double, to newTarget: CGFloat) {
+        value = newValue
+        velocity = newVelocity
         target = newTarget
-        settleOrStart()
-    }
-
-    /// Moves the base the offset is measured from by `delta`, leaving what
-    /// is drawn unchanged, and heads for zero.
-    func rebase(by delta: CGFloat) {
-        offset -= delta
-        target = 0
-        settleOrStart()
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || (value == target && velocity == 0) {
+            finish()
+        } else if !isMoving {
+            lastStep = nil
+            isMoving = true
+        }
     }
 
     func stop() {
-        offset = 0
         target = 0
-        velocity = 0
-        lastStep = nil
-        isMoving = false
+        finish()
     }
 
     func step(to date: Date) {
@@ -140,26 +187,17 @@ final class SnapSpring {
         // A stall shouldn't jump the divider to the end.
         let delta = min(date.timeIntervalSince(lastStep), 0.1)
         guard delta > 0 else { return }
-        var value = Double(offset)
-        SplitSnapping.spring.update(value: &value, velocity: &velocity, target: Double(target), deltaTime: delta)
-        if abs(value - Double(target)) < 0.25, abs(velocity) < 2 {
+        var next = Double(value)
+        SplitSnapping.spring.update(value: &next, velocity: &velocity, target: Double(target), deltaTime: delta)
+        if abs(next - Double(target)) < 0.25, abs(velocity) < 2 {
             finish()
         } else {
-            offset = CGFloat(value)
-        }
-    }
-
-    private func settleOrStart() {
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || offset == target {
-            finish()
-        } else if !isMoving {
-            lastStep = nil
-            isMoving = true
+            value = CGFloat(next)
         }
     }
 
     private func finish() {
-        offset = target
+        value = target
         velocity = 0
         lastStep = nil
         isMoving = false
@@ -176,5 +214,11 @@ struct SnapSpringClock: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+private extension Comparable {
+    func clamped(to range: ClosedRange<Self>) -> Self {
+        min(max(self, range.lowerBound), range.upperBound)
     }
 }

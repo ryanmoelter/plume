@@ -107,7 +107,7 @@ struct TaskDetailView: View {
             let committed = layout(panes: panes.count, fraction: task.splitFraction, width: proxy.size.width)
             let drag = dividerDrag.taskID == task.id ? dividerDrag : nil
             let live = (drag?.rawFraction.map { layout(panes: panes.count, fraction: $0, width: proxy.size.width) } ?? committed)
-                .movingDivider(by: drag?.spring.offset ?? 0)
+                .movingDivider(by: drag?.offset ?? 0)
             VStack(spacing: 0) {
                 SwitchStripHost {
                     VStack(spacing: 0) {

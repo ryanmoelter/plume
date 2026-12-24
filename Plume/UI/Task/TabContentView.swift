@@ -42,8 +42,8 @@ struct TabContentView: View {
                 if let dividerX = layout.dividerX {
                     SplitDivider(x: dividerX) {
                         dividerDrag?.begin(in: task)
-                    } onChanged: { x in
-                        dividerDrag?.move(toDividerX: x, in: layout)
+                    } onChanged: { x, velocity in
+                        dividerDrag?.move(toDividerX: x, velocity: velocity, in: layout)
                     } onEnded: {
                         dividerDrag?.end(in: task, layout: layout)
                     } onCancelled: {
@@ -245,7 +245,8 @@ private struct SplitDivider: View {
 
     let x: CGFloat
     let onBegan: () -> Void
-    let onChanged: (CGFloat) -> Void
+    /// The divider's position and the pointer's velocity, in points per second.
+    let onChanged: (CGFloat, CGFloat) -> Void
     let onEnded: () -> Void
     let onCancelled: () -> Void
     let onReset: () -> Void
@@ -275,7 +276,7 @@ private struct SplitDivider: View {
                     }
                     let start = dragStartX ?? x
                     dragStartX = start
-                    onChanged(start + value.translation.width)
+                    onChanged(start + value.translation.width, value.velocity.width)
                 }
                 .onEnded { _ in
                     dragStartX = nil
