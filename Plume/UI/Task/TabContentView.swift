@@ -386,8 +386,8 @@ private struct HeadlessAgentTabContent: View {
             workingDirectoryPath: TabDirectoryStore.shared.directory(for: tab),
             hasExistingSurfaceSession: AgentSessionManager.shared.existingSession(for: tab.id) != nil,
             isSessionWrittenElsewhere: isSessionWrittenElsewhere(),
-
-            directoryExists: { FileManager.default.fileExists(atPath: $0) }
+            // With no folder left, the launch starts nothing and reports which one is missing.
+            directoryExists: { FileManager.default.fileExists(atPath: $0) || AgentLauncher.hasNoFolderToResumeFrom(tab) }
         ) else { return }
 
         hasResumed = true
