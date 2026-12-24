@@ -705,6 +705,7 @@ final class ScrollableComposerTextView: NSView {
         let clipView = ComposerClipView()
         clipView.drawsBackground = false
         clipView.highestOrigin = { [weak self] in self?.highestScrollOrigin(clipHeight: $0) }
+        clipView.didHoldScroll = { [weak self] in self?.scrollWasHeld() }
         scrollView.contentView = clipView
         scrollView.documentView = composerTextView
         scrollView.hasVerticalScroller = true
@@ -737,6 +738,7 @@ final class ScrollableComposerTextView: NSView {
 
     override func layout() {
         super.layout()
+        if followsCaretUnresized, fitsContent { followsCaretUnresized = false }
         chipTransitionOverlay.frame = convert(scrollView.contentView.frame, from: scrollView)
         chipTransition.finishIfScrolledOrResized()
     }
@@ -844,10 +846,46 @@ final class ScrollableComposerTextView: NSView {
     /// before SwiftUI resizes the composer to fit it. Nil leaves the scroll
     /// to AppKit.
     private func highestScrollOrigin(clipHeight: CGFloat) -> CGFloat? {
+        guard !followsCaretUnresized else { return nil }
         let settled = contentHeight(forWidth: bounds.width)
         if settled < maxContentHeight { return 0 }
         guard clipHeight < settled else { return nil }
         return max(0, composerTextView.frame.height - settled)
+    }
+
+    /// Fires on the main queue.
+    var resizeCheckScheduler: any TimeoutScheduler = DispatchTimeoutScheduler(queue: .main)
+    static let resizeCheckInterval: Duration = .milliseconds(50)
+    /// Two, so a stalled main thread can't use up the wait before SwiftUI
+    /// has had a turn.
+    static let resizeChecksBeforeGivingUp = 2
+
+    /// Set when the composer never grew to fit its text, which lets the text
+    /// scroll to a caret the held scroll would leave hidden.
+    private var followsCaretUnresized = false
+    private var isCheckingResize = false
+
+    private var fitsContent: Bool {
+        bounds.height >= contentHeight(forWidth: bounds.width) - 0.5
+    }
+
+    private func scrollWasHeld() {
+        guard !isCheckingResize, !fitsContent else { return }
+        isCheckingResize = true
+        checkResize(remaining: Self.resizeChecksBeforeGivingUp)
+    }
+
+    private func checkResize(remaining: Int) {
+        _ = resizeCheckScheduler.schedule(after: Self.resizeCheckInterval) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if remaining > 1, !self.fitsContent { return self.checkResize(remaining: remaining - 1) }
+                self.isCheckingResize = false
+                guard !self.fitsContent else { return }
+                self.followsCaretUnresized = true
+                self.composerTextView.scrollRangeToVisible(self.composerTextView.selectedRange())
+            }
+        }
     }
 
     /// The height for `width`, clamped between `minLines` and `maxHeight`.
@@ -905,11 +943,13 @@ extension ScrollableComposerTextView: NSLayoutManagerDelegate {
 
 private final class ComposerClipView: NSClipView {
     var highestOrigin: ((_ clipHeight: CGFloat) -> CGFloat?)?
+    var didHoldScroll: (() -> Void)?
 
     override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
         var bounds = super.constrainBoundsRect(proposedBounds)
-        if bounds.minY > 0, let highest = highestOrigin?(bounds.height) {
-            bounds.origin.y = min(bounds.minY, highest)
+        if bounds.minY > 0, let highest = highestOrigin?(bounds.height), highest < bounds.minY {
+            bounds.origin.y = highest
+            didHoldScroll?()
         }
         return bounds
     }

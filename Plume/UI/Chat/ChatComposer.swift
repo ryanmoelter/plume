@@ -51,6 +51,7 @@ struct ChatComposer: View, ThemedView {
     @Environment(\.chatFontSize) private var fontSize
     @Environment(\.theme) var theme
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reducesMotion
     @State private var settings = AppSettings.shared
     @State private var drafts = DraftStore.shared
     @State private var commandMemory = SlashCommandMemory.shared
@@ -413,6 +414,10 @@ struct ChatComposer: View, ThemedView {
 
     private var opensUp: Bool { suggestionDirection == .up }
 
+    private var heightAnimation: Animation? {
+        ComposerHeightMotion.animation(reducesMotion: reducesMotion, animatesChatMotion: settings.animateChatMotion)
+    }
+
     /// The panel steps out past the composer's content on the sides, and
     /// past the panel's edge on the side it opens toward when nothing else
     /// sits there.
@@ -454,36 +459,34 @@ struct ChatComposer: View, ThemedView {
                 )
             }
 
-            VStack(spacing: 0) {
-                VStack(spacing: 0) {
-                    if let aboveField {
-                        aboveField
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.bottom, dimensions.panelContentInset)
-                    }
-                    if !attachedImages.isEmpty {
-                        ComposerAttachmentStrip(
-                            images: attachedImages,
-                            onRemove: { drafts.removeAttachment(at: $0, fromTab: tab.id) }
-                        )
+            ComposerFieldStack(animation: heightAnimation, growsUp: opensUp) {
+                if let aboveField {
+                    aboveField
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.bottom, dimensions.panelContentInset)
-                    }
-                    if let addDirectoryError {
-                        composerErrorRow(addDirectoryError.message, id: AccessibilityID.composerAddDirectoryError)
-                    }
-                    if let sideQuestionError {
-                        composerErrorRow(sideQuestionError, id: AccessibilityID.composerSideQuestionError)
-                    }
-                    if changeDirectory.prompt != nil {
-                        ChangeDirectoryPromptRow(command: changeDirectory)
-                            .transition(.opacity.combined(with: .move(edge: .bottom)))
-                    }
-                    if isCommandMode {
-                        commandModeChip
-                            .transition(.opacity.combined(with: .move(edge: .bottom)))
-                    }
                 }
-                .animatedHeight(Self.heightAnimation, alignment: opensUp ? .bottom : .top)
+                if !attachedImages.isEmpty {
+                    ComposerAttachmentStrip(
+                        images: attachedImages,
+                        onRemove: { drafts.removeAttachment(at: $0, fromTab: tab.id) }
+                    )
+                    .padding(.bottom, dimensions.panelContentInset)
+                }
+                if let addDirectoryError {
+                    composerErrorRow(addDirectoryError.message, id: AccessibilityID.composerAddDirectoryError)
+                }
+                if let sideQuestionError {
+                    composerErrorRow(sideQuestionError, id: AccessibilityID.composerSideQuestionError)
+                }
+                if changeDirectory.prompt != nil {
+                    ChangeDirectoryPromptRow(command: changeDirectory)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
+                if isCommandMode {
+                    commandModeChip
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
+            } field: {
                 MarkdownComposerTextView(
                     text: message,
                     placeholder: composerPlaceholder,
@@ -534,14 +537,7 @@ struct ChatComposer: View, ThemedView {
                 // comes from its own `textContainerInset`, not from here.
                 .padding(.horizontal, -Self.lineFragmentPadding)
                 .plumeID(AccessibilityID.composerField)
-                // Anchored by its top whichever way the panel grows, so the
-                // first line keeps its place in the field while the height
-                // catches up with the text.
-                .animatedHeight(Self.heightAnimation, alignment: .top)
-                #if DEBUG
-                .composerResizeProbe(.field)
-                #endif
-
+            } controls: {
                 HStack(spacing: dimensions.panelContentInset) {
                     if !isCommandMode {
                         mentionButton
@@ -680,7 +676,6 @@ struct ChatComposer: View, ThemedView {
     /// `NSTextView` draws its first glyph one line-fragment padding in from
     /// its frame, which the composer's own inset has to account for.
     private static let lineFragmentPadding: CGFloat = 5
-    private static let heightAnimation = Animation.snappy(duration: 0.2)
     private nonisolated static let rootSpace = "ChatComposer.root"
     private static let suggestionPanelAnimation = Animation.easeOut(duration: 0.18)
 

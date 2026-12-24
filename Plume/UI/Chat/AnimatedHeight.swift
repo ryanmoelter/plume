@@ -6,8 +6,11 @@ extension View {
     /// `initialHeight` is where the view starts before it has measured
     /// itself. Nil is its natural height, so it arrives at its size; `0`
     /// makes it grow into place, which is what pushes the views below it.
+    ///
+    /// A nil `animation` changes the height at once. Unlike `enabled`, it can
+    /// change without remounting the content.
     func animatedHeight(
-        _ animation: Animation = .easeOut(duration: 0.2),
+        _ animation: Animation? = .easeOut(duration: 0.2),
         alignment: Alignment = .top,
         initialHeight: CGFloat? = nil,
         enabled: Bool = true
@@ -28,7 +31,7 @@ extension View {
 /// the content, so what is measured is the ideal height and never the animated
 /// frame — the frame cannot feed back into its own input.
 private struct AnimatedHeight: ViewModifier {
-    let animation: Animation
+    let animation: Animation?
     let alignment: Alignment
     let initialHeight: CGFloat?
     let enabled: Bool
