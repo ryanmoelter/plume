@@ -16,6 +16,7 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
         }
     }
 
+    private let contentsLayer = CALayer()
     private var isSink = false
     private var imageSize: CGSize = .zero
     private var deviceRotation: DeviceRotation = .portrait
@@ -37,8 +38,9 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
         super.init(frame: frame)
         wantsLayer = true
         layerContentsRedrawPolicy = .never
-        layer?.contentsGravity = .resizeAspect
         layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        contentsLayer.contentsGravity = .resizeAspect
+        layer?.addSublayer(contentsLayer)
     }
 
     @available(*, unavailable)
@@ -67,13 +69,23 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
         CATransaction.setDisableActions(true)
         // A simulator's frames are its live framebuffer, the same surface each time, which Core
         // Animation doesn't redraw for an unchanged `contents`.
-        if let surface = frame.surface, surface === presentedFrame?.surface, let layer {
-            layer.markContentsChanged()
+        if let surface = frame.surface, surface === presentedFrame?.surface {
+            contentsLayer.markContentsChanged()
         } else {
-            layer?.contents = frame.layerContents
+            contentsLayer.contents = frame.layerContents
         }
-        CATransaction.commit()
         presentedFrame = frame
+        layoutContentsLayer()
+        CATransaction.commit()
+    }
+
+    /// Turns the layer rather than the pixels, since a simulator's framebuffer always stays portrait.
+    private func layoutContentsLayer() {
+        let rotation = presentedFrame?.contentsRotation ?? .portrait
+        contentsLayer.setAffineTransform(.identity)
+        contentsLayer.bounds = CGRect(origin: .zero, size: rotation.oriented(bounds.size))
+        contentsLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        contentsLayer.setAffineTransform(CGAffineTransform(rotationAngle: rotation.clockwiseAngle))
     }
 
     // MARK: Visibility
@@ -106,6 +118,10 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layoutContentsLayer()
+        CATransaction.commit()
         resizeWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated { self?.session?.sinkSizeChanged() }
@@ -152,7 +168,7 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
             session.addSink(self)
         } else {
             session.removeSink(self)
-            layer?.contents = nil
+            contentsLayer.contents = nil
             presentedFrame = nil
         }
     }
@@ -230,10 +246,7 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
     /// Falls back to the frame itself, un-rotated, when status gave no size.
     private var naturalDeviceSize: CGSize {
         if let size = session?.deviceSize { return size }
-        switch deviceRotation {
-        case .portrait, .reversePortrait: return imageSize
-        case .landscape, .reverseLandscape: return CGSize(width: imageSize.height, height: imageSize.width)
-        }
+        return deviceRotation.oriented(imageSize)
     }
 
     // MARK: Keys

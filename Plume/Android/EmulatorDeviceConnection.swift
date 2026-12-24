@@ -88,7 +88,34 @@ nonisolated final class EmulatorDeviceConnection: DeviceConnecting {
     }
 
     func rotate(to rotation: DeviceRotation) async throws {
-        try await connection.rotate(to: rotation.emulatorRotation)
+        try await Self.turn(connection, to: rotation)
+    }
+
+    private static func turn(_ connection: EmulatorConnection, to rotation: DeviceRotation) async throws {
+        try await EmulatorTurn.run(
+            to: rotation.emulatorRotation,
+            set: { rotation in try await EmulatorTurn.answer { try await connection.rotate(to: rotation) } },
+            zDegrees: { try await EmulatorTurn.answer { try await connection.rotationZDegrees() } }
+        )
+    }
+
+    /// Turns an emulator that no session need be connected to, from however it is held now.
+    /// Returns the name of the orientation it reached.
+    static func rotate(_ emulator: RunningEmulator, clockwise: Bool) async throws -> String {
+        let connection = EmulatorConnection(endpoint: EmulatorEndpoint(port: emulator.grpcPort, token: emulator.grpcToken))
+        do {
+            let status = try await EmulatorTurn.answer { try await connection.status() }
+            // A closed foldable shows its cover display, which is tall whatever the inner one is.
+            let isClosed = status.postures.isEmpty ? false : try await EmulatorTurn.answer { try await connection.posture() } == .closed
+            let held = EmulatorRotation(zDegrees: try await EmulatorTurn.answer { try await connection.rotationZDegrees() })
+            let next = DeviceRotation(held).rotated(clockwise: clockwise)
+            try await turn(connection, to: next)
+            await connection.close()
+            return next.orientationName(naturalSize: isClosed ? nil : status.displaySize)
+        } catch {
+            await connection.close()
+            throw error
+        }
     }
 
     func posture() async -> DevicePosture? {

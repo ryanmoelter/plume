@@ -19,6 +19,7 @@ nonisolated enum CLIRequest: Equatable, Sendable {
     case reserveDevice(ReserveDevice)
     case releaseDevice(ReleaseDevice)
     case extendDevice(ExtendDevice)
+    case rotateDevice(RotateDevice)
     case linkIssue(LinkIssue)
     case unlinkIssue(LinkIssue)
     case claimVM(ClaimVM)
@@ -143,6 +144,14 @@ nonisolated enum CLIRequest: Equatable, Sendable {
         var ttl: TimeInterval
     }
 
+    /// Turns a booted simulator, named by `udid`, or a running emulator, named by `serial`, a
+    /// quarter turn. The claimant has checked the lease. No tab need show the device.
+    struct RotateDevice: Codable, Equatable, Sendable {
+        var udid: String?
+        var serial: String?
+        var clockwise: Bool
+    }
+
     /// Links `issue`, an identifier or issue URL, to a task named as `NewTab` names one, or
     /// unlinks it. The app validates `issue`.
     struct LinkIssue: Codable, Equatable, Sendable {
@@ -204,6 +213,7 @@ nonisolated extension CLIRequest: Codable {
         case reserveDevice = "devices.reserve"
         case releaseDevice = "devices.release"
         case extendDevice = "devices.extend"
+        case rotateDevice = "devices.rotate"
         case linkIssue = "issue.link"
         case unlinkIssue = "issue.unlink"
         case claimVM = "vms.claim"
@@ -238,6 +248,7 @@ nonisolated extension CLIRequest: Codable {
         case .reserveDevice: self = .reserveDevice(try container.decode(ReserveDevice.self, forKey: .params))
         case .releaseDevice: self = .releaseDevice(try container.decode(ReleaseDevice.self, forKey: .params))
         case .extendDevice: self = .extendDevice(try container.decode(ExtendDevice.self, forKey: .params))
+        case .rotateDevice: self = .rotateDevice(try container.decode(RotateDevice.self, forKey: .params))
         case .linkIssue: self = .linkIssue(try container.decode(LinkIssue.self, forKey: .params))
         case .unlinkIssue: self = .unlinkIssue(try container.decode(LinkIssue.self, forKey: .params))
         case .claimVM: self = .claimVM(try container.decode(ClaimVM.self, forKey: .params))
@@ -290,6 +301,9 @@ nonisolated extension CLIRequest: Codable {
             try container.encode(params, forKey: .params)
         case .extendDevice(let params):
             try container.encode(Command.extendDevice, forKey: .command)
+            try container.encode(params, forKey: .params)
+        case .rotateDevice(let params):
+            try container.encode(Command.rotateDevice, forKey: .command)
             try container.encode(params, forKey: .params)
         case .linkIssue(let params):
             try container.encode(Command.linkIssue, forKey: .command)
@@ -348,6 +362,9 @@ nonisolated struct CLIResponse: Codable, Equatable, Sendable {
     var poolFull: Bool?
     /// A `vms.*` command refused because another owner holds the lease.
     var conflict: Bool?
+
+    /// The way `devices.rotate` left the device held, such as `landscape`.
+    var orientation: String?
 
     static let success = CLIResponse(ok: true)
 

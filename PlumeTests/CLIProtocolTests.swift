@@ -22,6 +22,8 @@ struct CLIProtocolTests {
         .reserveDevice(.init(tabID: UUID())),
         .releaseDevice(.init(key: "remote:abc")),
         .extendDevice(.init(key: "remote:abc", ttl: 7200)),
+        .rotateDevice(.init(udid: "A1B2", clockwise: true)),
+        .rotateDevice(.init(serial: "emulator-5554", clockwise: false)),
         .linkIssue(.init(issue: "PLUME-287", tabID: UUID())),
         .unlinkIssue(.init(issue: "https://linear.app/x/issue/PLUME-287/title", taskID: UUID())),
     ])
@@ -50,6 +52,7 @@ struct CLIProtocolTests {
             (CLIRequest.reserveDevice(.init(tabID: UUID())), "devices.reserve"),
             (.releaseDevice(.init(key: "remote:abc")), "devices.release"),
             (.extendDevice(.init(key: "remote:abc", ttl: 60)), "devices.extend"),
+            (.rotateDevice(.init(udid: "A1B2", clockwise: true)), "devices.rotate"),
         ] {
             let json = try JSONSerialization.jsonObject(with: CLILineCodec.encode(request)) as? [String: Any]
             #expect(json?["command"] as? String == name)

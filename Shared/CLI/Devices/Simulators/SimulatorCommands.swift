@@ -7,6 +7,7 @@ nonisolated extension Devices {
         case claim(udid: String?, form: SimulatorForm?, runtime: String?, owner: String?, ttl: TimeInterval, json: Bool)
         case release(udid: String, owner: String?, force: Bool)
         case renew(udid: String, owner: String?, ttl: TimeInterval)
+        case rotate(udid: String, clockwise: Bool, owner: String?)
         case installed(udid: String, branch: String?)
         case list(json: Bool)
     }
@@ -56,6 +57,13 @@ nonisolated extension Devices {
             let owner = try claimant(ownerFlag: ownerFlag, environment: environment, devices: devices).owner
             _ = try pool.renew(udid, owner: owner, ttl: ttl)
             console.print("renewed \(udid) for \(Int(ttl))s")
+        case .rotate(let udid, let clockwise, let ownerFlag):
+            let owner = try claimant(ownerFlag: ownerFlag, environment: environment, devices: devices).owner
+            guard let lease = try pool.lease(udid, owner: owner) else { throw CLIFailure(notLeased(udid)) }
+            guard lease.form?.rotates == true else {
+                throw CLIFailure("\(lease.name) doesn't rotate; only an iPhone or iPad simulator does")
+            }
+            console.print(try rotate(.init(udid: udid, clockwise: clockwise), environment: environment, app: app))
         case .installed(let udid, let branchArgument):
             let info = devices.ownerInfo()
             guard let branch = branchArgument ?? info?.branch else {

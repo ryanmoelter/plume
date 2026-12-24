@@ -27,6 +27,19 @@ nonisolated enum SimulatorCatalog {
         }
     }
 
+    static func rotate(udid: String, clockwise: Bool) async throws -> DeviceRotation {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(with: Result {
+                    guard let developerDirectory = LiveSimulatorEnvironment().developerDirectory() else {
+                        throw SimulatorNativeError("no Xcode with simulators is selected")
+                    }
+                    return try SimulatorDevice.rotate(udid: udid, clockwise: clockwise, developerDirectory: developerDirectory)
+                })
+            }
+        }
+    }
+
     struct Group: Equatable, Sendable {
         /// Nil for simulators that are neither phone, tablet nor watch.
         var form: SimulatorForm?

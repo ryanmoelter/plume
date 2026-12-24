@@ -288,6 +288,33 @@ struct SimulatorSessionTests {
         #expect(!session.canShutDownEmulator)
     }
 
+    @Test func itStartsTheWayTheDeviceIsHeldAndTurnsFromThere() async {
+        let simulator = Simulator(udid: udid, name: "iPhone 17", runtime: "iOS 27.0", state: "Booted")
+        let connection = FakeConnection()
+        connection.connectResult = .success(DeviceConnectionInfo(deviceSize: CGSize(width: 1206, height: 2622), rotation: .landscape))
+        let session = session(listing: .listed(developerDirectory: "/Xcode", simulators: [simulator]), connection: connection)
+        session.start()
+        await waitUntil { session.state == .connected }
+        #expect(session.rotation == .landscape)
+        #expect(session.rotatesBothWays)
+
+        // No frame arrives between the two turns.
+        session.rotate(clockwise: false)
+        await waitUntil { session.rotation == .reversePortrait }
+        session.rotate(clockwise: false)
+        await waitUntil { connection.rotations.count == 2 }
+        #expect(connection.rotations == [.reversePortrait, .reverseLandscape])
+    }
+
+    @Test(arguments: ["Apple Watch Series 11 (46mm)", "Something new"])
+    func onlyAPhoneOrTabletRotates(name: String) async {
+        let simulator = Simulator(udid: udid, name: name, runtime: "iOS 27.0", state: "Booted")
+        let session = session(listing: .listed(developerDirectory: "/Xcode", simulators: [simulator]))
+        session.start()
+        await waitUntil { session.state == .connected }
+        #expect(!session.rotatesBothWays)
+    }
+
     @Test func aBootingSimulatorIsWaitedOnThenConnects() async {
         let states = ["Booting", "Booting", "Booted"]
         var reads = 0

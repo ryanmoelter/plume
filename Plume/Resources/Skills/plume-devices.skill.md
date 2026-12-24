@@ -1,6 +1,6 @@
 ---
 name: plume-devices
-description: Coordinate Android emulators and devices, and iOS Simulators, between concurrent agents with Plume's `plume devices` command — claim a free device (booting an emulator or simulator if needed), release, renew, list leases and record the installed branch. Use before any adb, maestro, simctl or `xcodebuild -destination` use of a device, when picking an emulator or simulator to test on, when a device seems busy, or on "claim a device", "which emulators are free", "release the emulator", "boot a simulator".
+description: Coordinate Android emulators and devices, and iOS Simulators, between concurrent agents with Plume's `plume devices` command — claim a free device (booting an emulator or simulator if needed), release, renew, rotate, list leases and record the installed branch. Use before any adb, maestro, simctl or `xcodebuild -destination` use of a device, when picking an emulator or simulator to test on, when a device seems busy, or on "claim a device", "which emulators are free", "release the emulator", "boot a simulator".
 ---
 
 # Devices with `plume devices`
@@ -33,6 +33,7 @@ If `plume` is not on PATH, run `"$PLUME_CLI"` instead.
 | Extend a long session | `plume devices renew <serial>` |
 | Done with a device | `plume devices release <serial>` |
 | Release everything you hold | `plume devices release --mine` |
+| Turn an emulator or simulator a quarter turn | `plume devices rotate <serial> left\|right` |
 | Record which branch's build is installed | `plume devices installed <serial> [<branch>]` |
 
 ## Boot caps
@@ -52,5 +53,7 @@ Claim a simulator before any `simctl` or `xcodebuild -destination` use, and targ
 - `plume devices claim --kind=simulator [--form=phone|tablet|watch] [--runtime=18.2]` prints only the UDID, reusing a free simulator Plume booted or booting one. Without `--form` it picks a phone. `UDID=$(plume devices claim --kind=simulator)` is safe.
 - A simulator booted by hand is never picked. `plume devices claim --kind=simulator <udid>` leases one by name, and only when the user says to use it.
 - Target it with `xcodebuild -destination "id=$UDID"` or `xcrun simctl <command> "$UDID"`.
+- `plume devices rotate "$UDID" left|right` turns it and prints the new orientation: `portrait`, `landscape`, `reverse-portrait` or `reverse-landscape`. Left is counterclockwise. simctl can't rotate. It needs your lease and a running Plume, and works for an Android emulator's serial too. An app that supports only portrait stays portrait.
+- A device you claim, simulator or emulator, may already be turned: a release doesn't reset it, and a `simctl` screenshot doesn't show it. If your test needs portrait, run `rotate` until it prints `portrait`.
 - `release`, `renew` and `installed` take the UDID. Release it when you finish; Plume shuts down a simulator it booted five minutes later.
 - Exit code 3 can mean the simulator or total cap is reached and no eligible device Plume booted is idle. The message names each. Tell the user who holds them, then wait or ask. Never shut down a simulator you didn't claim.
