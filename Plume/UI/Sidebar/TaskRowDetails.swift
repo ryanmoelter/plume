@@ -335,10 +335,17 @@ enum TaskRowDetails {
     /// the task's, when every top-level agent works in one folder and the
     /// task level shows its lines; otherwise each top-level agent's own,
     /// and a child's when it works outside its parent's folder.
-    static func checkoutScopes(directories: [String?], parents: [Int?]) -> (task: String?, agents: [String?]) {
+    /// `depths` follow `linkPlacement`: a sole top-level agent beside other
+    /// headers at depth 0 shows its links under its own header.
+    static func checkoutScopes(
+        directories: [String?],
+        parents: [Int?],
+        depths: [Int] = []
+    ) -> (task: String?, agents: [String?]) {
         let topLevel = directories.indices.filter { parents[$0] == nil }
         let topDirectories = Set(topLevel.map { directories[$0] })
-        let task = topDirectories.count == 1 ? topDirectories.first ?? nil : nil
+        let sharesTaskLevel = !(topLevel.count == 1 && depths.count(where: { $0 == 0 }) > 1)
+        let task = sharesTaskLevel && topDirectories.count == 1 ? topDirectories.first ?? nil : nil
         let agents = directories.indices.map { index -> String? in
             guard let parent = parents[index] else { return task == nil ? directories[index] : nil }
             return directories[index] == directories[parent] ? nil : directories[index]

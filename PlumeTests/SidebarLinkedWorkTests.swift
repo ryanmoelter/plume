@@ -186,6 +186,45 @@ struct SidebarLinkedWorkTests {
         #expect(added.allSatisfy { $0.role == .working })
     }
 
+    @Test func anUnpushedStackBranchForSeveralIssuesStillShowsThem() throws {
+        let stack = try stack([("p-1-model", 1), ("p-3-view", 2), ("p-1-p-2-docs", nil)])
+        let result = work(
+            [linked("P-1"), linked("P-2"), linked("P-3")],
+            checkouts: [checkout(number: 1, branch: "p-1-model", stack: stack)]
+        )
+        #expect(outline(result.lines).contains("  P-2"))
+    }
+
+    @Test func theCheckoutsOwnPullRequestNeverFolds() {
+        let result = SidebarLinkedWork.lines(
+            issues: [linked("P-1"), linked("P-2")],
+            states: { _ in nil },
+            pinned: [],
+            details: { _ in nil },
+            checkouts: [checkout(number: 1, branch: "p-2-x")],
+            cap: 0
+        )
+        #expect(outline(result.lines) == ["P-2(#1)", "+1"])
+        #expect(result.shownDirectories == ["/a"])
+    }
+
+    @Test func aStackLeftOutNamesNoIssues() throws {
+        let stack = try stack([("p-7-root", 1), ("p-8-top", 2)])
+        let requests = SidebarLinkedWork.requests(
+            checkouts: [checkout("/a", number: 1, branch: "p-7-root", stack: stack), checkout("/b", number: 9, branch: "other")],
+            pinned: [],
+            details: { _ in nil }
+        )
+        let added = LinearPullRequestMatcher.adding(requests, to: [linked("P-1")], teamKeys: ["P"])
+        #expect(added.map(\.identifier) == ["P-1", "P-7"])
+    }
+
+    @Test func aSoleTopLevelAgentBesideADetachedChildPairsItsOwnFolder() {
+        let scopes = TaskRowDetails.checkoutScopes(directories: ["/a", "/b"], parents: [nil, 0], depths: [0, 0])
+        #expect(scopes.task == nil)
+        #expect(scopes.agents == ["/a", "/b"])
+    }
+
     @Test func theTaskPairsTheFolderEveryTopLevelAgentShares() {
         let scopes = TaskRowDetails.checkoutScopes(directories: ["/a", "/a", "/a"], parents: [nil, nil, 0])
         #expect(scopes.task == "/a")

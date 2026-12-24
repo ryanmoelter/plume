@@ -62,8 +62,19 @@ enum SidebarLinkedWork {
         return stack
     }
 
+    /// The stack `lines` groups: `InfoPaneLinkedWork` lets a stack stand for
+    /// the checkout's own pull request, so one comes in only when no other
+    /// checkout has one.
+    static func pairedStack(_ checkouts: [Checkout]) -> InfoPaneFacts.StackFacts? {
+        guard let candidate = checkouts.first(where: { groupedStack($0.stack) != nil }),
+              checkouts.allSatisfy({ $0.item == nil || $0.itemID == candidate.itemID })
+        else { return nil }
+        return groupedStack(candidate.stack)
+    }
+
     /// What the checkouts' and pinned pull requests say about themselves, so
-    /// `LinearPullRequestMatcher.adding` can add the issues they name.
+    /// `LinearPullRequestMatcher.adding` can add the issues they name. Pass
+    /// the checkouts `lines` pairs for the same links.
     static func requests(
         checkouts: [Checkout],
         pinned: [PullRequestReference],
@@ -74,8 +85,8 @@ enum SidebarLinkedWork {
             if let facts = checkout.pullRequest, case .pullRequest(let pull) = facts.state {
                 requests.append(.init(branch: facts.headBranch, title: pull.title))
             }
-            requests += (groupedStack(checkout.stack)?.rows ?? []).map { .init(branch: $0.name, title: $0.pullRequest?.title) }
         }
+        requests += (pairedStack(checkouts)?.rows ?? []).map { .init(branch: $0.name, title: $0.pullRequest?.title) }
         for reference in pinned {
             if case .pullRequest(let pull) = details(reference) {
                 requests.append(.init(branch: pull.headBranch, title: pull.title))
@@ -107,12 +118,7 @@ enum SidebarLinkedWork {
                 if case .pullRequest(let pull) = details(reference) { facts.pullRequest = pull }
                 return facts
             }
-        // `InfoPaneLinkedWork` lets a stack stand for the checkout's own pull
-        // request, so one comes in only when no other checkout has one.
-        let stackCheckout = checkouts.first { groupedStack($0.stack) != nil }
-        let stack = stackCheckout.flatMap { candidate in
-            branchItems.allSatisfy { $0.id == candidate.itemID } ? groupedStack(candidate.stack) : nil
-        }
+        let stack = pairedStack(checkouts)
         let working = InfoPaneFacts.linearIssues(links: issues.filter { $0.role == .working }, state: states)
         let work = InfoPaneLinkedWork(
             linear: InfoPaneFacts.LinearFacts(main: working, mentioned: []),
@@ -140,12 +146,19 @@ enum SidebarLinkedWork {
             entries.append(Entry(line: .pinnedPullRequest(reference, detail: details(reference)), rank: InfoPaneLinkedWork.Issue.alwaysShown))
         }
 
-        var result = Result(lines: capped(entries, cap: cap))
-        let shownIDs = Set(entries.flatMap(\.requestIDs))
-        let stackURLs = stack?.pullRequestURLs ?? []
+        // A checkout's own pull request never folds, so its directory line
+        // can always leave it out.
+        let ownIDs = Set(checkouts.compactMap { $0.item?.id })
+        let ownURLs = Set(checkouts.compactMap { $0.item?.url?.absoluteString })
+        for index in entries.indices {
+            entries[index].isOwn = entries[index].requests.contains { ownIDs.contains($0.id) || $0.url.map { ownURLs.contains($0.absoluteString) } == true }
+        }
+        let lines = capped(entries, cap: cap)
+        let shown = lines.flatMap { line in Entry(line: line, rank: 0).requests }
+        var result = Result(lines: lines)
         for checkout in checkouts {
             guard let item = checkout.item else { continue }
-            if shownIDs.contains(item.id) || stackURLs.contains(where: { $0 == item.url?.absoluteString }) {
+            if shown.contains(where: { $0.id == item.id || ($0.url != nil && $0.url == item.url) }) {
                 result.shownDirectories.insert(checkout.directory)
             }
         }
@@ -157,11 +170,12 @@ enum SidebarLinkedWork {
         /// `InfoPaneLinkedWork.Unit.capRank`: lower keeps its place first.
         var rank: Int
         var isHeader = false
+        var isOwn = false
 
-        var requestIDs: [String] {
+        var requests: [InfoPanePullRequestItem] {
             switch line {
-            case .linearIssue(_, _, let requests, _): requests.map(\.id)
-            case .linkedPullRequest(let item, _, _): [item.id]
+            case .linearIssue(_, _, let requests, _): requests
+            case .linkedPullRequest(let item, _, _): [item]
             default: []
             }
         }
@@ -170,7 +184,7 @@ enum SidebarLinkedWork {
     /// The stack's lines top to bottom: a branch for an issue joins that
     /// issue's line, with the issue's other pull requests after it, a
     /// flipped branch takes a line with its issues, and a branch for none
-    /// takes a plain line. A branch with no pull request adds only its issue.
+    /// takes a plain line. A branch with no pull request adds only its issues.
     private static func stackEntries(
         _ stack: InfoPaneFacts.StackFacts,
         work: InfoPaneLinkedWork,
@@ -183,7 +197,14 @@ enum SidebarLinkedWork {
             let item = InfoPanePullRequestItem(stackRow: row, stack: stack)
             if let url = item?.url?.absoluteString, !seen.insert(url).inserted { continue }
             if let issues = work.stackFlipped[row.name] {
-                if let item { entries.append(Entry(line: .linkedPullRequest(item, issues: issues.map(\.issue), inStack: true), rank: 0)) }
+                if let item {
+                    entries.append(Entry(line: .linkedPullRequest(item, issues: issues.map(\.issue), inStack: true), rank: 0))
+                } else {
+                    for issue in issues where issueEntry[issue.id] == nil {
+                        issueEntry[issue.id] = entries.count
+                        entries.append(Entry(line: .linearIssue(identifier: issue.id, state: states(issue.id), inStack: true), rank: 0))
+                    }
+                }
             } else if let id = work.stackIssueIDs[row.name] {
                 if issueEntry[id] == nil {
                     issueEntry[id] = entries.count
@@ -207,11 +228,13 @@ enum SidebarLinkedWork {
     }
 
     /// Keeps `cap` lines by rank, in their own order, and counts the rest
-    /// on one line. A stack line goes with its last branch.
+    /// on one line. A line with a checkout's own pull request always shows,
+    /// and a stack line goes with its last branch.
     private static func capped(_ entries: [Entry], cap: Int) -> [TaskRowDetails.Line] {
         let counted = entries.indices.filter { !entries[$0].isHeader }
-        let ranked = counted.sorted { (entries[$0].rank, $0) < (entries[$1].rank, $1) }
-        let hidden = Set(ranked.dropFirst(cap))
+        let own = counted.filter { entries[$0].isOwn }
+        let ranked = counted.filter { !entries[$0].isOwn }.sorted { (entries[$0].rank, $0) < (entries[$1].rank, $1) }
+        let hidden = Set(ranked.dropFirst(max(0, cap - own.count)))
         let shown = entries.indices.filter { index in
             guard !hidden.contains(index) else { return false }
             guard entries[index].isHeader else { return true }

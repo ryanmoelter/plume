@@ -175,13 +175,23 @@ struct TaskRowView: View {
                 directories: directories
             )]
         }
-        let tabDirectories = task.agentTabDirectories(of: nestedAgentTabs.map(\.item))
+        let tabs = nestedAgentTabs.map(\.item)
+        let tabDirectories = task.agentTabDirectories(of: tabs)
+        let parents = TaskRowDetails.parentIndices(of: tabs, topLevel: TaskStore.topLevelAgentTabs(of: task))
+        let scopes = TaskRowDetails.checkoutScopes(
+            directories: tabDirectories,
+            parents: parents,
+            depths: nestedAgentTabs.map(\.depth)
+        )
         return nestedAgentTabs.indices.map { index in
             let tab = nestedAgentTabs[index].item
+            // Only the checkout this agent's links pair with names issues,
+            // so none shows without its pull request.
+            let paired = scopes.agents[index] ?? (parents[index] == nil ? scopes.task : nil)
             return linkSet(
                 { LinearStore.shared.links(for: tab, in: task) },
                 pinned: showsPullRequests ? TaskStore.pinnedPullRequests(of: tab) : [],
-                directories: [tabDirectories[index]]
+                directories: [paired]
             )
         }
     }
@@ -222,7 +232,11 @@ struct TaskRowView: View {
             return TaskRowDetails.lines(groups: groups) + work.lines
         }
         let tabDirectories = task.agentTabDirectories(of: tabs)
-        let scopes = TaskRowDetails.checkoutScopes(directories: tabDirectories, parents: parents)
+        let scopes = TaskRowDetails.checkoutScopes(
+            directories: tabDirectories,
+            parents: parents,
+            depths: nestedAgentTabs.map(\.depth)
+        )
         let taskWork = linkedWork(placement.task, in: [scopes.task], checkouts: checkouts)
         let agentWork = tabs.indices.map { linkedWork(placement.agents[$0], in: [scopes.agents[$0]], checkouts: checkouts) }
         let agents = agentGroups(
