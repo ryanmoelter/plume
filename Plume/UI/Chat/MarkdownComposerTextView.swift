@@ -729,15 +729,15 @@ final class ScrollableComposerTextView: NSView {
         chipTransition.restingRect = { [weak self] in self?.restingTextRect() ?? .zero }
     }
 
-    /// Where the clip view settles once the composer takes the height of
-    /// its text: it keeps its scroll, less whatever the new height no
-    /// longer needs. Taller of the current and coming heights, so neither
-    /// cuts the transition short.
+    /// What the composer shows now, together with where the clip view
+    /// settles once the composer takes the height of its text: it keeps its
+    /// scroll, less whatever the new height no longer needs.
     private func restingTextRect() -> CGRect {
         let visible = composerTextView.visibleRect
         let height = contentHeight(forWidth: bounds.width)
         let y = max(0, min(visible.minY, composerTextView.frame.height - height))
-        return CGRect(x: visible.minX, y: y, width: visible.width, height: max(visible.height, height))
+        return CGRect(x: visible.minX, y: y, width: visible.width, height: height)
+            .union(visible)
             .intersection(composerTextView.bounds)
     }
 
@@ -765,12 +765,12 @@ final class ScrollableComposerTextView: NSView {
             let fields = frame.split(separator: " ", omittingEmptySubsequences: true)
             return fields.count > 3 ? String(fields[3]) : frame
         }.joined(separator: " < ")
-        let change = "scale \(backingScale.map { "\($0)" } ?? "nil") -> \(scale.map { "\($0)" } ?? "nil") overlay \(chipTransitionOverlay.layer?.contentsScale ?? 0) text \(composerTextView.layer?.contentsScale ?? 0) running \(chipTransition.isRunning) stack \(stack)"
+        let change = "scale \(backingScale.map { "\($0)" } ?? "nil") -> \(scale.map { "\($0)" } ?? "nil") overlay \(chipTransitionOverlay.layer?.contentsScale ?? 0) text \(composerTextView.layer?.contentsScale ?? 0) running \(chipTransition.runningDescription) stack \(stack)"
         backingChanges.append(change)
         Log.app.debug("composer backing \(change, privacy: .public)")
         #endif
         defer { backingScale = scale }
-        guard scale != backingScale else { return }
+        guard scale != backingScale else { return chipTransition.updateOffset() }
         chipTransition.finish()
     }
 

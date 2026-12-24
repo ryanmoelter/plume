@@ -69,6 +69,8 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         var geometry: ComposerChipTransition.Geometry
         var spans: [ComposerChipTransition.ChangedSpan]
         var edit: ComposerChipTransition.Edit?
+        /// Where the text view's origin sat in the window when captured.
+        var windowOrigin: CGPoint
     }
 
     private struct Pending {
@@ -182,8 +184,15 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         overlay.clear()
+        overlay.content.removeAllAnimations()
         hiddenView?.alphaValue = 1
-        shownRect = nil
+        placedOrigin = nil
+        glideEnd = nil
+        currentGlide = nil
+        outgoing = nil
+        outgoingCut = false
+        ticker?.invalidate()
+        ticker = nil
         updateOffset()
         CATransaction.commit()
     }
@@ -199,22 +208,116 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
     }
 
     /// Keeps the pieces over the text they stand for as the text view
-    /// scrolls or the composer resizes.
+    /// scrolls or the composer resizes. While a transition runs, a move on
+    /// screen glides the pieces there from where they were instead, so they
+    /// end on the live text without a jump.
     func updateOffset() {
         guard let textView else { return }
-        var origin = textView.convert(NSPoint.zero, to: overlay)
-        if let shownRect { origin.y += textView.visibleRect.minY - shownRect.minY }
+        let origin = textView.convert(NSPoint.zero, to: overlay)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         overlay.placeContent(at: origin)
+        if let glideEnd {
+            let onScreen = textView.convert(NSPoint.zero, to: nil)
+            if let placedOrigin, placedOrigin != onScreen {
+                let from = overlay.convert(placedOrigin, from: nil)
+                glide(by: CGPoint(x: from.x - origin.x, y: from.y - origin.y), until: glideEnd)
+            }
+            placedOrigin = onScreen
+        }
+        updateFade(origin: origin)
+        CATransaction.commit()
+    }
+
+    private struct Glide {
+        var offset: CGPoint
+        var begin: CFTimeInterval
+        var end: CFTimeInterval
+
+        /// How far the pieces still sit from their place at `time`.
+        func offset(at time: CFTimeInterval) -> CGPoint {
+            guard end > begin else { return .zero }
+            let left = 1 - PieceAnimator.motionProgress(min(1, max(0, (time - begin) / (end - begin))))
+            return CGPoint(x: offset.x * left, y: offset.y * left)
+        }
+    }
+
+    private var currentGlide: Glide?
+
+    #if DEBUG
+    /// Where the pieces show in the window, glide included.
+    var shownOrigin: CGPoint? {
+        guard let placedOrigin else { return nil }
+        let offset = currentGlide?.offset(at: CACurrentMediaTime()) ?? .zero
+        let placed = overlay.convert(placedOrigin, from: nil)
+        return overlay.convert(CGPoint(x: placed.x + offset.x, y: placed.y + offset.y), to: nil)
+    }
+
+    /// The running transition's progress, for logs, since it stays running
+    /// past its duration until Core Animation reports the end.
+    var runningDescription: String {
+        guard let running else { return "no" }
+        let elapsed = CACurrentMediaTime() - running.startTime
+        return String(format: "%.3f of %.3f s", elapsed, running.duration)
+    }
+    #endif
+
+    private func glide(by offset: CGPoint, until end: CFTimeInterval) {
+        let content = overlay.content
+        let now = CACurrentMediaTime()
+        let inFlight = currentGlide?.offset(at: now) ?? .zero
+        let start = CGPoint(x: offset.x + inFlight.x, y: offset.y + inFlight.y)
+        guard end - now > 0.01 else {
+            currentGlide = nil
+            return content.removeAllAnimations()
+        }
+        currentGlide = Glide(offset: start, begin: now, end: end)
+        for (key, value) in [("transform.translation.x", start.x), ("transform.translation.y", start.y)] {
+            let animation = CABasicAnimation(keyPath: key)
+            animation.fromValue = value
+            animation.toValue = 0
+            animation.beginTime = content.convertTime(now, from: nil)
+            animation.duration = end - now
+            animation.timingFunction = PieceAnimator.motion
+            content.add(animation, forKey: key)
+        }
     }
 
     /// The part of the text view the composer will show once its height
     /// fits the new text. Nil uses the visible rect.
     var restingRect: (() -> CGRect)?
 
-    /// What the pieces show while a transition runs. New text that
-    /// outgrows the composer scrolls it until the composer grows, and
-    /// following that scroll would cut off the top line meanwhile.
-    private var shownRect: CGRect?
+    /// Where the pieces' origin was last placed in the window, while the
+    /// overlay shows.
+    private var placedOrigin: CGPoint?
+    private var glideEnd: CFTimeInterval?
+    /// The old text of a crossfade, faded where the composer's bottom edge
+    /// cuts it.
+    private var outgoing: CALayer?
+    /// Whether the crop of the old text drops lines below it, which the
+    /// after capture, ending at the shrunk composer's bottom, has no room for.
+    private var outgoingCut = false
+    private var ticker: CADisplayLink?
+
+    /// A composer that shrinks below the old text cuts it at its bottom
+    /// edge. A fade there reads as the text leaving, where a hard edge reads
+    /// as a line cut in half.
+    private func updateFade(origin: CGPoint) {
+        guard let outgoing else { return }
+        let height = outgoing.bounds.height
+        let bottom = min(overlay.bounds.maxY - origin.y - outgoing.frame.minY, height)
+        guard outgoingCut || bottom < height - 0.5, height > 0 else {
+            outgoing.mask = nil
+            return
+        }
+        let mask = outgoing.mask as? CAGradientLayer ?? CAGradientLayer()
+        mask.frame = outgoing.bounds
+        mask.colors = [CGColor(gray: 0, alpha: 1), CGColor(gray: 0, alpha: 1), CGColor(gray: 0, alpha: 0)]
+        mask.locations = [0, max(0, bottom - Self.overflowFade) / height, max(0, bottom) / height].map { NSNumber(value: Double($0)) }
+        outgoing.mask = mask
+    }
+
+    static let overflowFade: CGFloat = 12
 
     // MARK: Capture
 
@@ -237,7 +340,7 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         guard geometry.spans.contains(where: { $0.startLine != nil || $0.endLine != nil }),
               let capture = capture(textView, rect)
         else { return nil }
-        return Before(capture: capture, geometry: geometry, spans: spans, edit: edit)
+        return Before(capture: capture, geometry: geometry, spans: spans, edit: edit, windowOrigin: textView.convert(NSPoint.zero, to: nil))
     }
 
     private func capture(_ textView: NSView, _ rect: CGRect) -> Capture? {
@@ -338,19 +441,24 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
     /// The text view already shows the new chips, and capturing them can
     /// commit a frame. Until the pieces go up, that frame shows the before
     /// image over the hidden text instead. A rebuild keeps its pieces.
-    private func coverWithBefore(_ before: Capture, showing rect: CGRect) {
-        guard overlay.isEmpty else { return }
+    private func coverWithBefore(_ state: Running) {
+        guard overlay.isEmpty, let textView else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        shownRect = rect
+        placedOrigin = state.before.windowOrigin
+        glideEnd = state.startTime + state.duration
         updateOffset()
         let layer = CALayer()
-        layer.contents = before.image
-        layer.contentsScale = before.scale
-        layer.frame = before.rect
+        layer.contents = state.before.capture.image
+        layer.contentsScale = state.before.capture.scale
+        layer.frame = state.before.capture.rect
         overlay.content.addSublayer(layer)
         hiddenView?.alphaValue = 0
         CATransaction.commit()
+        // Some moves, like SwiftUI placing the composer late, reach no
+        // hook here, so the pieces also check their place every frame.
+        ticker = textView.displayLink(target: Ticker(self), selector: #selector(Ticker.tick))
+        ticker?.add(to: .main, forMode: .common)
     }
 
     private func captureAfter(_ textView: MarkdownTextView, _ rect: CGRect) -> Capture? {
@@ -380,7 +488,7 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         let started = clock.now
         let visible = restingRect?() ?? textView.visibleRect
         guard visible.width > 0, visible.height > 0 else { return abandon() }
-        coverWithBefore(state.before.capture, showing: visible)
+        coverWithBefore(state)
         let geometry = readGeometry(in: textView, rect: visible, ranges: state.before.spans.map(\.new))
         guard let plan = ComposerChipTransition.plan(
             old: state.before.geometry,
@@ -409,8 +517,8 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         CATransaction.setDisableActions(true)
         CATransaction.setCompletionBlock { [weak self] in self?.finish(token: token) }
         overlay.clear()
-        shownRect = visible
-        updateOffset()
+        outgoing = nil
+        outgoingCut = false
         let animator = PieceAnimator(
             duration: state.duration,
             beginTime: overlay.content.convertTime(state.startTime, from: nil),
@@ -428,8 +536,10 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
                 for run in line.runs { animator.slide(run) }
             }
         case .crossfade(let region):
-            animator.crossfade(region)
+            outgoing = animator.crossfade(region)
+            outgoingCut = state.before.capture.rect.maxY > region.maxY + 0.5 && region.maxY >= after.rect.maxY - 0.5
         }
+        updateOffset()
         CATransaction.commit()
         running = state
         // The completion block may never run if the window stops drawing, and
@@ -438,6 +548,20 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         DispatchQueue.main.asyncAfter(deadline: .now() + remaining + 0.25) { [weak self] in
             self?.finish(token: token)
         }
+    }
+}
+
+/// Holds the controller weakly, since a display link retains its target.
+@MainActor
+private final class Ticker: NSObject {
+    weak var controller: ComposerChipTransitionController?
+
+    init(_ controller: ComposerChipTransitionController) {
+        self.controller = controller
+    }
+
+    @objc func tick() {
+        controller?.updateOffset()
     }
 }
 
@@ -460,6 +584,21 @@ private struct PieceAnimator {
     let after: Capture
 
     static let motion = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
+
+    /// `motion`'s progress at `time`, both 0–1, for an animation that must
+    /// start where a running one has got to.
+    static func motionProgress(_ time: Double) -> Double {
+        let (x1, y1, x2, y2) = (0.2, 0.8, 0.2, 1.0)
+        func bezier(_ s: Double, _ a: Double, _ b: Double) -> Double {
+            3 * (1 - s) * (1 - s) * s * a + 3 * (1 - s) * s * s * b + s * s * s
+        }
+        var low = 0.0, high = 1.0
+        for _ in 0..<30 {
+            let mid = (low + high) / 2
+            if bezier(mid, x1, x2) < time { low = mid } else { high = mid }
+        }
+        return bezier((low + high) / 2, y1, y2)
+    }
     /// A fade-out that lags the fade-in, so text both sides share never
     /// dims halfway through.
     static let fadeOut = CAMediaTimingFunction(name: .easeIn)
@@ -532,31 +671,16 @@ private struct PieceAnimator {
         return clip
     }
 
-    /// The composer shrank below the old text, which then ends at its
-    /// bottom edge. A fade there reads as the text leaving, where a hard
-    /// edge reads as a line cut in half.
-    private func fadeBottom(of piece: CALayer) {
-        let mask = CAGradientLayer()
-        mask.frame = piece.bounds
-        let fade = min(Self.overflowFade, piece.bounds.height / 2) / max(piece.bounds.height, 1)
-        mask.colors = [CGColor(gray: 0, alpha: 1), CGColor(gray: 0, alpha: 1), CGColor(gray: 0, alpha: 0)]
-        mask.locations = [0, NSNumber(value: 1 - fade), 1]
-        piece.mask = mask
-    }
-
-    static let overflowFade: CGFloat = 12
-
     func slide(_ run: ComposerChipTransition.RunSlide) {
         guard let piece = piece(after, run.source) else { return }
         animate(piece, "transform.translation.x", from: -run.dx, to: 0)
         add(piece)
     }
 
-    func crossfade(_ region: CGRect) {
-        if let old = piece(before, region) {
-            if before.rect.maxY > region.maxY + 0.5, region.maxY >= after.rect.maxY - 0.5 {
-                fadeBottom(of: old)
-            }
+    /// Returns the old text's piece.
+    func crossfade(_ region: CGRect) -> CALayer? {
+        let old = piece(before, region)
+        if let old {
             old.opacity = 0
             animate(old, "opacity", from: 1, to: 0, timing: Self.fadeOut)
             add(old)
@@ -565,6 +689,7 @@ private struct PieceAnimator {
             animate(new, "opacity", from: 0, to: 1)
             add(new)
         }
+        return old
     }
 }
 

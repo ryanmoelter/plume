@@ -14,6 +14,7 @@ struct ComposerChipTransitionSwiftUITests {
         var referenceResolver: ComposerReferenceResolver?
         var referencePalette: ReferenceChipPalette?
         var activeMention: NSRange?
+        var pinnedToBottom = false
     }
 
     private struct Host: View {
@@ -33,8 +34,9 @@ struct ComposerChipTransitionSwiftUITests {
             composer.referencePalette = draft.referencePalette
             composer.activeMention = draft.activeMention
             return VStack(spacing: 0) {
+                if draft.pinnedToBottom { Spacer(minLength: 0) }
                 composer.frame(width: 400)
-                Spacer(minLength: 0)
+                if !draft.pinnedToBottom { Spacer(minLength: 0) }
             }
             .frame(width: 400, height: 200)
         }
@@ -65,9 +67,10 @@ struct ComposerChipTransitionSwiftUITests {
         }
     }
 
-    private static func makeHarness(text: String) async throws -> Harness {
+    private static func makeHarness(text: String, pinnedToBottom: Bool = false) async throws -> Harness {
         let draft = Draft()
         draft.markdown = text
+        draft.pinnedToBottom = pinnedToBottom
         let resolver = MentionResolver(dependencies: .init(
             linearIssue: { _ in nil },
             lookUpLinear: { _ in },
@@ -114,13 +117,14 @@ struct ComposerChipTransitionSwiftUITests {
         defer { harness.close() }
         harness.transition.durationOverride = 0.5
         harness.draft.activeMention = (Self.wrappingText as NSString).range(of: "@PLUME-1")
-        try await Task.sleep(for: .milliseconds(30))
+        try await Self.wait { harness.host.frame.height < 40 }
+        try #require(harness.host.frame.height < 40)
         let height = harness.host.frame.height
+        let before = harness.view.convert(NSPoint.zero, to: nil)
 
         try harness.press(" ", keyCode: 49)
         let scroll = harness.view.visibleRect.minY
-        let overlay = try #require(harness.host.subviews.compactMap { $0 as? ComposerChipTransitionOverlay }.first)
-        let placed = overlay.content.position.y
+        let shown = try #require(harness.transition.shownOrigin)
         let finishes = harness.transition.finishCallers.count
         harness.draft.activeMention = nil
         guard case .crossfade = harness.transition.lastPlan else {
@@ -129,9 +133,9 @@ struct ComposerChipTransitionSwiftUITests {
         }
         try await Task.sleep(for: .milliseconds(250))
         // The new line scrolls the text until the composer grows, and the
-        // pieces stay on the text as it will rest instead.
+        // pieces stay where the text was before the edit.
         #expect(scroll > 0)
-        #expect(placed == 0)
+        #expect(abs(shown.y - before.y) < 0.5)
 
         #expect(harness.host.frame.height > height)
         #expect(harness.transition.isRunning)
@@ -193,5 +197,56 @@ struct ComposerChipTransitionSwiftUITests {
         let bottom = rep.colorAt(x: 1, y: rep.pixelsHigh - 1)?.alphaComponent ?? 1
         #expect(top > 0.9)
         #expect(bottom < 0.2)
+    }
+
+    /// A composer pinned to the bottom grows upward, which moves the text
+    /// on screen after the plan. The pieces glide from where the text was
+    /// to where it now rests, never jumping between two frames, and end on
+    /// the live text.
+    @Test func aComposerGrowingUpwardMovesThePiecesWithoutAJump() async throws {
+        let harness = try await Self.makeHarness(text: Self.wrappingText, pinnedToBottom: true)
+        defer { harness.close() }
+        harness.transition.durationOverride = 0.5
+        harness.draft.activeMention = (Self.wrappingText as NSString).range(of: "@PLUME-1")
+        try await Self.wait { harness.host.frame.height < 40 }
+        try #require(harness.host.frame.height < 40)
+        let height = harness.host.frame.height
+        let before = harness.view.convert(NSPoint.zero, to: nil)
+
+        try harness.press(" ", keyCode: 49)
+        harness.draft.activeMention = nil
+        let start = CACurrentMediaTime()
+        let shownAtEdit = try #require(harness.transition.shownOrigin)
+        #expect(abs(shownAtEdit.y - before.y) < 0.5)
+
+        var largestStep: CGFloat = 0
+        var closeSamples = 0
+        var last = shownAtEdit
+        var lastTime = start
+        var ended: CFTimeInterval?
+        while CACurrentMediaTime() - start < 0.8 {
+            try await Task.sleep(for: .milliseconds(5))
+            let now = CACurrentMediaTime()
+            guard let shown = harness.transition.shownOrigin else {
+                ended = ended ?? now - start
+                continue
+            }
+            if now - lastTime < 0.03 {
+                largestStep = max(largestStep, abs(shown.y - last.y))
+                closeSamples += 1
+            }
+            last = shown
+            lastTime = now
+        }
+
+        #expect(harness.host.frame.height > height)
+        // A jump moves a full line, about 16 pt, at once. The glide starts
+        // at four times its average speed, about 130 pt/s here, so it moves
+        // at most about 5 pt between samples 30 ms apart.
+        #expect(closeSamples > 0)
+        #expect(largestStep < 8, "a step of \(largestStep) pt")
+        #expect(abs(last.y - harness.view.convert(NSPoint.zero, to: nil).y) < 0.5)
+        let end = try #require(ended)
+        #expect(end < 0.5 + 0.1, "ran \(end) s of 0.5")
     }
 }
