@@ -235,7 +235,12 @@ struct QueuedMessageStack: View, ThemedView {
         let isResize = !new.hasSizes(of: old)
         if isResize {
             unsettledResizes += 1
-            AfterCommit.perform { unsettledResizes -= 1 }
+            AfterCommit.perform {
+                unsettledResizes -= 1
+                // The scroll view can stay at its old offset through a resize
+                // while SwiftUI already reports the new one.
+                if isAtBottom, toggle == nil { position.scrollTo(edge: .bottom) }
+            }
         }
         // In the frame of a resize the scroll view can also go back to its
         // old offset, which is not the user scrolling up.

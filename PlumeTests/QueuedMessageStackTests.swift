@@ -113,10 +113,24 @@ struct QueuedMessageStackTests {
 
     private func expectNewestInView(sourceLocation: SourceLocation = #_sourceLocation) throws {
         #expect(try #require(chips.last).frame.maxY == viewport.maxY - 8, sourceLocation: sourceLocation)
+        try expectScrolledToBottom(sourceLocation: sourceLocation)
+    }
+
+    /// Read from AppKit, because SwiftUI can report frames for an offset the
+    /// scroll view never took, and keeps a chip's old frame when a window
+    /// resize moves it without moving it in its superview.
+    private func expectScrolledToBottom(sourceLocation: SourceLocation = #_sourceLocation) throws {
+        let scrollView = try #require(stackScrollView)
+        let document = try #require(scrollView.documentView)
+        #expect(abs(scrollView.documentVisibleRect.maxY - document.frame.height) < 1, sourceLocation: sourceLocation)
     }
 
     private func expectLongChipAtItsStart(sourceLocation: SourceLocation = #_sourceLocation) throws {
-        #expect((0...6).contains(try #require(longChip).frame.minY - viewport.minY), sourceLocation: sourceLocation)
+        let chip = try #require(longChip)
+        #expect((0...6).contains(chip.frame.minY - viewport.minY), sourceLocation: sourceLocation)
+        let above = chips.prefix { $0.label != chip.label }.map { $0.frame.height + 6 }.reduce(0, +)
+        let offset = try #require(stackScrollView).documentVisibleRect.minY
+        #expect((0...6).contains(above - offset), sourceLocation: sourceLocation)
     }
 
     private var longText: String { (1...40).map { "Line \($0)" }.joined(separator: "\n") }
