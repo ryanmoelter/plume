@@ -378,6 +378,29 @@ enum ChatPieceSplitter {
         return folded(result, in: context)
     }
 
+    /// The pieces a folded user message shows: its first lines, faded at the
+    /// last of the text, and every image, so the reader can tell it has some.
+    private static func foldedBody(_ pieces: [ChatPiece], lineCounts: [Int]) -> [ChatPiece] {
+        func isImage(_ piece: ChatPiece) -> Bool {
+            if case .image = piece.content { true } else { false }
+        }
+        let cut = UserMessageCollapse.cut(lineCounts: lineCounts)
+        var tailLineLimit = cut.tailLineLimit
+        var body = Array(pieces[..<cut.count])
+        var trailingImages: [ChatPiece] = []
+        func trimImages() {
+            while let last = body.last, isImage(last) { trailingImages.insert(body.removeLast(), at: 0) }
+        }
+        trimImages()
+        if body.contains(where: { $0.id != body.last?.id && !isImage($0) }), body.last?.copySource?.hasPrefix("#") == true {
+            body.removeLast()
+            tailLineLimit = nil
+            trimImages()
+        }
+        markCollapsedTail(&body, lineCounts: lineCounts, lineLimit: tailLineLimit)
+        return body + trailingImages + pieces[cut.count...].filter(isImage)
+    }
+
     /// The user's own message, cut to `UserMessageCollapse.lineLimit` lines
     /// behind a toggle row when it runs longer. The toggle row carries the
     /// footer in both states, so the copy button still copies every line and
@@ -402,14 +425,7 @@ enum ChatPieceSplitter {
         }
         let isExpanded = context.isExpandedUserMessage
         if !isExpanded {
-            let cut = UserMessageCollapse.cut(lineCounts: lineCounts)
-            body.removeSubrange(cut.count...)
-            var tailLineLimit = cut.tailLineLimit
-            if body.count > 1, body[body.count - 1].copySource?.hasPrefix("#") == true {
-                body.removeLast()
-                tailLineLimit = nil
-            }
-            markCollapsedTail(&body, lineCounts: lineCounts, lineLimit: tailLineLimit)
+            body = foldedBody(body, lineCounts: lineCounts)
         }
         var toggle = ChatPiece(
             id: userMessageToggleID(message.id),

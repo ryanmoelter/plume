@@ -1692,6 +1692,9 @@ final class ChatListController: NSObject {
         var run: [ChatPiece] = []
         var opens: ((ChatPiece) -> Bool)?
         var opensOneRun = false
+        // A folded message keeps its images, which split what it hides into
+        // several runs.
+        var openingMessage: String?
         func flush() {
             if !run.isEmpty { runs.append(run) }
             run = []
@@ -1703,16 +1706,18 @@ final class ChatListController: NSObject {
                 continue
             }
             flush()
-            if opensOneRun { opens = nil }
+            if opensOneRun, openingMessage == nil || Self.messageFoldKey(of: piece) != openingMessage { opens = nil }
             if piece.id == toggled, piece.content.isExpandedFoldSummary, let was = before[piece.id],
                !was.content.isExpandedFoldSummary {
                 let turnKey = piece.turnKey
                 opens = { $0.turnKey == turnKey }
                 if case .turnGroup = piece.content { opensOneRun = true } else { opensOneRun = false }
+                openingMessage = nil
             } else if !isJumping, let key = Self.messageFoldKey(of: piece), piece.collapsedTail == nil,
                       let tail = before[piece.id]?.collapsedTail, tail.part != .upper {
                 opens = { Self.messageFoldKey(of: $0) == key }
                 opensOneRun = true
+                openingMessage = key
                 if let host = hosts[piece.id] {
                     openers[piece.id] = .init(
                         height: model.displayHeight(of: piece.id), contentTop: host.state.foldContentTop ?? 0,

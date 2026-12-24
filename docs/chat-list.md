@@ -115,6 +115,8 @@ The first layout pass of the close decides which row holds still, and nothing ch
 
 A user message longer than about ten lines (`UserMessageCollapse.lineLimit`) folds the same way, inside its own bubble. Only a typed bubble folds: an injected-only or note-only message never does, and neither does a message that carries another agent's message, which folds on its own terms. The fold is keyed by the message id rather than a block key, and its toggle row is `<message>/toggle`. The hold, the departures and the reader anchor all work as above, with one difference: expanding a user message never stops a reader following the bottom. The prompt is the user's own and usually still in view while the reply streams below it, so no new text opens below the anchor that the hold would need to protect. Both directions hold the reader only after they have scrolled up.
 
+Images never fold (`ChatPieceSplitter.foldedBody`). Those past the cut show below the folded text, in order, and the last text above them takes the fade. An image between two hidden parts of the text splits them, so each part opens as a run of its own.
+
 The toggle row carries the message's footer in both states, so the footer never moves between pieces as the message opens and closes. Its copy button copies the whole message, because `messageCopySource` comes from every markdown block of the message, not from the pieces that survive the fold. The hidden lines are in no piece, so Find and drag-selection skip them until the message is unfolded.
 
 ## Collapsing a turn

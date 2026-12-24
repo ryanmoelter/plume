@@ -239,6 +239,49 @@ struct ChatBubbleFadeTests {
         #expect(abs(distance + 500) < 1)
     }
 
+    /// An image the fold keeps splits the text it hides in two. Both parts
+    /// open as fold runs around it, and the image is on screen throughout.
+    @Test func unfoldingAroundAnImageOpensTheTextOnBothSides() throws {
+        let (controller, window) = makeList()
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+        func pieces(expanded: Bool) -> [ChatPiece] {
+            let lines = (1...14).map { "Line \($0)." }.joined(separator: "\n\n")
+            let image = ChatImage(mediaType: "image/png", base64: "aW1hZ2U=")
+            return ChatPieceSplitter.pieces(
+                for: [ChatMessage(id: "u", role: .user, blocks: [.markdown(lines), .image(image), .markdown("After.")], timestamp: nil)],
+                status: .awaitingReply,
+                hiddenToolUseIDs: [],
+                expandedUserMessages: expanded ? ["u"] : [],
+                dimensions: dimensions
+            )
+        }
+        let folded = pieces(expanded: false)
+        let open = pieces(expanded: true)
+        let image = try #require(folded.first { $0.kindName == "image" }).id
+        let added = open.map(\.id).filter { id in !folded.contains { $0.id == id } }
+        controller.update(ChatListInputs(pieces: folded))
+        settle(controller)
+        let imageHeight = controller.displayHeight(of: image)
+        try #require(imageHeight > 0)
+
+        controller.update(ChatListInputs(pieces: open, arrivals: Set(added)))
+        layOut(controller)
+        #expect(added.allSatisfy(controller.isInFoldRun))
+        #expect(!controller.isInFoldRun(image))
+        #expect(controller.displayHeight(of: image) == imageHeight)
+        settle(controller)
+
+        controller.update(ChatListInputs(pieces: folded))
+        layOut(controller)
+        #expect(controller.displayHeight(of: image) == imageHeight)
+        #expect(controller.opacity(of: image) ?? 1 == 1)
+        settle(controller)
+        #expect(added.allSatisfy { !controller.realizedIDs.contains($0) })
+    }
+
     /// Twice, since a finished fold can start a scroll.
     private func settle(_ controller: ChatListController) {
         for _ in 0..<2 {
