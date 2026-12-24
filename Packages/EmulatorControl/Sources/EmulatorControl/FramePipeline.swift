@@ -179,7 +179,7 @@ extension EmulatorRotation {
     }
 
     /// The nearest quarter turn, for any number of whole turns.
-    init(zDegrees: Float) {
+    public init(zDegrees: Float) {
         guard zDegrees.isFinite else {
             self = .portrait
             return
@@ -194,7 +194,7 @@ extension EmulatorRotation {
     }
 
     /// Degrees about the z axis for the ROTATION physical model.
-    var zDegrees: Float {
+    public var zDegrees: Float {
         switch self {
         case .portrait: 0
         case .landscape: 90
