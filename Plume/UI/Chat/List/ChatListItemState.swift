@@ -14,6 +14,10 @@ final class ChatListItemState {
     /// Where a folding row's content starts, from the top of its frame.
     /// Nil for a row at rest.
     var foldContentTop: CGFloat?
+    /// The opacity of a moving row's content alone, drawn inside its wash, so
+    /// a bubble that stays on screen keeps its fill solid while the row
+    /// arrives or leaves. Nil for a row at rest or one that fades whole.
+    var contentOpacity: CGFloat?
 
     /// How far a row's host reaches past the item's own frame, above and
     /// below, so a chat chip on its first or last line is not cut off.
@@ -49,9 +53,16 @@ private struct ContainerHeight: ViewModifier {
             }
             .offset(y: state.foldContentTop ?? 0)
             .frame(height: state.containerHeight, alignment: .top)
+            .opacity(state.contentOpacity ?? 1)
             // A shape rather than a conditional `.clipped()`, so toggling
             // never restructures the chain and remounts the content.
-            .clipShape(OverflowClip(allowsOverflow: !state.clipsContent, overhang: state.foldContentTop != nil ? 0 : ChatListItemState.overhang))
+            .clipShape(OverflowClip(allowsOverflow: !state.clipsContent, overhang: isMoving ? 0 : ChatListItemState.overhang))
+    }
+
+    /// A row in motion clips to its frame exactly, or rows packed into a
+    /// few points while they open draw their glyphs over one another.
+    private var isMoving: Bool {
+        state.foldContentTop != nil || state.contentOpacity != nil
     }
 }
 

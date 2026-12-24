@@ -186,7 +186,7 @@ A pull request tab's Files mode shows the pull request's diff in the same docume
 
 GitHub's API gives no diff Plume can expand, so the diff comes from a local clone.
 
-- `PullRequestCheckout.locateClone` tries the tab's folder first, then the task's other tabs, the task's folder, and every configured project. A folder matches when one of its remotes names the pull request's repository. The match ignores case and accepts https, `ssh://` and scp-style URLs.
+- `PullRequestCheckout.locateClone` tries the tab's folder first, then the task's other tabs, and every configured project. A folder matches when one of its remotes names the pull request's repository. The match ignores case and accepts https, `ssh://` and scp-style URLs.
 - The head is fetched into `refs/plume/pr/<n>/head` from `refs/pull/<n>/head`, with no checkout. Branches, the index and the working tree are never touched. A head or base already present skips its fetch.
 - The diff runs from the merge base of the base and head commits, as GitHub's Files tab does.
 - Every fetch has a 60-second timeout and runs with `GIT_TERMINAL_PROMPT=0` and the askpass helpers turned off, so a credential prompt fails instead of hanging. The timeout kills git but not its children, which is why the prompts must be off.

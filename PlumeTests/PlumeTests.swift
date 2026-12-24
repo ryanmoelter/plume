@@ -23,20 +23,73 @@ struct TaskStoreTests {
         #expect(task.tabs[0].workspaceKind == .unset)
     }
 
-    @Test func createdTasksGetIncreasingOrderIndexes() throws {
+    @Test func aNewTaskTakesTheTopOfItsSection() throws {
         let context = try makeContext()
         var tasks: [WorkTask] = []
         for _ in 0..<3 {
             tasks.append(TaskStore.createTask(in: context, siblings: tasks))
         }
-        #expect(tasks.map(\.orderIndex) == [0, 1, 2])
+        #expect(tasks.map(\.orderIndex) == [2, 1, 0])
+    }
+
+    @Test func aNewTaskLeavesOtherSectionsAlone() throws {
+        let context = try makeContext()
+        let group = TaskStore.createGroup(in: context, existing: [])
+        let other = TaskStore.createGroup(in: context, existing: [group])
+        var all: [WorkTask] = []
+        for section in [group, other, nil] {
+            for _ in 0..<2 {
+                all.append(TaskStore.createTask(in: context, group: section, siblings: all, placement: .bottom))
+            }
+        }
+
+        let task = TaskStore.createTask(in: context, group: group, siblings: all)
+
+        #expect(task.orderIndex == 0)
+        #expect(all.map(\.orderIndex) == [1, 2, 0, 1, 0, 1])
+    }
+
+    @Test func aNewTaskShiftsArchivedTasksOfItsSection() throws {
+        let context = try makeContext()
+        var tasks: [WorkTask] = []
+        for _ in 0..<3 {
+            tasks.append(TaskStore.createTask(in: context, siblings: tasks, placement: .bottom))
+        }
+        tasks[1].isArchived = true
+
+        let task = TaskStore.createTask(in: context, siblings: [tasks[0], tasks[2]])
+
+        #expect(([task] + tasks).map(\.orderIndex) == [0, 1, 2, 3])
+    }
+
+    @Test func aNewTaskClosesGapsInItsSection() throws {
+        let context = try makeContext()
+        let first = TaskStore.createTask(in: context, siblings: [])
+        let second = TaskStore.createTask(in: context, siblings: [])
+        first.orderIndex = 3
+        second.orderIndex = 7
+
+        let task = TaskStore.createTask(in: context, siblings: [second, first])
+
+        #expect([task, first, second].map(\.orderIndex) == [0, 1, 2])
+    }
+
+    @Test func aTabSplitIntoANewTaskTakesTheTop() throws {
+        let context = try makeContext()
+        let source = TaskStore.createTask(in: context, siblings: [])
+        let tab = TaskStore.addTab(to: source, kind: .terminal, in: context)
+
+        let task = try #require(TaskStore.splitTabIntoNewTask(tab, in: context, siblings: [source]))
+
+        #expect(task.orderIndex == 0)
+        #expect(source.orderIndex == 1)
     }
 
     @Test func movingTaskRewritesDenseOrder() throws {
         let context = try makeContext()
         var tasks: [WorkTask] = []
         for index in 0..<3 {
-            tasks.append(TaskStore.createTask(in: context, title: "T\(index)", siblings: tasks))
+            tasks.append(TaskStore.createTask(in: context, title: "T\(index)", siblings: tasks, placement: .bottom))
         }
 
         TaskStore.move(tasks, from: IndexSet(integer: 2), to: 0)

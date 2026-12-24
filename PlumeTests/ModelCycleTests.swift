@@ -26,6 +26,7 @@ import Testing
         #expect(ModelCycle.nextModel(in: aliases, after: .opus5dot5, resolvedIDs: resolved)?.id == "fable")
         #expect(ModelCycle.nextModel(in: aliases, after: AgentModel(unrecognizedID: "claude-haiku-5-5"), resolvedIDs: resolved)?.id == "opus")
         #expect(ModelCycle.nextModel(in: aliases, after: AgentModel(unrecognizedID: "claude-sonnet-5-5[1m]"), resolvedIDs: resolved)?.id == "haiku")
+        #expect(ModelCycle.nextModel(in: aliases, after: .opus, resolvedIDs: resolved)?.id == "fable")
     }
 
     @Test func emptyModelListHasNoNext() {

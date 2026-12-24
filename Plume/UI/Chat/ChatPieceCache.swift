@@ -37,6 +37,7 @@ final class ChatPieceCache {
         let status: TaskStatus
         let hiddenToolUseIDs: Set<String>
         let expandedAgentMessages: Set<String>
+        let expandedUserMessages: Set<String>
         let turns: ChatTurnCollapse.Plan
         let dimensions: Dimensions
         let referenceRevision: Int
@@ -150,6 +151,7 @@ final class ChatPieceCache {
         status: TaskStatus,
         hiddenToolUseIDs: Set<String>,
         expandedAgentMessages: Set<String> = [],
+        expandedUserMessages: Set<String> = [],
         turns: ChatTurnCollapse.Plan = .empty,
         dimensions: Dimensions,
         referenceRevision: Int = 0,
@@ -163,6 +165,7 @@ final class ChatPieceCache {
             status: status,
             hiddenToolUseIDs: hiddenToolUseIDs,
             expandedAgentMessages: expandedAgentMessages,
+            expandedUserMessages: expandedUserMessages,
             turns: turns,
             dimensions: dimensions,
             referenceRevision: referenceRevision,
@@ -196,6 +199,7 @@ final class ChatPieceCache {
             status: status,
             hiddenToolUseIDs: hiddenToolUseIDs,
             expandedAgentMessages: expandedAgentMessages,
+            expandedUserMessages: expandedUserMessages,
             turns: turns,
             dimensions: dimensions,
             parse: build.parse,

@@ -125,7 +125,12 @@ struct ToolCallRow: View, ThemedView {
             .font(typography.caption.font)
             .emphasis(.secondary)
         }
-        .disclosureGroupStyle(FirstLineChevronStyle(callID: call.id, accessibilityLabel: summaryText))
+        .disclosureGroupStyle(FirstLineChevronStyle(
+            controlID: AccessibilityID.toolCallRow,
+            key: call.id,
+            accessibilityLabel: summaryText,
+            accessibilityHint: "Shows or hides the call's input and result"
+        ))
         .listItemPadding(vertical: false)
     }
 
@@ -281,9 +286,9 @@ struct ToolCallRow: View, ThemedView {
         .plumeID(AccessibilityID.toolCallArtifactLink, label: call.id, value: url.absoluteString) {
             ChatLinkOpener.open(.web(url), besideTab: linkTabID)
         }
-        // Half the gap between prose and a tool call, so the button stands
-        // apart from the calls around it.
-        .padding(.vertical, dimensions.messageBlockSpacing / 2)
+        // Doubles the gap of a run, so the button stands apart from the
+        // calls around it.
+        .padding(.vertical, dimensions.toolCallSpacing)
         .frame(maxWidth: .infinity, alignment: .leading)
         .listItemPadding(vertical: false)
     }
@@ -308,9 +313,11 @@ struct ToolCallRow: View, ThemedView {
 
 /// A disclosure whose chevron sits on the label's first line, so a label
 /// with a second line beneath it keeps the chevron beside the icon.
-private struct FirstLineChevronStyle: DisclosureGroupStyle {
-    let callID: String
+struct FirstLineChevronStyle: DisclosureGroupStyle {
+    let controlID: String
+    let key: String
     let accessibilityLabel: AttributedString
+    let accessibilityHint: String
 
     func makeBody(configuration: Configuration) -> some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -322,6 +329,7 @@ private struct FirstLineChevronStyle: DisclosureGroupStyle {
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(.secondary)
                         .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0))
+                        .animation(.easeOut(duration: 0.2), value: configuration.isExpanded)
                         .frame(width: 12)
                     configuration.label
                 }
@@ -330,11 +338,11 @@ private struct FirstLineChevronStyle: DisclosureGroupStyle {
             .buttonStyle(.plain)
             .accessibilityLabel(Text(accessibilityLabel))
             .accessibilityValue(configuration.isExpanded ? "expanded" : "collapsed")
-            .accessibilityHint("Shows or hides the call's input and result")
+            .accessibilityHint(accessibilityHint)
             .accessibilityAddTraits(.isButton)
             .plumeID(
-                AccessibilityID.toolCallRow,
-                label: callID,
+                controlID,
+                label: key,
                 value: configuration.isExpanded ? "expanded" : "collapsed",
                 invoke: { configuration.isExpanded.toggle() }
             )

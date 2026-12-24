@@ -213,6 +213,7 @@ final class ChatListController: NSObject {
     let documentView = ChatListDocumentView()
 
     var onToggleAgentMessage: (String) -> Void = { _ in }
+    var onToggleUserMessage: (String) -> Void = { _ in }
     var onToggleTurn: (String) -> Void = { _ in }
     /// Nil makes plan rows non-clickable. It sits outside the `inputs` diff,
     /// so a change between nil and non-nil refreshes mounted rows itself.
@@ -302,6 +303,9 @@ final class ChatListController: NSObject {
     private var pendingToggle: PendingToggle?
     /// What the last toggle opened, kept in view until its rows measure.
     private var toggledItem: (rowID: String, endID: String)?
+    /// A row the reader closed, still closing up under a held anchor
+    /// (`followOnceClosed`).
+    private var closingRow: ClosingRow?
     private var easedOffset: CGFloat?
     private var isOwnScroll = false
     private var isLayingOut = false
@@ -325,6 +329,9 @@ final class ChatListController: NSObject {
     private var pendingRestore: ChatReadingPosition?
     private var consumedArrivals: Set<String> = []
     private var arriving: Set<String> = []
+    /// Rows arriving in, or leaving, a bubble whose other rows stay. Only
+    /// their content fades, so the bubble's fill stays solid around them.
+    private var fadesInsideBubble: Set<String> = []
     /// Pieces that fade and collapse in place of vanishing — a working
     /// indicator, or the rows a collapsing agent message hides — each keyed
     /// to the nearest piece above it that stays.
@@ -403,6 +410,15 @@ final class ChatListController: NSObject {
         var isExpanding: Bool
         var wasFollowing: Bool
         var previousIDs: Set<String>
+    }
+
+    private struct ClosingRow {
+        /// The rows the close leaves, so content arriving with it or later
+        /// doesn't count toward where it ends.
+        let remaining: Set<String>
+        /// Whether the shorter list ends above the held anchor, which leaves
+        /// the reader at the bottom. Nil until the rows below have measured.
+        var endsAtBottom: Bool?
     }
 
     private struct Departure {
@@ -578,7 +594,11 @@ final class ChatListController: NSObject {
                 }
                 model.snapDisplayHeights()
                 model.trailingInset = new.trailingInset
-                for host in hosts.values { host.state.containerHeight = nil; host.view.alphaValue = 1 }
+                for host in hosts.values {
+                    host.state.containerHeight = nil
+                    resetOpacity(of: host)
+                }
+                fadesInsideBubble.removeAll()
                 arriving.removeAll()
             } else {
                 for (id, host) in hosts { host.state.containerHeight = model.displayHeight(of: id) }
@@ -619,18 +639,20 @@ final class ChatListController: NSObject {
             if departure.isFold, foldsMove, let host = hosts[id] {
                 returnedFolds[id] = .init(
                     height: model.displayHeight(of: id), contentTop: host.state.foldContentTop ?? 0,
-                    opacity: host.view.alphaValue
+                    opacity: shownOpacity(of: host)
                 )
             } else {
                 model.setGapOffset(0, for: id)
             }
             departing[id] = nil
             animator.cancelEase(id)
-            hosts[id]?.view.alphaValue = 1
+            fadesInsideBubble.remove(id)
+            hosts[id].map(resetOpacity)
             returned.insert(id)
         }
-        let openings = allowsDepartures && foldsMove
-            ? openingPieces(previous: previous, returned: Set(returnedFolds.keys), toggled: toggledRow) : []
+        let (openings, openers) = allowsDepartures && foldsMove
+            ? openingPieces(previous: previous, returned: Set(returnedFolds.keys), toggled: toggledRow) : ([], [:])
+        returnedFolds.merge(openers) { returned, _ in returned }
         var departuresAfter: [String?: [Departure]] = [:]
         // One leaving after a piece that leaves too goes right after it.
         let successors = handoffSuccessors(among: next)
@@ -703,10 +725,11 @@ final class ChatListController: NSObject {
         for id in returned where !openingIDs.contains(id) {
             animateHeight(of: id, from: model.displayHeight(of: id), to: model.targetHeight(of: id))
             if foldOfRow[id] == nil { hosts[id]?.state.foldContentTop = nil }
+            if let host = hosts[id], let item = next[id] { applyClipping(for: item, view: host.view, state: host.state) }
         }
         let starting = departing.filter { !$0.value.isCollapsing }
         let closing = closingRuns(of: starting, gaps: previousGaps)
-        let opening = openingRuns(of: openings, drawn: returnedFolds)
+        let opening = openingRuns(of: openings, drawn: returnedFolds, openers: Set(openers.keys))
         let runs = closing + opening
         if carriesGaps {
             // The gaps move with the space, after the rows fade. A run
@@ -821,7 +844,7 @@ final class ChatListController: NSObject {
             }
         }
         if let pendingRestore { return pendingRestore }
-        if isFollowing { return .bottom }
+        if isFollowing || closingRow?.endsAtBottom == true { return .bottom }
         let anchor = readerAnchor ?? model.readerAnchor(offset: scrollView.contentView.bounds.origin.y)
         return anchor.map { .anchor(id: $0.id, distance: $0.distance) } ?? .bottom
     }
@@ -836,6 +859,7 @@ final class ChatListController: NSObject {
         easedOffset = nil
         followDistance = 0
         lastResolvedOffset = nil
+        closingRow = nil
         if case let .anchor(id, distance) = position, items[id] != nil {
             isFollowing = false
             readerAnchor = (id: id, distance: distance)
@@ -1048,6 +1072,7 @@ final class ChatListController: NSObject {
         guard easedOffset == nil, overridingFollow || !isFollowing else { return }
         let offset = scrollView.contentView.bounds.origin.y
         guard model.visibleIDs(offset: offset).contains(pieceID) else { return }
+        closingRow = nil
         isFollowing = false
         followDistance = 0
         readerAnchor = (id: pieceID, distance: offset - model.slotTop(of: pieceID))
@@ -1061,6 +1086,7 @@ final class ChatListController: NSObject {
     func toggle(rowID: String, turnKey: String?, isExpanding: Bool) {
         pendingToggle = nil
         toggledItem = nil
+        closingRow = nil
         jumpsIntoNextBuild = false
         if case .itemOffset(rowID, _)? = animator.scroll?.target {
             animator.cancelScroll()
@@ -1094,7 +1120,49 @@ final class ChatListController: NSObject {
             followDistance = 0
             readerAnchor = (id: toggle.rowID, distance: offset - model.slotTop(of: toggle.rowID))
         }
-        if toggle.isExpanding { toggledItem = (toggle.rowID, inputs.pieces[end].id) }
+        if toggle.isExpanding {
+            toggledItem = (toggle.rowID, inputs.pieces[end].id)
+        } else {
+            let remaining = inputs.pieces.enumerated()
+                .filter { $0.offset <= end || toggle.previousIDs.contains($0.element.id) }
+                .map(\.element.id)
+            closingRow = ClosingRow(remaining: Set(remaining + [Self.leadingInsetID, Self.dockID]))
+        }
+    }
+
+    /// Follows the bottom again once a row has closed to it. Until the list
+    /// has shortened that far, the row holds still. Content that arrived
+    /// meanwhile scrolls into view.
+    private func followOnceClosed() {
+        guard var closing = closingRow else { return }
+        guard !isFollowing, easedOffset == nil, pendingJump == nil, pendingText == nil, let anchor = readerAnchor else {
+            closingRow = nil
+            return
+        }
+        if closing.endsAtBottom == nil,
+           let settled = model.settledPosition(of: anchor.id, among: closing.remaining, isMeasured: hasCurrentHeight) {
+            closing.endsAtBottom = settled.top + anchor.distance >= settled.maxOffset - 0.5
+            closingRow = closing
+        }
+        guard closing.endsAtBottom == true else {
+            if closing.endsAtBottom == false || departing.isEmpty { closingRow = nil }
+            return
+        }
+        // Not `resolvedOffset()`, which never goes past the end.
+        let isAtBottom = model.slotTop(of: anchor.id) + anchor.distance >= model.maxOffset
+        guard isAtBottom || departing.isEmpty else { return }
+        closingRow = nil
+        if isAtBottom { land(.bottom) } else { scroll(to: .bottom, animated: true) }
+        requestFollowUpPass()
+    }
+
+    /// A row's height goes stale once its host is freed: the width, the font
+    /// or the row's own text can change with nothing to measure it again. The
+    /// dock comes after content that arrived meanwhile, which can keep it from
+    /// having a host.
+    private func hasCurrentHeight(_ id: String) -> Bool {
+        guard id != Self.dockID else { return model.hasMeasurement(id) }
+        return hosts[id]?.width == model.measurementWidth
     }
 
     /// Scrolls what a toggle opened into view, again as its rows measure.
@@ -1206,6 +1274,7 @@ final class ChatListController: NSObject {
         jumpsIntoNextBuild = false
         pendingRestore = nil
         toggledItem = nil
+        closingRow = nil
         lastPlacedOffset = offset
         let distance = max(0, model.maxOffset - offset)
         isFollowing = distance <= ChatScrollAnchor.bottomTolerance
@@ -1277,10 +1346,10 @@ final class ChatListController: NSObject {
                 model.setDisplayHeight(value, for: key)
                 host.state.containerHeight = value
                 if arriving.contains(key) {
-                    host.view.alphaValue = ease.progress(at: now)
+                    setOpacity(ease.progress(at: now), of: key, host)
                 } else if let departure = departing[key] {
                     let progress = ease.progress(at: now)
-                    host.view.alphaValue = departure.hidesAtOnce ? 0 : 1 - progress
+                    setOpacity(departure.hidesAtOnce ? 0 : 1 - progress, of: key, host)
                 }
             } else {
                 model.setDisplayHeight(value, for: key)
@@ -1329,7 +1398,9 @@ final class ChatListController: NSObject {
     }
 
     var realizedIDs: Set<String> { Set(hosts.keys) }
-    func opacity(of id: String) -> CGFloat? { hosts[id]?.view.alphaValue }
+    func opacity(of id: String) -> CGFloat? { hosts[id].map(shownOpacity) }
+    /// The opacity of the row's host, wash and all.
+    func hostOpacity(of id: String) -> CGFloat? { hosts[id]?.view.alphaValue }
     func hostFrame(of id: String) -> CGRect? { hosts[id]?.view.frame }
     /// Where the layout puts a row, which a pass skipped over its budget
     /// has yet to move its host to.
@@ -1341,6 +1412,8 @@ final class ChatListController: NSObject {
     func containerHeight(of id: String) -> CGFloat? { hosts[id]?.state.containerHeight }
     func heightEase(of id: String) -> ChatListAnimator.Ease? { animator.eases[id] ?? foldOfRow[id].flatMap { animator.eases[$0] } }
     func foldContentTop(of id: String) -> CGFloat? { hosts[id]?.state.foldContentTop }
+    func clipsContent(of id: String) -> Bool? { hosts[id]?.state.clipsContent }
+    func isInFoldRun(_ id: String) -> Bool { foldOfRow[id] != nil }
     var pinnedID: String? { model.anchorID }
     var slack: CGFloat { model.slack }
     var awaitedJump: String? { pendingJump }
@@ -1361,15 +1434,19 @@ final class ChatListController: NSObject {
 
     /// A working indicator that leaves while showing fades and collapses
     /// rather than vanishing, which would jump everything below it. So do
-    /// the rows of an agent message collapsing, whose toggle row stays, and
-    /// the work a turn still on screen folds away, behind its toggle row or
-    /// one of its groups.
+    /// the rows of an agent or user message collapsing, whose toggle row
+    /// stays, and the work a turn still on screen folds away, behind its
+    /// toggle row or one of its groups.
     private func startDepartures(from previous: [ChatPiece], staying next: [String: Item]) {
         guard inputs.animate, model.viewportHeight > 0, documentView.window != nil else { return }
         let foldsMove = foldsMove
         let handedOver = Set(inputs.handoffs.values)
         let shownTurns = Set(inputs.pieces.lazy.compactMap(\.turnKey))
         var survivor: String?
+        lazy var keptBubbles = Set(next.values.compactMap { item -> String? in
+            guard case .piece(let piece) = item, piece.wash.isBubble else { return nil }
+            return Self.bubbleKey(of: piece)
+        })
         for (index, piece) in previous.enumerated() {
             if next[piece.id] != nil {
                 survivor = piece.id
@@ -1378,6 +1455,7 @@ final class ChatListController: NSObject {
             guard !handedOver.contains(piece.id) else { continue }
             let isIndicator = piece.content.isActivityIndicator
             let isFold = foldsMove && piece.agentMessageKey.map { next[ChatPieceSplitter.agentMessageToggleID($0)] != nil } == true
+                || foldsMove && piece.role == .user && next[ChatPieceSplitter.userMessageToggleID(piece.messageID)] != nil
                 || foldsMove && piece.turnKey.map(shownTurns.contains) == true
             guard isIndicator || isFold, hosts[piece.id] != nil, departing[piece.id] == nil else { continue }
             var departure = Departure(piece: piece, after: survivor, order: index, isFold: isFold)
@@ -1390,10 +1468,45 @@ final class ChatListController: NSObject {
             departure.drawn = .init(
                 height: gap + model.displayHeight(of: piece.id),
                 contentTop: gap + (hosts[piece.id]?.state.foldContentTop ?? 0),
-                opacity: hosts[piece.id]?.view.alphaValue ?? 1
+                opacity: hosts[piece.id].map(shownOpacity) ?? 1
             )
             departing[piece.id] = departure
+            if isFold, piece.wash.isBubble, keptBubbles.contains(Self.bubbleKey(of: piece)) {
+                fadesInsideBubble.insert(piece.id)
+            }
         }
+    }
+
+    /// Which bubble a piece belongs to: another agent's message inside a
+    /// user message is a bubble of its own.
+    private static func bubbleKey(of piece: ChatPiece) -> String { piece.agentMessageKey ?? piece.messageID }
+
+    /// Whether `piece` arrives in a bubble already on screen, beside a row
+    /// of it that is neither arriving nor leaving.
+    private func arrivesInShownBubble(_ piece: ChatPiece) -> Bool {
+        guard piece.wash.isBubble else { return false }
+        let key = Self.bubbleKey(of: piece)
+        return hosts.keys.contains { id in
+            guard id != piece.id, !arriving.contains(id), departing[id] == nil,
+                  case .piece(let other)? = items[id] else { return false }
+            return other.wash.isBubble && Self.bubbleKey(of: other) == key
+        }
+    }
+
+    private func setOpacity(_ opacity: CGFloat, of id: String, _ host: Host) {
+        if fadesInsideBubble.contains(id) {
+            if host.view.alphaValue != 1 { host.view.alphaValue = 1 }
+            if host.state.contentOpacity != opacity { host.state.contentOpacity = opacity }
+        } else {
+            host.view.alphaValue = opacity
+        }
+    }
+
+    private func shownOpacity(of host: Host) -> CGFloat { host.state.contentOpacity ?? host.view.alphaValue }
+
+    private func resetOpacity(of host: Host) {
+        host.view.alphaValue = 1
+        if host.state.contentOpacity != nil { host.state.contentOpacity = nil }
     }
 
     /// Where a fold's row goes, from the pieces the list now holds: the
@@ -1450,31 +1563,63 @@ final class ChatListController: NSObject {
     /// opens arrive the plain way, so a setting that opens every turn moves
     /// nothing. A jump opens only the rows still folding away, and needs
     /// the rest in place.
-    private func openingPieces(previous: [ChatPiece], returned: Set<String>, toggled: String?) -> [[ChatPiece]] {
-        guard !previous.isEmpty else { return [] }
+    ///
+    /// A folded message opens the same way, from the piece that carried its
+    /// fade, or the last of the two that split it: that piece leads the run
+    /// and grows out of its clip, so the message reads as one wipe down to
+    /// its toggle row. Returns how each such piece was drawn as the run
+    /// began.
+    private func openingPieces(
+        previous: [ChatPiece], returned: Set<String>, toggled: String?
+    ) -> (runs: [[ChatPiece]], openers: [String: ChatFoldRun.Frame]) {
+        guard !previous.isEmpty else { return ([], [:]) }
         let toggled = isJumping ? nil : toggled
         var before: [String: ChatPiece] = [:]
         for piece in previous { before[piece.id] = piece }
         var runs: [[ChatPiece]] = []
+        var openers: [String: ChatFoldRun.Frame] = [:]
         var run: [ChatPiece] = []
-        var opener: ChatPiece?
+        var opens: ((ChatPiece) -> Bool)?
+        var opensOneRun = false
+        func flush() {
+            if !run.isEmpty { runs.append(run) }
+            run = []
+        }
         for piece in inputs.pieces {
-            let arrives = before[piece.id] == nil && inputs.handoffs[piece.id] == nil && opener != nil
-                && piece.turnKey == opener?.turnKey
+            let arrives = before[piece.id] == nil && inputs.handoffs[piece.id] == nil && opens?(piece) == true
             if returned.contains(piece.id) || arrives {
                 run.append(piece)
                 continue
             }
-            if !run.isEmpty { runs.append(run) }
-            run = []
-            if case .turnGroup? = opener?.content { opener = nil }
+            flush()
+            if opensOneRun { opens = nil }
             if piece.id == toggled, piece.content.isExpandedFoldSummary, let was = before[piece.id],
                !was.content.isExpandedFoldSummary {
-                opener = piece
+                let turnKey = piece.turnKey
+                opens = { $0.turnKey == turnKey }
+                if case .turnGroup = piece.content { opensOneRun = true } else { opensOneRun = false }
+            } else if !isJumping, let key = Self.messageFoldKey(of: piece), piece.collapsedTail == nil,
+                      let tail = before[piece.id]?.collapsedTail, tail.part != .upper {
+                opens = { Self.messageFoldKey(of: $0) == key }
+                opensOneRun = true
+                if let host = hosts[piece.id] {
+                    openers[piece.id] = .init(
+                        height: model.displayHeight(of: piece.id), contentTop: host.state.foldContentTop ?? 0,
+                        opacity: shownOpacity(of: host)
+                    )
+                    run = [piece]
+                }
             }
         }
-        if !run.isEmpty { runs.append(run) }
-        return runs
+        flush()
+        return (runs, openers)
+    }
+
+    /// The key a folded agent or user message keeps its state under, shared
+    /// by every piece it folds.
+    private static func messageFoldKey(of piece: ChatPiece) -> String? {
+        if let key = piece.agentMessageKey { return "agent:" + key }
+        return piece.role == .user && piece.turnKey == nil ? "user:" + piece.messageID : nil
     }
 
     /// How many of `pieces` open in motion: enough to fill the viewport, and
@@ -1493,20 +1638,46 @@ final class ChatListController: NSObject {
 
     private var isJumping: Bool { pendingJump != nil || pendingText != nil || jumpsIntoNextBuild }
 
-    private func openingRuns(of openings: [[ChatPiece]], drawn: [String: ChatFoldRun.Frame]) -> [ChatFoldRun] {
+    private func openingRuns(
+        of openings: [[ChatPiece]], drawn: [String: ChatFoldRun.Frame], openers: Set<String>
+    ) -> [ChatFoldRun] {
+        for id in openers { measureOpener(id) }
         // A jump's target may be any of the rows, so none waits unrealized.
         // Rows still drawn from a fold are all realized already.
         let moving = openings.map { isJumping ? $0.indices : movingRange(of: $0) }
         let count = moving.reduce(0) { $0 + $1.count }
         return zip(openings, moving).map { pieces, moving in
+            let opener = pieces.first.flatMap { openers.contains($0.id) ? $0.id : nil }
             var run = ChatFoldRun(
                 edge: .above, isOpening: true,
-                rows: pieces[moving].map { .init(id: $0.id, gap: Self.outerGap(of: $0), height: model.targetHeight(of: $0.id)) },
+                rows: pieces[moving].map {
+                    .init(id: $0.id, gap: $0.id == opener ? 0 : Self.outerGap(of: $0), height: model.targetHeight(of: $0.id))
+                },
                 count: count, drawn: pieces[moving].map { drawn[$0.id] }
             )
-            run.waiting = (pieces[..<moving.lowerBound] + pieces[moving.upperBound...]).map(\.id)
+            // An opener left out of the moving rows is on screen, so it grows
+            // on its own rather than waiting.
+            let firstWaiting = opener != nil && moving.lowerBound > 0 ? 1 : 0
+            run.waiting = (pieces[firstWaiting..<moving.lowerBound] + pieces[moving.upperBound...]).map(\.id)
+            if moving.contains(0) {
+                run.opener = opener
+            } else if let opener {
+                animateHeight(of: opener, from: model.displayHeight(of: opener), to: model.targetHeight(of: opener))
+            }
             return run
         }
+    }
+
+    /// Lays an opener out again with its clip gone, so its run opens to its
+    /// real height rather than taking it in partway.
+    private func measureOpener(_ id: String) {
+        guard let host = hosts[id], let item = items[id] else { return }
+        let drawnHeight = host.state.containerHeight
+        host.state.containerHeight = nil
+        host.view.rootView = makeRoot(for: item, id: id, state: host.state, generation: host.generation)
+        let measured = naturalHeight(of: host.view)
+        host.state.containerHeight = drawnHeight
+        model.setTargetHeight(measured, for: id, width: model.measurementWidth, generation: host.generation)
     }
 
     private static func outerGap(of piece: ChatPiece) -> CGFloat { piece.paysInsetOutside ? piece.topInset : 0 }
@@ -1516,6 +1687,9 @@ final class ChatListController: NSObject {
         let key = Self.foldPrefix + String(foldCount)
         folds[key] = run
         animator.ease(key, from: 0, to: 1, duration: run.duration / foldSpeed, curve: .linear)
+        for row in run.rows where run.isOpening && row.id != run.opener {
+            if case .piece(let piece)? = items[row.id], arrivesInShownBubble(piece) { fadesInsideBubble.insert(row.id) }
+        }
         for row in run.rows {
             foldOfRow[row.id] = key
             animator.cancelEase(row.id)
@@ -1526,7 +1700,7 @@ final class ChatListController: NSObject {
                 consumedArrivals.insert(row.id)
             } else {
                 departing[row.id]?.isCollapsing = true
-                if arriving.contains(row.id), hosts[row.id]?.view.alphaValue == 0 { departing[row.id]?.hidesAtOnce = true }
+                if arriving.contains(row.id), hosts[row.id].map(shownOpacity) == 0 { departing[row.id]?.hidesAtOnce = true }
             }
             arriving.remove(row.id)
             guard let host = hosts[row.id], let item = items[row.id] else { continue }
@@ -1575,7 +1749,7 @@ final class ChatListController: NSObject {
                 guard let host = hosts[row.id] else { continue }
                 drawn[row.id] = .init(
                     height: model.displayHeight(of: row.id), contentTop: host.state.foldContentTop ?? 0,
-                    opacity: host.view.alphaValue
+                    opacity: shownOpacity(of: host)
                 )
             }
             finishFold(key, at: lastFrame ?? CACurrentMediaTime())
@@ -1583,7 +1757,8 @@ final class ChatListController: NSObject {
                 ended.insert(row.id)
                 guard drawn[row.id] == nil else { continue }
                 model.setGapOffset(0, for: row.id)
-                hosts[row.id]?.view.alphaValue = 1
+                fadesInsideBubble.remove(row.id)
+                hosts[row.id].map(resetOpacity)
             }
         }
         return (ended, drawn)
@@ -1597,7 +1772,7 @@ final class ChatListController: NSObject {
             guard let host = hosts[row.id] else { continue }
             if host.state.containerHeight != frame.height { host.state.containerHeight = frame.height }
             if host.state.foldContentTop != frame.contentTop { host.state.foldContentTop = frame.contentTop }
-            host.view.alphaValue = departing[row.id]?.hidesAtOnce == true ? 0 : frame.opacity
+            setOpacity(departing[row.id]?.hidesAtOnce == true ? 0 : frame.opacity, of: row.id, host)
         }
         guard let summary = run.summary, let first = run.rows.first else { return }
         // The gap above the summary row opens on the far side of the run, so
@@ -1650,7 +1825,8 @@ final class ChatListController: NSObject {
         guard let host = hosts[id] else { return }
         host.state.foldContentTop = nil
         host.state.containerHeight = inputs.animate ? model.targetHeight(of: id) : nil
-        host.view.alphaValue = 1
+        fadesInsideBubble.remove(id)
+        resetOpacity(of: host)
         if let item = items[id] { applyClipping(for: item, view: host.view, state: host.state) }
     }
 
@@ -1660,10 +1836,11 @@ final class ChatListController: NSObject {
         for (key, run) in folds {
             var run = run
             let isOpening = run.isOpening
+            let opener = run.opener
             run.reshape { rows in
                 rows.removeAll { items[$0.id] == nil || (departing[$0.id] != nil) == isOpening }
                 guard isOpening else { return }
-                for index in rows.indices {
+                for index in rows.indices where rows[index].id != opener {
                     guard case .piece(let piece)? = items[rows[index].id] else { continue }
                     rows[index].gap = Self.outerGap(of: piece)
                 }
@@ -1775,17 +1952,20 @@ final class ChatListController: NSObject {
         // Its height carries the gap from here on.
         animator.cancelEase(Self.gapEasePrefix + id)
         model.setGapOffset(0, for: id)
-        if arriving.contains(id), host.view.alphaValue == 0 { departing[id]?.hidesAtOnce = true }
+        if arriving.contains(id), shownOpacity(of: host) == 0 { departing[id]?.hidesAtOnce = true }
         finishArrival(id)
-        if departing[id]?.hidesAtOnce == true { host.view.alphaValue = 0 }
+        if departing[id]?.hidesAtOnce == true { setOpacity(0, of: id, host) }
         model.setDisplayHeight(departure.drawn.height, for: id)
         host.state.containerHeight = departure.drawn.height
+        host.state.foldContentTop = departure.drawn.contentTop
+        applyClipping(for: .piece(departure.piece), view: host.view, state: host.state)
         animator.ease(id, from: departure.drawn.height, to: 0, duration: 0.2)
     }
 
     private func finishArrival(_ id: String) {
         guard arriving.remove(id) != nil else { return }
-        hosts[id]?.view.alphaValue = 1
+        if departing[id] == nil { fadesInsideBubble.remove(id) }
+        hosts[id].map(resetOpacity)
     }
 
     /// The offset the current policy asks for, before clamping.
@@ -1894,6 +2074,7 @@ final class ChatListController: NSObject {
             requestFollowUpPass()
         }
         lastPlacedOffset = clip.bounds.origin.y
+        if viewport > 0 { followOnceClosed() }
         if !isFollowing, easedOffset == nil {
             let distance = max(0, model.maxOffset - offset)
             setDetached(ChatScrollAnchor.isDetached(distanceFromBottom: distance, wasDetached: isDetached))
@@ -2074,9 +2255,10 @@ final class ChatListController: NSObject {
         let arrives = inputs.arrivals.contains(id) && !consumedArrivals.contains(id)
         if arrives { consumedArrivals.insert(id) }
         if arrives, inputs.animate, model.viewportHeight > 0, documentView.window != nil {
+            if case .piece(let piece) = item, arrivesInShownBubble(piece) { fadesInsideBubble.insert(id) }
             arriving.insert(id)
             model.setDisplayHeight(0, for: id)
-            view.alphaValue = 0
+            setOpacity(0, of: id, host)
             state.containerHeight = 0
             let delay = inputs.delayedArrivals.contains(id) ? ChatListMotion.indicatorHandoffDelay : 0
             animator.ease(id, from: 0, to: measured, duration: 0.2, delay: delay)
@@ -2153,6 +2335,7 @@ final class ChatListController: NSObject {
         hosts[id] = nil
         selection.release(id)
         finishArrival(id)
+        fadesInsideBubble.remove(id)
         animator.cancelEase(id)
         // Dropped rather than kept: a pooled root that came back for the
         // same id would keep its `@State`, and it holds its own graph.
@@ -2176,11 +2359,17 @@ final class ChatListController: NSObject {
         return view.fittingSize.height - 2 * ChatListItemState.overhang
     }
 
+    /// Whether an indicator is leaving. Its space closes faster than it
+    /// fades, so clipping would cut it off.
+    private func isFadingOut(_ id: String) -> Bool {
+        departing[id].map { !$0.isFold && $0.isCollapsing } ?? false
+    }
+
     /// A washed piece stays clipped even while live, because its wash follows
     /// the eased height and the text would spill past it.
     private func applyClipping(for item: Item, view: NSHostingView<AnyView>, state: ChatListItemState) {
         let overflows = if case let .piece(piece) = item {
-            piece.isLive && piece.wash == .none && foldOfRow[piece.id] == nil
+            piece.isLive && piece.wash == .none && foldOfRow[piece.id] == nil || isFadingOut(piece.id)
         } else {
             false
         }
@@ -2242,6 +2431,7 @@ final class ChatListController: NSObject {
             // Through the controller rather than captured, so a mounted row
             // calls whichever closure the list holds now.
             let onToggleAgentMessage: (String) -> Void = { [weak self] key in self?.onToggleAgentMessage(key) }
+            let onToggleUserMessage: (String) -> Void = { [weak self] id in self?.onToggleUserMessage(id) }
             let onToggleTurn: (String) -> Void = { [weak self] key in self?.onToggleTurn(key) }
             return AnyView(ChatListItemRoot(state: state, width: width, environment: environment) { state in
                 ChatPieceView(
@@ -2250,6 +2440,7 @@ final class ChatListController: NSObject {
                     onNaturalHeight: onMeasure,
                     onOpenPlan: onOpenPlan,
                     onToggleAgentMessage: onToggleAgentMessage,
+                    onToggleUserMessage: onToggleUserMessage,
                     onToggleTurn: onToggleTurn,
                     showsWhole: showsWhole,
                     wipesFrom: wipesFrom

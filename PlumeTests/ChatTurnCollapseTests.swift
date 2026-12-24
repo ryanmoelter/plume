@@ -1496,9 +1496,9 @@ struct ChatTurnCollapseTests {
         #expect(ChatReveal.rebasedPositions(previous: before, current: after, changed: ["m"]) { _ in 100 } == ["m": 100])
     }
 
-    /// Text after a group sits a block's gap below it, in the same message
-    /// or the next, as it does above one.
-    @Test func textAfterAGroupSitsABlocksGapBelowIt() {
+    /// A group stands a section's gap from the text on both sides, in the
+    /// same message or the next.
+    @Test func aGroupSitsASectionsGapFromTheTextAroundIt() {
         let messages = [
             message("u1", .user, [.markdown("Fix it")], at: 0),
             message("a1", .assistant, [.markdown("Looking."), toolCall("t1", result: "ok"), .markdown("Found it.")], at: 2),
@@ -1509,9 +1509,48 @@ struct ChatTurnCollapseTests {
         live[3].isLive = true
         let result = pieces(live, status: .working)
         let inset = { (id: String) in result.first { $0.id == id }?.topInset }
-        #expect(inset("a1/1/group") == dimensions.messageBlockSpacing)
-        #expect(inset("a1/2/0") == dimensions.messageBlockSpacing)
-        #expect(inset("a3/0/0") == dimensions.messageBlockSpacing)
+        #expect(inset("a1/1/group") == dimensions.toolSectionSpacing)
+        #expect(inset("a1/2/0") == dimensions.toolSectionSpacing)
+        #expect(inset("a3/0/0") == dimensions.toolSectionSpacing)
+    }
+
+    @Test func aFoldedTurnsReplySitsASectionsGapBelowItsToggle() {
+        let result = pieces(conversation)
+        let toggle = result.firstIndex { $0.id == ChatTurnCollapse.toggleID("u1") }
+        let below = toggle.map { result[$0 + 1] }
+        #expect(
+            below?.topInset == dimensions.toolSectionSpacing,
+            "\(result.map { "\($0.id): \($0.topInset)" })"
+        )
+    }
+
+    /// The indicator sits at the gap the live group will take, and back at
+    /// the tail of the run once the group opens.
+    @Test func theLiveGroupLandsWhereTheIndicatorSat() {
+        let text = [message("u1", .user, [.markdown("Fix it")], at: 0), message("a1", .assistant, [.markdown("Looking.")], at: 2)]
+        let called = text + [message("a2", .assistant, [toolCall("t1")], at: 4)]
+        let indicator = pieces(text, status: .working).last
+        #expect(indicator?.content == .working)
+        #expect(indicator?.topInset == dimensions.toolSectionSpacing)
+
+        let collapsed = pieces(called, status: .working)
+        #expect(collapsed.last?.id == "a2/0/group")
+        #expect(collapsed.last?.topInset == indicator?.topInset)
+
+        let expanded = pieces(called, status: .working, policy: .init(groupOverrides: ["u1": ["a2/0/group": true]]))
+        #expect(expanded.first { $0.id == "a2/0/group" }?.topInset == indicator?.topInset)
+        #expect(expanded.last?.content == .working)
+        #expect(expanded.last?.topInset == dimensions.toolCallSpacing)
+    }
+
+    @Test func theFirstRowUnderAnOpenTurnsToggleContinuesItsRun() {
+        let result = pieces(conversation, policy: .init(overrides: ["u1": true]))
+        let toggle = result.firstIndex { $0.id == ChatTurnCollapse.toggleID("u1") }
+        let below = toggle.map { result[$0 + 1] }
+        #expect(
+            below?.topInset == dimensions.toolCallSpacing,
+            "\(result.map { "\($0.id): \($0.topInset)" })"
+        )
     }
 
     /// Only the turn's own text joins the group's column. What the user

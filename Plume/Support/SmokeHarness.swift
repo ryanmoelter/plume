@@ -48,7 +48,9 @@ enum SmokeHarness {
             // Generated-title smoke tests need an unnamed task; ordinary
             // seeds keep their stable labels for multi-task UI tests.
             let title = environment["PLUME_SEED_UNNAMED"] == "1" ? "" : "Task \(tasks.count + 1)"
-            tasks.append(TaskStore.createTask(in: context, title: title, siblings: existing + tasks))
+            tasks.append(TaskStore.createTask(
+                in: context, title: title, siblings: existing + tasks, placement: .bottom
+            ))
         }
 
         // PLUME_SEED_TABS gives every task extra terminal tabs, so several

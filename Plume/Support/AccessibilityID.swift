@@ -124,6 +124,7 @@ enum AccessibilityID {
 
     static let settingsPane = "settings-pane"
     static let settingsDefaultProviderPicker = "settings-default-provider-picker"
+    static let settingsDefaultClaudeModelPicker = "settings-default-claude-model-picker"
     static let settingsThemeReloadButton = "settings-theme-reload-button"
     static let settingsAccentSwatch = "settings-accent-swatch"
     static let settingsExtendedPaletteToggle = "settings-extended-palette-toggle"
@@ -596,6 +597,8 @@ enum AccessibilityID {
     // MARK: Tool calls
 
     static let toolCallRow = "tool-call-row"
+    static let thinkingRow = "thinking-row"
+    static let injectedContentRow = "injected-content-row"
     static let toolCallArtifactLink = "tool-call-artifact-link"
     static let toolCallSubagentRow = "tool-call-subagent-row"
     static let sentFileImage = "sent-file-image"
@@ -753,6 +756,9 @@ enum AccessibilityID {
     static let toolCallAutoModeBlocked = "tool-call-auto-mode-blocked"
     static let agentMessageShowMore = "agent-message-show-more"
     static let agentMessageHide = "agent-message-hide"
+    /// A long user message's fold toggle, labelled with the message id.
+    static let userMessageShowMore = "user-message-show-more"
+    static let userMessageHide = "user-message-hide"
     /// A turn's row, labelled with its turn key: the id of the message that
     /// opened it, which the user sent or, after the agent paused, any other
     /// user-role input such as a task notification. A finished turn's

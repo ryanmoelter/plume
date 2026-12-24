@@ -63,19 +63,21 @@ struct ModelEffortCommandTests {
     /// `recognizingRoundTripsATopLevelAlias` below.
     @Test(arguments: [
         ("claude-opus-5-5", "claude-opus-5-5"),
-        ("opus", "claude-opus-5-5"),
+        ("opus", "claude-opus-5-6"),
+        ("opus 5.6", "claude-opus-5-6"),
         ("opus 5.5", "claude-opus-5-5"),
         ("opus 5", "claude-opus-5"),
-        ("sonnet", "claude-sonnet-5"),
+        ("sonnet", "claude-sonnet-5-6"),
+        ("sonnet 5.6", "claude-sonnet-5-6"),
+        ("claude-fable-5", "claude-fable-5"),
     ])
     func recognizingMapsAnAliasToItsPlainModel(reported: String, expectedID: String) {
         #expect(AgentModel.recognizing(reported)?.id == expectedID)
     }
 
-    /// Every preset is 1M at its bare ID or has no 1M variant at all (Haiku),
-    /// so a suffixed ID — which a tab or setting from an older release may
-    /// still hold, or Haiku's long-context beta this subscription can't use —
-    /// lands on the same bare entry.
+    /// Every preset is 1M at its bare ID or has no 1M variant at all, so a
+    /// suffixed ID, which a tab or setting from an older release may still
+    /// hold, lands on the same bare entry.
     @Test(arguments: [
         ("claude-opus-5-5[1m]", AgentModel.opus5dot5),
         ("claude-opus-5[1m]", AgentModel.opus5),
@@ -85,7 +87,9 @@ struct ModelEffortCommandTests {
         ("sonnet 5[1m]", AgentModel.sonnet5),
         ("haiku 4.5[1m]", AgentModel.haiku4dot5At200K),
         ("claude-haiku-4-5-20251001[1m]", AgentModel.haiku4dot5At200K),
-        ("haiku[1m]", AgentModel.haiku4dot5At200K),
+        ("haiku[1m]", AgentModel.haiku5dot5),
+        ("claude-opus-5-6[1m]", AgentModel.opus5dot6),
+        ("claude-sonnet-5-6[1m]", AgentModel.sonnet5dot6),
     ])
     func recognizingResolvesAContextSuffix(
         reported: String,
@@ -95,8 +99,8 @@ struct ModelEffortCommandTests {
     }
 
     @Test func fableHasNoDistinctOneMillionVariant() {
-        #expect(AgentModel.recognizing("fable[1m]") == .fable5dot1)
-        #expect(AgentModel.fable5dot1.id == "claude-fable-5-1")
+        #expect(AgentModel.recognizing("fable[1m]") == .fable5dot2)
+        #expect(AgentModel.fable5dot2.id == "claude-fable-5-2")
     }
 
     /// The top-level entries themselves are aliases the CLI resolves, so
@@ -110,6 +114,27 @@ struct ModelEffortCommandTests {
 
     /// The CLI echoes back whatever ID it was given, including one this build
     /// has never heard of, so an unknown ID has to survive rather than vanish.
+    @Test(arguments: [
+        ("opus", "opus[1m]"),
+        (" Sonnet ", "sonnet[1m]"),
+        ("haiku", "haiku"),
+        ("fable", "fable"),
+        ("opus 5.5", "claude-opus-5-5"),
+        ("claude-opus-5-5", "claude-opus-5-5"),
+        ("claude-opus-9", "claude-opus-9")
+    ])
+    func aChildSessionKeepsAShortModelNameAsAnAlias(name: String, token: String) throws {
+        let request = try StartSessionRequest.parse([
+            "initiation": .string("user_asked"), "title": .string("T"), "prompt": .string("P"),
+            "background": .string(String(repeating: "b", count: 80)), "model": .string(name)
+        ]).get()
+        #expect(request.model?.token == token)
+    }
+
+    @Test func requestedLeavesOtherProvidersNamesAlone() {
+        #expect(AgentModel.requested("opus", provider: .codex)?.token == "opus")
+    }
+
     @Test func recognizingRoundTripsAnUnknownID() throws {
         let model = try #require(AgentModel.recognizing("claude-newthing-9"))
         #expect(model.id == "claude-newthing-9")
@@ -127,7 +152,7 @@ struct ModelEffortCommandTests {
     @Test(arguments: [
         ("Opus 5", "claude-opus-5"),
         ("Sonnet 5", "claude-sonnet-5"),
-        ("Fable 5", "claude-fable-5-1"),
+        ("Fable 5", "claude-fable-5"),
     ])
     func recognizingMapsDisplayNames(reported: String, expectedID: String) {
         #expect(AgentModel.recognizing(reported)?.id == expectedID)
@@ -200,7 +225,9 @@ struct ModelEffortCommandTests {
         (AgentModel.opus, "Opus"),
         (AgentModel.sonnet, "Sonnet"),
         (AgentModel.haiku, "Haiku"),
+        (AgentModel.opus5dot6, "Opus 5.6"),
         (AgentModel.opus5dot5, "Opus 5.5"),
+        (AgentModel.sonnet5dot6, "Sonnet 5.6"),
         (AgentModel.opus5, "Opus 5"),
         (AgentModel.sonnet5, "Sonnet 5"),
         (AgentModel.fable5dot1, "Fable 5.1"),
@@ -211,15 +238,19 @@ struct ModelEffortCommandTests {
     }
 
     /// The primary menu is Default/Fable/Opus/Sonnet/Haiku; More holds each
-    /// specific version, plus the prior-generation Opus kept reachable after
-    /// Opus 5.5 took the top-level slot. Haiku appears once, at its bare
-    /// ID — it has no 1M variant on this subscription.
+    /// specific version.
     @Test func moreHoldsExactlyTheVersionedModels() {
         #expect(AgentModel.more.map(\.id) == [
+            "claude-opus-5-6",
             "claude-opus-5-5",
             "claude-opus-5",
+            "claude-sonnet-5-6",
+            "claude-sonnet-5-5",
             "claude-sonnet-5",
+            "claude-fable-5-2",
             "claude-fable-5-1",
+            "claude-fable-5",
+            "claude-haiku-5-5",
             "claude-haiku-4-5-20251001",
         ])
     }
@@ -227,13 +258,20 @@ struct ModelEffortCommandTests {
     /// 200,000 and 1,000,000 are the exact figures a real `modelUsage` entry
     /// reports for a 200K and a 1M model, per `basic.ndjson`
     /// (`StreamJSONDecoderTests.largestContextWindowPicksTheMaxAcrossModelUsage`).
-    /// Haiku 4.5 is 200K; every other preset, Haiku 5.5 included, is 1M.
+    /// The per-model figures are the "Model aliases" measurements in
+    /// docs/headless-protocol.md.
     @Test(arguments: [
         (AgentModel.fable, 1_000_000),
         (AgentModel.opus, 1_000_000),
         (AgentModel.sonnet, 1_000_000),
         (AgentModel.haiku, 1_000_000),
         (AgentModel(unrecognizedID: "claude-haiku-5-5"), 1_000_000),
+        (AgentModel.opus5dot6, 1_000_000),
+        (AgentModel.sonnet5dot6, 1_000_000),
+        (AgentModel(unrecognizedID: "opus"), 1_000_000),
+        (AgentModel(unrecognizedID: "claude-opus-5-6[1m]"), 1_000_000),
+        (AgentModel(unrecognizedID: "claude-opus-4-6"), 200_000),
+        (AgentModel(unrecognizedID: "claude-opus-4-6[1m]"), 1_000_000),
         (AgentModel.opus5dot5, 1_000_000),
         (AgentModel.opus5, 1_000_000),
         (AgentModel.sonnet5, 1_000_000),

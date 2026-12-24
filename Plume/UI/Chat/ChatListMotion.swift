@@ -51,7 +51,8 @@ enum ChatListMotion {
     /// position within the row, and a new piece past the old row's last
     /// grows in like any arrival. The toggle row of the turn the old row
     /// opened hands off to the new row's, since the turn's key is the id of
-    /// the message that opened it.
+    /// the message that opened it, and so does the toggle row of a folded
+    /// message, which a different fold would otherwise pair with text.
     ///
     /// The working indicator also hands off to the live group
     /// when the group replaces it, so the line stays put rather than
@@ -81,10 +82,15 @@ enum ChatListMotion {
         }.compactMap(rows)
 
         for (old, new) in pairs(departed: departed, arrived: arrived) {
-            let oldPieces = previous.filter { $0.messageID == old }.map(\.id)
-            let newPieces = current.filter { $0.messageID == new }.map(\.id)
+            let oldFoldToggle = ChatPieceSplitter.userMessageToggleID(old)
+            let newFoldToggle = ChatPieceSplitter.userMessageToggleID(new)
+            let oldPieces = previous.filter { $0.messageID == old && $0.id != oldFoldToggle }.map(\.id)
+            let newPieces = current.filter { $0.messageID == new && $0.id != newFoldToggle }.map(\.id)
             for (id, oldID) in zip(newPieces, oldPieces) {
                 handoffs[id] = oldID
+            }
+            if previousIDs.contains(oldFoldToggle), currentIDs.contains(newFoldToggle) {
+                handoffs[newFoldToggle] = oldFoldToggle
             }
             let oldToggle = ChatTurnCollapse.toggleID(old)
             let newToggle = ChatTurnCollapse.toggleID(new)

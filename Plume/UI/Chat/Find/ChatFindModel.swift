@@ -8,6 +8,7 @@ struct ChatFindCorpusInputs {
     var status: TaskStatus
     var hiddenToolUseIDs: Set<String>
     var expandedAgentMessages: Set<String>
+    var expandedUserMessages: Set<String> = []
     var dimensions: Dimensions
     var referenceRevision: Int
     var linkBase: URL?
@@ -26,6 +27,7 @@ struct ChatFindCorpusInputs {
             && teamKeys == other.teamKeys
             && hiddenToolUseIDs == other.hiddenToolUseIDs
             && expandedAgentMessages == other.expandedAgentMessages
+            && expandedUserMessages == other.expandedUserMessages
             && messages == other.messages
     }
 }
@@ -507,6 +509,7 @@ final class ChatFindModel {
             status: inputs.status,
             hiddenToolUseIDs: inputs.hiddenToolUseIDs,
             expandedAgentMessages: inputs.expandedAgentMessages,
+            expandedUserMessages: inputs.expandedUserMessages,
             turns: .empty,
             dimensions: inputs.dimensions,
             referenceRevision: inputs.referenceRevision,

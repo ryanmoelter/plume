@@ -17,21 +17,16 @@ nonisolated enum ClaudeCodeSettingsResolver {
         "\(NSHomeDirectory())/.claude/settings.json"
     }
 
-    /// `~/.claude/settings.local.json`, which overrides the shared file.
-    static var localSettingsPath: String {
-        "\(NSHomeDirectory())/.claude/settings.local.json"
+    /// The user-level `model` setting, as written. A project's settings, an
+    /// environment variable or a managed policy can override it, so
+    /// `ClaudeStartingModel` prefers the CLI's own answer. Claude Code reads
+    /// `settings.local.json` only from a project, never from `~/.claude`.
+    static func configuredModelID(settingsPath: String = defaultSettingsPath) -> String? {
+        settings(inFileAt: settingsPath).model
     }
 
-    /// The model a launch without `--model` lands on: `model` from the local
-    /// settings file, else the shared one. Nil when neither configures one, or
-    /// when the configured value names a model this UI has no case for.
-    static func resolvedDefaultModel(
-        settingsPath: String = defaultSettingsPath,
-        localSettingsPath: String = localSettingsPath
-    ) -> AgentModel? {
-        let configured = settings(inFileAt: localSettingsPath).model
-            ?? settings(inFileAt: settingsPath).model
-        return configured.flatMap(AgentModel.recognizing)
+    static func resolvedDefaultModel(settingsPath: String = defaultSettingsPath) -> AgentModel? {
+        configuredModelID(settingsPath: settingsPath).flatMap(AgentModel.recognizing)
     }
 
     /// `permissions.defaultMode` from the settings file, or nil when the file

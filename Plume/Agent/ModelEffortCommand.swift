@@ -73,49 +73,70 @@ nonisolated struct AgentModel: Identifiable, Hashable, Sendable {
     var token: String { id }
 
     /// The context window this model implies before any turn has reported
-    /// the real one. Every preset is 1M except Haiku 4.5, which has no 1M
-    /// variant on this subscription; Haiku 5.5 and the `haiku` alias (which
-    /// resolves to it) are 1M. Nil outside `selectable` and the Haiku 5.x IDs:
-    /// a model this build has never heard of assumes nothing.
+    /// the real one. Haiku 4.5 is 200K, and Opus 4.6 is unless its ID carries
+    /// `[1m]`; the other models measured in docs/headless-protocol.md are 1M.
+    /// Nil for a model this build has never heard of.
     var nominalContextWindow: Int? {
-        if id == AgentModel.haiku4dot5At200K.id { return 200_000 }
-        if id.lowercased().hasPrefix("claude-haiku-5-") { return 1_000_000 }
-        guard AgentModel.selectable.contains(where: { $0.id == id }) else { return nil }
-        return 1_000_000
+        let reported = id.lowercased()
+        let isSuffixed = reported.hasSuffix(AgentModel.contextSuffix)
+        let bare = isSuffixed ? String(reported.dropLast(AgentModel.contextSuffix.count)) : reported
+        if bare.hasPrefix("claude-haiku-4-5") { return 200_000 }
+        if bare == "claude-opus-4-6" { return isSuffixed ? 1_000_000 : 200_000 }
+        return AgentModel.oneMillionTokenIDs.contains(bare) ? 1_000_000 : nil
     }
+
+    private static let oneMillionTokenIDs: Set<String> = [
+        "opus", "fable", "sonnet", "haiku", "opusplan",
+        "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7",
+        "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5",
+        "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-sonnet-5",
+        "claude-haiku-5-5",
+    ]
 
     // MARK: - Presets
 
     /// The composer's top-level menu. Each sends the CLI's own alias and
     /// shows the bare family name; the CLI picks the current version, so
-    /// Plume tracks no version for this path. Haiku has no 1M variant on this
-    /// subscription (the beta 400s on `haiku[1m]`), so it sends the plain
-    /// alias rather than the `[1m]` form. See "Model aliases" in
+    /// Plume tracks no version for this path. The CLI refuses `haiku[1m]`, so
+    /// Haiku sends the plain alias. See "Model aliases" in
     /// docs/headless-protocol.md.
     static let fable = AgentModel(alias: "fable", label: "Fable")
     static let opus = AgentModel(alias: "opus[1m]", label: "Opus")
     static let sonnet = AgentModel(alias: "sonnet[1m]", label: "Sonnet")
     static let haiku = AgentModel(alias: "haiku", label: "Haiku")
 
-    /// Explicit versioned IDs the "More" submenu offers. Haiku 4.5 has no 1M
-    /// variant on this subscription, so it is offered only at its bare ID.
+    /// Explicit versioned IDs the "More" submenu offers.
+    static let opus5dot6 = AgentModel(id: "claude-opus-5-6")
     static let opus5dot5 = AgentModel(id: "claude-opus-5-5")
     static let opus5 = AgentModel(id: "claude-opus-5")
+    static let sonnet5dot6 = AgentModel(id: "claude-sonnet-5-6")
+    static let sonnet5dot5 = AgentModel(id: "claude-sonnet-5-5")
     static let sonnet5 = AgentModel(id: "claude-sonnet-5")
+    static let fable5dot2 = AgentModel(id: "claude-fable-5-2")
     static let fable5dot1 = AgentModel(id: "claude-fable-5-1")
+    static let fable5 = AgentModel(id: "claude-fable-5")
+    static let haiku5dot5 = AgentModel(id: "claude-haiku-5-5")
     static let haiku4dot5At200K = AgentModel(id: "claude-haiku-4-5-20251001")
 
     /// Versioned presets for when Claude Code cannot report its catalog.
     static let more: [AgentModel] = [
+        opus5dot6,
         opus5dot5,
         opus5,
+        sonnet5dot6,
+        sonnet5dot5,
         sonnet5,
+        fable5dot2,
         fable5dot1,
+        fable5,
+        haiku5dot5,
         haiku4dot5At200K
     ]
 
     /// Everything the menu can offer, top-level items first.
-    static let selectable: [AgentModel] = [fable, opus, sonnet, haiku] + more
+    static let selectable: [AgentModel] = familyAliases + more
+
+    private static let familyAliases: [AgentModel] = [fable, opus, sonnet, haiku]
 
     static let codexSelectable: [AgentModel] = [
         AgentModel(id: "gpt-6-astra", label: "Astra"),
@@ -174,15 +195,25 @@ nonisolated struct AgentModel: Identifiable, Hashable, Sendable {
         }
     }
 
+    /// The model to launch for a name someone asked for. Unlike `recognizing`,
+    /// a bare family name stays an alias, so the CLI picks its current version.
+    static func requested(_ name: String, provider: AgentProviderKind) -> AgentModel? {
+        let family = name.trimmingCharacters(in: .whitespaces)
+        if provider == .claudeCode,
+           let alias = familyAliases.first(where: { $0.label.caseInsensitiveCompare(family) == .orderedSame }) {
+            return alias
+        }
+        return recognizing(name, provider: provider)
+    }
+
     /// Short names and display strings the CLI or a statusline may report in
     /// place of a full ID, each mapped to the model a bare `--model` of that
     /// name runs on.
     private static let aliases: [String: AgentModel] = [
-        "fable": .fable5dot1, "fable 5": .fable5dot1, "fable 5.1": .fable5dot1, "claude-fable-5": .fable5dot1,
-        "opus": .opus5dot5, "opus 5.5": .opus5dot5,
-        "opus 5": .opus5,
-        "sonnet": .sonnet5, "sonnet 5": .sonnet5,
-        "haiku": .haiku4dot5At200K, "haiku 4.5": .haiku4dot5At200K
+        "fable": .fable5dot2, "fable 5.2": .fable5dot2, "fable 5.1": .fable5dot1, "fable 5": .fable5,
+        "opus": .opus5dot6, "opus 5.6": .opus5dot6, "opus 5.5": .opus5dot5, "opus 5": .opus5,
+        "sonnet": .sonnet5dot6, "sonnet 5.6": .sonnet5dot6, "sonnet 5.5": .sonnet5dot5, "sonnet 5": .sonnet5,
+        "haiku": .haiku5dot5, "haiku 5.5": .haiku5dot5, "haiku 4.5": .haiku4dot5At200K
     ]
 
     private static let contextSuffix = "[1m]"

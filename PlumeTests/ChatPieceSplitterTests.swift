@@ -71,9 +71,9 @@ struct ChatPieceSplitterTests {
 
         let hidden = pieces([message("m", .assistant, blocks)], hidden: ["t2"])
         #expect(hidden.map(\.id) == ["m/0", "m/2/0"])
-        // The prose still follows a tool call, so it keeps the full gap; the
+        // The prose still follows a tool call, so it keeps the section gap; the
         // hidden call in between neither takes space nor closes one up.
-        #expect(hidden[1].topInset == dimensions.messageBlockSpacing)
+        #expect(hidden[1].topInset == dimensions.toolSectionSpacing)
     }
 
     @Test func aToolResultLandingChangesOnlyItsOwnPiece() {
@@ -248,8 +248,8 @@ struct ChatPieceSplitterTests {
             direction: .from, peer: .subagent("a1"), name: "Explore: look", event: "Message"
         )))
         #expect(result[3].content == .agentMessageToggle(isExpanded: false))
-        #expect(result.filter { $0.collapsedTail != nil }.map(\.id) == ["m/0/2"])
-        #expect(result[2].collapsedTail == ChatPiece.CollapsedTail(lineLimit: nil))
+        #expect(result.filter { $0.collapsedTail != nil }.map(\.id) == ["m/0/1", "m/0/2"])
+        #expect(result[2].collapsedTail == ChatPiece.CollapsedTail(lineLimit: nil, part: .lower))
         #expect(result.dropLast().allSatisfy { $0.agentMessageKey == "m/0" })
         #expect(result.dropLast().allSatisfy { $0.wash == .agentBubble })
         #expect(result[3].segment == .last)
@@ -304,6 +304,142 @@ struct ChatPieceSplitterTests {
         #expect(result.count == 2)
         #expect(result.allSatisfy { $0.agentMessageKey == nil && $0.collapsedTail == nil })
         #expect(result.map(\.kindName) == ["markdown.paragraph", "agentPeer"])
+    }
+
+    // MARK: - Folding the user's own message
+
+    private func lines(_ count: Int) -> String {
+        (1...count).map { "Line \($0)." }.joined(separator: "\n\n")
+    }
+
+    private func userPieces(_ blocks: [ChatBlock], role: ChatMessage.Role = .user, expanded: Bool = false) -> [ChatPiece] {
+        ChatPieceSplitter.pieces(
+            for: [ChatMessage(id: "u", role: role, blocks: blocks, timestamp: Date(timeIntervalSince1970: 100))],
+            status: .awaitingReply,
+            hiddenToolUseIDs: [],
+            expandedUserMessages: expanded ? ["u"] : [],
+            dimensions: dimensions
+        )
+    }
+
+    @Test func aLongUserMessageFoldsToItsFirstTenLines() {
+        let result = userPieces([.markdown(lines(20))])
+        #expect(result.map(\.id) == (0..<10).map { "u/0/\($0)" } + ["u/toggle"])
+        #expect(result.last?.content == .userMessageToggle(isExpanded: false))
+        #expect(result.filter { $0.collapsedTail != nil }.map(\.id) == ["u/0/8", "u/0/9"])
+        #expect(result.allSatisfy { $0.wash == .bubble })
+        #expect(result.last?.segment == .last)
+    }
+
+    /// A one-line last piece is too short to carry a fade of two lines, so
+    /// the fade starts in the piece above it. The cut stays where it was.
+    @Test func aOneLineTailCarriesTheFadeIntoThePieceAbove() {
+        let result = userPieces([.markdown(lines(20))])
+        #expect(result.map(\.id) == (0..<10).map { "u/0/\($0)" } + ["u/toggle"])
+        #expect(result[8].collapsedTail == ChatPiece.CollapsedTail(part: .upper))
+        #expect(result[9].collapsedTail == ChatPiece.CollapsedTail(part: .lower))
+        #expect(result[..<8].allSatisfy { $0.collapsedTail == nil })
+    }
+
+    /// Three lines a paragraph: the fold shows three of them, and the last
+    /// carries the whole fade itself.
+    @Test func aTallTailCarriesTheFadeAlone() {
+        let paragraphs = (1...6).map { "First \($0).\nSecond \($0).\nThird \($0)." }.joined(separator: "\n\n")
+        let result = userPieces([.markdown(paragraphs)])
+        #expect(result.map(\.id) == ["u/0/0", "u/0/1", "u/0/2", "u/toggle"])
+        #expect(result.filter { $0.collapsedTail != nil }.map(\.id) == ["u/0/2"])
+        #expect(result[2].collapsedTail == ChatPiece.CollapsedTail(lineLimit: nil))
+    }
+
+    @Test func theFadeSplitsOnlyBelowItsLineSpan() {
+        typealias Tail = ChatPiece.CollapsedTail
+        #expect(Tail.fade(upperLines: 1, lastLines: 1, lineLimit: nil) == [Tail(part: .upper), Tail(part: .lower)])
+        #expect(Tail.fade(upperLines: 1, lastLines: Tail.fadeLines, lineLimit: nil) == [Tail()])
+        #expect(Tail.fade(upperLines: nil, lastLines: 1, lineLimit: nil) == [Tail()])
+        #expect(Tail.fade(upperLines: 1, lastLines: 4, lineLimit: 4) == [Tail(lineLimit: 4)])
+        #expect(Tail.fade(upperLines: 1, lastLines: 0, lineLimit: nil) == [Tail()])
+        #expect(Tail.fade(upperLines: 0, lastLines: 1, lineLimit: nil) == [Tail()])
+    }
+
+    /// Nine lines, a screenshot, then a five-line paragraph: the fold ends
+    /// on the image, which takes the fade whole rather than the lower half of
+    /// a split one.
+    @Test func anImageEndingTheFoldTakesTheWholeFade() {
+        let image = ChatImage(mediaType: "image/png", base64: "aW1hZ2U=")
+        let paragraph = (1...5).map { "Line \($0)." }.joined(separator: "\n")
+        let result = userPieces([.markdown(lines(9)), .image(image), .markdown(paragraph)])
+        let tails = result.filter { $0.collapsedTail != nil }
+        #expect(tails.map(\.kindName) == ["image"])
+        #expect(tails.first?.collapsedTail == ChatPiece.CollapsedTail())
+        #expect(result.last?.content == .userMessageToggle(isExpanded: false))
+    }
+
+    /// An image above a one-line last piece takes none of the fade.
+    @Test func anImageAboveAOneLineTailKeepsTheFadeOffIt() {
+        let image = ChatImage(mediaType: "image/png", base64: "aW1hZ2U=")
+        let result = userPieces([.markdown(lines(9)), .image(image), .markdown(lines(5))])
+        let tails = result.filter { $0.collapsedTail != nil }
+        #expect(tails.map(\.kindName) == ["markdown.paragraph"])
+        #expect(tails.first?.collapsedTail == ChatPiece.CollapsedTail())
+    }
+
+    @Test func anUnfoldedUserMessageShowsEveryPieceAndAHideRow() {
+        let result = userPieces([.markdown(lines(20))], expanded: true)
+        #expect(result.map(\.id) == (0..<20).map { "u/0/\($0)" } + ["u/toggle"])
+        #expect(result.last?.content == .userMessageToggle(isExpanded: true))
+        #expect(result.allSatisfy { $0.collapsedTail == nil })
+    }
+
+    /// The toggle row carries the footer in both states, and it copies every
+    /// line, not just the ones a fold leaves showing.
+    @Test func aFoldedUserMessageStillCopiesWhole() {
+        let text = lines(20)
+        for expanded in [false, true] {
+            let result = userPieces([.markdown(text)], expanded: expanded)
+            #expect(result.last?.messageCopySource == text)
+            #expect(result.last?.timestamp == Date(timeIntervalSince1970: 100))
+            #expect(result.dropLast().allSatisfy { $0.messageCopySource == nil && $0.timestamp == nil })
+        }
+    }
+
+    /// 13 lines is one short of the ten shown plus the four a fold must hide.
+    @Test func aShortUserMessageHasNoToggle() {
+        for expanded in [false, true] {
+            let result = userPieces([.markdown(lines(13))], expanded: expanded)
+            #expect(result.count == 13)
+            #expect(result.allSatisfy { $0.collapsedTail == nil })
+            #expect(!result.contains { $0.kindName == "userMessageToggle" })
+            #expect(result.last?.messageCopySource == lines(13))
+        }
+    }
+
+    @Test func onlyTheUserBubbleFolds() {
+        let assistant = userPieces([.markdown(lines(20))], role: .assistant)
+        #expect(assistant.count == 20)
+        #expect(!assistant.contains { $0.kindName == "userMessageToggle" || $0.collapsedTail != nil })
+
+        let injected = userPieces([.injected(.skill(name: "review"), text: lines(40))])
+        #expect(!injected.contains { $0.kindName == "userMessageToggle" })
+    }
+
+    /// Another agent's message folds behind its own toggle at three lines,
+    /// so the user's fold leaves it alone, even with all twenty lines open.
+    @Test func aUserMessageCarryingAnAgentMessageFoldsOnlyOnce() {
+        let result = agentPieces(longAgentMessage, expanded: true)
+        #expect(!result.contains { $0.kindName == "userMessageToggle" })
+        #expect(result.map(\.id) == (0..<20).map { "m/0/\($0)" } + ["m/0/toggle", "m/0"])
+    }
+
+    @Test func userMessageCollapseCutsAtTheLineLimit() {
+        #expect(!UserMessageCollapse.isCollapsible(lineCounts: [13]))
+        #expect(UserMessageCollapse.isCollapsible(lineCounts: [10, 4]))
+        #expect(UserMessageCollapse.cut(lineCounts: [4, 6, 5]) == (2, nil))
+        #expect(UserMessageCollapse.cut(lineCounts: [4, 4, 5]) == (3, 2))
+        // One line left over is too little to show, so the cut drops that piece.
+        #expect(UserMessageCollapse.cut(lineCounts: [9, 5]) == (1, nil))
+        #expect(UserMessageCollapse.cut(lineCounts: [30]) == (1, 10))
+        #expect(UserMessageCollapse.estimatedLines("a\n\nb", width: 700) == 2)
+        #expect(UserMessageCollapse.estimatedLines(String(repeating: "x", count: 250), width: 700) == 3)
     }
 
     /// Past three lines but not by enough to be worth a "Show more" row.
@@ -445,7 +581,7 @@ struct ChatPieceSplitterTests {
         #expect(listItems.count == 30)
         #expect(listItems.map(\.number) == Array(1...30))
         #expect(listItems.allSatisfy { $0.depth == 0 })
-        #expect(result.dropFirst().allSatisfy { $0.topInset == ChatBlockSpacing.listSegmentSpacing })
+        #expect(result.dropFirst().allSatisfy { $0.topInset == dimensions.listItemSpacing })
         // Segments of equal length, so a list just over the ceiling does not
         // end on a segment of one item.
         let lengths = Set(segments.map(\.items.count))
@@ -542,7 +678,7 @@ struct ChatPieceSplitterTests {
 
     @Test func blocksWithinAMessageSpaceByRole() {
         let user = pieces([message("m", .user, [.markdown("a"), .markdown("b")])])
-        #expect(user[1].topInset == ChatBlockSpacing.userBlockSpacing)
+        #expect(user[1].topInset == ChatBlockSpacing.bubbleBlockSpacing)
 
         let notice = pieces([message("m", .notice, [
             .notice(ChatNotice(kind: .info, title: "one", detail: nil)),
@@ -582,14 +718,22 @@ struct ChatPieceSplitterTests {
             [message("m", .assistant, [.markdown("hi")])],
             status: .working
         )
-        #expect(following.last?.topInset == dimensions.messageBlockSpacing)
+        #expect(following.last?.topInset == dimensions.toolSectionSpacing)
         let waiting = pieces([message("m", .assistant, [.markdown("hi")])], status: .waitingOnSubagents)
         #expect(waiting.last?.topInset == dimensions.workingIndicatorSpacing)
-        #expect(dimensions.workingIndicatorSpacing >= dimensions.messageSpacing)
+        #expect(dimensions.workingIndicatorSpacing > dimensions.toolSectionSpacing)
 
         let afterCall = pieces([message("m", .assistant, [toolCall("t1")])], status: .working)
         #expect(afterCall.map(\.id) == ["m/0", "working"])
-        #expect(afterCall.last?.topInset == dimensions.messageBlockSpacing)
+        #expect(afterCall.last?.topInset == dimensions.toolCallSpacing)
+        let waitingAfterCall = pieces([message("m", .assistant, [toolCall("t1")])], status: .waitingOnSubagents)
+        #expect(waitingAfterCall.last?.topInset == dimensions.toolCallSpacing)
+
+        let newMessage = pieces(
+            [message("m", .assistant, [toolCall("t1")]), message("n", .assistant, [])],
+            status: .working
+        )
+        #expect(newMessage.last?.topInset == dimensions.toolCallSpacing)
 
         let alone = pieces([message("m", .assistant, [])], status: .working)
         #expect(alone.map(\.id) == ["working"])
@@ -644,7 +788,7 @@ struct ChatPieceSplitterTests {
         )
         #expect(result.map(\.id) == ["m/0/0", "\(ChatStreamHandoff.unidentifiedLiveID)/0/0", "working"])
         #expect(result.map(\.segment) == [.single, .first, .last])
-        #expect(result[2].topInset == dimensions.messageBlockSpacing)
+        #expect(result[2].topInset == dimensions.toolSectionSpacing)
     }
 
     // MARK: - Reveal

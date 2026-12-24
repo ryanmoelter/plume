@@ -256,6 +256,16 @@ struct ChatOutlineTests {
         #expect(entry.pieceIDs.count > 1)
     }
 
+    @Test func aFoldedPromptsToggleJoinsItsEntry() throws {
+        let text = (1...20).map { "Line \($0)." }.joined(separator: "\n\n")
+        let result = outline([message("a", .user, [.markdown(text)])])
+
+        let entry = try #require(result.entries.first)
+        #expect(result.entries.count == 1)
+        #expect(entry.kind == .prompt("Line 1."))
+        #expect(entry.pieceIDs.contains(ChatPieceSplitter.userMessageToggleID("a")))
+    }
+
     @Test func anEntryScrollsToWhereItStarts() throws {
         let long = String(repeating: "Some words to wrap. ", count: 30)
         let all = pieces([message("a", .user, [.markdown("\(long)\n\n\(long)")])])

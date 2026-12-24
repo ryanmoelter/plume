@@ -17,6 +17,7 @@ struct ChatPageList: View, ThemedView {
     @State private var pieces: [ChatPiece] = []
     @State private var cache = ChatPieceCache()
     @State private var expandedAgentMessages: Set<String> = []
+    @State private var expandedUserMessages: Set<String> = []
     @State private var previousPieceIDs: [String] = []
     @State private var arrivals: Set<String> = []
     @State private var commands = ChatListCommands()
@@ -44,7 +45,8 @@ struct ChatPageList: View, ThemedView {
             paneFocus: paneFocus,
             commands: commands,
             initialPosition: initialPosition,
-            onToggleAgentMessage: toggleAgentMessage
+            onToggleAgentMessage: toggleAgentMessage,
+            onToggleUserMessage: toggleUserMessage
         )
         .onChange(of: messages, initial: true) { rebuildPieces() }
         .onChange(of: status) { rebuildPieces() }
@@ -75,6 +77,7 @@ struct ChatPageList: View, ThemedView {
             status: status,
             hiddenToolUseIDs: [],
             expandedAgentMessages: expandedAgentMessages,
+            expandedUserMessages: expandedUserMessages,
             dimensions: dimensions,
             referenceRevision: revision,
             linkBase: linkDirectory,
@@ -101,6 +104,16 @@ struct ChatPageList: View, ThemedView {
             commands.hold(pieceID: tail.id, overridingFollow: true)
         }
         expandedAgentMessages.formSymmetricDifference([key])
+        rebuildPieces()
+    }
+
+    private func toggleUserMessage(_ messageID: String) {
+        if expandedUserMessages.contains(messageID) {
+            commands.hold(pieceID: ChatPieceSplitter.userMessageToggleID(messageID), overridingFollow: false)
+        } else if let tail = pieces.last(where: { $0.messageID == messageID && $0.collapsedTail != nil }) {
+            commands.hold(pieceID: tail.id, overridingFollow: false)
+        }
+        expandedUserMessages.formSymmetricDifference([messageID])
         rebuildPieces()
     }
 }

@@ -49,7 +49,8 @@ struct ChatPiece: Identifiable, Equatable {
     /// otherwise. Nil for a piece that is not markdown at all.
     var copySource: String?
     /// The markdown of every block in this piece's message, set only on the
-    /// message's last markdown piece so one footer copies the whole reply.
+    /// message's last markdown piece, or a folded user message's toggle row,
+    /// so one footer copies the whole message.
     var messageCopySource: String?
     /// When the message was sent, shown beside the copy button in the footer.
     /// Set on the same piece as `messageCopySource`, and nil where the
@@ -58,7 +59,7 @@ struct ChatPiece: Identifiable, Equatable {
     /// Set on every piece of another agent's message: the key its collapsed
     /// or expanded state is kept under, shared by all of the message's pieces.
     var agentMessageKey: String?
-    /// Set on the last piece a collapsed agent message shows.
+    /// Set on the last piece a collapsed agent or user message shows.
     var collapsedTail: CollapsedTail?
     /// Set on every piece of a turn's work and on its toggle row: the key
     /// `ChatTurnCollapse` keeps the turn's state under.
@@ -67,10 +68,35 @@ struct ChatPiece: Identifiable, Equatable {
     /// command's name.
     var accentedPrefix = 0
 
-    /// The last piece of a collapsed agent message: faded out toward the
-    /// "Show more" row, and clipped where it alone runs past the budget.
+    /// The end of a folded message: faded out toward the "Show more" row,
+    /// and clipped where one piece alone runs past the budget.
     struct CollapsedTail: Equatable {
         var lineLimit: Int?
+        var part: Part = .whole
+
+        /// Where a piece sits in the fade, which spans about `fadeLines`.
+        enum Part: Equatable {
+            case whole
+            /// The piece above a last piece too short to carry the fade,
+            /// where the fade starts.
+            case upper
+            /// A last piece too short to carry the fade, where it ends.
+            case lower
+        }
+
+        static let fadeLines = 2
+
+        /// The tails of a folded message's last one or two pieces, top to
+        /// bottom, for a last piece of `lastLines` under one of `upperLines`,
+        /// nil when nothing is above it. The fade splits only across two
+        /// pieces of text: an image has no lines, and fading one over its
+        /// whole height would all but hide it.
+        static func fade(upperLines: Int?, lastLines: Int, lineLimit: Int?) -> [CollapsedTail] {
+            guard let upperLines, upperLines > 0, (1..<fadeLines).contains(lastLines) else {
+                return [CollapsedTail(lineLimit: lineLimit)]
+            }
+            return [CollapsedTail(part: .upper), CollapsedTail(lineLimit: lineLimit, part: .lower)]
+        }
     }
 
     enum Content: Equatable {
@@ -88,6 +114,8 @@ struct ChatPiece: Identifiable, Equatable {
         case agentPeer(AgentPeerLink)
         /// "Show more" or "Hide message", closing a collapsible agent message.
         case agentMessageToggle(isExpanded: Bool)
+        /// "Show more" or "Hide message", closing the user's own long message.
+        case userMessageToggle(isExpanded: Bool)
         /// The row opening a stopped turn whose work it folds, "Worked for
         /// 1m 34s".
         case turnToggle(ChatTurnCollapse.Toggle)
@@ -167,6 +195,7 @@ struct ChatPiece: Identifiable, Equatable {
         case .slashCommandPrompt: "slashCommandPrompt"
         case .agentPeer: "agentPeer"
         case .agentMessageToggle: "agentMessageToggle"
+        case .userMessageToggle: "userMessageToggle"
         case .turnToggle: "turnToggle"
         case .turnGroup: "turnGroup"
         case .turnSummary: "turnSummary"

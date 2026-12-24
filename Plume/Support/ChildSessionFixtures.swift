@@ -68,7 +68,7 @@ enum ChildSessionFixtures {
             TitleStore.shared.setTitle(title, forTab: tab.id, source: .reply)
         }
         func newTask(_ agent: String, in folder: Folder) -> (WorkTask, TaskTab) {
-            let task = TaskStore.createTask(in: context, siblings: existing + tasks)
+            let task = TaskStore.createTask(in: context, siblings: existing + tasks, placement: .bottom)
             tasks.append(task)
             let tab = task.orderedTabs[0]
             place(tab, agent, in: folder)

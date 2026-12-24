@@ -14,6 +14,22 @@ struct ChatLayoutModelTests {
         ChatLayoutItem(id: id, topInset: top, bottomInset: bottom, estimatedHeight: height)
     }
 
+    // MARK: - Settled position
+
+    @Test func theSettledPositionCountsOnlyRemainingMeasuredRows() throws {
+        var model = ChatLayoutModel()
+        model.measurementWidth = 300
+        model.viewportHeight = 100
+        model.setItems([item("above", 40), item("row", 20), item("leaving", 500), item("reply", 10, top: 8), item("new", 70)])
+        let remaining: Set = ["above", "row", "reply"]
+        #expect(model.settledPosition(of: "row", among: remaining, isMeasured: model.hasMeasurement) == nil)
+
+        model.setTargetHeight(90, for: "reply", width: 300, generation: model.realize("reply"))
+        let settled = try #require(model.settledPosition(of: "row", among: remaining, isMeasured: model.hasMeasurement))
+        #expect(settled.top == 40)
+        #expect(settled.maxOffset == 58)
+    }
+
     // MARK: - Items
 
     @Test func aNewItemStartsWithTargetDisplayAndEstimateEqual() {

@@ -26,6 +26,8 @@ struct ChatPieceView: View, ThemedView {
     /// Collapses or expands the agent message keyed by the argument. Nil
     /// leaves every agent message as the splitter laid it out.
     var onToggleAgentMessage: ((String) -> Void)? = nil
+    /// Folds or unfolds the user message whose id is the argument.
+    var onToggleUserMessage: ((String) -> Void)? = nil
     /// Folds or unfolds the turn keyed by the argument, or the group whose
     /// piece id it is. Nil leaves every turn as the splitter laid it out.
     var onToggleTurn: ((String) -> Void)? = nil
@@ -49,7 +51,7 @@ struct ChatPieceView: View, ThemedView {
             content
                 .environment(\.chatReveal, piece.revealLength > 0 ? reveal : nil)
                 .revealGate(piece.revealLength == 0 ? reveal : nil)
-                .collapsedTail(piece.collapsedTail)
+                .collapsedTail(piece.collapsedTail, isAgentVoice: piece.isAgentVoice)
             footer
         }
             .environment(\.chatHugsContent, piece.wash.isBubble)
@@ -158,7 +160,7 @@ struct ChatPieceView: View, ThemedView {
         case let .listSegment(segment):
             ListSegmentView(segment: segment, isAgentVoice: piece.isAgentVoice)
         case let .thinking(text):
-            ThinkingRow(text: text)
+            ThinkingRow(text: text, key: piece.id)
         case let .toolCall(call, isPending):
             ToolCallRow(call: call, isPending: isPending, onOpenPlan: onOpenPlan)
         case let .injected(kind, text):
@@ -171,14 +173,28 @@ struct ChatPieceView: View, ThemedView {
             } else if kind == .limitContinue {
                 LimitContinueRow(text: text, key: piece.id)
             } else {
-                InjectedContentRow(kind: kind, text: text)
+                InjectedContentRow(kind: kind, text: text, key: piece.id)
             }
         case let .slashCommandPrompt(kind, text):
             SlashCommandPromptRow(kind: kind, text: text, key: piece.id)
         case let .agentPeer(link):
             AgentPeerRow(link: link)
         case let .agentMessageToggle(isExpanded):
-            AgentMessageToggleRow(isExpanded: isExpanded, key: piece.agentMessageKey ?? piece.id, toggle: agentMessageToggle)
+            MessageToggleRow(
+                isExpanded: isExpanded,
+                key: piece.agentMessageKey ?? piece.id,
+                showMoreID: AccessibilityID.agentMessageShowMore,
+                hideID: AccessibilityID.agentMessageHide,
+                toggle: agentMessageToggle
+            )
+        case let .userMessageToggle(isExpanded):
+            MessageToggleRow(
+                isExpanded: isExpanded,
+                key: piece.messageID,
+                showMoreID: AccessibilityID.userMessageShowMore,
+                hideID: AccessibilityID.userMessageHide,
+                toggle: userMessageToggle
+            )
         case let .turnToggle(toggle):
             ChatTurnRow(
                 label: toggle,
@@ -214,6 +230,12 @@ struct ChatPieceView: View, ThemedView {
     private var agentMessageToggle: (() -> Void)? {
         guard let key = piece.agentMessageKey, let onToggleAgentMessage else { return nil }
         return { onToggleAgentMessage(key) }
+    }
+
+    private var userMessageToggle: (() -> Void)? {
+        guard let onToggleUserMessage else { return nil }
+        let messageID = piece.messageID
+        return { onToggleUserMessage(messageID) }
     }
 
     private var turnToggle: (() -> Void)? {

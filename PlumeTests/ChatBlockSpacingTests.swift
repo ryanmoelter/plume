@@ -2,6 +2,10 @@ import Foundation
 import Testing
 @testable import Plume
 
+/// The gap between two chat rows follows what the rows are: a run of
+/// one-line rows sits tightest, the agent's text a block's gap apart and a
+/// section's gap from such a run, and a change of speaker takes the full gap,
+/// wherever the transcript splits messages.
 @MainActor
 struct ChatBlockSpacingTests {
     private let dimensions = Dimensions(bodySize: 13)
@@ -14,10 +18,10 @@ struct ChatBlockSpacingTests {
         ChatMessage(id: id, role: role, blocks: blocks, timestamp: nil)
     }
 
-    @Test func onlyTheToolCallBlockCollapses() {
+    @Test func callsAndThinkingJoinTheRunAndProseDoesNot() {
         #expect(ChatBlockSpacing.kind(of: toolCall()) == .toolCall)
+        #expect(ChatBlockSpacing.kind(of: .thinking("hm")) == .toolCall)
         #expect(ChatBlockSpacing.kind(of: .markdown("hi")) == .other)
-        #expect(ChatBlockSpacing.kind(of: .thinking("hm")) == .other)
     }
 
     @Test func firstAndLastRenderedKindReadTheEndsOfAMessage() {
@@ -32,6 +36,12 @@ struct ChatBlockSpacingTests {
         let empty = message(id: "c", role: .user, blocks: [])
         #expect(ChatBlockSpacing.firstRenderedKind(empty.blocks) == nil)
         #expect(ChatBlockSpacing.lastRenderedKind(empty.blocks) == nil)
+
+        #expect(ChatBlockSpacing.lastRenderedKind([.markdown("go")], role: .user) == .userOrNotice(endsInRun: false))
+        #expect(ChatBlockSpacing.lastRenderedKind(
+            [.injected(.systemNote, text: "note")], role: .user
+        ) == .userOrNotice(endsInRun: true))
+        #expect(ChatBlockSpacing.lastRenderedKind([], role: .notice) == nil)
     }
 
     @Test func consecutiveToolCallsSitTighterThanAnythingElse() {
@@ -45,26 +55,103 @@ struct ChatBlockSpacingTests {
             current: .toolCall,
             dimensions: dimensions
         ) == dimensions.toolCallSpacing)
-        #expect(dimensions.toolCallSpacing < dimensions.messageBlockSpacing)
-        #expect(dimensions.messageBlockSpacing < dimensions.messageSpacing)
     }
 
-    @Test func aToolCallMeetingAnythingElseKeepsTheFullGap() {
-        for (previous, current) in [
-            (ChatBlockSpacing.Kind.toolCall, ChatBlockSpacing.Kind.other),
-            (.other, .toolCall),
-            (.other, .other)
+    @Test func theAgentsTurnSpacesTheSameWithinAMessageAndAcrossMessages() {
+        for (previous, current, expected) in [
+            (ChatBlockSpacing.Kind.toolCall, ChatBlockSpacing.Kind.other, dimensions.toolSectionSpacing),
+            (.turnGroup, .other, dimensions.toolSectionSpacing),
+            (.other, .toolCall, dimensions.toolSectionSpacing),
+            (.other, .turnGroup, dimensions.toolSectionSpacing),
+            (.turnGroup, .toolCall, dimensions.toolCallSpacing),
+            (.toolCall, .turnGroup, dimensions.toolCallSpacing),
+            (.other, .other, dimensions.blockSpacing),
+            (.other, .bubbleOrMove, dimensions.toolSectionSpacing),
+            (.bubbleOrMove, .other, dimensions.toolSectionSpacing),
+            (.toolCall, .bubbleOrMove, dimensions.toolSectionSpacing),
+            (.bubbleOrMove, .toolCall, dimensions.toolSectionSpacing),
+            (.bubbleOrMove, .bubbleOrMove, dimensions.blockSpacing)
         ] {
             #expect(ChatBlockSpacing.blockTopInset(
                 previous: previous,
                 current: current,
                 dimensions: dimensions
-            ) == dimensions.messageBlockSpacing)
+            ) == expected)
             #expect(ChatBlockSpacing.rowTopInset(
                 previous: previous,
                 current: current,
                 dimensions: dimensions
+            ) == expected)
+        }
+    }
+
+    @Test func aChangeOfSpeakerTakesTheMessageGap() {
+        for current in [ChatBlockSpacing.Kind.toolCall, .other] {
+            #expect(ChatBlockSpacing.rowTopInset(
+                previous: .userOrNotice(endsInRun: false), current: current, dimensions: dimensions
             ) == dimensions.messageSpacing)
+        }
+        for previous in [ChatBlockSpacing.Kind.toolCall, .turnGroup, .other] {
+            for role in [ChatMessage.Role.user, .notice] {
+                #expect(ChatBlockSpacing.rowTopInset(
+                    previous: previous, current: .other, role: role, dimensions: dimensions
+                ) == dimensions.messageSpacing)
+            }
+        }
+    }
+
+    @Test func callAndProseAcrossTwoAssistantMessagesTakeTheSectionGap() {
+        let callThenProse = ChatBlockSpacing.rowTopInsets(
+            [
+                message(id: "a", role: .assistant, blocks: [.markdown("Looking"), toolCall(id: "1")]),
+                message(id: "b", role: .assistant, blocks: [.markdown("Found it")])
+            ],
+            dimensions: dimensions
+        )
+        #expect(callThenProse == [dimensions.verticalPadding, dimensions.toolSectionSpacing])
+        let proseThenCall = ChatBlockSpacing.rowTopInsets(
+            [
+                message(id: "a", role: .assistant, blocks: [.markdown("Looking")]),
+                message(id: "b", role: .assistant, blocks: [toolCall(id: "1")])
+            ],
+            dimensions: dimensions
+        )
+        #expect(proseThenCall == [dimensions.verticalPadding, dimensions.toolSectionSpacing])
+    }
+
+    @Test func userAndAssistantMessagesStayAMessageGapApart() {
+        let insets = ChatBlockSpacing.rowTopInsets(
+            [
+                message(id: "a", role: .assistant, blocks: [.markdown("Done")]),
+                message(id: "b", role: .user, blocks: [.markdown("Thanks")]),
+                message(id: "c", role: .assistant, blocks: [toolCall(id: "1")]),
+                message(id: "d", role: .user, blocks: [.markdown("Stop")])
+            ],
+            dimensions: dimensions
+        )
+        #expect(insets == [
+            dimensions.verticalPadding,
+            dimensions.messageSpacing,
+            dimensions.messageSpacing,
+            dimensions.messageSpacing
+        ])
+    }
+
+    @Test func thinkingBetweenCallsKeepsTheRun() {
+        let insets = ChatBlockSpacing.blockTopInsets(
+            [toolCall(id: "1"), .thinking("hm"), toolCall(id: "2"), .markdown("done")],
+            dimensions: dimensions
+        )
+        #expect(insets == [0, dimensions.toolCallSpacing, dimensions.toolCallSpacing, dimensions.toolSectionSpacing])
+    }
+
+    @Test func theGapsWidenFromTheRunToTheSectionToTheSpeaker() {
+        for size: CGFloat in [11, 13, 16, 28] {
+            let scale = Dimensions(bodySize: size)
+            #expect(scale.toolCallSpacing < scale.blockSpacing)
+            #expect(scale.blockSpacing < scale.toolSectionSpacing)
+            #expect(scale.toolSectionSpacing < scale.messageSpacing)
+            #expect(scale.toolSectionSpacing < scale.workingIndicatorSpacing)
         }
     }
 
@@ -98,7 +185,7 @@ struct ChatBlockSpacingTests {
             dimensions.verticalPadding,
             dimensions.messageSpacing,
             dimensions.toolCallSpacing,
-            dimensions.messageSpacing
+            dimensions.toolSectionSpacing
         ])
     }
 
@@ -160,7 +247,7 @@ struct ChatBlockSpacingTests {
             hiddenToolUseIDs: ["2"],
             dimensions: dimensions
         )
-        #expect(insets == [0, 0, dimensions.messageBlockSpacing])
+        #expect(insets == [0, 0, dimensions.toolSectionSpacing])
         #expect(ChatBlockSpacing.lastRenderedKind(blocks, hiddenToolUseIDs: ["2"]) == .other)
         #expect(ChatBlockSpacing.lastRenderedKind(
             [toolCall(id: "1"), toolCall(id: "2")],

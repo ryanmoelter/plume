@@ -11,6 +11,12 @@ enum TaskStore {
 
     // MARK: - Create
 
+    enum Placement {
+        case top
+        /// For seeding several tasks that should read in creation order.
+        case bottom
+    }
+
     /// `defaultsToRecentFolder` seeds the workspace from the last folder used,
     /// so a new task is ready to run in the place you were already working.
     /// Off by default: it reads `UserDefaults` and shells out to `git`, which
@@ -29,9 +35,10 @@ enum TaskStore {
         siblings: [WorkTask],
         defaultsToRecentFolder: Bool = false,
         inheritingFrom: WorkTask? = nil,
-        firstTab kind: TabKind = .agent
+        firstTab kind: TabKind = .agent,
+        placement: Placement = .top
     ) -> WorkTask {
-        let task = WorkTask(title: title, orderIndex: nextIndex(after: siblings), group: group)
+        let task = WorkTask(title: title, orderIndex: 0, group: group)
         let tab = TaskTab(kind: kind, orderIndex: 0, task: task)
         if kind == .agent { applyDefaultLaunchSettings(to: tab) }
         let directories = TabDirectoryStore.shared
@@ -49,7 +56,30 @@ enum TaskStore {
         context.insert(tab)
         task.tabs = [tab]
         selectTab(tab, in: task)
+        place(task, among: siblings, at: placement, in: context)
         return task
+    }
+
+    /// Orders a just-inserted task within its section. `siblings` holds at
+    /// least the section's unarchived tasks; other sections' are ignored.
+    /// Archived tasks shift too, so unarchiving one returns it to its place.
+    static func place(
+        _ task: WorkTask,
+        among siblings: [WorkTask],
+        at placement: Placement = .top,
+        in context: ModelContext
+    ) {
+        let archived = (try? context.fetch(
+            FetchDescriptor<WorkTask>(predicate: #Predicate { $0.isArchived })
+        )) ?? []
+        var seen: Set<ObjectIdentifier> = [ObjectIdentifier(task)]
+        let section = listed(siblings + archived)
+            .filter { $0.group?.id == task.group?.id && seen.insert(ObjectIdentifier($0)).inserted }
+            .sorted { $0.orderIndex < $1.orderIndex }
+        switch placement {
+        case .top: reindex([task] + section)
+        case .bottom: task.orderIndex = nextIndex(after: section)
+        }
     }
 
     static func applyDefaultLaunchSettings(to tab: TaskTab, from settings: AppSettings = .shared) {
@@ -1316,12 +1346,13 @@ enum TaskStore {
         siblings: [WorkTask]
     ) -> WorkTask? {
         guard tab.task != nil else { return nil }
-        let newTask = WorkTask(title: tab.displayTitle, orderIndex: nextIndex(after: siblings), group: group)
+        let newTask = WorkTask(title: tab.displayTitle, orderIndex: 0, group: group)
         context.insert(newTask)
         guard moveTab(tab, to: newTask) else {
             context.delete(newTask)
             return nil
         }
+        place(newTask, among: siblings, in: context)
         return newTask
     }
 
