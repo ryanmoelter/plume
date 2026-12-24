@@ -361,27 +361,10 @@ struct ChatTabView: View, ThemedView {
 
     /// Every pull request the info pane shows.
     private var shownRequests: InfoPaneFacts.ShownRequests {
-        let pullRequest = settings.showsPullRequestStatus
-            ? InfoPaneFacts.pullRequest(
-                state: PullRequestStore.shared.state(for: gitDirectory),
-                forge: PullRequestStore.shared.forge(for: gitDirectory),
-                ignoredChecks: PullRequestStore.shared.ignoredPendingChecks(for: gitDirectory),
-                headBranch: PullRequestStore.shared.pullRequestSource(for: gitDirectory)?.branch
-            ) {
-                PullRequestStore.shared.checkRollup(for: gitDirectory, of: $0)
-            }
-            : nil
-        var stack = InfoPaneFacts.stack(
-            snapshot: StackStore.shared.snapshot(for: gitDirectory),
-            pullRequests: settings.showsPullRequestStatus ? StackStore.shared.pullRequests(for: gitDirectory) : nil,
-            currentPullRequest: pullRequest.flatMap { if case .pullRequest(let pull) = $0.state { pull } else { nil } },
-            currentPullRequestSource: PullRequestStore.shared.pullRequestSource(for: gitDirectory),
-            repository: StackStore.shared.lookupIdentity(for: gitDirectory),
-            commonDirectory: StackStore.shared.commonDirectory(for: gitDirectory),
-            pullRequestsFailed: settings.showsPullRequestStatus && StackStore.shared.pullRequestLookupFailed(for: gitDirectory),
-            forge: StackStore.shared.forge(for: gitDirectory)
+        let pullRequest = settings.showsPullRequestStatus ? InfoPaneFacts.branchPullRequest(directory: gitDirectory) : nil
+        let stack = InfoPaneFacts.stack(
+            directory: gitDirectory, branch: pullRequest, showsPullRequests: settings.showsPullRequestStatus
         )
-        stack?.ignoredChecks = PullRequestStore.shared.ignoredPendingChecks(for: gitDirectory)
         let linked = settings.showsPullRequestStatus
             ? InfoPaneFacts.linkedPullRequests(
                 pinned: TaskStore.pinnedPullRequests(of: tab),

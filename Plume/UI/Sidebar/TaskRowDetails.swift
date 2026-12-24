@@ -25,17 +25,41 @@ enum TaskRowDetails {
         /// Carries its directory so the chip can ask the store for that
         /// repository's ignored checks, not the task's.
         case pullRequest(directory: String?, state: PullRequestFetchState)
-        /// A working Linear issue; a nil state means no fetch has been requested yet.
-        case linearIssue(identifier: String, state: LinearIssueFetchState?)
-        /// How many working issues the cap left out.
-        case linearOverflow(Int)
-        /// A pull request pinned to the task; a nil detail means GitHub has
-        /// not answered yet.
+        /// A working Linear issue with its pull requests as chips; a nil
+        /// state means no fetch has been requested yet.
+        case linearIssue(
+            identifier: String,
+            state: LinearIssueFetchState?,
+            requests: [InfoPanePullRequestItem] = [],
+            inStack: Bool = false
+        )
+        /// A pull request with a line of its own and its issues as chips:
+        /// one that names several issues, or a stack's.
+        case linkedPullRequest(InfoPanePullRequestItem, issues: [InfoPaneFacts.LinearIssueFacts] = [], inStack: Bool = false)
+        /// Heads a stack's lines, which follow it marked `inStack`.
+        case stack(trunk: String, count: Int)
+        /// A pull request pinned to the task that names none of its issues;
+        /// a nil detail means GitHub has not answered yet.
         case pinnedPullRequest(PullRequestReference, detail: LinkedPullRequestStore.Detail?)
-        /// How many pinned pull requests the cap left out.
-        case pinnedPullRequestOverflow(Int, forge: ForgeKind? = .github)
+        /// How many lines of linked work the cap left out.
+        case linkOverflow(Int, mark: OverflowMark = .mixed)
         /// An agent tab's subagents and background tasks, inside its group.
         case activity(tabID: UUID)
+
+        var isInStack: Bool {
+            switch self {
+            case .linearIssue(_, _, _, let inStack), .linkedPullRequest(_, _, let inStack): inStack
+            default: false
+            }
+        }
+    }
+
+    /// What the overflow line leads with: what it counts.
+    enum OverflowMark: Equatable {
+        case linear
+        /// Nil when the pull requests come from several forges.
+        case requests(ForgeKind?)
+        case mixed
     }
 
     /// One open directory of a task: where it is, what it is on, and its pull
@@ -48,17 +72,22 @@ enum TaskRowDetails {
         /// Nil until the lookup lands, which is why the header falls back to
         /// the directory's own name rather than waiting.
         var checkout: CheckoutFacts?
+        /// The linked work shows the pull request, under its issue or in
+        /// its stack, so it takes no line here.
+        var pullRequestInLinks = false
 
         init(
             directory: String?,
             branch: String? = nil,
             pullRequest: PullRequestFetchState? = nil,
-            checkout: CheckoutFacts? = nil
+            checkout: CheckoutFacts? = nil,
+            pullRequestInLinks: Bool = false
         ) {
             self.directory = directory
             self.branch = branch
             self.pullRequest = pullRequest
             self.checkout = checkout
+            self.pullRequestInLinks = pullRequestInLinks
         }
     }
 
@@ -302,6 +331,43 @@ enum TaskRowDetails {
         return (shared, agents)
     }
 
+    /// Which checkout's pull request each scope's links pair with its issues:
+    /// the task's, when every top-level agent works in one folder and the
+    /// task level shows its lines; otherwise each top-level agent's own,
+    /// and a child's when it works outside its parent's folder.
+    static func checkoutScopes(directories: [String?], parents: [Int?]) -> (task: String?, agents: [String?]) {
+        let topLevel = directories.indices.filter { parents[$0] == nil }
+        let topDirectories = Set(topLevel.map { directories[$0] })
+        let task = topDirectories.count == 1 ? topDirectories.first ?? nil : nil
+        let agents = directories.indices.map { index -> String? in
+            guard let parent = parents[index] else { return task == nil ? directories[index] : nil }
+            return directories[index] == directories[parent] ? nil : directories[index]
+        }
+        return (task, agents)
+    }
+
+    /// For each agent, whether its folder's pull request shows in the links
+    /// rather than in its directory lines: shown by the task's links, by its
+    /// own, or by its parent's in the same folder, whose line it would
+    /// otherwise repeat.
+    static func pullRequestInLinks(
+        directories: [String?],
+        parents: [Int?],
+        task: Set<String>,
+        agents: [Set<String>]
+    ) -> [Bool] {
+        var result: [Bool] = []
+        for index in directories.indices {
+            guard let directory = directories[index] else {
+                result.append(false)
+                continue
+            }
+            let inherited = parents[index].map { $0 < result.count && directories[$0] == directory && result[$0] } ?? false
+            result.append(task.contains(directory) || agents[index].contains(directory) || inherited)
+        }
+        return result
+    }
+
     /// The agent's status is the trailing badge's job, so it takes no line of
     /// its own.
     static func lines(groups: [DirectoryGroup]) -> [Line] {
@@ -475,94 +541,10 @@ enum TaskRowDetails {
                 accompaniedBy: group.pullRequest.flatMap(branchCompanion)
             ))
         }
-        if let pullRequest = group.pullRequest, showsPullRequestLine(pullRequest) {
+        if let pullRequest = group.pullRequest, !group.pullRequestInLinks, showsPullRequestLine(pullRequest) {
             lines.append(.pullRequest(directory: group.directory, state: pullRequest))
         }
         return lines
-    }
-
-    static let pinnedLineCap = 3
-
-    /// One line per item up to `cap`, then a count of the rest.
-    static func cappedLines<Item>(
-        _ items: [Item],
-        cap: Int = pinnedLineCap,
-        line: (Item) -> Line,
-        overflow: (Int) -> Line
-    ) -> [Line] {
-        var lines = items.prefix(cap).map(line)
-        if items.count > cap { lines.append(overflow(items.count - cap)) }
-        return lines
-    }
-
-    /// Mentioned issues never take a line. Ranked by `LinearIssueOrder` before
-    /// capping, so an open issue never hides behind a done one pinned earlier.
-    static func linearLines(
-        _ issues: [LinkedLinearIssue],
-        states: (String) -> LinearIssueFetchState?,
-        cap: Int = pinnedLineCap
-    ) -> [Line] {
-        let ranked = rankedByLinearType(
-            issues.filter { $0.role == .working },
-            stateType: { states($0.identifier)?.issue?.stateType }
-        )
-        return cappedLines(
-            ranked,
-            cap: cap,
-            line: { .linearIssue(identifier: $0.identifier, state: states($0.identifier)) },
-            overflow: Line.linearOverflow
-        )
-    }
-
-    /// Stable sort by `LinearIssueOrder.typeRank`, open issues first. Mirrors
-    /// `PullRequestStatusOrder.sorted`, which operates on a different element
-    /// type.
-    private static func rankedByLinearType<Element>(
-        _ elements: [Element],
-        stateType: (Element) -> LinearStateType?
-    ) -> [Element] {
-        elements.enumerated()
-            .map { (offset: $0.offset, element: $0.element, rank: LinearIssueOrder.typeRank(stateType($0.element))) }
-            .sorted { $0.rank != $1.rank ? $0.rank < $1.rank : $0.offset < $1.offset }
-            .map(\.element)
-    }
-
-    /// Leaves out a pull request a directory group already shows as its
-    /// branch's. Until every group's pull request has loaded, that is not
-    /// known, so no pinned line shows rather than one that may vanish. Ranked
-    /// by `PullRequestStatusOrder` before capping, so a merged or closed pull
-    /// request never hides an open one pinned later.
-    static func pinnedPullRequestLines(
-        _ pinned: [PullRequestReference],
-        groups: [DirectoryGroup],
-        details: (PullRequestReference) -> LinkedPullRequestStore.Detail?,
-        cap: Int = pinnedLineCap
-    ) -> [Line] {
-        // An agent with no folder has no pull request to wait for.
-        let groups = groups.filter { !($0.directory ?? "").isEmpty }
-        guard !pinned.isEmpty,
-              !groups.contains(where: { $0.pullRequest == nil || $0.pullRequest == .loading })
-        else { return [] }
-        let branchPullRequests = Set(groups.compactMap { group -> PullRequestReference? in
-            guard case .pullRequest(let pullRequest) = group.pullRequest, let url = pullRequest.url else { return nil }
-            return ConversationReferenceScanner.references(in: url).pullRequests.first
-        })
-        let ranked = PullRequestStatusOrder.sorted(
-            pinned.filter { !branchPullRequests.contains($0) },
-            summary: { reference in
-                guard case .pullRequest(let pull) = details(reference) else { return nil }
-                return PullRequestSummary(pull)
-            }
-        )
-        return cappedLines(
-            ranked,
-            cap: cap,
-            line: { .pinnedPullRequest($0, detail: details($0)) },
-            overflow: { count in
-                let forges = Set(ranked.suffix(count).map(\.forge))
-                return .pinnedPullRequestOverflow(count, forge: forges.count == 1 ? forges.first : nil)
-            }
-        )
     }
 
     /// The word standing in for an issue's state when there is none to show.
@@ -659,7 +641,7 @@ enum TaskRowDetails {
             case .agentHeader(let header):
                 owner = header.label
                 return nil
-            case .project, .branch, .pullRequest, .linearIssue, .pinnedPullRequest:
+            case .project, .branch, .pullRequest, .linearIssue, .pinnedPullRequest, .linkedPullRequest, .stack:
                 return owner
             default:
                 return nil
@@ -681,8 +663,10 @@ enum TaskRowDetails {
             case .agentHeader(let header):
                 owner = header.tabID.uuidString
                 return "agent \(owner)"
-            case .linearIssue(let identifier, _):
+            case .linearIssue(let identifier, _, _, _):
                 return owner == "task" ? "linear \(identifier)" : "linear \(owner) \(identifier)"
+            case .linkedPullRequest(let item, _, _):
+                return owner == "task" ? "request \(item.id)" : "request \(owner) \(item.id)"
             case .pinnedPullRequest(let reference, _):
                 return owner == "task" ? "pinned \(reference.id)" : "pinned \(owner) \(reference.id)"
             case .pullRequest(_, .pullRequest(let pullRequest)):
@@ -691,7 +675,8 @@ enum TaskRowDetails {
             case .project: kind = "project"
             case .branch: kind = "branch"
             case .pullRequest: kind = "pullRequest"
-            case .linearOverflow, .pinnedPullRequestOverflow, .activity: kind = "other"
+            case .stack: kind = "stack"
+            case .linkOverflow, .activity: kind = "other"
             }
             let slot = "\(owner) \(kind)"
             let ordinal = seen[slot, default: 0]
@@ -712,7 +697,7 @@ enum TaskRowDetails {
                 open.removeAll { $0.depth >= header.depth }
                 open.append((index, header.depth))
             case .project, .branch, .pullRequest, .activity,
-                 .linearIssue, .linearOverflow, .pinnedPullRequest, .pinnedPullRequestOverflow:
+                 .linearIssue, .linkedPullRequest, .stack, .pinnedPullRequest, .linkOverflow:
                 break
             default:
                 open = []
@@ -794,6 +779,12 @@ enum TaskRowDetails {
         return label
     }
 
+    private static func linearIssueAccessibilityText(_ identifier: String, state: LinearIssueFetchState?) -> String {
+        if let issue = state?.issue { return "Linear \(identifier), \(issue.stateName), \(issue.title)" }
+        if let word = linearStatusWord(state) { return "Linear \(identifier), \(word)" }
+        return "Linear \(identifier)"
+    }
+
     static func accessibilityText(_ line: Line, forgeForDirectory: (String?) -> ForgeKind? = { _ in nil }) -> String? {
         switch line {
         case .text(let text): text
@@ -809,19 +800,25 @@ enum TaskRowDetails {
                 .compactMap { $0 }.joined(separator: " ")
         case .pullRequest(let directory, let state):
             PullRequestChipContent.accessibilityText(for: state, forge: forgeForDirectory(directory))
-        case .linearIssue(let identifier, let state):
-            if let issue = state?.issue {
-                "Linear \(identifier), \(issue.stateName), \(issue.title)"
-            } else if let word = linearStatusWord(state) {
-                "Linear \(identifier), \(word)"
-            } else {
-                "Linear \(identifier)"
-            }
-        case .linearOverflow(let count): "\(count) more Linear issues"
+        case .linearIssue(let identifier, let state, let requests, _):
+            ([linearIssueAccessibilityText(identifier, state: state)]
+                + requests.map { request in
+                    [request.numberLabel, request.summary.map(PullRequestRowContent.accessibilityText)].compactMap { $0 }.joined(separator: " ")
+                })
+                .joined(separator: ", ")
+        case .linkedPullRequest(let item, let issues, _):
+            ([(item.forge == .gitlab ? "Merge request" : "Pull request") + " \(item.number)", item.summary?.title]
+                + (issues.isEmpty ? [] : ["for " + issues.map(\.identifier).joined(separator: " and ")]))
+                .compactMap { $0 }.joined(separator: ", ")
+        case .stack(_, let count): "Stack of \(count)"
         case .pinnedPullRequest(let reference, let detail):
             pinnedRequestAccessibilityText(reference, detail: detail)
-        case .pinnedPullRequestOverflow(let count, let forge):
-            "\(count) more \(forge?.requestNoun ?? "request")\(count == 1 ? "" : "s")"
+        case .linkOverflow(let count, let mark):
+            switch mark {
+            case .linear: "\(count) more Linear issues"
+            case .requests(let forge): "\(count) more \(forge?.requestNoun ?? "request")\(count == 1 ? "" : "s")"
+            case .mixed: "\(count) more"
+            }
         // The row's label speaks for every tab's activity at once.
         case .activity: nil
         }

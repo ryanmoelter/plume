@@ -1,0 +1,233 @@
+import Foundation
+import Testing
+@testable import Plume
+
+/// The sidebar pairs issues and pull requests the info pane's way: chips on
+/// an issue's line, a line of its own for a pull request with no issue or
+/// several, a stack's pull requests under one stack line, and one cap of six
+/// across issues and pull requests.
+@MainActor
+struct SidebarLinkedWorkTests {
+    private func linked(_ id: String, sources: Set<LinearLinkSource> = [.manual]) -> LinkedLinearIssue {
+        LinkedLinearIssue(identifier: id, role: .working, sources: sources, subagents: [], touchedByMainAgent: false)
+    }
+
+    private func ref(_ number: Int) -> PullRequestReference {
+        PullRequestReference(owner: "a", repo: "b", number: number)
+    }
+
+    private func entry(_ number: Int, title: String = "T", branch: String? = nil) -> MentionCandidate.PullRequestEntry {
+        MentionCandidate.PullRequestEntry(
+            number: number, title: title, url: ref(number).url, state: .open, isDraft: false, updatedAt: nil, headBranch: branch
+        )
+    }
+
+    private func pull(_ number: Int, title: String = "T") -> PullRequest {
+        PullRequest(number: number, state: .open, isDraft: false, url: ref(number).url, title: title)
+    }
+
+    private func checkout(
+        _ directory: String = "/a",
+        number: Int? = nil,
+        branch: String? = nil,
+        stack: InfoPaneFacts.StackFacts? = nil
+    ) -> SidebarLinkedWork.Checkout {
+        SidebarLinkedWork.Checkout(
+            directory: directory,
+            pullRequest: InfoPaneFacts.PullRequestFacts(
+                state: number.map { .pullRequest(pull($0)) } ?? .noPR, checkRollup: nil, forge: .github, headBranch: branch
+            ),
+            stack: stack
+        )
+    }
+
+    private func stack(_ branches: [(name: String, number: Int?)]) throws -> InfoPaneFacts.StackFacts {
+        var entries: StackBranches = [:]
+        var pulls: [String: PullRequest] = [:]
+        var parent = "main"
+        for (name, number) in branches {
+            entries[name] = StackEntry(parent: parent, base: "1")
+            if let number { pulls[name] = pull(number) }
+            parent = name
+        }
+        let snapshot = StackSnapshot(trunk: "main", current: branches[0].name, branches: entries, pushed: Set(pulls.keys))
+        return try #require(InfoPaneFacts.stack(snapshot: snapshot, pullRequests: pulls, forge: .github))
+    }
+
+    private func work(
+        _ issues: [LinkedLinearIssue],
+        pinned: [PullRequestReference] = [],
+        details: [Int: MentionCandidate.PullRequestEntry] = [:],
+        checkouts: [SidebarLinkedWork.Checkout] = []
+    ) -> SidebarLinkedWork.Result {
+        SidebarLinkedWork.lines(
+            issues: issues,
+            states: { _ in nil },
+            pinned: pinned,
+            details: { details[$0.number].map { .pullRequest($0) } },
+            checkouts: checkouts
+        )
+    }
+
+    /// `P-1(#1 #2)` is an issue with chips, `^#3{P-1 P-2}` a pull request
+    /// line with issue chips, `pin#4` a pinned line, `[stack 3]` a stack
+    /// line, `  ` a line inside it and `+2` the overflow.
+    private func outline(_ lines: [TaskRowDetails.Line]) -> [String] {
+        lines.map { line in
+            let indent = line.isInStack ? "  " : ""
+            switch line {
+            case .linearIssue(let id, _, let requests, _):
+                return indent + id + (requests.isEmpty ? "" : "(\(requests.map(\.numberLabel).joined(separator: " ")))")
+            case .linkedPullRequest(let item, let issues, _):
+                return indent + "^" + item.numberLabel + (issues.isEmpty ? "" : "{\(issues.map(\.identifier).joined(separator: " "))}")
+            case .pinnedPullRequest(let reference, _): return "pin" + reference.numberLabel
+            case .stack(_, let count): return "[stack \(count)]"
+            case .linkOverflow(let count, _): return "+\(count)"
+            default: return "?"
+            }
+        }
+    }
+
+    @Test func pullRequestsRideAsChipsOnTheirIssue() {
+        let result = work(
+            [linked("P-1"), linked("P-2")],
+            pinned: [ref(2), ref(3)],
+            details: [2: entry(2, branch: "p-1-more"), 3: entry(3, title: "P-2: Y")],
+            checkouts: [checkout(number: 1, branch: "p-1-x")]
+        )
+        #expect(outline(result.lines) == ["P-1(#1 #2)", "P-2(#3)"])
+        #expect(result.shownDirectories == ["/a"])
+    }
+
+    @Test func aPullRequestForNoIssueKeepsItsOwnLine() {
+        let result = work(
+            [linked("P-1")],
+            pinned: [ref(4)],
+            details: [4: entry(4, branch: "other")],
+            checkouts: [checkout(number: 1, branch: "unrelated")]
+        )
+        #expect(outline(result.lines) == ["P-1", "pin#4"])
+        // The checkout's own stays on its directory lines, under its branch.
+        #expect(result.shownDirectories.isEmpty)
+    }
+
+    @Test func aPullRequestForSeveralIssuesFlipsAndTakesTheOthersWithIt() {
+        let result = work(
+            [linked("P-1"), linked("P-2"), linked("P-3")],
+            pinned: [ref(5)],
+            details: [5: entry(5, branch: "p-2-only")],
+            checkouts: [checkout(number: 4, branch: "p-1-p-2-both")]
+        )
+        #expect(outline(result.lines) == ["^#4{P-1 P-2}", "^#5{P-2}", "P-3"])
+        #expect(result.shownDirectories == ["/a"])
+    }
+
+    @Test func aStackGroupsItsPullRequestsWithFlippedRowsInside() throws {
+        let stack = try stack([
+            ("p-1-model", 1), ("p-1-view", 2), ("p-2-p-3-both", 3), ("cleanup", 4), ("p-4-docs", nil),
+        ])
+        let result = work(
+            [linked("P-1"), linked("P-2"), linked("P-3"), linked("P-4"), linked("P-5")],
+            checkouts: [checkout(number: 1, branch: "p-1-model", stack: stack)]
+        )
+        // Graph order is top first, so the root's branch comes last.
+        #expect(outline(result.lines) == ["[stack 4]", "  P-4", "  ^#4", "  ^#3{P-2 P-3}", "  P-1(#2 #1)", "P-5"])
+        #expect(result.shownDirectories == ["/a"])
+    }
+
+    @Test func aStackOfOnePullRequestDoesNotGroup() throws {
+        let stack = try stack([("p-1-model", 1), ("p-1-view", nil)])
+        let result = work([linked("P-1")], checkouts: [checkout(number: 1, branch: "p-1-model", stack: stack)])
+        #expect(outline(result.lines) == ["P-1(#1)"])
+    }
+
+    @Test func anotherCheckoutsPullRequestKeepsTheStackOut() throws {
+        let stack = try stack([("p-1-model", 1), ("p-1-view", 2)])
+        let result = work(
+            [linked("P-1")],
+            checkouts: [checkout("/a", number: 1, branch: "p-1-model", stack: stack), checkout("/b", number: 9, branch: "p-1-other")]
+        )
+        #expect(outline(result.lines) == ["P-1(#1 #9)"])
+        #expect(result.shownDirectories == ["/a", "/b"])
+    }
+
+    @Test func theCapCountsIssuesAndPullRequestsTogether() {
+        let result = work(
+            (1...5).map { linked("P-\($0)", sources: [.manual]) } + [linked("P-6", sources: [.agent]), linked("P-7", sources: [.agent])],
+            pinned: [ref(20)],
+            details: [20: entry(20, branch: "other")]
+        )
+        // The pin and the user's issues keep their places; the agent's fold.
+        #expect(outline(result.lines) == ["P-1", "P-2", "P-3", "P-4", "P-5", "pin#20", "+2"])
+        #expect(result.lines.last == .linkOverflow(2, mark: .linear))
+    }
+
+    @Test func mixedOverflowNamesNeitherKind() {
+        let result = SidebarLinkedWork.lines(
+            issues: [linked("P-1", sources: [.agent])],
+            states: { _ in nil },
+            pinned: [ref(20)],
+            details: { _ in nil },
+            checkouts: [],
+            cap: 0
+        )
+        #expect(result.lines == [.linkOverflow(2, mark: .mixed)])
+    }
+
+    @Test func checkoutAndPinnedPullRequestsNameIssuesToAdd() throws {
+        let stack = try stack([("p-7-root", 1), ("p-8-top", 2)])
+        let requests = SidebarLinkedWork.requests(
+            checkouts: [checkout(number: 1, branch: "p-7-root", stack: stack)],
+            pinned: [ref(3), ref(4)],
+            details: { $0.number == 3 ? .pullRequest(entry(3, title: "P-9: fix")) : nil }
+        )
+        let added = LinearPullRequestMatcher.adding(requests, to: [linked("P-1")], teamKeys: ["P"])
+        #expect(added.map(\.identifier) == ["P-1", "P-7", "P-8", "P-9"])
+        #expect(added.allSatisfy { $0.role == .working })
+    }
+
+    @Test func theTaskPairsTheFolderEveryTopLevelAgentShares() {
+        let scopes = TaskRowDetails.checkoutScopes(directories: ["/a", "/a", "/a"], parents: [nil, nil, 0])
+        #expect(scopes.task == "/a")
+        #expect(scopes.agents == [nil, nil, nil])
+    }
+
+    @Test func eachAgentPairsItsOwnFolderWhenTheyDiffer() {
+        let scopes = TaskRowDetails.checkoutScopes(directories: ["/a", "/b", "/b", "/c"], parents: [nil, nil, 1, 1])
+        #expect(scopes.task == nil)
+        #expect(scopes.agents == ["/a", "/b", nil, "/c"])
+    }
+
+    @Test func aChildInItsParentsFolderDropsTheLineItsParentShowsInLinks() {
+        let inLinks = TaskRowDetails.pullRequestInLinks(
+            directories: ["/a", "/b", "/b", "/c"],
+            parents: [nil, nil, 1, 1],
+            task: [],
+            agents: [[], ["/b"], [], []]
+        )
+        #expect(inLinks == [false, true, true, false])
+    }
+
+    @Test func theTasksLinksTakeEveryAgentsLineInThatFolder() {
+        let inLinks = TaskRowDetails.pullRequestInLinks(
+            directories: ["/a", "/a", nil],
+            parents: [nil, nil, nil],
+            task: ["/a"],
+            agents: [[], [], []]
+        )
+        #expect(inLinks == [true, true, false])
+    }
+
+    @Test func aPullRequestShownInLinksTakesNoDirectoryLine() {
+        let state = PullRequestFetchState.pullRequest(pull(1))
+        let group = TaskRowDetails.DirectoryGroup(directory: "/a", branch: "x", pullRequest: state, pullRequestInLinks: true)
+        #expect(TaskRowDetails.lines(for: group) == [.project("a"), .branch("x")])
+    }
+
+    @Test func linkedPullRequestLinesHaveDistinctWipeKeysAndText() throws {
+        let result = work([linked("P-1"), linked("P-2")], checkouts: [checkout(number: 4, branch: "p-1-p-2")])
+        let line = try #require(result.lines.first)
+        #expect(TaskRowDetails.accessibilityText(line) == "Pull request 4, T, for P-1 and P-2")
+        #expect(TaskRowDetails.wipeKeys(result.lines) == ["request directory:/a"])
+    }
+}

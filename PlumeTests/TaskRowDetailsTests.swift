@@ -332,32 +332,21 @@ struct TaskRowLinearLinesTests {
         LinkedLinearIssue(identifier: id, role: role, sources: [.manual], subagents: [], touchedByMainAgent: false)
     }
 
-    @Test func linearLinesCapAtThreeWithAnOverflowCount() {
-        let lines = TaskRowDetails.linearLines(
-            [linked("PLUME-1"), linked("PLUME-2"), linked("PLUME-3"), linked("PLUME-4")],
-            states: { _ in nil }
-        )
-        #expect(lines == [
-            .linearIssue(identifier: "PLUME-1", state: nil),
-            .linearIssue(identifier: "PLUME-2", state: nil),
-            .linearIssue(identifier: "PLUME-3", state: nil),
-            .linearOverflow(1),
-        ])
+    private func lines(_ issues: [LinkedLinearIssue], states: (String) -> LinearIssueFetchState?) -> [TaskRowDetails.Line] {
+        SidebarLinkedWork.lines(issues: issues, states: states, pinned: [], details: { _ in nil }, checkouts: []).lines
     }
 
-    @Test func exactlyThreeIssuesHaveNoOverflowLine() {
-        let lines = TaskRowDetails.linearLines(
-            [linked("PLUME-1"), linked("PLUME-2"), linked("PLUME-3")],
-            states: { _ in nil }
-        )
-        #expect(lines.count == 3)
+    @Test func issuesCapAtSixWithAnOverflowCount() {
+        let lines = lines((1...7).map { linked("PLUME-\($0)") }, states: { _ in nil })
+        #expect(lines == (1...6).map { .linearIssue(identifier: "PLUME-\($0)", state: nil) } + [.linkOverflow(1, mark: .linear)])
+    }
+
+    @Test func exactlySixIssuesHaveNoOverflowLine() {
+        #expect(lines((1...6).map { linked("PLUME-\($0)") }, states: { _ in nil }).count == 6)
     }
 
     @Test func mentionedIssuesTakeNoLine() {
-        let lines = TaskRowDetails.linearLines(
-            [linked("PLUME-1", role: .mentioned), linked("PLUME-2")],
-            states: { _ in .loading }
-        )
+        let lines = lines([linked("PLUME-1", role: .mentioned), linked("PLUME-2")], states: { _ in .loading })
         #expect(lines == [.linearIssue(identifier: "PLUME-2", state: .loading)])
     }
 
@@ -374,7 +363,7 @@ struct TaskRowLinearLinesTests {
         let done = issue("PLUME-1", stateType: .completed)
         let started = issue("PLUME-2", stateType: .started)
         let unstarted = issue("PLUME-3", stateType: .unstarted)
-        let lines = TaskRowDetails.linearLines(
+        let lines = lines(
             [linked("PLUME-1"), linked("PLUME-2"), linked("PLUME-3")],
             states: { identifier in
                 switch identifier {
@@ -396,7 +385,7 @@ struct TaskRowLinearLinesTests {
     @Test func sameRankIssuesKeepLinkOrder() {
         let first = issue("PLUME-1", stateType: .unstarted)
         let second = issue("PLUME-2", stateType: .unstarted)
-        let lines = TaskRowDetails.linearLines(
+        let lines = lines(
             [linked("PLUME-1"), linked("PLUME-2")],
             states: { identifier in identifier == "PLUME-1" ? .issue(first) : .issue(second) }
         )
@@ -414,7 +403,7 @@ struct TaskRowLinearLinesTests {
             == "Linear PLUME-102, offline")
         #expect(TaskRowDetails.accessibilityText(.linearIssue(identifier: "PLUME-102", state: .noWorkspace))
             == "Linear PLUME-102, no workspace")
-        #expect(TaskRowDetails.accessibilityText(.linearOverflow(3)) == "3 more Linear issues")
+        #expect(TaskRowDetails.accessibilityText(.linkOverflow(3, mark: .linear)) == "3 more Linear issues")
     }
 
     @Test func eachFailureHasItsOwnWord() {
@@ -433,8 +422,12 @@ struct TaskRowPinnedPullRequestLinesTests {
         PullRequestReference(owner: "a", repo: "b", number: number)
     }
 
-    private func group(_ state: PullRequestFetchState?) -> TaskRowDetails.DirectoryGroup {
-        TaskRowDetails.DirectoryGroup(directory: "/a", pullRequest: state)
+    private func checkout(_ state: PullRequestFetchState?, directory: String = "/a") -> SidebarLinkedWork.Checkout {
+        SidebarLinkedWork.Checkout(
+            directory: directory,
+            pullRequest: state.map { InfoPaneFacts.PullRequestFacts(state: $0, checkRollup: nil, forge: .github) },
+            isLoading: state == nil || state == .loading
+        )
     }
 
     private func branchPullRequest(_ url: String) -> PullRequestFetchState {
@@ -448,26 +441,25 @@ struct TaskRowPinnedPullRequestLinesTests {
         )
     }
 
-    @Test func pinnedPullRequestsCapAtThreeWithAnOverflowCount() {
-        let lines = TaskRowDetails.pinnedPullRequestLines(
-            [ref(1), ref(2), ref(3), ref(4)],
-            groups: [],
-            details: { _ in nil }
-        )
-        #expect(lines == [
-            .pinnedPullRequest(ref(1), detail: nil),
-            .pinnedPullRequest(ref(2), detail: nil),
-            .pinnedPullRequest(ref(3), detail: nil),
-            .pinnedPullRequestOverflow(1),
-        ])
+    private func lines(
+        _ pinned: [PullRequestReference],
+        checkouts: [SidebarLinkedWork.Checkout] = [],
+        details: (PullRequestReference) -> LinkedPullRequestStore.Detail?,
+        cap: Int = SidebarLinkedWork.cap
+    ) -> [TaskRowDetails.Line] {
+        SidebarLinkedWork.lines(issues: [], states: { _ in nil }, pinned: pinned, details: details, checkouts: checkouts, cap: cap).lines
+    }
+
+    @Test func pinnedPullRequestsCapAtSixWithAnOverflowCount() {
+        let lines = lines((1...7).map(ref), details: { _ in nil })
+        #expect(lines == (1...6).map { .pinnedPullRequest(ref($0), detail: nil) } + [.linkOverflow(1, mark: .requests(.github))])
     }
 
     /// A merged pull request pinned first still drops behind open ones
     /// pinned later.
     @Test func openPullRequestsRankAheadOfMergedOnesRegardlessOfPinOrder() {
-        let lines = TaskRowDetails.pinnedPullRequestLines(
+        let lines = lines(
             [ref(1), ref(2), ref(3)],
-            groups: [],
             details: { reference in
                 switch reference.number {
                 case 1: .pullRequest(entry(1, .merged))
@@ -486,11 +478,7 @@ struct TaskRowPinnedPullRequestLinesTests {
 
     /// Two pull requests of the same rank keep their original pin order.
     @Test func sameRankPullRequestsKeepPinOrder() {
-        let lines = TaskRowDetails.pinnedPullRequestLines(
-            [ref(1), ref(2)],
-            groups: [],
-            details: { reference in .pullRequest(entry(reference.number, .open)) }
-        )
+        let lines = lines([ref(1), ref(2)], details: { reference in .pullRequest(entry(reference.number, .open)) })
         #expect(lines == [
             .pinnedPullRequest(ref(1), detail: .pullRequest(entry(1, .open))),
             .pinnedPullRequest(ref(2), detail: .pullRequest(entry(2, .open))),
@@ -500,9 +488,8 @@ struct TaskRowPinnedPullRequestLinesTests {
     /// An unresolved detail ranks as unknown, between open and closed, so it
     /// neither jumps ahead of open work nor hides behind it indefinitely.
     @Test func unresolvedDetailsRankBetweenOpenAndClosed() {
-        let lines = TaskRowDetails.pinnedPullRequestLines(
+        let lines = lines(
             [ref(1), ref(2), ref(3)],
-            groups: [],
             details: { reference in
                 switch reference.number {
                 case 1: .pullRequest(entry(1, .closed))
@@ -520,9 +507,9 @@ struct TaskRowPinnedPullRequestLinesTests {
     }
 
     @Test func theBranchsOwnPullRequestTakesNoSecondLine() {
-        let lines = TaskRowDetails.pinnedPullRequestLines(
+        let lines = lines(
             [ref(1), ref(2)],
-            groups: [group(branchPullRequest("https://github.com/A/B/pull/1")), group(.noPR)],
+            checkouts: [checkout(branchPullRequest("https://github.com/A/B/pull/1")), checkout(.noPR, directory: "/b")],
             details: { _ in .unavailable }
         )
         #expect(lines == [.pinnedPullRequest(ref(2), detail: .unavailable)])
@@ -530,11 +517,7 @@ struct TaskRowPinnedPullRequestLinesTests {
 
     @Test func pinnedLinesWaitForEveryBranchPullRequestToLoad() {
         for state in [nil, PullRequestFetchState.loading] {
-            let lines = TaskRowDetails.pinnedPullRequestLines(
-                [ref(1), ref(2)],
-                groups: [group(.noPR), group(state)],
-                details: { _ in nil }
-            )
+            let lines = lines([ref(1), ref(2)], checkouts: [checkout(.noPR), checkout(state, directory: "/b")], details: { _ in nil })
             #expect(lines.isEmpty)
         }
     }
@@ -549,10 +532,8 @@ struct TaskRowPinnedPullRequestLinesTests {
 
     @Test func pinOverflowNamesTheOmittedRequests() throws {
         let gitlab = PullRequestReference(owner: "a", repo: "b", number: 1, host: "gitlab.com")
-        let gitlabOverflow = TaskRowDetails.pinnedPullRequestLines([gitlab], groups: [], details: { _ in nil }, cap: 0)
-        let mixedOverflow = TaskRowDetails.pinnedPullRequestLines([gitlab, ref(1)], groups: [], details: { _ in nil }, cap: 0)
-        let gitlabLine = try #require(gitlabOverflow.last)
-        let mixedLine = try #require(mixedOverflow.last)
+        let gitlabLine = try #require(lines([gitlab], details: { _ in nil }, cap: 0).last)
+        let mixedLine = try #require(lines([gitlab, ref(1)], details: { _ in nil }, cap: 0).last)
         #expect(TaskRowDetails.accessibilityText(gitlabLine) == "1 more merge request")
         #expect(TaskRowDetails.accessibilityText(mixedLine) == "2 more requests")
     }
@@ -564,7 +545,7 @@ struct TaskRowPinnedPullRequestLinesTests {
         #expect(TaskRowDetails.accessibilityText(.pinnedPullRequest(ref(4), detail: .pullRequest(entry)))
             == "Pull request 4, Fix it")
         #expect(TaskRowDetails.accessibilityText(.pinnedPullRequest(ref(4), detail: nil)) == "Pull request 4")
-        #expect(TaskRowDetails.accessibilityText(.pinnedPullRequestOverflow(2)) == "2 more pull requests")
+        #expect(TaskRowDetails.accessibilityText(.linkOverflow(2, mark: .requests(.github))) == "2 more pull requests")
     }
 }
 
@@ -692,8 +673,8 @@ struct TaskRowAgentLinesTests {
     @Test func taskLinesSitBetweenTheSharedLinesAndTheFirstHeader() {
         let first = agent("One", "/Users/me/Plume", branch: "main")
         let second = agent("Two", "/Users/me/Plume", branch: "dev")
-        #expect(TaskRowDetails.lines(agents: [first, second], taskLines: [.linearOverflow(2)]) == [
-            .project("Plume"), .linearOverflow(2),
+        #expect(TaskRowDetails.lines(agents: [first, second], taskLines: [.linkOverflow(2)]) == [
+            .project("Plume"), .linkOverflow(2),
             .agentHeader(first.header), .branch("main", accompaniedBy: nil),
             .agentHeader(second.header), .branch("dev", accompaniedBy: nil),
         ])
@@ -701,22 +682,6 @@ struct TaskRowAgentLinesTests {
 
     @Test func repeatedTitlesAreNumberedOnEveryCopy() {
         #expect(TaskRowDetails.distinctLabels(["Chat", "Fix", "Chat", "Chat"]) == ["Chat #1", "Fix", "Chat #2", "Chat #3"])
-    }
-
-    /// An agent with no folder never gets a pull request, so waiting on it
-    /// would hide pinned lines forever.
-    @Test func pinnedLinesIgnoreGroupsWithoutADirectory() {
-        let reference = PullRequestReference(owner: "a", repo: "b", number: 7)
-        let lines = TaskRowDetails.pinnedPullRequestLines(
-            [reference],
-            groups: [
-                TaskRowDetails.DirectoryGroup(directory: "/a", pullRequest: .noPR),
-                TaskRowDetails.DirectoryGroup(directory: nil),
-                TaskRowDetails.DirectoryGroup(directory: ""),
-            ],
-            details: { _ in nil }
-        )
-        #expect(lines == [.pinnedPullRequest(reference, detail: nil)])
     }
 
     @Test func theHeaderReachesTheAccessibilityLabel() {
@@ -754,7 +719,7 @@ struct TaskRowAgentLinesTests {
                 agent("One", "/Users/me/Plume", branch: "main"),
                 agent("Two", "/Users/me/Plume", branch: "dev"),
             ],
-            taskLines: [.linearOverflow(2)]
+            taskLines: [.linkOverflow(2)]
         )
         #expect(TaskRowDetails.agentGroupNesting(lines) == [[], [], [2], [2], [4], [4]])
     }
@@ -872,7 +837,7 @@ struct TaskRowAgentLinesTests {
     }
 
     @Test func aOneAgentRowHasNoGroups() {
-        let lines: [TaskRowDetails.Line] = [.project("Plume"), .branch("main"), .linearOverflow(1)]
+        let lines: [TaskRowDetails.Line] = [.project("Plume"), .branch("main"), .linkOverflow(1)]
         #expect(TaskRowDetails.agentGroupNesting(lines) == [[], [], []])
     }
 
@@ -882,6 +847,6 @@ struct TaskRowAgentLinesTests {
             == "agent: One; worktree; \(PullRequestChipContent.accessibilityText(for: open) ?? "")")
         #expect(TaskRowDetails.controlValue(.pullRequest(directory: "/Users/me/Plume", state: open), owner: nil)
             == "directory: /Users/me/Plume")
-        #expect(TaskRowDetails.controlLabel(.linearOverflow(2)) == nil)
+        #expect(TaskRowDetails.controlLabel(.linkOverflow(2)) == nil)
     }
 }

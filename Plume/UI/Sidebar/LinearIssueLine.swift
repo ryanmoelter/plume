@@ -1,10 +1,12 @@
 import SwiftUI
 
 /// A working Linear issue under a task's name: logo, state glyph, title,
-/// identifier. The title gives way first, so the identifier always shows.
+/// identifier, then its pull requests as chips. The title gives way first,
+/// so the identifier and the chips always show.
 struct LinearIssueLine: View {
     let identifier: String
     let state: LinearIssueFetchState?
+    var requests: [InfoPanePullRequestItem] = []
     /// The agent header the line sits under, which tells a driver apart the
     /// same issue under two agents.
     var owner: String? = nil
@@ -43,6 +45,7 @@ struct LinearIssueLine: View {
                     .emphasis(.secondary)
                     .help(reason)
             }
+            SidebarRequestChips(requests: requests, issue: identifier)
         }
         .help(state?.issue.map { "\($0.stateName): \($0.title)" } ?? "")
         .plumeID(

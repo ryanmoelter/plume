@@ -25,27 +25,12 @@ struct LinkedRequestChip: View, ThemedView {
 
     var body: some View {
         Button(action: expand) {
-            HStack(spacing: 3) {
-                leading
-                Text(verbatim: model.label)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .fontWeight(model.isCurrent ? .semibold : nil)
-                    .emphasis(model.isCurrent ? .primary : .secondary)
-                if let summary = model.summary {
-                    ForEach(PullRequestRowContent.trailing(summary), id: \.role) { PullRequestGlyphImage(glyph: $0) }
-                }
-                if model.needsRestack {
-                    Image(systemName: StackGraphLayout.restackSymbol)
-                        .emphasis(.subtle)
-                        .help(StackGraphLayout.restackRowHelp)
-                }
-            }
-            .imageScale(.small)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(isHovering ? colors.selection.opacity(0.2) : colors.surfaceTint, in: .capsule)
-            .contentShape(.capsule)
+            RequestChipContent(model: model)
+                .imageScale(.small)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(isHovering ? colors.selection.opacity(0.2) : colors.surfaceTint, in: .capsule)
+                .contentShape(.capsule)
         }
         .buttonStyle(.plain)
         .contextMenu { RowMenuItems(entries: model.menuEntries) }
@@ -59,6 +44,32 @@ struct LinkedRequestChip: View, ThemedView {
                 + (model.needsRestack ? ["restack"] : [])).joined(separator: " "),
             invoke: expand
         )
+    }
+
+}
+
+/// A pull request chip's marks, wherever it is drawn: its status, its
+/// number, then the checks and review glyphs the status did not take.
+struct RequestChipContent: View {
+    let model: LinkedRequestChip.Model
+
+    var body: some View {
+        HStack(spacing: 3) {
+            leading
+            Text(verbatim: model.label)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .fontWeight(model.isCurrent ? .semibold : nil)
+                .emphasis(model.isCurrent ? .primary : .secondary)
+            if let summary = model.summary {
+                ForEach(PullRequestRowContent.trailing(summary), id: \.role) { PullRequestGlyphImage(glyph: $0) }
+            }
+            if model.needsRestack {
+                Image(systemName: StackGraphLayout.restackSymbol)
+                    .emphasis(.subtle)
+                    .help(StackGraphLayout.restackRowHelp)
+            }
+        }
     }
 
     @ViewBuilder
@@ -76,14 +87,17 @@ struct LinkedRequestChip: View, ThemedView {
 }
 
 extension LinkedRequestChip.Model {
-    init(_ item: InfoPanePullRequestItem, menuEntries: [RowMenu.Entry]) {
+    /// `expands` says a click shows the issue's pull requests, which the
+    /// tooltip then says too.
+    init(_ item: InfoPanePullRequestItem, menuEntries: [RowMenu.Entry], expands: Bool = true) {
+        let tooltip = PullRequestRowContent.tooltip(
+            item.summary, number: item.number, forgeName: PullRequestMenuEntries.forgeName(item.forge)
+        )
         self.init(
             id: item.id,
             label: item.numberLabel,
             summary: item.summary,
-            help: PullRequestRowContent.tooltip(
-                item.summary, number: item.number, forgeName: PullRequestMenuEntries.forgeName(item.forge)
-            ) + "\n" + Self.expandHint(item.forge ?? .github),
+            help: expands ? tooltip + "\n" + Self.expandHint(item.forge ?? .github) : tooltip,
             menuEntries: menuEntries
         )
     }
@@ -213,17 +227,12 @@ struct LinkedIssueChip: View, ThemedView {
 
     var body: some View {
         Button(action: expand) {
-            HStack(spacing: 3) {
-                glyph
-                Text(verbatim: issue.identifier)
-                    .lineLimit(1)
-                    .emphasis(.secondary)
-            }
-            .imageScale(.small)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(isHovering ? colors.selection.opacity(0.2) : colors.surfaceTint, in: .capsule)
-            .contentShape(.capsule)
+            IssueChipContent(issue: issue)
+                .imageScale(.small)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(isHovering ? colors.selection.opacity(0.2) : colors.surfaceTint, in: .capsule)
+                .contentShape(.capsule)
         }
         .buttonStyle(.plain)
         .contextMenu { RowMenuItems(entries: IssueRow.menuEntries(issue: issue, showsBubble: showsBubble, actions: actions, openIssueTab: openIssueTab)) }
@@ -239,6 +248,22 @@ struct LinkedIssueChip: View, ThemedView {
 
     static func label(_ identifier: String, under requestLabel: String) -> String {
         "\(identifier) on \(requestLabel)"
+    }
+
+}
+
+/// An issue chip's marks, wherever it is drawn: its status, then its
+/// identifier.
+struct IssueChipContent: View {
+    let issue: InfoPaneFacts.LinearIssueFacts
+
+    var body: some View {
+        HStack(spacing: 3) {
+            glyph
+            Text(verbatim: issue.identifier)
+                .lineLimit(1)
+                .emphasis(.secondary)
+        }
     }
 
     @ViewBuilder
