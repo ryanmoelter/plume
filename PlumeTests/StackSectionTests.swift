@@ -992,6 +992,20 @@ struct StackStoreTests {
         answered.reset()
     }
 
+    @Test func oneOrNoPushedBranchDecidesWhetherAStackAwaits() async {
+        for (pushed, branches, awaits) in [(["d"], nil, true), ([], nil, false), (["d"], ["d"], false)] as [(Set<String>, Set<String>?, Bool)] {
+            var load = Self.load
+            load.snapshot?.pushed = pushed
+            if let branches { load.snapshot?.branches = Self.load.snapshot?.branches.filter { branches.contains($0.key) } ?? [:] }
+            let store = StackStore(load: { [load] _, _ in load }, client: { _, _ in StallingForgeClient() }, pollScheduler: ManualTimeoutScheduler())
+            store.configuration = { ProjectsConfiguration() }
+            store.watch("/repo", fetchesPullRequests: true)
+            for _ in 0..<1000 where store.snapshot(for: "/repo") == nil { await Task.yield() }
+            #expect(store.awaitsStackPullRequests(for: "/repo") == awaits)
+            store.reset()
+        }
+    }
+
     @Test func withNothingPushedTheForgeIsNeverAsked() async {
         var load = Self.load
         load.snapshot?.pushed = []

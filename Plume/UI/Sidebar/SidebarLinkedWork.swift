@@ -143,11 +143,14 @@ enum SidebarLinkedWork {
         func isOwn(_ item: InfoPanePullRequestItem) -> Bool {
             ownIDs.contains(item.id) || item.url.map { ownURLs.contains($0.absoluteString) } == true
         }
+        /// The stack knows the checked-out branch before the checkout's own
+        /// pull request has loaded.
+        func leads(_ item: InfoPanePullRequestItem) -> Bool { item.isCurrent || isOwn(item) }
         for index in entries.indices {
             if entries[index].isCurrent || entries[index].requests.contains(where: isOwn) { entries[index].rank = Entry.ownRank }
             // First, so it is the last chip to fold.
             if case .linearIssue(let identifier, let state, let requests, let stack) = entries[index].line {
-                let ordered = requests.filter(isOwn) + requests.filter { !isOwn($0) }
+                let ordered = requests.filter(leads) + requests.filter { !leads($0) }
                 entries[index].line = .linearIssue(identifier: identifier, state: state, requests: ordered, stack: stack)
             }
         }
@@ -281,8 +284,9 @@ enum SidebarLinkedWork {
     }
 
     /// Keeps `cap` lines by rank, in their own order, and counts the rest on
-    /// one line. The stack's graph shows its own hidden lines, unless none
-    /// of the stack shows.
+    /// one line. The stack's graph dots its own hidden lines, so they count
+    /// only when none of the stack shows, or when every branch they stand
+    /// for is on a line that does and leaves nothing to dot.
     private static func capped(_ entries: [Entry], stack: InfoPaneFacts.StackFacts?, cap: Int) -> [TaskRowDetails.Line] {
         let ranked = entries.indices.sorted { (entries[$0].rank, $0) < (entries[$1].rank, $1) }
         let hidden = Set(ranked.dropFirst(cap))
@@ -303,7 +307,10 @@ enum SidebarLinkedWork {
             default: entry.line
             }
         }
-        let counted = hidden.count { inStack.isEmpty || !entries[$0].line.isInStack }
+        let shownBranches = inStack.reduce(into: Set<String>()) { $0.formUnion($1.branches) }
+        let counted = hidden.count {
+            inStack.isEmpty || !entries[$0].line.isInStack || entries[$0].branches.isSubset(of: shownBranches)
+        }
         if counted > 0 { lines.append(.linkOverflow(counted)) }
         return lines
     }

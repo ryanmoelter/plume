@@ -292,6 +292,61 @@ struct SidebarLinkedWorkTests {
         #expect(outline(task.lines) == ["P-1", "P-2(#1)"])
     }
 
+    @Test func theCheckedOutChipLeadsBeforeItsPullRequestLoads() throws {
+        let stack = try stack([("p-1-a", 1), ("p-1-b", 2), ("p-1-c", 3)])
+        let result = work([linked("P-1")], checkouts: [checkout(branch: "p-1-a", stack: stack)])
+        #expect(outline(result.lines) == ["| P-1(#1 #3 #2)"])
+    }
+
+    @Test func anIssueFoldedOffASharedBranchIsCounted() throws {
+        let stack = try stack([("p-1-a", 1), ("p-2-p-3-wip", nil)])
+        func lines(cap: Int) -> [TaskRowDetails.Line] {
+            SidebarLinkedWork.lines(
+                issues: (1...3).map { linked("P-\($0)") },
+                states: { _ in nil },
+                pinned: [],
+                details: { _ in nil },
+                checkouts: [checkout(number: 1, branch: "p-1-a", stack: stack)],
+                cap: cap
+            ).lines
+        }
+        #expect(outline(lines(cap: 3)) == ["| P-2", "| P-3", "| P-1(#1)"])
+        #expect(lines(cap: 3).map { $0.stackPlace?.lane } == [1, 1, 1])
+        #expect(outline(lines(cap: 2)) == ["| P-2", "| P-1(#1)", "+1"])
+        #expect(outline(lines(cap: 1)) == ["| P-1(#1)"], "Dots stand for the hidden branch")
+    }
+
+    /// Each level's outline, the task's first, when the
+    /// task's checkout has a pull request whose title names P-5.
+    private func paired(_ issues: [[String]], parents: [Int?], depths: [Int] = [], ownFolders: [Int: Int] = [:]) -> [[String]] {
+        let sets = issues.map { TaskRowDetails.LinkSet(issues: $0.map { linked($0) }) }
+        let folder = SidebarLinkedWork.Checkout(
+            directory: "/repo",
+            pullRequest: InfoPaneFacts.PullRequestFacts(
+                state: .pullRequest(pull(5, title: "P-5: Fix")), checkRollup: nil, forge: .github, headBranch: "fix"
+            )
+        )
+        let paired = TaskRowDetails.pairedWork(
+            TaskRowDetails.linkPlacement(sets, parents: parents, depths: depths), sets: sets, parents: parents
+        ) { links, agent in
+            var checkouts = agent == nil ? [folder] : []
+            if let agent, let number = ownFolders[agent] { checkouts = [checkout("/own", number: number, branch: "p-5-own")] }
+            return work(links.issues, checkouts: checkouts, teamKeys: ["P"])
+        }
+        return ([paired.task] + paired.agents).map { outline($0.lines) }
+    }
+
+    @Test func anIssueTheTasksPullRequestNamesShowsOnce() {
+        #expect(paired([["P-5", "P-6"], []], parents: [nil, nil]) == [["P-5(#5)"], ["P-6"], []])
+        #expect(paired([["P-1"], ["P-5"]], parents: [nil, 0]) == [["P-1", "P-5(#5)"], [], []])
+        #expect(paired([["P-1"], ["P-1", "P-5"]], parents: [nil, 0]) == [["P-1", "P-5(#5)"], [], []])
+        #expect(paired([["P-1"], [], ["P-5"]], parents: [nil, 0, 1]) == [["P-1", "P-5(#5)"], [], [], []])
+    }
+
+    @Test func aChildStillShowsTheIssueItsOwnPullRequestNames() {
+        #expect(paired([[], ["P-5"]], parents: [nil, 0], ownFolders: [1: 9]) == [["P-5(#5)"], [], ["P-5(#9)"]])
+    }
+
     @Test func onlyAStackMarksTheCheckedOutChip() throws {
         func chips(_ result: SidebarLinkedWork.Result) throws -> [Bool] {
             guard case .linearIssue(_, _, let requests, _) = try #require(result.lines.first) else {

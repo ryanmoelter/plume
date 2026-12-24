@@ -333,6 +333,38 @@ enum TaskRowDetails {
         return (shared, agents)
     }
 
+    /// Pairs the task's links and then each agent's, parents first, dropping
+    /// from an agent's the issues that show above it only because a pull
+    /// request there names them. An agent left with its parent's links
+    /// shows none, as `linkPlacement` has it. `pair` takes an agent's index,
+    /// or nil for the task's.
+    static func pairedWork(
+        _ placement: (task: LinkSet, agents: [LinkSet]),
+        sets: [LinkSet],
+        parents: [Int?],
+        pair: (LinkSet, Int?) -> SidebarLinkedWork.Result
+    ) -> (task: SidebarLinkedWork.Result, agents: [SidebarLinkedWork.Result]) {
+        func named(_ result: SidebarLinkedWork.Result, beyond links: LinkSet) -> Set<String> {
+            Set(result.issueIDs.map { $0.uppercased() }).subtracting(links.issueKeys)
+        }
+        let task = pair(placement.task, nil)
+        let taskNamed = named(task, beyond: placement.task)
+        var namedAbove: [Set<String>] = []
+        var agents: [SidebarLinkedWork.Result] = []
+        for index in placement.agents.indices {
+            let parent = parents[index].flatMap { $0 < index ? $0 : nil }
+            let inherited = parent.map { namedAbove[$0] } ?? taskNamed
+            var links = placement.agents[index]
+            let count = links.issues.count
+            links.issues.removeAll { inherited.contains($0.identifier.uppercased()) }
+            if links.issues.count < count, let parent, links.hasSameItems(as: sets[parent]) { links = LinkSet() }
+            let result = pair(links, index)
+            namedAbove.append(inherited.union(named(result, beyond: links)))
+            agents.append(result)
+        }
+        return (task, agents)
+    }
+
     /// Which checkout's pull request each scope's links pair with its issues:
     /// the task's, when every top-level agent works in one folder and the
     /// task level shows its lines; otherwise each top-level agent's own,

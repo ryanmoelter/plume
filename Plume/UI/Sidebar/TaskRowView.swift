@@ -218,8 +218,9 @@ struct TaskRowView: View {
             parents: parents,
             depths: nestedAgentTabs.map(\.depth)
         )
-        let taskWork = linkedWork(placement.task, in: [scopes.task], checkouts: checkouts)
-        let agentWork = tabs.indices.map { linkedWork(placement.agents[$0], in: [scopes.agents[$0]], checkouts: checkouts) }
+        let (taskWork, agentWork) = TaskRowDetails.pairedWork(placement, sets: links, parents: parents) { links, agent in
+            linkedWork(links, in: [agent.map { scopes.agents[$0] } ?? scopes.task], checkouts: checkouts)
+        }
         let agents = agentGroups(
             for: nestedAgentTabs,
             directories: tabDirectories,
