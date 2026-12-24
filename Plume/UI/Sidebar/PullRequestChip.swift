@@ -255,15 +255,7 @@ struct ForgeMarkCell: View {
         if let name = forge.markImageName {
             Image(systemName: "tree")
                 .hidden()
-                .overlay {
-                    // A filled mark reads heavier than an outlined symbol of
-                    // the same size, so it sits a little inside the cell.
-                    Image(name)
-                        .renderingMode(.template)
-                        .resizable()
-                        .scaledToFit()
-                        .scaleEffect(0.82)
-                }
+                .overlay { CircleSizedMark(imageName: name) }
                 .accessibilityHidden(true)
         }
     }

@@ -1,13 +1,8 @@
 import SwiftUI
 
-/// Linear's logomark, tinted by the surrounding foreground style.
+/// Linear's logomark, sized and tinted like a symbol.
 struct LinearLogo: View {
-    var size: CGFloat = 12
-
     var body: some View {
-        Image("LinearLogo")
-            .resizable()
-            .scaledToFit()
-            .frame(width: size, height: size)
+        CircleSizedMark(imageName: "LinearLogo")
     }
 }

@@ -603,7 +603,6 @@ enum InfoPaneLayout {
     static let nestedBarX: CGFloat = sectionBarX + 2.5
     static let bracketCornerRadius: CGFloat = 4
     static let nestedBracketCornerRadius: CGFloat = 3
-    static let headerLogoSize: CGFloat = 10
 
     static func clampedPaneWidth(_ width: CGFloat) -> CGFloat {
         min(max(width, minimumPaneWidth), maximumPaneWidth)

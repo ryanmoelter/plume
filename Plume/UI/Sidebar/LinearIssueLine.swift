@@ -13,7 +13,7 @@ struct LinearIssueLine: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            LinearLogo(size: 10)
+            LinearLogo().font(.caption).imageScale(.small)
                 .emphasis(.secondary)
             if let issue = state?.issue {
                 LinearIssueGlyph(issue, changeKey: identifier)

@@ -60,6 +60,9 @@ nonisolated struct LinearProgressGlyphMetrics: Equatable {
     var boxSide: CGFloat { pointSize * weight.boxRatio }
     var wedgeRadius: CGFloat { max(0, diameter / 2 - 2 * strokeWidth) }
 
+    /// How much of a regular `circle` symbol's image its ring spans.
+    static let ringShareOfBox = LinearProgressGlyphWeight.regular.diameterRatio / LinearProgressGlyphWeight.regular.boxRatio
+
     static func wedgeAngles(for progress: LinearStartedProgress) -> (start: Angle, sweep: Angle) {
         let fraction: Double = switch progress {
         case .quarter: 0.25

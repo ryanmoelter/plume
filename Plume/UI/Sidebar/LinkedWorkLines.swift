@@ -195,7 +195,7 @@ struct LinkOverflowLine: View {
         HStack(spacing: 4) {
             switch mark {
             case .linear:
-                LinearLogo(size: 10).emphasis(.secondary)
+                LinearLogo().font(.caption).imageScale(.small).emphasis(.secondary)
             case .requests:
                 PinnedPullRequestOverflowLine.symbol
             case .mixed:

@@ -182,24 +182,17 @@ enum InfoPaneSectionIcon: View {
         case .symbol(let name):
             Image(systemName: name)
         case .linear:
-            LinearLogo(size: InfoPaneLayout.headerLogoSize)
+            LinearLogo()
         case .brand(let imageName):
-            brandLogo(imageName)
+            CircleSizedMark(imageName: imageName)
         case .linearAndForge(let forge):
             HStack(spacing: 3) {
-                LinearLogo(size: InfoPaneLayout.headerLogoSize)
+                LinearLogo()
                 if let imageName = forge?.markImageName {
-                    brandLogo(imageName)
+                    CircleSizedMark(imageName: imageName)
                 }
             }
         }
-    }
-
-    private func brandLogo(_ imageName: String) -> some View {
-        Image(imageName)
-            .resizable()
-            .scaledToFit()
-            .frame(width: InfoPaneLayout.headerLogoSize, height: InfoPaneLayout.headerLogoSize)
     }
 }
 

@@ -303,7 +303,6 @@ struct LinkedIssueChips: View {
 struct ForgeMarkBelow: ViewModifier {
     let forge: ForgeKind?
 
-    private static let markSize: CGFloat = 12
     /// How far the mark reaches past the glyph's bottom.
     private static let drop: CGFloat = 12
     private static let gap: CGFloat = 1
@@ -315,11 +314,7 @@ struct ForgeMarkBelow: ViewModifier {
                     if let markImageName = forge?.markImageName {
                         Color.clear
                             .overlay(alignment: .bottom) {
-                                Image(markImageName)
-                                    .renderingMode(.template)
-                                    .resizable()
-                                    .scaledToFit()
-                                    .frame(width: Self.markSize, height: Self.markSize)
+                                CircleSizedMark(imageName: markImageName)
                                     .offset(y: Self.drop)
                             }
                             .overlay {
