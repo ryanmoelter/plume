@@ -31,6 +31,7 @@ enum SidebarStackGraph {
     /// A chip row already leaves enough below.
     static func room(for place: SidebarStackPlace, hasChipRow: Bool) -> (above: CGFloat, below: CGFloat) {
         let above: CGFloat = place.hasHiddenAbove ? 5 : 0
+        if let edge = place.edge, edge.runsUp { return (max(above, edge.isDotted || edge.bends ? 5 : 2), 0) }
         guard let edge = place.edge, !hasChipRow else { return (above, 0) }
         return (above, edge.isDotted || edge.bends ? 5 : 2)
     }
@@ -71,6 +72,16 @@ enum SidebarStackGraph {
             edges.dotted.addLine(to: CGPoint(x: node.icon.midX, y: node.block.minY))
         }
         guard let edge = node.place.edge else { return edges }
+        if edge.runsUp {
+            guard case .line(let offset) = edge.end, let parent = nodes[index + offset] else { return edges }
+            let start = CGPoint(x: node.icon.midX, y: top)
+            let end = CGPoint(x: parent.icon.midX, y: parent.icon.maxY + parent.gap)
+            guard end.y < start.y else { return edges }
+            let flip = CGAffineTransform(scaleX: 1, y: -1)
+            let path = StackGraphLayout.edge(from: start.applying(flip), to: end.applying(flip), joinY: -node.block.minY).applying(flip)
+            if edge.isDotted { edges.dotted.addPath(path) } else { edges.solid.addPath(path) }
+            return edges
+        }
         let start = CGPoint(x: node.icon.midX, y: node.icon.maxY + node.gap)
         let end: CGPoint
         switch edge.end {
@@ -83,9 +94,32 @@ enum SidebarStackGraph {
             end = CGPoint(x: node.trunkX, y: nodes[last]?.block.maxY ?? node.block.maxY)
         }
         guard end.y > start.y else { return edges }
-        let path = StackGraphLayout.edge(from: start, to: end, joinY: node.block.maxY)
+        // The parent's lane already has a line down it, whose dots a second
+        // set would fill in.
+        let stop = edge.isDotted && edge.bends ? CGPoint(x: end.x, y: min(end.y, node.block.maxY)) : end
+        let path = StackGraphLayout.edge(from: start, to: stop, joinY: node.block.maxY)
         if edge.isDotted { edges.dotted.addPath(path) } else { edges.solid.addPath(path) }
         return edges
+    }
+
+    /// Strokes opaque lines into one layer at `opacity`, so where edges
+    /// overlap they don't darken, and a solid one clears the dots it covers.
+    static func draw(_ edges: [(edges: Edges, visibility: CGFloat)], color: Color, opacity: Double, in context: GraphicsContext) {
+        var context = context
+        context.opacity = opacity
+        context.drawLayer { layer in
+            for (edges, visibility) in edges {
+                layer.stroke(edges.dotted, with: .color(color.opacity(visibility)), style: dots)
+            }
+            layer.blendMode = .destinationOut
+            for (edges, visibility) in edges {
+                layer.stroke(edges.solid, with: .color(.black.opacity(visibility)), style: StrokeStyle(lineWidth: dots.lineWidth + 1))
+            }
+            layer.blendMode = .normal
+            for (edges, visibility) in edges {
+                layer.stroke(edges.solid, with: .color(color.opacity(visibility)), style: StrokeStyle(lineWidth: 1, lineCap: .round))
+            }
+        }
     }
 }
 
@@ -99,14 +133,12 @@ private struct SidebarStackLines: View, ThemedView {
                 SidebarStackGraph.Node(place: $0.place, icon: SidebarStackGraph.ring(in: proxy[$0.node]), block: proxy[$0.block])
             }
             Canvas { context, _ in
-                context.drawLayer { layer in
-                    for index in nodes.keys.sorted() {
-                        let edges = SidebarStackGraph.edges(from: index, nodes: nodes)
-                        layer.opacity = colors.emphasis[.disabled] * visibility(of: index)
-                        layer.stroke(edges.solid, with: .color(colors.foreground), style: StrokeStyle(lineWidth: 1, lineCap: .round))
-                        layer.stroke(edges.dotted, with: .color(colors.foreground), style: SidebarStackGraph.dots)
-                    }
-                }
+                SidebarStackGraph.draw(
+                    nodes.keys.sorted().map { (SidebarStackGraph.edges(from: $0, nodes: nodes), visibility(of: $0)) },
+                    color: colors.foreground,
+                    opacity: colors.emphasis[.disabled],
+                    in: context
+                )
             }
         }
         .allowsHitTesting(false)
