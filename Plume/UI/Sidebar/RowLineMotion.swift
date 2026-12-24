@@ -17,6 +17,12 @@ nonisolated enum RowLineMotion {
         // Not nil, which would drop the delay and move over a fading line.
         (reduceMotion ? Animation.linear(duration: 0.001) : .easeOut(duration: phase)).delay(delay)
     }
+
+    /// Marks the checked-out item. What loses the mark keeps it until lines
+    /// and chips arrive, since the one that takes it over may be among them.
+    static func highlight(isCurrent: Bool, change: RowLineChange) -> Animation {
+        isCurrent ? fadeIn : fadeOut.delay(change.arrivalDelay)
+    }
 }
 
 /// How far something has moved in all, which its layout already shows and
@@ -109,6 +115,34 @@ extension View {
     /// transitions follow `change`.
     func rowLines(_ change: RowLineChange) -> some View {
         modifier(RowLines(change: change))
+    }
+}
+
+extension View {
+    /// Extra room after a view, which eases as its layout does: padding alone
+    /// would jump.
+    func trailingRoom(_ room: CGFloat, animation: Animation) -> some View {
+        self.animation(animation) { $0.modifier(TrailingRoom(room: room)) }
+    }
+
+    /// Eases a text's emphasis alone. Its place follows whatever moves it.
+    func emphasis(_ emphasis: Emphasis, animation: Animation) -> some View {
+        self.emphasis(emphasis)
+            .animation(animation, value: emphasis)
+            .geometryGroup()
+    }
+}
+
+private struct TrailingRoom: ViewModifier, Animatable {
+    var room: CGFloat
+
+    nonisolated var animatableData: CGFloat {
+        get { room }
+        set { room = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content.padding(.trailing, room)
     }
 }
 

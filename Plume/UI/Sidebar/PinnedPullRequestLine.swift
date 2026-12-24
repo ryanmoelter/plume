@@ -43,10 +43,10 @@ struct PullRequestLine<Chips: View>: View {
         } content: {
             if look.requestLead != nil { status }
             if let title = summary?.title {
-                LinkedLineTitle(title: title, key: titleKey, emphasis: look.isCurrent ? .primary : .secondary)
+                LinkedLineTitle(title: title, key: titleKey, isCurrent: look.isCurrent)
             }
             Text(verbatim: numberLabel)
-                .animation(AgentGroupBar.fade) { $0.emphasis(look.referenceEmphasis(hasTitle: summary?.title != nil)) }
+                .emphasis(look.referenceEmphasis(hasTitle: summary?.title != nil), animation: AgentGroupBar.fade)
                 .lineLimit(1)
                 .fixedSize()
             if let summary {

@@ -307,21 +307,24 @@ struct LinkedIssueChips: View {
 struct ForgeMarkBelow: ViewModifier {
     let forge: ForgeKind?
 
+    private static let reach: CGFloat = 12
+
     func body(content: Content) -> some View {
-        content.modifier(ForgeMarkTucked(forge: forge, edge: .bottom, reach: 12, gap: 1))
+        content
+            .modifier(ForgeMarkTucked(forge: forge, edge: .bottom, reach: Self.reach, gap: 1))
+            .padding(.bottom, forge?.markImageName == nil ? 0 : Self.reach)
     }
 }
 
 /// The forge's mark tucked behind a status glyph, with a gap cut around the
-/// glyph, reaching past it at one edge.
+/// glyph, reaching past it at one edge. It takes no room there.
 struct ForgeMarkTucked: ViewModifier {
     let forge: ForgeKind?
     let edge: Edge
     /// How far the mark reaches past the glyph's `edge`.
     let reach: CGFloat
     let gap: CGFloat
-    /// Leaves the mark's room without one, so what follows lines up.
-    var reservesRoom = false
+    var animation = InfoPaneLayout.sectionAnimation
 
     func body(content: Content) -> some View {
         content
@@ -345,9 +348,8 @@ struct ForgeMarkTucked: ViewModifier {
                             .transition(.opacity)
                     }
                 }
-                .animation(InfoPaneLayout.sectionAnimation, value: forge)
+                .animation(animation, value: forge)
             }
-            .padding(Edge.Set(edge), forge?.markImageName == nil && !reservesRoom ? 0 : reach)
     }
 
     private var alignment: Alignment {

@@ -10,11 +10,14 @@ extension Palette {
 private struct SidebarChipStyle: ViewModifier, ThemedView {
     var isCurrent = false
     @Environment(\.theme) var theme
+    @Environment(\.rowLineChange) private var change
 
     func body(content: Content) -> some View {
         content
             .padding(.horizontal, 4)
-            .background(isCurrent ? colors.currentItemTint : colors.surfaceTint, in: .capsule)
+            .animation(RowLineMotion.highlight(isCurrent: isCurrent, change: change)) {
+                $0.background(isCurrent ? colors.currentItemTint : colors.surfaceTint, in: .capsule)
+            }
     }
 }
 
@@ -108,6 +111,8 @@ struct LinkedLineLook: Equatable {
     var reservesMark = false
     var requestLead: RequestLead?
 
+    var hasMarkRoom: Bool { mark != nil || reservesMark }
+
     /// The checked-out branch of its stack.
     var isCurrent: Bool { stack?.isCurrent == true }
 
@@ -141,6 +146,7 @@ struct LinkedLine<Glyph: View, Content: View, Chips: View>: View, ThemedView {
     @ViewBuilder let content: Content
     @Environment(\.theme) var theme
     @Environment(\.rowLineChange) private var change
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static var markReach: CGFloat { 7 }
     private static var spacing: CGFloat { 4 }
@@ -151,31 +157,16 @@ struct LinkedLine<Glyph: View, Content: View, Chips: View>: View, ThemedView {
                 cell
                     .overlay { glyph.fixedSize() }
                     .anchorPreference(key: SidebarStackNodeAnchor.self, value: .bounds) { $0 }
-                    .modifier(tuckedMark(look.mark))
-                    .background {
-                        if look.isCurrent, look.mark != nil { currentHighlight }
-                    }
-                    .background(alignment: .leading) {
-                        if look.isCurrent, look.mark == nil {
-                            // Around the glyph too, which may be wider than its cell.
-                            cell.overlay {
-                                ZStack {
-                                    cell
-                                    glyph
-                                }
-                                .hidden()
-                                .fixedSize()
-                                .background { currentHighlight }
-                            }
-                        }
-                    }
+                    .modifier(ForgeMarkTucked(forge: look.mark, edge: .trailing, reach: Self.markReach, gap: 0.5, animation: markFade))
+                    .background { currentHighlight }
+                    .trailingRoom(look.hasMarkRoom ? Self.markReach : 0, animation: markMove)
                 content
             }
             if let chips {
                 HStack(spacing: Self.spacing) {
                     Image(systemName: "circle")
-                        .modifier(tuckedMark(nil))
                         .hidden()
+                        .trailingRoom(look.hasMarkRoom ? Self.markReach : 0, animation: markMove)
                     chips
                 }
                 .padding(.top, 1)
@@ -188,14 +179,33 @@ struct LinkedLine<Glyph: View, Content: View, Chips: View>: View, ThemedView {
 
     private var cell: some View { Image(systemName: "circle").hidden() }
 
+    /// Always there, because a removed view would fade out on the timing of
+    /// the change before.
     private var currentHighlight: some View {
-        Capsule()
-            .fill(colors.currentItemTint)
-            .padding(-SidebarStackGraph.currentOutset)
+        // Around the glyph too, which may be wider than its cell.
+        ZStack {
+            cell
+            glyph
+        }
+        .hidden()
+        .fixedSize()
+        .background {
+            Capsule()
+                .fill(colors.currentItemTint)
+                .padding(-SidebarStackGraph.currentOutset)
+                .trailingRoom(look.mark == nil ? 0 : -Self.markReach, animation: markMove)
+        }
+        .animation(RowLineMotion.highlight(isCurrent: look.isCurrent, change: change)) { $0.opacity(look.isCurrent ? 1 : 0) }
+        .accessibilityHidden(true)
     }
 
-    private func tuckedMark(_ forge: ForgeKind?) -> ForgeMarkTucked {
-        ForgeMarkTucked(forge: forge, edge: .trailing, reach: Self.markReach, gap: 0.5, reservesRoom: look.reservesMark)
+    /// The mark shows only while it has room, clear of the title.
+    private var markMove: Animation {
+        RowLineMotion.move(delay: look.hasMarkRoom ? 0 : RowLineMotion.phase, reduceMotion: reduceMotion)
+    }
+
+    private var markFade: Animation {
+        look.mark == nil ? RowLineMotion.fadeOut : RowLineMotion.fadeIn.delay(RowLineMotion.phase)
     }
 }
 
@@ -209,12 +219,13 @@ extension LinkedLine where Chips == EmptyView {
 struct LinkedLineTitle: View {
     let title: String
     let key: AnyHashable?
-    var emphasis: Emphasis = .secondary
+    var isCurrent = false
+    @Environment(\.rowLineChange) private var change
 
     var body: some View {
         FadeWipeText(title, key: key) {
             Text($0)
-                .emphasis(emphasis)
+                .emphasis(isCurrent ? .primary : .secondary, animation: RowLineMotion.highlight(isCurrent: isCurrent, change: change))
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
