@@ -12,32 +12,29 @@ import Testing
 /// surface's creation used to clobber the first's string and both fell back to
 /// a bare login shell. See `GhosttyCommandStorage`.
 @MainActor
-@Suite(.serialized) struct SurfaceCommandTests {
+@Suite(.serialized, .hangGuard) struct SurfaceCommandTests {
     @Test func backToBackSurfacesBothRunTheirOwnCommand() async throws {
-        let first = Probe()
-        let second = Probe()
+        let first = try Probe()
+        let second = try Probe()
+        defer {
+            first.close()
+            second.close()
+        }
 
-        let running = try await runningCommands(containing: [first.marker, second.marker])
-        #expect(running.contains(first.marker), "first surface did not run its command")
-        #expect(running.contains(second.marker), "second surface did not run its command")
-
-        first.close()
-        second.close()
+        await first.waitForOutput()
+        await second.waitForOutput()
+        #expect(first.output == first.marker, "first surface did not run its command")
+        #expect(second.output == second.marker, "second surface did not run its command")
     }
 
     /// libghostty appends `Contents/MacOS` to a child's PATH, where `plume`
     /// finds the app's own `Plume` executable on a case-insensitive volume.
     @Test func surfacePathLeavesOutTheAppExecutableDirectory() async throws {
-        let output = FileManager.default.temporaryDirectory.appending(path: "surface-path-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: output) }
-        let probe = Probe(script: "printf %s \"$PATH\" > \(output.path); sleep 30")
+        let probe = try Probe(printing: "$PATH")
         defer { probe.close() }
 
-        let deadline = ContinuousClock.now + .seconds(10)
-        while !FileManager.default.fileExists(atPath: output.path), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        let path = try String(contentsOf: output, encoding: .utf8)
+        await probe.waitForOutput()
+        let path = try #require(probe.output, "surface did not run its command")
         let executableDirectory = try #require(Bundle.main.executableURL).deletingLastPathComponent().path
         #expect(!path.split(separator: ":").contains { $0 == executableDirectory }, "PATH: \(path)")
         let processPath = try #require(ProcessInfo.processInfo.environment["PATH"])
@@ -45,23 +42,39 @@ import Testing
         #expect(path == CommandLineHelper.appending(helpersDirectory, toPath: processPath))
     }
 
-    /// One terminal, its surface and window, running `script` under a marker
-    /// unique enough to find in the process list.
+    @Test func oneSurfaceAloneRunsItsCommand() async throws {
+        let only = try Probe()
+        defer { only.close() }
+        await only.waitForOutput()
+        #expect(only.output == only.marker, "lone surface did not run its command")
+    }
+
+    /// One terminal, its surface and window, whose command writes a line to a
+    /// file of its own. The file outlives the command, so a stalled run can't
+    /// look for it too late.
     @MainActor
     private struct Probe {
         let marker = "PlumeSurfaceCommandTest-\(UUID().uuidString)"
-        let window: NSWindow
-        let session: TerminalSession
+        private let directory: URL
+        private let window: NSWindow
+        private let session: TerminalSession
 
-        /// The `; true` keeps the shell alive: a lone simple command is
-        /// `exec`ed in its place, and the marker in the shell's arguments goes
-        /// with it.
-        init(script: String = "sleep 30; true") {
+        private var outputFile: URL { directory.appending(path: "output") }
+
+        var output: String? { try? String(contentsOf: outputFile, encoding: .utf8) }
+
+        /// `text` is expanded by the shell; nil prints the marker.
+        init(printing text: String? = nil) throws {
+            try #require(CGDisplayIsAsleep(CGMainDisplayID()) == 0, "ghostty can't create a surface while the display is asleep")
+            directory = FileManager.default.temporaryDirectory.appending(path: marker)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let file = directory.appending(path: "output").path
+            let script = "printf %s \"\(text ?? marker)\" > \"\(file).partial\" && mv \"\(file).partial\" \"\(file)\""
             session = TerminalSession(
                 id: UUID(),
                 options: TerminalSurfaceOptions(
                     workingDirectory: NSTemporaryDirectory(),
-                    command: "/bin/sh -c '\(script) # \(marker)'"
+                    command: "/bin/sh -c '\(script)'"
                 )
             )
 
@@ -78,40 +91,20 @@ import Testing
             window.orderFrontRegardless()
         }
 
+        /// Returns once the command has written its output, or the time limit
+        /// cancels the test. A surface spawns when it is first laid out, so
+        /// this lays the window out itself rather than wait for a display.
+        func waitForOutput() async {
+            while !FileManager.default.fileExists(atPath: outputFile.path), !Task.isCancelled {
+                window.contentView?.layoutSubtreeIfNeeded()
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
+
         func close() {
             window.contentView = nil
             window.close()
+            try? FileManager.default.removeItem(at: directory)
         }
-    }
-
-    /// The process list once it names every marker, or at the deadline. A
-    /// surface spawns when it is first laid out, which a loaded machine can
-    /// take seconds to reach, so this waits on the list rather than a clock.
-    private func runningCommands(containing markers: [String]) async throws -> String {
-        let deadline = ContinuousClock.now + .seconds(20)
-        while true {
-            let running = try runningCommands()
-            if markers.allSatisfy({ running.contains($0) }) || ContinuousClock.now >= deadline { return running }
-            try await Task.sleep(for: .milliseconds(200))
-        }
-    }
-
-    private func runningCommands() throws -> String {
-        let listing = Process()
-        listing.executableURL = URL(fileURLWithPath: "/bin/ps")
-        listing.arguments = ["-Ao", "command="]
-        let pipe = Pipe()
-        listing.standardOutput = pipe
-        try listing.run()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        listing.waitUntilExit()
-        return String(decoding: data, as: UTF8.self)
-    }
-
-    @Test func oneSurfaceAloneRunsItsCommand() async throws {
-        let only = Probe()
-        let running = try await runningCommands(containing: [only.marker])
-        #expect(running.contains(only.marker), "lone surface did not run its command")
-        only.close()
     }
 }
