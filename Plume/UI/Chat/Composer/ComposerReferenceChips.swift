@@ -183,6 +183,14 @@ extension ComposerReferenceChip {
         caret.length == 0 && caret.location > range.location && caret.location <= NSMaxRange(range)
     }
 
+    /// Whether `selection` holds a link's text open for editing: its caret
+    /// types the link, or one of its ends is inside. The far end may lie past
+    /// the link's edge, where a chip would move the near one.
+    nonisolated static func isBeingEdited(_ link: NSRange, selection: NSRange) -> Bool {
+        guard selection.length > 0 else { return isBeingTyped(link, caret: selection) }
+        return [selection.location, NSMaxRange(selection)].contains { $0 > link.location && $0 < NSMaxRange(link) }
+    }
+
     /// The parts of `proposed` that land among a titled chip's hidden
     /// characters move to its nearer edge in the direction they moved, so a
     /// selection takes or leaves the chip whole. A caret is left alone: one

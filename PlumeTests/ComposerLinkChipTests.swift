@@ -207,6 +207,118 @@ struct ComposerLinkChipTests {
         #expect(toolTip?.knownText == "The plan\n\(artifactURL)")
     }
 
+    // MARK: - Selecting inside a link
+
+    private let labeled = "See [teh plan](Notes.md) now"
+    private var labeledRange: NSRange { NSRange(location: 4, length: 20) }
+
+    /// A focused composer whose link is titled, in a window so key commands
+    /// move the selection.
+    private func labeledComposer(caret: Int) async -> (NSWindow, MarkdownComposerTextView.Coordinator, ComposerNSTextView) {
+        let fake = Fake()
+        fake.fileExists = true
+        let (coordinator, view, _) = composer(fake, text: labeled)
+        view.delegate = coordinator
+        view.composerCoordinator = coordinator
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        window.makeFirstResponder(view)
+        coordinator.apply(text: labeled, fontSize: 13, to: view, caret: 0)
+        await coordinator.linkSource.settled()
+        view.setSelectedRange(NSRange(location: caret, length: 0))
+        return (window, coordinator, view)
+    }
+
+    @Test func extendingASelectionInsideALinkKeepsItText() async {
+        let (window, coordinator, view) = await labeledComposer(caret: 5)
+        defer { window.close(); _ = coordinator }
+        #expect(view.referenceChips.isEmpty)
+        view.moveRightAndModifySelection(nil)
+        #expect(view.selectedRange() == NSRange(location: 5, length: 1))
+        view.moveRightAndModifySelection(nil)
+        view.moveRightAndModifySelection(nil)
+        #expect(view.selectedRange() == NSRange(location: 5, length: 3))
+        #expect(view.referenceChips.isEmpty)
+        view.insertText("the", replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(view.string == "See [the plan](Notes.md) now")
+    }
+
+    @Test func selectingAWordInsideALinkKeepsItText() async {
+        let (window, coordinator, view) = await labeledComposer(caret: 6)
+        defer { window.close(); _ = coordinator }
+        view.selectWord(nil)
+        #expect(view.selectedRange() == NSRange(location: 5, length: 3))
+        #expect(view.referenceChips.isEmpty)
+    }
+
+    @Test func aSelectionFromInsideALinkKeepsItsAnchorPastTheEdge() async {
+        let (window, coordinator, view) = await labeledComposer(caret: 22)
+        defer { window.close(); _ = coordinator }
+        for length in 1...5 {
+            view.moveRightAndModifySelection(nil)
+            #expect(view.selectedRange() == NSRange(location: 22, length: length))
+            #expect(view.referenceChips.isEmpty)
+        }
+        for length in (1...4).reversed() {
+            view.moveLeftAndModifySelection(nil)
+            #expect(view.selectedRange() == NSRange(location: 22, length: length))
+        }
+        view.moveLeftAndModifySelection(nil)
+        view.moveLeftAndModifySelection(nil)
+        #expect(view.selectedRange() == NSRange(location: 21, length: 1))
+        #expect(view.referenceChips.isEmpty)
+    }
+
+    @Test func aSelectionReachingALinksEdgesTakesItWholeAndShrinksBack() async {
+        let (window, coordinator, view) = await labeledComposer(caret: 24)
+        defer { window.close(); _ = coordinator }
+        for _ in 0..<19 { view.moveLeftAndModifySelection(nil) }
+        #expect(view.selectedRange() == NSRange(location: 5, length: 19))
+        #expect(view.referenceChips.isEmpty)
+        view.moveLeftAndModifySelection(nil)
+        #expect(view.selectedRange() == labeledRange)
+        #expect(view.referenceChips.map(\.range) == [labeledRange])
+        view.moveLeftAndModifySelection(nil)
+        #expect(view.selectedRange() == NSRange(location: 3, length: 21))
+        view.moveRightAndModifySelection(nil)
+        #expect(view.selectedRange() == labeledRange)
+        view.moveRightAndModifySelection(nil)
+        #expect(view.selectedRange() == NSRange(location: 24, length: 0))
+        #expect(view.referenceChips.isEmpty)
+    }
+
+    @Test func aSelectionFromOutsideStillTakesALinkWhole() async {
+        let (window, coordinator, view) = await labeledComposer(caret: 3)
+        defer { window.close(); _ = coordinator }
+        view.moveRightAndModifySelection(nil)
+        view.moveRightAndModifySelection(nil)
+        #expect(view.selectedRange() == NSRange(location: 3, length: 21))
+        #expect(view.referenceChips.count == 1)
+    }
+
+    /// A drag reports each step as still selecting, then its last range again.
+    @Test func aDragStartingInsideALinkKeepsItsRange() async {
+        let (window, coordinator, view) = await labeledComposer(caret: 6)
+        defer { window.close(); _ = coordinator }
+        for end in [8, 14, 26, 10] {
+            view.setSelectedRange(NSRange(location: 6, length: end - 6), affinity: .downstream, stillSelecting: true)
+            #expect(view.referenceChips.isEmpty)
+        }
+        view.setSelectedRange(NSRange(location: 6, length: 4), affinity: .downstream, stillSelecting: false)
+        #expect(view.selectedRange() == NSRange(location: 6, length: 4))
+        #expect(view.referenceChips.isEmpty)
+    }
+
+    @Test func aPartlySelectedLinkIsNotLookedUp() async {
+        let fake = Fake()
+        let (coordinator, view, _) = composer(fake)
+        view.string = pullURL
+        _ = coordinator.referenceChips(in: pullURL, caret: NSRange(location: 3, length: 4))
+        await coordinator.linkSource.settled()
+        #expect(fake.askedPulls.isEmpty)
+    }
+
     // MARK: - Lookups
 
     /// What the fake store's lookups answer, and its clock.
@@ -218,7 +330,7 @@ struct ComposerLinkChipTests {
         var pullMissing = false
     }
 
-    private func composer(_ fake: Fake) -> (MarkdownComposerTextView.Coordinator, ComposerNSTextView, ReferenceChipStore) {
+    private func composer(_ fake: Fake, text: String = "") -> (MarkdownComposerTextView.Coordinator, ComposerNSTextView, ReferenceChipStore) {
         let store = ReferenceChipStore(dependencies: .init(
             linearIssue: { _ in nil },
             wantLinear: { _, _ in },
@@ -235,7 +347,7 @@ struct ComposerLinkChipTests {
             now: { fake.now }
         ))
         let coordinator = MarkdownComposerTextView.Coordinator(
-            text: .constant(""),
+            text: .constant(text),
             isFocused: .constant(false),
             onSend: {},
             placeholder: "",

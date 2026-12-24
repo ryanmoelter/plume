@@ -105,7 +105,7 @@ extension ComposerReferenceChip {
         let wash = NSColor(palette.accentWash)
         return links.compactMap { link in
             let range = link.range
-            if isBeingTyped(range, caret: caret) { return nil }
+            if isBeingEdited(range, selection: caret) { return nil }
             if references.contains(where: { NSIntersectionRange($0.range, range).length > 0 }) { return nil }
             let known = title(link.target)
             let named: String? = if case .artifact(let id) = link.target {
