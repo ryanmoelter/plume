@@ -85,9 +85,9 @@ nonisolated struct ComposerLink: Equatable {
 
 extension ComposerReferenceChip {
     /// `links` as chips. Until its title arrives a chip shows the link's own
-    /// text, and one whose lookup found nothing stays text. As with a
-    /// reference, a link the caret sits inside or just after stays plain
-    /// text, as does one overlapping a reference.
+    /// text and a placeholder icon, so both change together, and one whose
+    /// lookup found nothing stays text. A link being edited stays plain text,
+    /// as does one overlapping a reference. `caret` is the selection.
     @MainActor
     static func chips(
         for links: [ComposerLink],
@@ -116,7 +116,7 @@ extension ComposerReferenceChip {
                 hasNoResult(link.target) ? nil : link.label ?? link.destination
             }
             guard let shown = named.map(ReferenceChipText.collapsedTitle), !shown.isEmpty else { return nil }
-            let icon = icon(link.target) ?? .placeholder(for: link.target)
+            let icon = known.flatMap { _ in icon(link.target) } ?? .placeholder(for: link.target)
             let toolTip: ToolTip = if case .file = link.target {
                 ToolTip(target: link.target, directory: directory, url: link.url)
             } else if case .artifact = link.target {
@@ -145,6 +145,8 @@ final class ComposerLinkSource {
     var store: ReferenceChipStore = .shared
     var onTitlesChange: () -> Void = {}
     var now: () -> Date = Date.init
+    /// The conversation whose artifact titles the chips show.
+    var tabID: UUID?
     private let owner = UUID()
     private var parser = ComposerLink.Parser()
     private var targets: Set<ReferenceTarget> = []
@@ -163,14 +165,19 @@ final class ComposerLinkSource {
         guard !targets.isEmpty else { return release() }
         self.targets = targets
         wantedAt = now()
+        let artifactTitles = artifactTitlesRevision
         wanting?.cancel()
         wanting = Task { [weak self] in
             try? await Task.sleep(for: delay)
             guard let self, !Task.isCancelled else { return }
             store.want(targets, owner: owner)
             observeTitles()
-            // Another owner's lookup may have answered already, which bumps nothing.
-            if targets.contains(where: { store.title(for: $0) != nil || store.hasNoResult(for: $0) }) { onTitlesChange() }
+            // Another owner's lookup may have answered already, which bumps
+            // nothing, and a chat may have named an artifact during the delay.
+            if targets.contains(where: { store.title(for: $0) != nil || store.hasNoResult(for: $0) })
+                || artifactTitlesRevision != artifactTitles {
+                onTitlesChange()
+            }
         }
     }
 
@@ -193,11 +200,18 @@ final class ComposerLinkSource {
         wanting = Task { store.forget(owner: owner) }
     }
 
+    /// Nil when no wanted target is an artifact.
+    private var artifactTitlesRevision: Int? {
+        guard let tabID, targets.contains(where: { if case .artifact = $0 { true } else { false } }) else { return nil }
+        return ChatPieceCache.forTab(tabID).artifactTitlesRevision.value
+    }
+
     private func observeTitles() {
         observation += 1
         let current = observation
         withObservationTracking {
             _ = store.revision(for: owner)
+            _ = artifactTitlesRevision
             // An icon can change, or a lookup fail, without bumping a revision.
             for target in targets {
                 _ = store.icon(for: target)

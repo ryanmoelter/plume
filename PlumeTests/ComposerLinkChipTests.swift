@@ -432,6 +432,61 @@ struct ComposerLinkChipTests {
         #expect(fake.askedPulls == [7])
     }
 
+    @Test func aPendingLinkKeepsItsPlaceholderIconUntilItsTitle() {
+        var parser = ComposerLink.Parser()
+        let merged = ReferenceChipIcon.pullRequest(number: 7, state: .merged, isDraft: false)
+        func glyph(title: String?) -> StatusGlyph? {
+            ComposerReferenceChip.chips(
+                for: parser.links(in: pullURL, base: nil),
+                caret: NSRange(location: 0, length: 0),
+                palette: palette,
+                title: { _ in title },
+                icon: { _ in merged }
+            ).first?.glyph
+        }
+        #expect(glyph(title: nil) == ReferenceChipIcon.placeholder(for: .pullRequest(owner: "o", repo: "r", number: 7)).glyph)
+        #expect(glyph(title: "Fix layout") == merged.glyph)
+    }
+
+    private func buildPieces(_ cache: ChatPieceCache, publishing title: String, status: TaskStatus = .awaitingReply) {
+        let publish = ToolCall(
+            id: "t",
+            name: "Artifact",
+            summary: ToolCallSummary(name: "Artifact"),
+            input: .json("{}"),
+            result: "Published \(artifactURL)",
+            artifact: ArtifactToolCall(name: "Artifact", input: ["file_path": .string("/tmp/a.html")], readsPageTitle: { _ in title })
+        )
+        _ = cache.pieces(
+            for: [ChatMessage(id: "m", role: .assistant, blocks: [.toolCall(publish)], timestamp: nil)],
+            status: status,
+            hiddenToolUseIDs: [],
+            dimensions: Dimensions(bodySize: 13)
+        )
+    }
+
+    private func settleArtifactTitles(until condition: () -> Bool) async throws {
+        for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(2)) }
+    }
+
+    @Test(arguments: [false, true])
+    func anArtifactChipTakesATitleThatArrivesOrChangesLater(beforeTheWaitEnds: Bool) async throws {
+        let (coordinator, view, _) = composer(Fake())
+        let tabID = try #require(coordinator.referenceResolver?.tabID)
+        defer { ChatPieceCache.forget(tabID: tabID) }
+        coordinator.apply(text: "[mine](\(artifactURL)) now", fontSize: 13, to: view, caret: 0)
+        #expect(view.referenceChips.map(\.title) == ["mine"])
+        if !beforeTheWaitEnds { await coordinator.linkSource.settled() }
+
+        buildPieces(.forTab(tabID), publishing: "Release plan")
+        try await settleArtifactTitles { view.referenceChips.first?.title == "Release plan" }
+        #expect(view.referenceChips.map(\.title) == ["Release plan"])
+
+        buildPieces(.forTab(tabID), publishing: "Final plan")
+        try await settleArtifactTitles { view.referenceChips.first?.title == "Final plan" }
+        #expect(view.referenceChips.map(\.title) == ["Final plan"])
+    }
+
     @Test func anIconChangingUnderTheSameTitleRedraws() async {
         let fake = Fake()
         let (coordinator, view, store) = composer(fake)

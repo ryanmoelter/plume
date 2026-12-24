@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// Memoizes a chat list's pieces across rebuilds, message by message.
 ///
@@ -30,6 +31,15 @@ final class ChatPieceCache {
     private let sources = SourceTable()
     private var artifactTitles: ArtifactChipTitles?
     func artifactTitle(forArtifact id: String) -> String? { artifactTitles?.title(forArtifact: id) }
+
+    @Observable
+    final class Revision {
+        fileprivate(set) var value = 0
+    }
+
+    /// Moves when a build changes any artifact's title, a turn after it,
+    /// because a build may run during a view update.
+    let artifactTitlesRevision = Revision()
     /// Each piece's outline weight, with the content it was computed from.
     private var outlineWeights: [String: (content: ChatPiece.Content, weight: CGFloat)] = [:]
 
@@ -208,6 +218,9 @@ final class ChatPieceCache {
         )
         build.releaseDropped()
         entries = build.entries
+        if artifactTitles != self.artifactTitles ?? ArtifactChipTitles(messages: []) {
+            Task { [artifactTitlesRevision] in artifactTitlesRevision.value += 1 }
+        }
         self.artifactTitles = artifactTitles
         parseCount += build.parseCount
         splitCount += build.splitCount

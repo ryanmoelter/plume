@@ -224,6 +224,7 @@ struct MarkdownComposerTextView: NSViewRepresentable {
                 attemptedReferences = []
                 parsedReferences = nil
                 linkSource.release()
+                linkSource.tabID = referenceResolver?.tabID
             }
         }
         var referencePalette: ReferenceChipPalette?
