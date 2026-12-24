@@ -31,7 +31,7 @@ Swift Testing's `#expect` cannot wrap a throwing call. `allSatisfy(\.isHexDigit)
 
 Some tests depend on the machine that runs them, so a fresh clone fails them for environmental reasons. Check a failure against `main` before believing a regression. If any other test fails on a clean `main`, that is a real failure.
 
-- **`SurfaceCommandTests` needs a real GUI session.** It spawns real `NSWindow`s and PTYs, so it fails from a headless shell.
+- **`SurfaceCommandTests` needs a real GUI session.** It spawns real `NSWindow`s and PTYs, so it fails from a headless shell. ghostty also can't create a surface while the display is asleep, and then the suite fails at once with a message that says so.
 - **The corpus tests run on an anonymized sample everywhere, and on your own `~/.claude` too.** `RealTranscriptCorpusTests`, `RealPlanCorpusTests`, `TranscriptFoldCorpusTests`, `ChatPieceCacheCorpusTests` and `SessionJSONLReaderTests.encodingResolvesADirectoryClaudeCodeHasUsed` take a `ClaudeCorpus`: `fixtures` is the checked-in sample under `PlumeTests/Fixtures/Corpus`, laid out like `~/.claude`, and `thisMac` is your own, offered only where it holds files. So CI and a fresh clone run the sample alone, and your machine also parses every transcript you have, so its run time and coverage vary with your history. The encoding test checks this checkout only where Claude Code has run in it; a worktree or a fresh clone has no transcript directory to match. More than one directory can legitimately record the same `cwd`, because an agent working in a worktree still stamps the parent repository's path, so the test asserts the encoded name is *among* the owning directories rather than the only one.
 
 ## Snapshot tests
@@ -96,7 +96,6 @@ A full run starves everything a wall clock assumes is free. Swift Testing runs e
 
 ## Writing tests
 
-- **ghostty can't create a surface while the display is asleep.** `SurfaceCommandTests` fails at once with a message that says so. Run it with the display awake.
 - **Tests that run `git commit` must set `commit.gpgsign false` on the scratch repo.** A signing config that prompts an external agent is unreachable from a test host: the commit hangs ~60s, then fails with exit 128. `WorkspaceProvisionerTests.makeRepository` does this.
 - Swift Testing runs suites in parallel in one process, so tests sharing libghostty state can contaminate each other's results.
 - **A test that waits for a hosted SwiftUI view to lay out must lay it out itself and count turns, never a wall clock.** In a full run the main actor can go most of a minute between two turns of a polling loop (54 s and 90 s were measured in `ControlHierarchyTests`), so a deadline in seconds can expire before the window has laid out once. `ControlHierarchyTests.settle` calls `layoutSubtreeIfNeeded()` on every turn, which runs SwiftUI's geometry and appear callbacks without waiting for a display cycle.
