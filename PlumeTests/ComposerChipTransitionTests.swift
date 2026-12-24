@@ -1,0 +1,167 @@
+import CoreGraphics
+import Foundation
+import Testing
+
+@testable import Plume
+
+/// Which chip changes animate, and how: a change that keeps every line break
+/// slides the rest of its line, and anything else crossfades.
+struct ComposerChipTransitionTests {
+    typealias T = ComposerChipTransition
+
+    private func chip(_ location: Int, _ length: Int, title: String? = nil) -> T.Chip {
+        T.Chip(range: NSRange(location: location, length: length), title: title)
+    }
+
+    // MARK: changedSpans
+
+    @Test func typingBeforeAChipOnlyMovesIt() {
+        let spans = T.changedSpans(
+            old: [chip(5, 8, title: "Title")],
+            new: [chip(6, 8, title: "Title")],
+            edit: .init(range: NSRange(location: 0, length: 0), replacementLength: 1)
+        )
+        #expect(spans.isEmpty)
+    }
+
+    @Test func aTitleArrivingIsOneSpan() {
+        let spans = T.changedSpans(old: [chip(4, 8)], new: [chip(4, 8, title: "Add chips")], edit: nil)
+        #expect(spans == [T.ChangedSpan(old: NSRange(location: 4, length: 8), new: NSRange(location: 4, length: 8), touchesEdit: false)])
+    }
+
+    @Test func theCaretEnteringAChipTurnsItToText() {
+        let spans = T.changedSpans(old: [chip(4, 8, title: "Add chips")], new: [], edit: nil)
+        #expect(spans == [T.ChangedSpan(old: NSRange(location: 4, length: 8), new: NSRange(location: 4, length: 8), touchesEdit: false)])
+    }
+
+    @Test func aSpaceAfterAReferenceChipsItWithoutTouchingIt() {
+        let spans = T.changedSpans(old: [], new: [chip(4, 8)], edit: .init(range: NSRange(location: 12, length: 0), replacementLength: 1))
+        #expect(spans == [T.ChangedSpan(old: NSRange(location: 4, length: 8), new: NSRange(location: 4, length: 8), touchesEdit: false)])
+    }
+
+    @Test func twoChipsChangingAreTwoSpans() {
+        let spans = T.changedSpans(old: [chip(0, 4), chip(10, 4)], new: [], edit: nil)
+        #expect(spans.map(\.new) == [NSRange(location: 0, length: 4), NSRange(location: 10, length: 4)])
+    }
+
+    @Test func anEditInsideAChipTouchesIt() {
+        let spans = T.changedSpans(old: [chip(4, 8)], new: [], edit: .init(range: NSRange(location: 8, length: 1), replacementLength: 0))
+        #expect(spans.count == 1)
+        #expect(spans.first?.touchesEdit == true)
+    }
+
+    // MARK: mayChangeChips
+
+    private func mayChange(_ text: String, at location: Int, deleting length: Int = 0, typing replacement: String, chips: [NSRange] = []) -> Bool {
+        T.mayChangeChips(
+            text: text as NSString,
+            edit: .init(range: NSRange(location: location, length: length), replacementLength: (replacement as NSString).length),
+            replacement: replacement,
+            chips: chips
+        )
+    }
+
+    @Test func plainProseCannotChangeChips() {
+        #expect(!mayChange("hello world", at: 11, typing: "x"))
+        #expect(!mayChange("hello world", at: 11, typing: " "))
+    }
+
+    @Test(arguments: ["see @X-1", "see PLUME-123"])
+    func aSpaceAfterAReferenceMayChangeChips(_ text: String) {
+        #expect(mayChange(text, at: (text as NSString).length, typing: " "))
+    }
+
+    @Test func aDeleteNextToAChipMayChangeChips() {
+        #expect(mayChange("a @X-1 b", at: 6, deleting: 1, typing: "", chips: [NSRange(location: 2, length: 4)]))
+    }
+
+    // MARK: plan
+
+    private let visible = CGRect(x: 0, y: 0, width: 300, height: 100)
+    private let columnEnd: CGFloat = 290
+
+    private func line(_ index: Int, start: Int, length: Int = 20, paragraph: Int = 0) -> T.LineGeometry {
+        T.LineGeometry(range: NSRange(location: start, length: length), rect: CGRect(x: 0, y: CGFloat(index) * 16, width: 280, height: 16), paragraph: paragraph)
+    }
+
+    private var threeLines: [T.LineGeometry] {
+        [line(0, start: 0), line(1, start: 20), line(2, start: 40, paragraph: 40)]
+    }
+
+    private func span(_ left: CGFloat, _ end: CGFloat, line: Int = 0, endLine: Int? = nil) -> T.SpanGeometry {
+        T.SpanGeometry(startLine: line, endLine: endLine ?? line, left: left, end: end)
+    }
+
+    private func changed(_ count: Int = 1) -> [T.ChangedSpan] {
+        (0..<count).map { T.ChangedSpan(old: NSRange(location: $0 * 10, length: 4), new: NSRange(location: $0 * 10, length: 4), touchesEdit: false) }
+    }
+
+    private func plan(old: [T.SpanGeometry], new: [T.SpanGeometry], newLines: [T.LineGeometry]? = nil, motion: Bool = true, touches: Bool = false) -> T.Plan? {
+        var spans = changed(old.count)
+        if touches { spans[0].touchesEdit = true }
+        return T.plan(
+            old: T.Geometry(lines: threeLines, spans: old),
+            new: T.Geometry(lines: newLines ?? threeLines, spans: new),
+            spans: spans,
+            edit: nil,
+            allowsMotion: motion,
+            visibleRect: visible,
+            columnEnd: columnEnd
+        )
+    }
+
+    @Test(arguments: [(oldEnd: 80.0, newEnd: 120.0), (oldEnd: 120.0, newEnd: 80.0)])
+    func aChipGrowingOrShrinkingSlidesTheRestOfItsLine(oldEnd: CGFloat, newEnd: CGFloat) throws {
+        let result = try #require(plan(old: [span(50, oldEnd)], new: [span(50, newEnd)]))
+        guard case .slide(let lines) = result else { Issue.record("expected a slide, got \(result)"); return }
+        #expect(lines.count == 1)
+        #expect(lines[0].hole == CGRect(x: 50, y: 0, width: 250, height: 16))
+        #expect(lines[0].chips == [T.ChipSlide(old: CGRect(x: 50, y: 0, width: oldEnd - 50, height: 16), new: CGRect(x: 50, y: 0, width: newEnd - 50, height: 16))])
+        #expect(lines[0].runs.map(\.dx) == [newEnd - oldEnd])
+        #expect(lines[0].runs.first?.source.maxX == columnEnd)
+    }
+
+    @Test func twoChipsOnALineSlideTheTextBetweenThem() throws {
+        let result = try #require(plan(old: [span(20, 40), span(100, 120)], new: [span(20, 60), span(120, 150)]))
+        guard case .slide(let lines) = result else { Issue.record("expected a slide, got \(result)"); return }
+        #expect(lines[0].runs.map(\.dx) == [20, 30])
+        #expect(lines[0].runs.first?.source == CGRect(x: 60, y: 0, width: 60, height: 16))
+    }
+
+    @Test func newLineBreaksCrossfade() throws {
+        let rewrapped = [line(0, start: 0, length: 18), line(1, start: 18, length: 22), line(2, start: 40, paragraph: 40)]
+        let result = try #require(plan(old: [span(50, 80)], new: [span(50, 120)], newLines: rewrapped))
+        #expect(result == .crossfade(region: CGRect(x: 0, y: 0, width: 300, height: 32)))
+    }
+
+    @Test func aChipAcrossLinesCrossfades() throws {
+        let result = try #require(plan(old: [span(50, 80)], new: [span(200, 40, endLine: 1)]))
+        guard case .crossfade = result else { Issue.record("expected a crossfade, got \(result)"); return }
+    }
+
+    @Test func aTallerParagraphCrossfadesToTheBottom() throws {
+        let taller = [line(0, start: 0), line(1, start: 20), line(2, start: 30, length: 10), line(3, start: 40, paragraph: 40)]
+        let result = try #require(plan(old: [span(50, 80)], new: [span(50, 120)], newLines: taller))
+        #expect(result == .crossfade(region: CGRect(x: 0, y: 0, width: 300, height: 100)))
+    }
+
+    @Test func withoutMotionEveryChangeCrossfades() throws {
+        let result = try #require(plan(old: [span(50, 80)], new: [span(50, 120)], motion: false))
+        #expect(result == .crossfade(region: CGRect(x: 0, y: 0, width: 300, height: 32)))
+    }
+
+    @Test func anEditInsideASpanCrossfades() throws {
+        let result = try #require(plan(old: [span(50, 80)], new: [span(50, 120)], touches: true))
+        guard case .crossfade = result else { Issue.record("expected a crossfade, got \(result)"); return }
+    }
+
+    @Test func baseRectsLeaveTheHolesOut() {
+        let rect = CGRect(x: 0, y: 0, width: 100, height: 50)
+        let rects = T.baseRects(in: rect, excluding: [CGRect(x: 40, y: 10, width: 60, height: 10)])
+        #expect(rects == [
+            CGRect(x: 0, y: 0, width: 100, height: 10),
+            CGRect(x: 0, y: 10, width: 40, height: 10),
+            CGRect(x: 0, y: 20, width: 100, height: 30),
+        ])
+    }
+}
