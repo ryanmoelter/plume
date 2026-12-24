@@ -41,8 +41,8 @@ import SwiftData
 ///   its own: PLUME-196 and PLUME-197. Each of its tabs shows a one-exchange
 ///   chat from a transcript written under Application Support, so selecting
 ///   one mounts the info pane.
-/// - `linked-work`: how the info pane pairs issues with pull requests, one
-///   task each. "Queue edits offline" has every pairing: PLUME-210 with its
+/// - `linked-work`: how the info pane and the sidebar pair issues with pull
+///   requests, one task each. "Queue edits offline" has every pairing: PLUME-210 with its
 ///   branch's #2101 and pinned draft #2102, PLUME-212 with merged #2103,
 ///   PLUME-211 with none, #2104 whose branch names PLUME-214, #2107 for none,
 ///   and mentions of PLUME-213 with #2105, and of #2106. "Plan the beta" has

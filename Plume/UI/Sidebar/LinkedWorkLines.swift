@@ -96,6 +96,7 @@ struct LinkedPullRequestLine: View {
             }
             SidebarIssueChips(issues: issues, requestLabel: item.numberLabel)
         }
+        .animation(AgentGroupBar.fade, value: issues.map(\.id))
         .help(item.url?.absoluteString ?? "")
         .plumeID(
             AccessibilityID.taskLinkedPullRequestLine,
