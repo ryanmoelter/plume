@@ -29,7 +29,7 @@ func run(_ invocation: CLIInvocation) -> Int32 {
     case .newTab(let directory, let taskID, let select):
         return NewTab.run(directory: directory, taskID: taskID, select: select)
     case .open(let path, let taskID, let select):
-        return OpenMarkdown.run(path: path, taskID: taskID, select: select)
+        return OpenFile.run(path: path, taskID: taskID, select: select)
     case .issue(let action, let issue, let taskID):
         return IssueLink.run(action, issue: issue, taskID: taskID)
     case .shellInit(let aliasNames):
@@ -149,13 +149,13 @@ enum NewTab {
     }
 }
 
-enum OpenMarkdown {
+enum OpenFile {
     /// Prints the tab's ID. An http(s) URL opens in a web tab instead.
     static func run(path: String, taskID: String?, select: Bool) -> Int32 {
         if let url = OpenWeb.webURL(path) { return OpenWeb.run(url: url, taskID: taskID, select: select) }
         let absolute = CLIPath.absolute(path)
-        guard MarkdownFileKind.isMarkdown(path: absolute) else {
-            printError("plume: not a markdown file: \(path) (expected .md, .markdown, .mdown or .mkd)")
+        guard FileTabContent(path: absolute) != nil else {
+            printError("plume: \(FileTabContent.refusal(of: path))")
             return CLIExitCode.failure
         }
         var isDirectory: ObjCBool = false

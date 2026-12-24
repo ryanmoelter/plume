@@ -686,21 +686,21 @@ enum TaskStore {
         return tab
     }
 
-    /// The task's markdown tab for `path`, wherever it is, or a new one in
+    /// The task's file tab for `path`, wherever it is, or a new one in
     /// `pane` (the selected tab's pane when nil), just past the child-session
     /// group of the tab that pane shows. Selects it unless `selecting` is
     /// false.
     @discardableResult
-    static func openMarkdownTab(
+    static func openFileTab(
         path: String, in task: WorkTask, pane: Int? = nil, selecting: Bool = true, context: ModelContext
     ) -> TaskTab {
         let path = (path as NSString).standardizingPath
-        if let existing = markdownTab(path: path, in: task) {
+        if let existing = fileTab(path: path, in: task) {
             if selecting { selectTab(existing, in: task) }
             return existing
         }
         let previous = shownTab(inPane: pane, of: task)
-        let tab = addTab(to: task, kind: .markdown, pane: pane ?? previous?.paneIndex, selecting: false, in: context)
+        let tab = addTab(to: task, kind: .file, pane: pane ?? previous?.paneIndex, selecting: false, in: context)
         tab.markdownPath = path
         if let previous {
             var pane = task.tabs(inPane: tab.paneIndex).filter { $0.id != tab.id }
@@ -716,10 +716,10 @@ enum TaskStore {
 
     /// Compares resolved paths, so a file reached through a symlink finds
     /// the tab already open on it.
-    static func markdownTab(path: String, in task: WorkTask) -> TaskTab? {
+    static func fileTab(path: String, in task: WorkTask) -> TaskTab? {
         let path = resolvedPath(path)
         return task.orderedLiveTabs.first {
-            $0.kind == .markdown && $0.markdownPath.map(resolvedPath) == path
+            $0.kind == .file && $0.markdownPath.map(resolvedPath) == path
         }
     }
 
@@ -1113,6 +1113,7 @@ enum TaskStore {
         LinearStore.shared.forgetLinks(ownerID: tabID)
         MarkdownDocumentStore.shared.forget(tabID: tabID)
         WebTabStore.shared.forget(tabID: tabID)
+        FileMediaStore.shared.forget(tabID: tabID)
     }
 
     /// Deleting a group would cascade to its tasks, so move them to Ungrouped first.

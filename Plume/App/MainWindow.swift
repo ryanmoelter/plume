@@ -409,14 +409,14 @@ struct MainWindow: View {
                             guard AppSettings.shared.labsReviewEnabled, tab.kind == .review, case .pullRequest = tab.reviewTarget else { return nil }
                             return { mode in ReviewModeStore.shared.setMode(mode, for: tab.id) }
                         },
-                        openMarkdownFile: task.isSurface ? nil : {
+                        openFile: task.isSurface ? nil : {
                             MarkdownOpenPrompt.shared.show(for: task)
                         },
                         saveSelectedTab: task.orderedTabs.first(where: { $0.id == task.selectedTabID }).flatMap { tab in
-                            guard tab.kind == .markdown,
+                            guard tab.fileContent == .markdown,
                                   MarkdownDocumentStore.shared.existingDocument(for: tab.id)?.canSave == true
                             else { return nil }
-                            return { MarkdownTabActions.save(tab) }
+                            return { FileTabActions.save(tab) }
                         }
                     )
                 })

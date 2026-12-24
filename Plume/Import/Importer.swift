@@ -44,7 +44,7 @@ enum Importer {
     }
 
     private static func hasUnsavedMarkdown(_ task: WorkTask) -> Bool {
-        task.tabs.contains { $0.kind == .markdown && MarkdownDocumentStore.shared.needsSave(tabID: $0.id) }
+        task.tabs.contains { $0.fileContent == .markdown && MarkdownDocumentStore.shared.needsSave(tabID: $0.id) }
     }
 
     /// Every session id a tab already holds. `--resume` is not a fork, so a

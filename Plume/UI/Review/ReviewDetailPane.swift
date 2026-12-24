@@ -17,17 +17,21 @@ enum ReviewNavigation {
         task.orderedLiveTabs.first { $0.kind == .review && $0.reviewTarget == .local }
     }
 
-    /// Selects the task's review tab, adding one if it has none, and shows
-    /// `path` in it. The tab replaces the pane, which shows the same review.
-    static func open(path: String, in task: WorkTask, context: ModelContext) {
+    /// Selects the task's review tab, adding one if it has none. The tab
+    /// replaces the pane, which shows the same review.
+    @discardableResult
+    static func openLocalReview(in task: WorkTask, context: ModelContext) -> TaskTab {
         ReviewPaneVisibility.shared.isShown = false
-        let tab: TaskTab
         if let existing = localReviewTab(in: task) {
-            tab = existing
             TaskStore.selectTab(existing, in: task)
-        } else {
-            tab = TaskStore.addTab(to: task, kind: .review, in: context)
+            return existing
         }
+        return TaskStore.addTab(to: task, kind: .review, in: context)
+    }
+
+    /// Shows `path` in the task's review tab.
+    static func open(path: String, in task: WorkTask, context: ModelContext) {
+        let tab = openLocalReview(in: task, context: context)
         // A tab with no folder follows the task's selection, so the folder
         // it shows is known only once it is selected.
         if let directory = TabDirectoryStore.shared.reviewDirectory(for: tab, in: task) {

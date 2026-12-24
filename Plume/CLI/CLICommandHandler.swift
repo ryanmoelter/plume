@@ -519,7 +519,7 @@ final class CLICommandHandler {
             guard let task = tasks.first(where: { $0.id == id }) else { continue }
             guard !task.isSurface else { return }
             let store = MarkdownDocumentStore.shared
-            guard !task.tabs.contains(where: { $0.kind == .markdown && store.needsSave(tabID: $0.id) }) else { return }
+            guard !task.tabs.contains(where: { $0.fileContent == .markdown && store.needsSave(tabID: $0.id) }) else { return }
             TaskStore.delete(task, in: registration.context)
             return
         }
@@ -630,7 +630,7 @@ final class CLICommandHandler {
     /// Unless asked to select it, the tab opens behind the user's selection.
     private func openMarkdown(_ params: CLIRequest.OpenMarkdown) -> CLIResponse {
         guard params.path.hasPrefix("/") else { return .failure("path must be absolute: \(params.path)") }
-        guard MarkdownFileKind.isMarkdown(path: params.path) else { return .failure("not a markdown file: \(params.path)") }
+        guard FileTabContent(path: params.path) != nil else { return .failure(FileTabContent.refusal(of: params.path)) }
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: params.path, isDirectory: &isDirectory), !isDirectory.boolValue else {
             return .failure("no such file: \(params.path)")
@@ -646,14 +646,14 @@ final class CLICommandHandler {
         guard let (task, context) = found else {
             return .failure("no Plume task for \((params.taskID ?? params.tabID)?.uuidString ?? "")")
         }
-        guard TaskStore.canAddTab(.markdown, to: task) else {
-            return .failure("task \(task.id.uuidString) takes no markdown tabs")
+        guard TaskStore.canAddTab(.file, to: task) else {
+            return .failure("task \(task.id.uuidString) takes no file tabs")
         }
         guard !task.isArchived else {
             return .failure("task \(task.id.uuidString) is archived")
         }
-        let existed = TaskStore.markdownTab(path: params.path, in: task) != nil
-        let tab = TaskStore.openMarkdownTab(path: params.path, in: task, selecting: params.select, context: context)
+        let existed = TaskStore.fileTab(path: params.path, in: task) != nil
+        let tab = TaskStore.openFileTab(path: params.path, in: task, selecting: params.select, context: context)
         if params.select { frontmostFirst.first { $0.context === context }?.reveal(task.id) }
         var response = CLIResponse.success
         response.tabID = tab.id

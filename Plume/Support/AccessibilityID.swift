@@ -281,7 +281,7 @@ enum AccessibilityID {
     static let newTaskInvoke = "new-task-invoke"
     static let newTerminalTaskInvoke = "new-terminal-task-invoke"
     static let newAndroidDeviceTabMenuItem = "new-android-device-tab-menu-item"
-    /// Both show the markdown open palette.
+    /// Both show the open palette.
     static let newMarkdownTabMenuItem = "new-markdown-tab-menu-item"
     static let openMarkdownCommand = "open-markdown-command"
     /// `label` is the project root; `value` is "searching" or "ready".
@@ -301,6 +301,13 @@ enum AccessibilityID {
     static let markdownDiskBanner = "markdown-disk-banner"
     static let markdownReloadButton = "markdown-reload-button"
     static let markdownKeepMineButton = "markdown-keep-mine-button"
+    /// An image or video tab's content, labelled with the file name; `value` is its `FileMediaDocument.Phase` word.
+    static let fileMedia = "file-media"
+    /// Its image, and the badge shown while zoomed. `value` is the zoom, such as `43% fitted` or `150%`.
+    static let fileImageCanvas = "file-image-canvas"
+    static let fileImageZoomBadge = "file-image-zoom-badge"
+    static let fileMediaRevealButton = "file-media-reveal-button"
+    static let fileMediaOpenButton = "file-media-open-button"
     static let markdownRevealButton = "markdown-reveal-button"
     static let markdownShowHereButton = "markdown-show-here-button"
     static let markdownSaveMenuItem = "markdown-save-menu-item"
@@ -873,6 +880,9 @@ enum AccessibilityID {
     static let reviewExpandAll = "review-expand-all"
     static let reviewCopyPathButton = "review-copy-path-button"
     static let reviewThread = "review-thread"
+    /// A changed image, labelled with its path; `value` gives each side's
+    /// pixel size or why it has none.
+    static let reviewImageDiff = "review-image-diff"
 
     // MARK: Pull request review
 

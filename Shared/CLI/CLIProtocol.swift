@@ -48,8 +48,8 @@ nonisolated enum CLIRequest: Equatable, Sendable {
         var createdBranch: Bool? = nil
     }
 
-    /// Opens the markdown file at `path`, an absolute path, in a tab of the
-    /// task `taskID` names, or the task holding `tabID`, or selects the tab
+    /// Opens the markdown, image or video file at `path`, an absolute path,
+    /// in a tab of the task `taskID` names, or the task holding `tabID`, or selects the tab
     /// already open on it. `select` also selects the tab and shows its task.
     struct OpenMarkdown: Codable, Equatable, Sendable {
         var path: String

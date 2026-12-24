@@ -238,15 +238,15 @@ enum MarkdownUnsavedChanges {
     }
 
     private static func unsavedDocument(of tab: TaskTab) -> MarkdownDocument? {
-        guard tab.kind == .markdown, let document = MarkdownDocumentStore.shared.existingDocument(for: tab.id),
+        guard tab.fileContent == .markdown, let document = MarkdownDocumentStore.shared.existingDocument(for: tab.id),
               document.needsSave else { return nil }
         return document
     }
 }
 
-/// What a markdown tab's chip and the menu bar do to it.
+/// What a file tab's chip and the menu bar do to it.
 @MainActor
-enum MarkdownTabActions {
+enum FileTabActions {
     /// A no-op unless the document `canSave`, since a menu item's enabled
     /// state can lag the document.
     static func save(_ tab: TaskTab) {
@@ -274,32 +274,55 @@ enum MarkdownTabActions {
         }
     }
 
-    /// Asks for a markdown file with a modal panel starting in `directory`,
+    static func openInDefaultApp(path: String) {
+        let url = URL(fileURLWithPath: path)
+        Task.detached(priority: .userInitiated) { NSWorkspace.shared.open(url) }
+    }
+
+    /// Asks for a file with a modal panel starting in `directory`,
     /// and opens it as a tab of `task` in `pane`, or the focused pane when nil.
     static func chooseAndOpen(in task: WorkTask, pane: Int? = nil, directory: String?, context: ModelContext) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = MarkdownFileKind.extensions.compactMap { UTType(filenameExtension: $0) } + [.plainText]
+        panel.allowedContentTypes = FileTabContent.allCases
+            .flatMap(\.extensions).compactMap { UTType(filenameExtension: $0) } + [.plainText]
+        let filter = FileTabPanelFilter()
+        panel.delegate = filter
         if let directory {
             panel.directoryURL = URL(fileURLWithPath: directory, isDirectory: true)
         }
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        TaskStore.openMarkdownTab(path: url.path, in: task, pane: pane, context: context)
+        // The panel holds its delegate weakly.
+        let response = withExtendedLifetime(filter) { panel.runModal() }
+        guard response == .OK, let url = panel.url else { return }
+        TaskStore.openFileTab(path: url.path, in: task, pane: pane, context: context)
     }
 }
 
-/// Opens a markdown file a chat link names as a tab of the task on screen,
+/// A type the panel allows covers every extension of that type, and no tab
+/// shows some of them, such as `.svgz` and `.mpg4`.
+final class FileTabPanelFilter: NSObject, NSOpenSavePanelDelegate {
+    func panel(_ sender: Any, shouldEnable url: URL) -> Bool {
+        !Self.refuses(url.path, type: try? url.resourceValues(forKeys: [.contentTypeKey]).contentType)
+    }
+
+    nonisolated static func refuses(_ path: String, type: UTType?) -> Bool {
+        guard FileTabContent(path: path) == nil, let type else { return false }
+        return type.conforms(to: .image) || type.conforms(to: .movie)
+    }
+}
+
+/// Opens a file a chat link names as a tab of the task on screen,
 /// in the window the click came from. Each `TaskDetailView` registers
 /// itself.
 @MainActor
-final class MarkdownTabOpening {
-    static let shared = MarkdownTabOpening()
+final class FileTabOpening {
+    static let shared = FileTabOpening()
 
     private final class Entry {
         weak var window: NSWindow?
-        /// Nil while the view shows a task that takes no markdown tabs.
+        /// Nil while the view shows a task that takes no file tabs.
         var handler: ((String) -> Void)?
     }
 
@@ -330,7 +353,7 @@ final class MarkdownTabOpening {
         return entry
     }
 
-    /// False when no task that takes markdown tabs is on screen in the key
+    /// False when no task that takes file tabs is on screen in the key
     /// or main window, so the caller falls back to revealing the file.
     @discardableResult
     func open(path: String) -> Bool {

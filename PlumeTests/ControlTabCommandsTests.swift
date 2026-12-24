@@ -92,6 +92,52 @@ struct ControlTabCommandsTests {
     }
 }
 
+/// `review.open` selects a task's local Review tab, adding one only when there
+/// is none, and takes the selected task unless another is named.
+@MainActor
+struct ControlReviewCommandsTests {
+    private let context: ModelContext
+
+    init() throws {
+        context = ModelContext(try ModelContainer(
+            for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),
+            configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
+        ))
+    }
+
+    @Test func opensOneLocalReviewInTheNamedOrSelectedTask() throws {
+        let selected = TaskStore.createTask(in: context, title: "Selected", siblings: [])
+        let other = TaskStore.createTask(in: context, title: "Other", siblings: [selected])
+        try context.save()
+
+        let opened = try ControlReviewCommands.open(.init(), selected: selected, in: context)
+        #expect(opened.taskID == selected.id)
+        #expect(selected.selectedTabID == opened.tabID)
+        #expect(ReviewNavigation.localReviewTab(in: selected)?.id == opened.tabID)
+
+        TaskStore.selectTab(try #require(selected.orderedTabs.first), in: selected)
+        #expect(try ControlReviewCommands.open(.init(), selected: selected, in: context) == opened)
+        #expect(selected.selectedTabID == opened.tabID)
+
+        let named = try ControlReviewCommands.open(.init(taskID: "other"), selected: selected, in: context)
+        #expect(named.taskID == other.id)
+        #expect(throws: ControlError.self) {
+            try ControlReviewCommands.open(.init(), selected: nil, in: context)
+        }
+    }
+
+    @Test func theWireNamesTheCommand() throws {
+        let request = try JSONDecoder().decode(
+            ControlServerRequest.self, from: Data(#"{"id":"1","command":"review.open","taskID":"Other"}"#.utf8)
+        )
+        guard case .openReview(let params) = request.command else {
+            Issue.record("decoded \(request.command)")
+            return
+        }
+        #expect(params == ReviewOpenParams(taskID: "Other"))
+    }
+}
+
 /// `sidebar.reveal` names a task by ID or title and asks the sidebar to scroll
 /// to it, refusing a task whose group is collapsed, which has no row.
 @MainActor

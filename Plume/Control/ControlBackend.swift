@@ -185,6 +185,8 @@ enum ControlDispatcher {
             case .markdownAlert(let params): result = .markdownAlert(try await ControlMarkdownCommands.alert(params))
             case .undoMarkdown(let params): result = .markdown(try ControlMarkdownCommands.undo(params, redo: false))
             case .redoMarkdown(let params): result = .markdown(try ControlMarkdownCommands.undo(params, redo: true))
+            case .zoomFile(let params): result = .markdown(try ControlMarkdownCommands.zoom(params))
+            case .openReview(let params): result = .tab(try ControlReviewCommands.open(params))
             case .openWeb(let params): result = .web(try ControlWebCommands.open(params))
             case .webState(let params): result = .web(try ControlWebCommands.state(params))
             }

@@ -29,7 +29,7 @@ struct TaskDetailView: View {
         }
         .background(WindowProbe { window in
             PullRequestOpening.shared.setWindow(window, for: openingOwner)
-            MarkdownTabOpening.shared.setWindow(window, for: openingOwner)
+            FileTabOpening.shared.setWindow(window, for: openingOwner)
             ContentReadiness.shared.setWindow(window.map(ObjectIdentifier.init), for: readinessOwner)
             WebTabOpening.shared.setWindow(window, for: openingOwner)
         })
@@ -49,7 +49,7 @@ struct TaskDetailView: View {
             contentRequest.taskID = nil
             contentTask = nil
             PullRequestOpening.shared.unregister(owner: openingOwner)
-            MarkdownTabOpening.shared.unregister(owner: openingOwner)
+            FileTabOpening.shared.unregister(owner: openingOwner)
             WebTabOpening.shared.unregister(owner: openingOwner)
         }
         .environment(\.openIssueTab) { target in
@@ -67,11 +67,11 @@ struct TaskDetailView: View {
 
     private func registerPullRequestOpening() {
         if task.isSurface {
-            MarkdownTabOpening.shared.suspend(owner: openingOwner)
+            FileTabOpening.shared.suspend(owner: openingOwner)
             WebTabOpening.shared.suspend(owner: openingOwner)
         } else {
-            MarkdownTabOpening.shared.register(owner: openingOwner) { [task, context] path in
-                TaskStore.openMarkdownTab(path: path, in: task, context: context)
+            FileTabOpening.shared.register(owner: openingOwner) { [task, context] path in
+                TaskStore.openFileTab(path: path, in: task, context: context)
             }
             WebTabOpening.shared.register(owner: openingOwner) { [task, context] url, besideTab in
                 TaskStore.openWebTab(url: url, besideTab: besideTab, in: task, context: context)

@@ -57,6 +57,7 @@ nonisolated struct ReviewDocumentRow: Equatable, Sendable {
         /// Always wraps within its half.
         case splitLine(ReviewSplitLine)
         case placeholder(ReviewFilePlaceholder)
+        case images(DiffImagePair)
         case comment(UUID)
         case thread(String)
         /// The host's content above the first file.
@@ -72,6 +73,7 @@ nonisolated struct ReviewDocumentRow: Equatable, Sendable {
         case line(String, old: Int?, new: Int?, String)
         case splitLine(String, old: Int?, new: Int?, String?, String?)
         case placeholder(String)
+        case images(String)
         case comment(UUID)
         case thread(String)
         case leading
@@ -93,6 +95,7 @@ nonisolated struct ReviewDocumentRow: Equatable, Sendable {
         case .splitLine(let split):
             .splitLine(path, old: split.left?.oldNumber, new: split.right?.newNumber, split.left?.text, split.right?.text)
         case .placeholder: .placeholder(path)
+        case .images: .images(path)
         case .comment(let id): .comment(id)
         case .thread(let id): .thread(id)
         case .leading: .leading
@@ -171,6 +174,7 @@ nonisolated struct ReviewTextBody: Sendable {
 /// A file's content once loaded, built off the main actor.
 nonisolated enum ReviewFileBody: Sendable {
     case text(ReviewTextBody)
+    case images(DiffImagePair)
     case placeholder(ReviewFilePlaceholder)
 }
 
@@ -283,6 +287,7 @@ nonisolated enum ReviewDocument {
     static func body(for content: DiffFileContent, path: String, newLines: [String]? = nil, hasNewSide: Bool? = nil) -> ReviewFileBody {
         switch content {
         case .binary: return .placeholder(.binary)
+        case .images(let pair): return .images(pair)
         case .empty: return .placeholder(.empty)
         case .tooLarge(let changedLines): return .placeholder(.tooLarge(changedLines: changedLines))
         case .text(let hunks):
@@ -308,12 +313,16 @@ nonisolated enum ReviewDocument {
 
     static let tabWidth = 8
 
+    /// About how many rows a changed image takes, whose size is unknown
+    /// until it loads.
+    static let estimatedImageRows = 16
+
     /// About how many rows a file's diff takes, from its line counts alone:
     /// each changed line, plus a header and some context per hunk. An added
     /// or deleted file is one hunk with no context.
     static func estimatedRows(for file: DiffFileSummary) -> Int {
         let changed = file.changedLines
-        guard changed > 0 else { return 1 }
+        guard changed > 0 else { return file.isNamedAsRasterImage ? estimatedImageRows : 1 }
         if file.kind == .added || file.kind == .deleted { return changed + 1 }
         let hunks = max(1, min(changed / 12, 50))
         return changed + hunks * 7
@@ -382,6 +391,8 @@ nonisolated enum ReviewDocument {
             builder.rows.append(ReviewDocumentRow(path: file.path, kind: .placeholder(.failed(message))))
         case .loaded(.placeholder(let placeholder), _):
             builder.rows.append(ReviewDocumentRow(path: file.path, kind: .placeholder(placeholder)))
+        case .loaded(.images(let pair), _):
+            builder.rows.append(ReviewDocumentRow(path: file.path, kind: .images(pair)))
         case .loaded(.text(let body), _):
             if commentsStayInDiff { builder.diffLines = Set(body.hunks.flatMap(\.lines).map(SegmentBuilder.LineKey.init)) }
             builder.build(body, layout: layout, expansions: expansions, contextSpans: contextSpans)

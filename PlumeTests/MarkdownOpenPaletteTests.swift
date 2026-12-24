@@ -52,14 +52,21 @@ struct MarkdownOpenPaletteTests {
         #expect(rows == [.cannotCreate(.leavesProject)])
     }
 
+    @Test(arguments: ["shot.png", "shots/Demo.MOV", "../icon.svg", "/tmp/a.gif"])
+    func anImageOrVideoNameOffersNoCreateRow(query: String) {
+        #expect(MarkdownOpenSearch.rows(results: [], query: query, existing: []).isEmpty)
+        #expect(MarkdownOpenSearch.rows(results: ["shot.png.md"], query: query, existing: []) == [.file("shot.png.md")])
+    }
+
     // MARK: Listing and ranking
 
-    @Test func onlyMarkdownFilesAreListed() {
+    @Test func onlyFilesATabOpensAreListed() {
         let entries = [
             entry("docs", folder: true), entry("docs/a.md"), entry("b.markdown"), entry("c.mdown"), entry("d.mkd"),
-            entry("e.txt"), entry("f.swift"), entry("folder.md", folder: true),
+            entry("e.txt"), entry("f.swift"), entry("folder.md", folder: true), entry("shots/g.PNG"), entry("h.mov"), entry("i.webm"),
         ]
-        #expect(MarkdownOpenSearch.markdownFiles(in: entries).map(\.path) == ["docs/a.md", "b.markdown", "c.mdown", "d.mkd"])
+        #expect(MarkdownOpenSearch.openableFiles(in: entries).map(\.path)
+            == ["docs/a.md", "b.markdown", "c.mdown", "d.mkd", "shots/g.PNG", "h.mov"])
     }
 
     @Test func resultsComeFirstAndTheCreateRowLast() {
@@ -97,7 +104,49 @@ struct MarkdownOpenPaletteTests {
         #expect(ordered.map(\.path) == ["new.md", "mid.md", "old.md"])
     }
 
+    /// Only the images are past the limit, so only they lose their dates.
+    @Test func aKindWithTooManyFilesIsListedLastByPath() throws {
+        let root = try temporaryRoot()
+        for (name, age) in [("old.md", 300.0), ("new.md", 0), ("mid.mov", 100)] {
+            let path = (root as NSString).appendingPathComponent(name)
+            FileManager.default.createFile(atPath: path, contents: Data())
+            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-age)], ofItemAtPath: path)
+        }
+        let files = ["1.png", "2.png", "3.png", "mid.mov", "new.md", "old.md"].map { entry($0) }
+        let ordered = MarkdownOpenSearch.byRecency(files, root: root, statLimit: 2)
+        #expect(ordered.map(\.path) == ["new.md", "mid.mov", "old.md", "1.png", "2.png", "3.png"])
+    }
+
+    @Test func aTypedMediaPathOnDiskIsFoundThoughUnlisted() throws {
+        let root = try temporaryRoot()
+        let folder = URL(fileURLWithPath: root).appending(path: "build")
+        try FileManager.default.createDirectory(at: folder.appending(path: "folder.png"), withIntermediateDirectories: true)
+        for name in ["shot.png", "notes.md"] { try Data().write(to: folder.appending(path: name)) }
+        func found(_ query: String, listed: Set<String> = []) -> String? {
+            MarkdownOpenSearch.unlistedMedia(query, listed: listed, root: root)
+        }
+        #expect(found(" build/shot.png ") == "build/shot.png")
+        #expect(found("./build//shot.png") == "build/shot.png")
+        #expect(found("build/shot.png", listed: ["Build/shot.png"]) == nil)
+        for query in ["build/missing.png", "build/folder.png", "build/notes.md", "build/shot", "\(root)/build/shot.png", "x/../build/shot.png"] {
+            #expect(found(query) == nil, "\(query)")
+        }
+    }
+
     // MARK: The model
+
+    @Test func theModelOpensATypedMediaPathGitIgnores() async throws {
+        let root = try temporaryRoot()
+        let folder = URL(fileURLWithPath: root).appending(path: "build")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data().write(to: folder.appending(path: "shot.png"))
+        let model = MarkdownOpenPaletteModel(directory: root, debounce: .zero, listEntries: { _ in [] }, refreshedEntries: { _ in [] })
+        model.query = "build/shot.png"
+        await model.settle()
+        #expect(model.rows == [.file("build/shot.png")])
+        let path = try #require(try await model.path(for: .file("build/shot.png")))
+        #expect(FileTabContent.isRegularFile(path: path))
+    }
 
     @Test func theModelListsAndNarrowsWithTheCreateRowLast() async throws {
         let root = try temporaryRoot()
@@ -180,11 +229,11 @@ struct MarkdownOpenPaletteTests {
 
         let row = try #require(model.selectedRow)
         let path = try #require(try await model.path(for: row))
-        let tab = TaskStore.openMarkdownTab(path: path, in: task, context: context)
+        let tab = TaskStore.openFileTab(path: path, in: task, context: context)
 
         let expected = URL(fileURLWithPath: root).appending(path: "notes/today.md").standardizedFileURL.path
         #expect(path == expected)
-        #expect(MarkdownFileKind.isRegularFile(path: expected))
+        #expect(FileTabContent.isRegularFile(path: expected))
         #expect(try Data(contentsOf: URL(fileURLWithPath: expected)).isEmpty)
         #expect(tab.markdownPath == (expected as NSString).standardizingPath)
         #expect(task.selectedTabID == tab.id)
@@ -246,7 +295,7 @@ struct MarkdownOpenPaletteTests {
         #expect(model.rows == [.create("../todo.md")])
         let path = try #require(try await model.path(for: .create("../todo.md")))
         #expect(path == URL(fileURLWithPath: parent).appending(path: "todo.md").standardizedFileURL.path)
-        #expect(MarkdownFileKind.isRegularFile(path: path))
+        #expect(FileTabContent.isRegularFile(path: path))
     }
 
     @Test func creatingOverAnExistingFileKeepsItsText() throws {
