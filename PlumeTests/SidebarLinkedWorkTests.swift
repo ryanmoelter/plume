@@ -275,6 +275,20 @@ struct SidebarLinkedWorkTests {
         #expect(outline(task.lines) == ["P-1", "P-2(#1)"])
     }
 
+    @Test func onlyTheCheckoutsOwnChipIsCurrent() throws {
+        let result = work(
+            [linked("P-1")],
+            pinned: [ref(2)],
+            details: [2: entry(2, branch: "p-1-more")],
+            checkouts: [checkout(number: 1, branch: "p-1-x")]
+        )
+        guard case .linearIssue(_, _, let requests, _) = try #require(result.lines.first) else {
+            Issue.record("Expected an issue line")
+            return
+        }
+        #expect(requests.map(\.isCurrent) == [true, false])
+    }
+
     @Test func narrowLinesTryFewerChipsDownToNone() {
         #expect(SidebarLinkedWork.chipCounts(5) == [2, 1, 0])
         #expect(SidebarLinkedWork.chipCounts(1) == [1, 0])

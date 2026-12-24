@@ -33,6 +33,8 @@ struct InfoPanePullRequestItem: Equatable, Identifiable {
     /// What the title reads before the forge has answered.
     let placeholderTitle: String
     var headBranch: String?
+    /// The checkout's own, which a chip draws stronger.
+    var isCurrent = false
 
     var title: String { summary?.title ?? placeholderTitle }
     var numberLabel: String { (forge ?? .github).requestNumberLabel(number) }

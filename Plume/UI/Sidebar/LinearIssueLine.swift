@@ -50,7 +50,6 @@ struct LinearIssueLine: View {
             SidebarRequestChips(requests: requests, issue: identifier)
                 .layoutPriority(1)
         }
-        .animation(AgentGroupBar.fade, value: requests.map(\.id))
         .help(state?.issue.map { "\($0.stateName): \($0.title)" } ?? "")
         .plumeID(
             AccessibilityID.taskLinearIssueLine,

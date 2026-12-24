@@ -167,7 +167,12 @@ enum SidebarLinkedWork {
             entries[index].isOwn = entries[index].requests.contains(where: isOwn)
             // First, so the line's chip limit never folds it.
             if case .linearIssue(let identifier, let state, let requests, let inStack) = entries[index].line {
-                let ordered = requests.filter(isOwn) + requests.filter { !isOwn($0) }
+                let own = requests.filter(isOwn).map { item in
+                    var item = item
+                    item.isCurrent = true
+                    return item
+                }
+                let ordered = own + requests.filter { !isOwn($0) }
                 entries[index].line = .linearIssue(identifier: identifier, state: state, requests: ordered, inStack: inStack)
             }
         }

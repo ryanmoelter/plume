@@ -34,6 +34,9 @@ private struct ChipsOverflow: View {
 /// allows: each that doesn't fit folds into the count, and with no room
 /// even for that, none show. They take their width before the title, so
 /// give them a higher `layoutPriority` than it.
+///
+/// Only a chip's own appearance animates: the line around it lays out at
+/// once, so no text ever draws in two places.
 private struct CollapsingChips<Item: Identifiable, Chip: View>: View {
     let items: [Item]
     @ViewBuilder let chip: (Item) -> Chip
@@ -43,13 +46,15 @@ private struct CollapsingChips<Item: Identifiable, Chip: View>: View {
             ForEach(SidebarLinkedWork.chipCounts(items.count), id: \.self) { shownCount in
                 let shown = SidebarLinkedWork.chips(items, limit: shownCount)
                 HStack(spacing: 4) {
-                    ForEach(shown.chips, content: chip)
-                    ChipsOverflow(count: shown.hiddenCount)
+                    ForEach(shown.chips) { chip($0).transition(Self.arrival) }
+                    ChipsOverflow(count: shown.hiddenCount).transition(Self.arrival)
                 }
             }
             Color.clear.frame(width: 0, height: 0)
         }
     }
+
+    private static var arrival: AnyTransition { .opacity.animation(AgentGroupBar.fade) }
 }
 
 /// Reports its content's own width as its minimum, up to `floor`, so a
@@ -60,8 +65,10 @@ struct TitleFloor: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard let title = subviews.first else { return .zero }
         let ideal = title.sizeThatFits(.unspecified)
-        let width = max(min(ideal.width, floor), min(proposal.width ?? ideal.width, ideal.width))
-        return CGSize(width: width, height: title.sizeThatFits(ProposedViewSize(width: width, height: proposal.height)).height)
+        let offered = max(min(ideal.width, floor), min(proposal.width ?? ideal.width, ideal.width))
+        // A truncated title is narrower than what it was offered; report
+        // that, so what follows sits right after the ellipsis.
+        return title.sizeThatFits(ProposedViewSize(width: offered, height: proposal.height))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
@@ -77,15 +84,23 @@ struct SidebarRequestChips: View {
 
     var body: some View {
         CollapsingChips(items: requests) { item in
-            RequestChipContent(model: LinkedRequestChip.Model(item, menuEntries: [], expands: false))
+            RequestChipContent(model: Self.model(item))
                 .modifier(SidebarChipStyle())
-                .help(LinkedRequestChip.Model(item, menuEntries: [], expands: false).help)
+                .help(Self.model(item).help)
                 .plumeID(
                     AccessibilityID.taskRequestChip,
                     label: "\(item.numberLabel) on \(issue)",
                     value: item.summary.map(PullRequestRowContent.accessibilityText) ?? "loading"
                 )
         }
+    }
+}
+
+extension SidebarRequestChips {
+    static func model(_ item: InfoPanePullRequestItem) -> LinkedRequestChip.Model {
+        var model = LinkedRequestChip.Model(item, menuEntries: [], expands: false)
+        model.isCurrent = item.isCurrent
+        return model
     }
 }
 
@@ -132,7 +147,6 @@ struct LinkedPullRequestLine: View {
             SidebarIssueChips(issues: issues, requestLabel: item.numberLabel)
                 .layoutPriority(1)
         }
-        .animation(AgentGroupBar.fade, value: issues.map(\.id))
         .help(item.url?.absoluteString ?? "")
         .plumeID(
             AccessibilityID.taskLinkedPullRequestLine,
@@ -152,14 +166,14 @@ struct SidebarStackLine: View {
 
     var body: some View {
         HStack(spacing: 4) {
+            Text("Stack")
             Image(systemName: StackGraphLayout.symbol)
                 .imageScale(.small)
-            Text("Stack")
             Text(verbatim: "\(count)")
                 .monospacedDigit()
         }
         .font(.caption)
-        .emphasis(.subtle)
+        .emphasis(.secondary)
         .help("A stack of \(count) branches on \(trunk)")
         .plumeID(
             AccessibilityID.taskStackLine,
