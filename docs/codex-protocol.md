@@ -137,26 +137,46 @@ Plume registers four more tools that do what the blocked commands do.
 
 The caller is always the tab the thread belongs to. No argument names it.
 
-**A call needs the approval that the command would need.** The command reaches
-Plume only from outside the sandbox. `CodexAgentTools.gate` decides:
+**Only a message can ask the user.** Listing agents, watching the quota and
+ending the watch always run, in every profile, policy and plan mode.
+`CodexAgentTools.messageGate` decides for a message, from the sender's settings:
 
-- In Full Access, the call runs without asking. Both the running turn's profile
-  and the selected one must be Full Access, and a turn Plume didn't start counts
-  as unknown.
-- In Workspace, Read Only or a custom profile, the chat shows an approval card.
-- In those profiles, the call fails if `approvalPolicy` is `never`, or granular
-  with `sandbox_approval` off.
-- If `approvalPolicy` is `untrusted` or unknown, the card shows in Full Access too.
+| Sender | Message |
+|---|---|
+| Full Access, `approvalPolicy` `on-request`, `never` or granular | sent |
+| Full Access, any other policy | card |
+| Any other profile, policy `never`, or granular with `sandbox_approval` off | refused |
+| Workspace, not in plan mode, `approvalsReviewer` `auto_review`, policy `on-request` or granular with `sandbox_approval` on | sent, unless the recipient has more access |
+| Anything else: Read Only, a custom profile, plan mode, policy `untrusted`, reviewer `user` or unknown | card |
 
-Plan mode changes nothing here, because it doesn't change the sandbox. The card
-names the recipient, and the message goes to that agent even if its name changes
-before the user answers. If no single open agent matches, the card says so, and
-the approved call returns the refusal decided when the card appeared. It never
-looks the name up again.
+- **Codex does not review these messages.** Its automatic reviewer never sees a
+  client's dynamic tools. Plume reads `approvalsReviewer` only as the user's
+  choice not to approve each action, and never sets it. To be asked about every
+  message from Workspace, the user sets `approvals_reviewer = "user"` in Codex's
+  configuration.
+- **The stricter settings win.** The gate judges the running turn's settings and
+  the selected ones. A turn Plume didn't start counts as unknown.
+- **The policy and the reviewer** come from the `thread/start` or `thread/resume`
+  response, then from each `thread/settings/updated`. A missing value asks.
+- **A recipient with more access brings the card back**, with a sentence that
+  says why. `RecipientAccess` takes the least restricted of the modes the
+  recipient runs in, has selected and would relaunch in. Claude Code's bypass and
+  Codex's Full Access count as more access. An Antigravity agent, a custom Codex
+  profile and a mode Plume doesn't recognize count as unknown, and ask too.
+- **Plume sends in the same step as the check**, so the recipient can't change in
+  between. It can still change mode while the message waits in its queue.
 
-A denied call returns what the user declined, such as "The user declined to send
-this message." If the user typed a reason, "The user's reason: <reason>" follows.
-The child-session tools do the same.
+The recipient's own permissions are what limit it. The note only tells it that
+the text is another agent's and gives no permission.
+
+The card names the recipient, and the message goes to that agent even if its name
+changes before the user answers. If no single open agent matches, the card says
+so, and the approved call returns the refusal decided when the card appeared. It
+never looks the name up again. Where no card is due, such a call fails at once.
+
+A denied message returns "The user declined to send this message." If the user
+typed a reason, "The user's reason: <reason>" follows. The child-session tools do
+the same.
 
 A Plume subagent gets only the list and message tools. Both act as the agent that
 started it, as its `plume` commands do.

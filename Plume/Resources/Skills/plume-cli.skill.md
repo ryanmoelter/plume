@@ -11,7 +11,7 @@ If `plume` is not on PATH, run `"$PLUME_CLI"` instead.
 
 If `plume` says the system blocked the connection to Plume, your sandbox stopped it; Plume may well be running. This is normal in Codex's Workspace sandbox. If the message names a tool, call it. Otherwise run the same command again with permission to run outside the sandbox, which may ask the user. Don't change the sandbox settings, and don't report that Plume isn't running.
 
-In Codex, use these tools instead of the commands when you have them. They work inside the sandbox, and Plume may ask the user first. Everything below applies to them too.
+In Codex, use these tools instead of the commands when you have them. They work inside the sandbox. Only `plume_message_agent` may ask the user first. Everything below applies to them too.
 
 | Command | Tool |
 |---|---|

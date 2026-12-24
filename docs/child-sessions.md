@@ -21,8 +21,9 @@ The code lives in `Plume/Agent/ChildSessions/`. Claude Code uses `mcp_message` a
 - **`ChildSessionCoordinator`** opens a child's tab, launches it, carries notes both ways and decides when a note wakes the parent. `AgentLauncher` attaches it to both headless providers before `start`.
 - **`ChildSessionWakePolicy`** is the pure state machine for one parent's notes.
 - **`HostMessageDelivery`** submits a message no user typed to a tab's session, resuming its conversation first if its process has exited. The coordinator sends everything through it.
+- **`RecipientAccess`** says whether an agent may act without asking the user, which decides whether a Codex agent's message to it needs a card.
 - **`AgentMessaging`** is the app side of `plume agent list` and `plume agent message`: it finds the recipient, refuses what can't work, and hands the coordinator a note.
-- **`CodexAgentTools`** offers the same two commands, and `plume quota watch` and `unwatch`, to a Codex tab as dynamic tools, because its sandbox blocks the CLI's socket. It calls the same `CLICommandHandler` methods. `docs/codex-protocol.md` covers the approvals and what a subagent gets.
+- **`CodexAgentTools`** offers the same two commands, and `plume quota watch` and `unwatch`, to a Codex tab as dynamic tools, because its sandbox blocks the CLI's socket. It calls the same `CLICommandHandler` methods. Only a message can ask the user first. `docs/codex-protocol.md` covers when it does, and what a subagent gets.
 - **`ChildSessionFormats`** holds every piece of text the models see.
 - **`ChildSessionProposalStore`** holds one parent's proposals, as pure rules over the JSON in `TaskTab.childProposalsJSON`.
 - **`SideSessionEvent`** is the `<side-sessions-event>` footer under a note, which the chat renders as the note's text in a bubble beside the other session's row.
