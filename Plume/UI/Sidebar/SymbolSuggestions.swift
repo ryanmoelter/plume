@@ -71,11 +71,28 @@ final class SymbolSuggestions {
         selectedIndex = (current + delta + matches.count) % matches.count
     }
 
-    /// The name Return should put in the field, or nil when the field already
-    /// holds it and Return has nothing to pick.
+    enum SubmitAction: Equatable {
+        case pick(String)
+        case closePopover
+    }
+
+    /// What one press of Return or Enter does, so it never picks and closes at once.
+    var submitAction: SubmitAction { pick.map(SubmitAction.pick) ?? .closePopover }
+
+    /// The selected name, or nil when the field already holds it and there is
+    /// nothing to pick.
     var pick: String? {
         guard let selectedIndex, matches[selectedIndex] != trimmedText else { return nil }
         return matches[selectedIndex]
+    }
+
+    /// Whether closing the popover on this text restores the icon it opened with.
+    static func restoresOriginal(
+        onClosingWith text: String,
+        isDrawable: (String) -> Bool = { DrawableSymbols.contains($0) }
+    ) -> Bool {
+        let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !name.isEmpty && !isDrawable(name)
     }
 
     static let noMatchMessage = "No matching symbols"

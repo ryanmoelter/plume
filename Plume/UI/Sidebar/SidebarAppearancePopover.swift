@@ -267,6 +267,7 @@ private struct SidebarIconPicker: View {
     let isLive: () -> Bool
 
     @Environment(\.theme) private var theme
+    @Environment(\.dismiss) private var dismiss
     @State private var draft = ""
     @State private var original: String?
     @State private var suggestions = SymbolSuggestions()
@@ -289,7 +290,7 @@ private struct SidebarIconPicker: View {
     }
 
     private var draftIsInvalid: Bool {
-        !trimmedDraft.isEmpty && !Self.isSymbol(trimmedDraft)
+        SymbolSuggestions.restoresOriginal(onClosingWith: draft)
     }
 
     private var canRevert: Bool {
@@ -333,6 +334,9 @@ private struct SidebarIconPicker: View {
                     .textFieldStyle(.roundedBorder)
                     .focused($fieldIsFocused)
                     .onKeyPress(keys: [.upArrow, .downArrow, .return, .escape], action: handleKey)
+                    // Keypad Enter and Shift-Return never reach `handleKey` as a plain Return.
+                    .onSubmit(submit)
+                    .submitScope()
                     .plumeID(
                         AccessibilityID.sidebarIconNameField,
                         label: plumeLabel,
@@ -476,7 +480,7 @@ private struct SidebarIconPicker: View {
         return switch press.key {
         case .downArrow: moveSelection(by: 1)
         case .upArrow: moveSelection(by: -1)
-        case .return: pickSelection()
+        case .return: pickOnReturn()
         case .escape: closeSuggestions()
         default: .ignored
         }
@@ -491,8 +495,16 @@ private struct SidebarIconPicker: View {
         return suggestions.isShowing ? .handled : .ignored
     }
 
-    private func pickSelection() -> KeyPress.Result {
-        guard let name = suggestions.pick else { return .ignored }
+    private func submit() {
+        switch suggestions.submitAction {
+        case .pick(let name): choose(name)
+        case .closePopover: dismiss()
+        }
+    }
+
+    /// Leaves a Return that picks nothing to `submit`.
+    private func pickOnReturn() -> KeyPress.Result {
+        guard case .pick(let name) = suggestions.submitAction else { return .ignored }
         choose(name)
         return .handled
     }

@@ -85,6 +85,38 @@ struct SymbolSuggestionsTests {
         #expect(!list.hasNoMatch)
     }
 
+    /// Return, keypad Enter and Shift-Return all end in this action.
+    @Test func submittingPicksOnceThenCloses() {
+        let list = suggestions()
+        #expect(list.submitAction == .closePopover)
+        list.update(text: "sta")
+        #expect(list.submitAction == .pick("star"))
+        list.dismiss()
+        #expect(list.submitAction == .closePopover)
+    }
+
+    @Test(arguments: ["star", " star ", "nosuch", "unlisted", ""])
+    func submittingWithNothingToPickCloses(_ text: String) {
+        let list = suggestions()
+        list.update(text: text)
+        #expect(list.submitAction == .closePopover)
+    }
+
+    /// `star.f` draws but isn't listed, so the match it has is not picked.
+    @Test func submittingKeepsAnUnlistedSymbolThatHasMatches() {
+        let list = suggestions()
+        list.update(text: "star.f")
+        #expect(list.matches == ["star.fill"])
+        #expect(list.submitAction == .closePopover)
+        list.moveSelection(by: 1)
+        #expect(list.submitAction == .pick("star.fill"))
+    }
+
+    @Test(arguments: [("", false), ("  ", false), ("star", false), (" star ", false), ("sta", true)])
+    func closingRestoresTheIconOnlyOverAnInvalidName(text: String, restores: Bool) {
+        #expect(SymbolSuggestions.restoresOriginal(onClosingWith: text) { $0 == "star" } == restores)
+    }
+
     @Test func saysSoWhenNothingMatches() {
         let list = suggestions()
         list.update(text: "nosuch")
