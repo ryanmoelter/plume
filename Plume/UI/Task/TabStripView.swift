@@ -94,7 +94,6 @@ struct TabStripView: View {
                 }
             }
 
-            // The Reviews surface holds only the queue and its reviews.
             if !task.isSurface {
                 newTabMenu(paneLabel: paneLabel)
             }
@@ -234,6 +233,9 @@ struct TabStripView: View {
             Button(action: openMarkdownFile) {
                 Label("Markdown File…", systemImage: "doc.text")
             }
+            if AppSettings.shared.labsIssuesEnabled {
+                Button("Issues Tab", systemImage: "checklist") { addTab(.issueQueue) }
+            }
             if AppSettings.shared.labsWebTabsEnabled {
                 Button {
                     addTab(.web)
@@ -253,6 +255,7 @@ struct TabStripView: View {
         .plumeID(AccessibilityID.newTabButton, label: paneLabel)
         .plumeMenuItem(AccessibilityID.newChatTabMenuItem, label: paneLabel) { addTab(.agent) }
         .plumeMenuItem(AccessibilityID.newTerminalTabMenuItem, label: paneLabel) { addTab(.terminal) }
+        .plumeMenuItem("new-issues-tab-menu-item", label: paneLabel, isPresent: AppSettings.shared.labsIssuesEnabled) { addTab(.issueQueue) }
         .plumeMenuItem(AccessibilityID.newAndroidDeviceTabMenuItem, label: paneLabel) { addTab(.device) }
         .plumeMenuItem(AccessibilityID.newMarkdownTabMenuItem, label: paneLabel, invoke: openMarkdownFile)
         .plumeMenuItem(
@@ -444,6 +447,12 @@ private struct TabChip: View {
                 Image(systemName: tab.reviewTarget == .local ? "plus.forwardslash.minus" : "arrow.triangle.pull")
                     .font(.caption)
                     .accessibilityHidden(true)
+            case .issueQueue:
+                Image(systemName: "checklist")
+                    .font(.caption)
+                    .accessibilityHidden(true)
+            case .issue:
+                IssueTabLabel(tab: tab, identifier: chipTitle, label: controlLabel)
             case .reviewQueue:
                 Image(systemName: ReviewQueueTabView.symbol)
                     .font(.caption)
@@ -457,12 +466,14 @@ private struct TabChip: View {
                     .font(.caption)
                     .accessibilityHidden(true)
             }
-            Text(chipTitle)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .font(.callout)
-                .frame(maxWidth: 180, alignment: .leading)
-                .help(tab.kind == .markdown ? (tab.markdownPath.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? "") : "")
+            if tab.kind != .issue {
+                Text(chipTitle)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .font(.callout)
+                    .frame(maxWidth: 180, alignment: .leading)
+                    .help(tab.kind == .markdown ? (tab.markdownPath.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? "") : "")
+            }
 
             if hasUnsavedChanges {
                 Circle()
@@ -757,6 +768,52 @@ private struct TabChip: View {
     private var chipValue: String? {
         if isSelected { return "selected" }
         return isInOtherPane ? "shown" : nil
+    }
+}
+
+private struct IssueTabLabel: View {
+    @Environment(IssuesState.self) private var issues: IssuesState?
+    let tab: TaskTab
+    let identifier: String
+    let label: String
+
+    var body: some View {
+        let target = AppSettings.shared.labsIssuesEnabled ? tab.issueTarget : nil
+        let state = target.flatMap { issues?.tabStatus(for: $0) }
+        Group {
+            if let state {
+                LinearIssueGlyph(stateType: state.type, progress: state.progress, colorHex: state.color, changeKey: target)
+                    .help(state.name)
+            } else {
+                Image(systemName: "circle.dashed")
+            }
+        }
+        .font(.caption)
+        .plumeTheme(bodySize: CGFloat(AppSettings.defaultChatFontSize), setsAmbientFont: false)
+        .accessibilityHidden(true)
+        .plumeID("issue-tab-status-icon", label: label, value: state?.name)
+        .task(id: target) {
+            if let target { await issues?.loadTabIssueCache(for: target) }
+        }
+        .onChange(of: state, initial: true) { _, state in
+            if let state { TaskStore.rememberIssueTabStatus(state, in: tab) }
+        }
+
+        let title = state?.issueTitle
+        let fullLabel = title.map { "\(identifier) — \($0)" } ?? identifier
+        HStack(spacing: 5) {
+            Text(identifier).layoutPriority(1)
+            if let title {
+                Text(title).foregroundStyle(.secondary)
+            }
+        }
+        .font(.callout)
+        .lineLimit(1)
+        .frame(maxWidth: 240, alignment: .leading)
+        .help(fullLabel)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(fullLabel)
+        .plumeID("issue-tab-title", label: label, value: title)
     }
 }
 

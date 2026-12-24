@@ -24,6 +24,8 @@ struct ComposerHandOff {
     var placeholder: String
     /// False while there is nowhere to send to yet.
     var isReady: Bool
+    var recallCaret: (String) -> Int?
+    var rememberCaret: (Int, String) -> Void
     /// False when the message was not taken, so the composer puts it back.
     let send: (Message) async -> Bool
 }

@@ -54,6 +54,7 @@ struct TaskCommands {
     /// The Review lab, carried here because a `Commands` body re-evaluates
     /// for a changed focused value and never for a changed `@Observable`.
     let isReviewEnabled: Bool
+    let isIssuesEnabled: Bool
     /// The Web tabs lab.
     let isWebTabsEnabled: Bool
     let promptOpenPullRequest: () -> Void
@@ -355,6 +356,14 @@ struct PlumeCommands: Commands {
                 .keyboardShortcut(shortcut(for: .nextProvider))
                 .plumeID(AccessibilityID.nextProviderCommand)
                 .disabled(modelCycle?.nextProvider == nil)
+
+            if task?.isIssuesEnabled == true {
+                Button("New Issues Tab") {
+                    guard AppSettings.shared.labsIssuesEnabled else { return }
+                    task?.addTab?(.issueQueue)
+                }
+                .plumeID("new-issues-tab-command")
+            }
 
             if task?.isWebTabsEnabled == true {
                 Divider()

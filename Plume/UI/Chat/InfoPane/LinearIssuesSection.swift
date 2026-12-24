@@ -235,6 +235,7 @@ private extension InfoPaneFacts.LinearIssueFacts {
 /// menu instead, so the menu takes the open mark's place. A working issue
 /// with no URL yet also opens its menu, and shows no mark.
 struct IssueRow: View, ThemedView {
+    @Environment(\.openIssueTab) private var openIssueTab
     @Environment(\.theme) var theme
 
     let issue: InfoPaneFacts.LinearIssueFacts
@@ -367,13 +368,14 @@ struct IssueRow: View, ThemedView {
     }
 
     private var menuEntries: [RowMenu.Entry] {
-        Self.menuEntries(issue: issue, showsBubble: showsBubble, actions: actions)
+        Self.menuEntries(issue: issue, showsBubble: showsBubble, actions: actions, openIssueTab: openIssueTab)
     }
 
     static func menuEntries(
         issue: InfoPaneFacts.LinearIssueFacts,
         showsBubble: Bool,
-        actions: InfoPaneLinearActions
+        actions: InfoPaneLinearActions,
+        openIssueTab: ((IssueTabTarget) -> Void)?
     ) -> [RowMenu.Entry] {
         let identifier = issue.identifier
         var entries: [RowMenu.Entry] = []
@@ -382,6 +384,12 @@ struct IssueRow: View, ThemedView {
                 actions.promote(identifier)
             })
             entries.append(.divider)
+        }
+        if AppSettings.shared.labsIssuesEnabled, let openIssueTab, let url = issue.url,
+           let target = LinearStore.shared.issueTabTarget(identifier: identifier, url: url) {
+            entries.append(.action("Open Issue in Tab", "info-pane-linear-open-tab", isEnabled: true) {
+                openIssueTab(target)
+            })
         }
         entries.append(.action("Open in Linear", AccessibilityID.infoPaneLinearOpenButton, isEnabled: issue.url != nil) {
             if let url = issue.url { NSWorkspace.shared.open(url) }

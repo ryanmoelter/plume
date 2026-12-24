@@ -301,7 +301,7 @@ struct InfoPaneLinkedWorkTests {
         func unpinEnabled(_ sources: Set<LinearLinkSource>) -> Bool? {
             var facts = issue("P-1")
             facts.sources = sources
-            for case let .action(_, id, isEnabled, _) in IssueRow.menuEntries(issue: facts, showsBubble: false, actions: .none)
+            for case let .action(_, id, isEnabled, _) in IssueRow.menuEntries(issue: facts, showsBubble: false, actions: .none, openIssueTab: nil)
             where id == AccessibilityID.infoPaneLinearUnlinkButton {
                 return isEnabled
             }

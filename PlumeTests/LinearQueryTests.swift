@@ -167,12 +167,21 @@ struct LinearQueryTests {
 
     @Test func decodesViewer() throws {
         let json = """
-            {"data":{"viewer":{"name":"Ryan Moelter","displayName":"ryan"},
+            {"data":{"viewer":{"id":"user-1","name":"Ryan Moelter","displayName":"ryan"},
             "organization":{"id":"org-1","name":"Plume","urlKey":"plume-term"}}}
             """
         let account = try LinearQuery.decodeViewer(data(json))
         #expect(account == LinearAccount(
-            orgID: "org-1", orgName: "Plume", urlKey: "plume-term", viewerName: "ryan"))
+            orgID: "org-1", orgName: "Plume", urlKey: "plume-term", viewerName: "ryan", viewerID: "user-1"))
+    }
+
+    @Test func decodesAccountSavedWithoutViewerID() throws {
+        let json = """
+            {"orgID":"org-1","orgName":"Plume","urlKey":"plume-term","viewerName":"ryan"}
+            """
+        let account = try JSONDecoder().decode(LinearAccount.self, from: data(json))
+        #expect(account.viewerName == "ryan")
+        #expect(account.viewerID == nil)
     }
 
     private let teamsPageJSON = """

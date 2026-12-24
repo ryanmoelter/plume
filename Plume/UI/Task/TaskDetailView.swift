@@ -54,6 +54,11 @@ struct TaskDetailView: View {
             MarkdownTabOpening.shared.unregister(owner: openingOwner)
             WebTabOpening.shared.unregister(owner: openingOwner)
         }
+        .environment(\.openIssueTab) { target in
+            guard AppSettings.shared.labsIssuesEnabled, !task.isReviewsSurface else { return }
+            let opened = TaskStore.openIssueTab(for: target, in: task, context: context)
+            if let owner = opened.task, owner.id != task.id { openTaskTab?(owner.id, opened.id) }
+        }
         .navigationTitle(TitleStore.shared.displayTitle(for: task))
         .sheet(isPresented: openPullRequestPromptShown) {
             OpenPullRequestSheet(task: task)
@@ -71,6 +76,10 @@ struct TaskDetailView: View {
             WebTabOpening.shared.register(owner: openingOwner) { [task, context] url, besideTab in
                 TaskStore.openWebTab(url: url, besideTab: besideTab, in: task, context: context)
             }
+        }
+        guard !task.isIssuesSurface else {
+            PullRequestOpening.shared.suspend(owner: openingOwner)
+            return
         }
         PullRequestOpening.shared.register(owner: openingOwner) { [task, context, openTaskTab] reference in
             guard task.isReviewsSurface else {

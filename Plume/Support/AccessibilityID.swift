@@ -11,6 +11,7 @@ enum AccessibilityID {
     static let taskSubagentBadge = "task-subagent-badge"
     static let sidebarHomeRow = "sidebar-home-row"
     static let sidebarReviewsRow = "sidebar-reviews-row"
+    static let sidebarIssuesRow = "sidebar-issues-row"
     static let groupHeader = "group-header"
     static let groupHeaderNewTaskButton = "group-header-new-task-button"
     static let groupHeaderDisclosureButton = "group-header-disclosure-button"

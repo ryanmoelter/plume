@@ -85,6 +85,25 @@ final class LinearStore: LinearActivitySink {
 
     let accounts: LinearAccounts
 
+#if DEBUG
+    var browserFixture = LinearBrowserFixture.fromEnvironment()
+#endif
+
+    var isBrowserFixture: Bool {
+#if DEBUG
+        browserFixture != nil
+#else
+        false
+#endif
+    }
+
+    var browserAccounts: [LinearAccount] {
+#if DEBUG
+        if let browserFixture { return [browserFixture.account] }
+#endif
+        return accounts.accounts
+    }
+
     /// What rows read. Each box is written only when its value changes, and
     /// is kept once made so a view observing it never loses it.
     @ObservationIgnored private var stateBoxes: [String: LinearStateBox] = [:]
@@ -113,6 +132,7 @@ final class LinearStore: LinearActivitySink {
     @ObservationIgnored private var inFlight: Set<String> = []
     @ObservationIgnored private var catalogInFlight: Set<String> = []
     @ObservationIgnored private var caches: [String: LinearSyncCache] = [:]
+    private var tabIssueCacheRevision = 0
     @ObservationIgnored private var cacheLoads: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var syncInFlight: Set<String> = []
     @ObservationIgnored private var syncFailures: [String: Int] = [:]
@@ -166,6 +186,29 @@ final class LinearStore: LinearActivitySink {
 
     func state(for identifier: String) -> LinearIssueFetchState? {
         stateBox(for: identifier.uppercased()).value
+    }
+
+    func issueTabTarget(identifier: String, url: URL) -> IssueTabTarget? {
+        guard url.host == "linear.app", let slug = url.pathComponents.dropFirst().first,
+              let account = browserAccounts.first(where: { $0.urlKey == slug }),
+              let cache = caches[account.orgID], let id = cache.issueID(identifier: identifier),
+              let issue = cache.issue(identifier: identifier)
+        else { return nil }
+        var target = IssueTabTarget(orgID: account.orgID, issueID: id, identifier: issue.identifier)
+        target.lastStatus = tabIssueStatus(for: target)
+        return target
+    }
+
+    func tabIssueStatus(for target: IssueTabTarget) -> IssueTabTarget.Status? {
+        _ = tabIssueCacheRevision
+        guard let cache = caches[target.orgID], let row = cache.issues[target.issueID],
+              let issue = cache.issue(id: target.issueID) else { return nil }
+        let issueWithProgress = issue.resolvingProgress(in: catalogs[target.orgID].map { [$0] } ?? [])
+        return IssueTabTarget.Status(issueWithProgress, updatedAt: row.updatedAt)
+    }
+
+    func loadTabIssueCache(orgID: String) async {
+        await ensureLoaded(orgID: orgID)
     }
 
     func accountStatus(orgID: String) -> LinearAccountStatus {
@@ -597,6 +640,7 @@ final class LinearStore: LinearActivitySink {
                     }
                 }
                 saveIssues(orgID: orgID)
+                tabIssueCacheRevision &+= 1
             case .failure(let error):
                 record(error, orgID: orgID)
                 for identifier in identifiers {
@@ -715,6 +759,44 @@ final class LinearStore: LinearActivitySink {
         return client
     }
 
+    func browserRequest<Result: Sendable>(
+        orgID: String,
+        snapshots: (Result) -> [LinearIssueSnapshot] = { _ in [] },
+        perform: (any LinearIssueBrowsing) async throws -> Result
+    ) async throws -> Result {
+        guard browserAccounts.contains(where: { $0.orgID == orgID }) else {
+            throw LinearError.failed("This Linear workspace is no longer connected.")
+        }
+#if DEBUG
+        if let browserFixture { return try await perform(browserFixture) }
+#endif
+        if let error = blocker(orgID: orgID) { throw error }
+        let generation = generation(orgID: orgID)
+        await ensureLoaded(orgID: orgID)
+        // A deferred Keychain lookup could submit this viewer's draft under a replacement key.
+        let key = await Task.detached(priority: .userInitiated) { [secrets = accounts.secrets] in
+            secrets.read(account: orgID)
+        }.value
+        guard isCurrent(generation, orgID: orgID) else { throw CancellationError() }
+        let client = accounts.clientFactory({ key }, { [book = rateLimits] in book.record($0, orgID: orgID) })
+        guard let browser = client as? any LinearIssueBrowsing else {
+            throw LinearError.failed("This client cannot browse Linear issues.")
+        }
+        do {
+            let response = try await perform(browser)
+            guard isCurrent(generation, orgID: orgID) else { throw CancellationError() }
+            mergeSearchHits(snapshots(response), orgID: orgID)
+            return response
+        } catch {
+            guard isCurrent(generation, orgID: orgID) else { throw CancellationError() }
+            switch error as? LinearError {
+            case .unauthorized, .rateLimited: record(error, orgID: orgID)
+            default: break
+            }
+            throw error
+        }
+    }
+
     // MARK: - Catalogs
 
     func refreshCatalog(orgID: String) {
@@ -817,6 +899,7 @@ final class LinearStore: LinearActivitySink {
     }
 
     private func republishWanted(orgID: String) {
+        tabIssueCacheRevision &+= 1
         for identifier in wantedIdentifiers(targeting: orgID) { _ = publishFromCache(identifier) }
     }
 

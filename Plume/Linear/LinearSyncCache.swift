@@ -75,7 +75,11 @@ nonisolated struct LinearSyncCache: Sendable, Equatable, Codable {
     }
 
     func issue(identifier: String) -> LinearIssue? {
-        guard let id = issueID(identifier: identifier), let issue = issues[id] else { return nil }
+        issueID(identifier: identifier).flatMap(issue(id:))
+    }
+
+    func issue(id: String) -> LinearIssue? {
+        guard let issue = issues[id] else { return nil }
         let state = states[issue.stateID] ?? issue.fallbackState
         return LinearIssue(
             identifier: issue.identifier,

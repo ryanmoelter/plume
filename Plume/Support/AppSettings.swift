@@ -92,6 +92,7 @@ final class AppSettings {
         static let labsReviewEnabled = "labsReviewEnabled"
         static let labsWebTabsEnabled = "labsWebTabsEnabled"
         static let turnSummaryMode = "PlumeTurnSummaryMode"
+        static let labsIssuesEnabled = "labsIssuesEnabled"
         static let keepsAwakeForRemoteControl = "keepsAwakeForRemoteControl"
         static let keepsAwakeForRemoteControlOnBattery = "keepsAwakeForRemoteControlOnBattery"
         static let showsKeepAwakeDebugReadout = "showsKeepAwakeDebugReadout"
@@ -341,9 +342,11 @@ final class AppSettings {
         self.keepsAwakeWithLidClosed = defaults.bool(forKey: Key.keepsAwakeWithLidClosed)
         self.labsVMsEnabled = defaults.bool(forKey: Key.labsVMsEnabled)
         self.labsReviewEnabled = defaults.bool(forKey: Key.labsReviewEnabled)
+        self.labsIssuesEnabled = defaults.bool(forKey: Key.labsIssuesEnabled)
         self.labsWebTabsEnabled = defaults.bool(forKey: Key.labsWebTabsEnabled)
         #if DEBUG
         // Set in init, so the forced value never reaches the defaults.
+        if ProcessInfo.processInfo.environment["PLUME_LABS_ISSUES"] == "1" { self.labsIssuesEnabled = true }
         if ProcessInfo.processInfo.environment["PLUME_LABS_REVIEW"] == "1" { self.labsReviewEnabled = true }
         if ProcessInfo.processInfo.environment["PLUME_LABS_WEB_TABS"] == "1" { self.labsWebTabsEnabled = true }
         #endif
@@ -1066,6 +1069,10 @@ final class AppSettings {
         didSet {
             defaults.set(labsVMsEnabled, forKey: Key.labsVMsEnabled)
         }
+    }
+
+    var labsIssuesEnabled: Bool {
+        didSet { defaults.set(labsIssuesEnabled, forKey: Key.labsIssuesEnabled) }
     }
 
     /// Labs: review tabs, for a task's changes and GitHub pull requests.

@@ -46,6 +46,42 @@ nonisolated enum MentionInsertion {
         return .init(text: newText, caretLocation: caretAfterInsertion + (followedByPunctuation ? 0 : 1))
     }
 
+    /// Inserts a reference without consuming either side of the caret.
+    static func inserting(_ token: String, at location: Int, in text: String) -> SlashCommandMatcher.AcceptedCommand {
+        let ns = text as NSString
+        let spans = MarkdownHighlighter.spans(in: text)
+        if let fence = spans.first(where: { $0.style == .codeBlock && $0.range.location <= location && location <= NSMaxRange($0.range) }) {
+            // The opening fence must stay at the start of its line, even if it has no closing fence.
+            let start = fence.range.location
+            return .init(
+                text: ns.replacingCharacters(in: NSRange(location: start, length: 0), with: token + " \n"),
+                caretLocation: start + token.utf16.count + 1
+            )
+        }
+
+        let mentionRange = MentionReference.references(in: text, markup: MentionMarkup(spans: spans)).first {
+            $0.range.location < location && location <= NSMaxRange($0.range)
+        }?.range
+        let inlineRange = mentionRange ?? spans.first {
+            ($0.style == .inlineCode || $0.style == .link) && containsCaret(location, in: $0.range)
+        }?.range ?? MarkdownHighlighter.bareLinkRanges(in: text).first { containsCaret(location, in: $0.range) }?.range
+        let insertionLocation = inlineRange.map(NSMaxRange) ?? location
+        let needsLeadingSpace = mentionRange != nil || !MentionQuery.isBoundary(before: insertionLocation, in: ns)
+        let prefix = needsLeadingSpace ? " " : ""
+        let followingWord = (insertionLocation..<ns.length).lazy.map { ns.character(at: $0) }.prefix { !isWhitespace($0) }
+        let followedByPunctuation = !followingWord.isEmpty && followingWord.allSatisfy { closesWord($0) || $0 == period }
+        let followedBySpace = insertionLocation < ns.length && ns.character(at: insertionLocation) == space
+        let inserted = prefix + token + (followedBySpace || followedByPunctuation ? "" : " ")
+        return .init(
+            text: ns.replacingCharacters(in: NSRange(location: insertionLocation, length: 0), with: inserted),
+            caretLocation: insertionLocation + inserted.utf16.count + (followedBySpace ? 1 : 0)
+        )
+    }
+
+    private static func containsCaret(_ location: Int, in range: NSRange) -> Bool {
+        range.location < location && location < NSMaxRange(range)
+    }
+
     /// A folder leaves its quote open, if it has one, so the path can go on.
     static func insertedText(for candidate: MentionCandidate) -> String {
         switch candidate {

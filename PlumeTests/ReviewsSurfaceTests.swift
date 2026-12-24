@@ -105,10 +105,10 @@ struct ReviewsSurfaceTests {
     @Test func selectingTheSurfaceAsATaskSelectsReviews() {
         let surfaceID = UUID()
         let other = UUID()
-        #expect(SidebarSelection.task(surfaceID).normalized(reviewsSurfaceID: surfaceID) == .reviews)
-        #expect(SidebarSelection.task(other).normalized(reviewsSurfaceID: surfaceID) == .task(other))
-        #expect(SidebarSelection.task(other).normalized(reviewsSurfaceID: nil) == .task(other))
-        #expect(SidebarSelection.task(surfaceID).normalized(reviewsSurfaceID: surfaceID).available(reviewsEnabled: false) == .home)
+        #expect(SidebarSelection.task(surfaceID).normalized(reviewsSurfaceID: surfaceID, issuesSurfaceID: nil) == .reviews)
+        #expect(SidebarSelection.task(other).normalized(reviewsSurfaceID: surfaceID, issuesSurfaceID: nil) == .task(other))
+        #expect(SidebarSelection.task(other).normalized(reviewsSurfaceID: nil, issuesSurfaceID: nil) == .task(other))
+        #expect(SidebarSelection.task(surfaceID).normalized(reviewsSurfaceID: surfaceID, issuesSurfaceID: nil).available(reviewsEnabled: false, issuesEnabled: true) == .home)
     }
 
     @Test func aQueueTabInAnOrdinaryTaskIsNotPinned() throws {
@@ -132,8 +132,8 @@ struct ReviewsSurfaceTests {
         #expect(TaskStore.listed(all).map(\.id) == [task.id])
         #expect(all.contains { $0.id == surface.id })
 
-        let entries = SidebarKeyboardNavigation.entries(taskIDs: TaskStore.listed(all).map(\.id), showsReviews: true)
-        #expect(entries == [.home, .reviews, .task(task.id)])
+        let entries = SidebarKeyboardNavigation.entries(taskIDs: TaskStore.listed(all).map(\.id), showsReviews: true, showsIssues: true)
+        #expect(entries == [.home, .reviews, .issues, .task(task.id)])
     }
 
     @Test func theSurfaceIsNeverArchived() throws {

@@ -45,6 +45,8 @@ struct HomeComposer: View, ThemedView {
             handOff: ComposerHandOff(
                 placeholder: "Start a new task…",
                 isReady: model.canStart,
+                recallCaret: home.caretLocation(in:),
+                rememberCaret: home.rememberCaret(_:in:),
                 send: onSend
             ),
             aboveField: AnyView(HomeDestinationPath(model: model))

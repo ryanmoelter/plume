@@ -271,15 +271,23 @@ enum TaskStore {
         if let tab = rowClickTab(of: task) { selectTab(tab, in: task) }
     }
 
-    // MARK: - Reviews surface
+    // MARK: - Pinned sidebar destinations
 
-    /// The one hidden task behind the sidebar's Reviews entry, created the
-    /// first time it is asked for, with its pinned queue tab first.
     @discardableResult
     static func reviewsSurface(in context: ModelContext) -> WorkTask {
-        let task = existingReviewsSurface(in: context) ?? {
-            let task = WorkTask(title: "Reviews", orderIndex: 0)
-            task.surfaceKind = .reviews
+        surface(.reviews, in: context)
+    }
+
+    @discardableResult
+    static func issuesSurface(in context: ModelContext) -> WorkTask {
+        surface(.issues, in: context)
+    }
+
+    private static func surface(_ kind: TaskSurfaceKind, in context: ModelContext) -> WorkTask {
+        let queueKind: TabKind = kind == .reviews ? .reviewQueue : .issueQueue
+        let task = existingSurface(kind, in: context) ?? {
+            let task = WorkTask(title: kind == .reviews ? "Reviews" : "Issues", orderIndex: 0)
+            task.surfaceKind = kind
             context.insert(task)
             return task
         }()
@@ -287,8 +295,8 @@ enum TaskStore {
             task.isArchived = false
             task.archivedAt = nil
         }
-        if !task.liveTabs.contains(where: { $0.kind == .reviewQueue }) {
-            let queue = TaskTab(kind: .reviewQueue, orderIndex: 0, task: task)
+        if !task.liveTabs.contains(where: { $0.kind == queueKind }) {
+            let queue = TaskTab(kind: queueKind, orderIndex: 0, task: task)
             context.insert(queue)
             let strip = task.tabs(inPane: 0).filter { $0.id != queue.id }
             task.tabs.append(queue)
@@ -322,11 +330,68 @@ enum TaskStore {
             tab.reviewTarget = target
             return tab
         }()
+        showBesideQueue(tab, in: surface)
+        return tab
+    }
+
+    @discardableResult
+    static func openIssueTab(for target: IssueTabTarget, in task: WorkTask, context: ModelContext) -> TaskTab {
+        let matches: (TaskTab) -> Bool = { $0.kind == .issue && $0.issueTarget == target }
+        let existing = task.isIssuesSurface
+            ? existingTab(in: context, matching: matches)
+            : task.orderedLiveTabs.first(where: matches)
+        let tab = existing ?? addTab(to: task, kind: .issue, selecting: false, in: context)
+        if tab.issueTarget?.identifier != target.identifier {
+            var updated = target
+            if let prior = tab.issueTarget?.lastStatus, prior.updatedAt > (updated.lastStatus?.updatedAt ?? .distantPast) {
+                updated.identifier = prior.identifier ?? updated.identifier
+                updated.lastStatus = prior
+            }
+            tab.issueTarget = updated
+        } else if let status = target.lastStatus {
+            rememberIssueTabStatus(status, in: tab)
+        }
+        if let owner = tab.task, owner.isIssuesSurface {
+            showBesideQueue(tab, in: owner)
+        } else if let owner = tab.task {
+            selectTab(tab, in: owner)
+        }
+        return tab
+    }
+
+    static func rememberIssueTabStatus(_ status: IssueTabTarget.Status, in tab: TaskTab) {
+        guard var target = tab.issueTarget else { return }
+        let identifier = status.identifier ?? target.identifier
+        if let prior = target.lastStatus {
+            if prior.updatedAt > status.updatedAt { return }
+            if identifier == target.identifier && prior.matchesAppearance(of: status) { return }
+        }
+        target.identifier = identifier
+        target.lastStatus = status
+        tab.issueTarget = target
+    }
+
+    /// The surface's own tab first, then the oldest task's, so the same
+    /// click always lands on the same tab.
+    static func existingTab(in context: ModelContext, matching: @escaping (TaskTab) -> Bool) -> TaskTab? {
+        let tasks = ((try? context.fetch(FetchDescriptor<WorkTask>())) ?? [])
+            .filter { $0.isLive && !$0.isArchived }
+            .sorted { lhs, rhs in
+                if lhs.isSurface != rhs.isSurface { return lhs.isSurface }
+                if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
+                return lhs.id.uuidString < rhs.id.uuidString
+            }
+        return tasks.lazy
+            .compactMap { $0.orderedLiveTabs.first(where: matching) }
+            .first
+    }
+
+    private static func showBesideQueue(_ tab: TaskTab, in surface: WorkTask) {
         var panes = paneStates(of: surface)
         if panes.count < 2 {
-            let reviews = panes[0].tabs.filter { !$0.isPinned }
-            take(reviews.map(\.id), from: &panes[0])
-            panes.append(PaneState(tabs: reviews, shown: tab.id))
+            let details = panes[0].tabs.filter { !$0.isPinned }
+            take(details.map(\.id), from: &panes[0])
+            panes.append(PaneState(tabs: details, shown: tab.id))
             setSplitFraction(splitFractionRange.lowerBound, in: surface)
         } else if let source = panes.firstIndex(where: { $0.tabs.contains { $0.id == tab.id } }), source != panes.count - 1 {
             panes[panes.count - 1].tabs += take([tab.id], from: &panes[source])
@@ -334,18 +399,20 @@ enum TaskStore {
         panes[panes.count - 1].shown = tab.id
         commit(panes, to: surface, focusing: tab.id)
         selectTab(tab, in: surface)
-        return tab
     }
 
     static func existingReviewsSurface(in context: ModelContext) -> WorkTask? {
-        let raw = TaskSurfaceKind.reviews.rawValue
+        existingSurface(.reviews, in: context)
+    }
+
+    static func existingSurface(_ kind: TaskSurfaceKind, in context: ModelContext) -> WorkTask? {
+        let raw = kind.rawValue
         let descriptor = FetchDescriptor<WorkTask>(predicate: #Predicate { $0.surfaceKindRaw == raw })
         return ((try? context.fetch(descriptor)) ?? []).first { $0.isLive }
     }
 
-    /// The Reviews surface holds its queue and the reviews opened from it.
     static func canAddTab(_ kind: TabKind, to task: WorkTask) -> Bool {
-        !task.isSurface || kind == .review
+        !task.isSurface || (task.isReviewsSurface && kind == .review) || (task.isIssuesSurface && kind == .issue)
     }
 
     /// The tasks a list of work shows: every one but a surface.
