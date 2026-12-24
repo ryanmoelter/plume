@@ -213,6 +213,10 @@ nonisolated extension LinearGraphQLClient {
         let commentCreate: Create
     }
 
+    private struct CommentLookup: Decodable {
+        let comment: Comment
+    }
+
     private static let cycleFields = "id number name isActive"
     private static let projectFields = "id name color icon"
     private static let labelFields = "id name color parent { name }"
@@ -240,7 +244,7 @@ nonisolated extension LinearGraphQLClient {
 }
 
 extension LinearGraphQLClient: LinearIssueBrowsing {
-    nonisolated func issues(filter: LinearBrowserFilter) async throws -> [LinearBrowserIssue] {
+    nonisolated func issues(filter: LinearBrowserFilter, cursor: String?) async throws -> LinearBrowserPage {
         let predicate = switch filter {
         case .currentCycle: "cycle: { isActive: { eq: true } }"
         case .assignedToMe: "assignee: { isMe: { eq: true } }"
@@ -252,18 +256,10 @@ extension LinearGraphQLClient: LinearIssueBrowsing {
               }
             }
             """
-        var seen: Set<String> = []
-        var rows: [LinearBrowserIssue] = []
-        var cursor: String?
-        repeat {
-            try Task.checkCancellation()
-            let page = try await request(ListResponse.self, query, cursor: cursor).issues
-            for row in page.nodes where !row.value.snapshot.isTrashed && seen.insert(row.value.id).inserted {
-                rows.append(row.value)
-            }
-            cursor = page.pageInfo.next
-        } while cursor != nil
-        return rows
+        let page = try await request(ListResponse.self, query, cursor: cursor).issues
+        return LinearBrowserPage(
+            issues: page.nodes.map(\.value).filter { !$0.snapshot.isTrashed }, nextCursor: page.pageInfo.next
+        )
     }
 
     nonisolated func detail(issueID: String) async throws -> LinearBrowserDetail {
@@ -363,17 +359,25 @@ extension LinearGraphQLClient: LinearIssueBrowsing {
         return issue.value
     }
 
-    nonisolated func comment(issueID: String, body: String) async throws -> LinearBrowserComment {
+    nonisolated func comment(issueID: String, id: String, body: String) async throws -> LinearBrowserComment {
+        let input = "id: \(LinearQuery.jsonString(id)), issueId: \(LinearQuery.jsonString(issueID)), body: \(LinearQuery.jsonString(body))"
         let query = """
             mutation {
-              commentCreate(input: { issueId: \(LinearQuery.jsonString(issueID)), body: \(LinearQuery.jsonString(body)) }) {
+              commentCreate(input: { \(input) }) {
                 success comment { \(Self.commentFields) }
               }
             }
             """
-        let result = try await request(CommentResponse.self, query, isMutation: true).commentCreate
-        guard result.success, let comment = result.comment else { throw LinearError.failed("Linear declined the comment.") }
-        return comment.value
+        do {
+            let result = try await request(CommentResponse.self, query, isMutation: true).commentCreate
+            guard result.success, let comment = result.comment else { throw LinearError.failed("Linear declined the comment.") }
+            return comment.value
+        } catch LinearError.failed(let message) {
+            // Linear documents no error code for an ID already in use, so look for the comment itself.
+            let lookup = "query { comment(id: \(LinearQuery.jsonString(id))) { \(Self.commentFields) } }"
+            guard let existing = try? await request(CommentLookup.self, lookup) else { throw LinearError.failed(message) }
+            return existing.comment.value
+        }
     }
 }
 

@@ -61,7 +61,7 @@ struct LinearGraphQLClientTests {
                 return calls.count == 1
             }
             let row = "{\(browserFields),\"team\":{\"id\":\"app\",\"key\":\"APP\"}}"
-            let nodes = first ? row : row + "," + row.replacingOccurrences(of: "\"i\"", with: "\"j\"")
+            let nodes = first ? row : row.replacingOccurrences(of: "\"i\"", with: "\"j\"")
             return .init(status: 200, headers: [:], body: Data("""
                 {"data":{"issues":{"nodes":[\(nodes)],"pageInfo":{"hasNextPage":\(first),"endCursor":"next"}}}}
                 """.utf8))
@@ -226,7 +226,7 @@ struct LinearGraphQLClientTests {
         #expect(model.assigneeID == nil)
         #expect(model.priority == 2)
         let text = "A \"quote\"\nthen a newline."
-        let comment = try await client().comment(issueID: "i", body: text)
+        let comment = try await client().comment(issueID: "i", id: "draft-1", body: text)
         #expect(comment.body == "Accepted")
         #expect(comment.author == "Alex")
         let bodies = calls.withLock { $0 }
@@ -234,6 +234,26 @@ struct LinearGraphQLClientTests {
         let last = try #require(bodies.last)
         let request = try JSONDecoder().decode([String: String].self, from: Data(last.utf8))
         #expect(request["query"]?.contains(LinearQuery.jsonString(text)) == true)
+        #expect(request["query"]?.contains(#"id: "draft-1""#) == true)
+    }
+
+    @Test(arguments: [true, false])
+    func aRefusedCommentSucceedsOnlyIfItsIDExists(exists: Bool) async throws {
+        LinearStubProtocol.handler = { request in
+            let isCreate = request.httpBodyStreamData().contains("commentCreate")
+            let found = #"{"data":{"comment":{"id":"draft-1","createdAt":"2026-11-13T12:00:00Z","body":"Landed"}}}"#
+            let body = isCreate ? #"{"errors":[{"message":"Refused"}]}"#
+                : exists ? found : #"{"errors":[{"message":"Entity not found: Comment"}]}"#
+            return .init(status: isCreate || !exists ? 400 : 200, headers: [:], body: Data(body.utf8))
+        }
+        if exists {
+            let comment = try await client().comment(issueID: "i", id: "draft-1", body: "Landed")
+            #expect(comment.id == "draft-1")
+        } else {
+            await #expect(throws: LinearError.failed("Refused")) {
+                try await client().comment(issueID: "i", id: "draft-1", body: "Landed")
+            }
+        }
     }
 
     @MainActor

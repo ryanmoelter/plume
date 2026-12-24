@@ -116,6 +116,14 @@ private struct IssuesList: View, ThemedView {
                                         issueRow(row, account: account)
                                     }
                                 }
+                                if state.hasMore {
+                                    Button(state.loading ? "Loading…" : "Load More", action: state.loadMore)
+                                        .buttonStyle(.borderless)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 8)
+                                        .plumeID("issues-load-more", invoke: state.loadMore)
+                                        .disabled(state.loading)
+                                }
                             }
                             .environment(\.infoPaneRowWash, InfoPaneRowWash(
                                 inset: ReviewQueueRow.horizontalPadding, cornerRadius: SidebarMetrics.selectionCornerRadius

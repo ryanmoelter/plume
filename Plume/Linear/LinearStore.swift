@@ -145,7 +145,7 @@ final class LinearStore: LinearActivitySink {
     @ObservationIgnored private var lastSyncedAt: [String: Date] = [:]
     /// Bumped when an account's key changes or it is removed, so a request
     /// sent with the old key never applies its answer.
-    @ObservationIgnored private var generations: [String: Int] = [:]
+    private(set) var keyRevisions: [String: Int] = [:]
     @ObservationIgnored private var clients: [String: LinearClient] = [:]
     @ObservationIgnored private let rateLimits = LinearRateLimitBook()
     /// Write calls seen per tab, counted, so only a new one triggers an early
@@ -1037,7 +1037,7 @@ final class LinearStore: LinearActivitySink {
     /// Forgets everything the old key learned and drops its requests in
     /// flight, whose answers `isCurrent` then discards.
     private func invalidate(orgID: String) {
-        generations[orgID, default: 0] += 1
+        keyRevisions[orgID, default: 0] += 1
         inFlight.remove(orgID)
         catalogInFlight.remove(orgID)
         syncInFlight.remove(orgID)
@@ -1056,7 +1056,7 @@ final class LinearStore: LinearActivitySink {
     }
 
     private func generation(orgID: String) -> Int {
-        generations[orgID, default: 0]
+        keyRevisions[orgID, default: 0]
     }
 
     /// Whether a completion may apply: neither cancelled by `reset` nor sent
@@ -1478,11 +1478,17 @@ final class LinearStore: LinearActivitySink {
     private var fixtureTeamKeys: Set<String> = []
 
     /// Publishes `state` for `identifier` with no network call, for the DEBUG
-    /// sidebar fixture catalog.
+    /// sidebar fixture catalog. The Issues fixture gets the issue too, so its
+    /// row can open it in a tab.
     func seedFixture(identifier: String, state: LinearIssueFetchState) {
         let key = identifier.uppercased()
         fixtureIdentifiers.insert(key)
         stateBox(for: key).value = state
+        guard let browserFixture, case .issue(let issue) = state,
+              let snapshot = LinearBrowserFixture.linkedSnapshot(issue) else { return }
+        let orgID = browserFixture.account.orgID
+        caches[orgID, default: LinearSyncCache(orgID: orgID)].upsert(snapshot)
+        track { await browserFixture.addLinked(issue) }
     }
 
     /// Team keys the fixture catalog treats as known, so its branches and

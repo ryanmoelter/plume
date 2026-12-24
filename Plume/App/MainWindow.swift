@@ -2,6 +2,20 @@ import AppKit
 import SwiftUI
 import SwiftData
 
+struct IssuesUpkeep: ViewModifier {
+    let issues: IssuesState
+    let tasks: [WorkTask]
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: issues.accounts) { _, accounts in issues.discardDisconnectedAccounts(accounts) }
+            .onChange(of: issues.keyRevisions) { issues.reloadAfterKeyChange() }
+            .onChange(of: tasks.flatMap { $0.liveTabs.compactMap(\.issueTarget) }, initial: true) { _, targets in
+                issues.keepOpen(targets)
+            }
+    }
+}
+
 struct MainWindow: View {
     @Environment(\.modelContext) private var context
     @Environment(\.colorScheme) private var colorScheme
@@ -46,12 +60,7 @@ struct MainWindow: View {
             detail(showsAgentProviders: showsAgentProviders)
                 .background { SwitchTransitionDetailAnchor() }
         }
-        .onChange(of: issues.accounts) { _, accounts in
-            issues.discardDisconnectedAccounts(accounts)
-        }
-        .onChange(of: tasks.flatMap { $0.liveTabs.compactMap(\.issueTarget) }, initial: true) { _, targets in
-            issues.keepOpen(targets)
-        }
+        .modifier(IssuesUpkeep(issues: issues, tasks: tasks))
         .environment(issues)
         .environment(\.startIssueSession, startSession)
         .environment(\.openTaskTab) { open(taskID: $0, tabID: $1) }

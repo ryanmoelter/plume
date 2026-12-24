@@ -119,11 +119,18 @@ nonisolated struct LinearBrowserComment: Identifiable, Equatable, Sendable {
     let createdAt: Date
 }
 
+nonisolated struct LinearBrowserPage: Sendable {
+    let issues: [LinearBrowserIssue]
+    let nextCursor: String?
+}
+
 nonisolated protocol LinearIssueBrowsing: Sendable {
-    func issues(filter: LinearBrowserFilter) async throws -> [LinearBrowserIssue]
+    /// One page, newest update first.
+    func issues(filter: LinearBrowserFilter, cursor: String?) async throws -> LinearBrowserPage
     func detail(issueID: String) async throws -> LinearBrowserDetail
     func update(issueID: String, change: LinearBrowserChange) async throws -> LinearBrowserIssue
-    func comment(issueID: String, body: String) async throws -> LinearBrowserComment
+    /// Returns the existing comment if one already has this `id`, so a retry never posts twice.
+    func comment(issueID: String, id: String, body: String) async throws -> LinearBrowserComment
 }
 
 extension LinearStore {
@@ -136,9 +143,9 @@ extension LinearStore {
         return catalog(orgID: orgID)?.teams.first { $0.id == teamID }?.states ?? []
     }
 
-    func browserIssues(orgID: String, filter: LinearBrowserFilter) async throws -> [LinearBrowserIssue] {
+    func browserIssues(orgID: String, filter: LinearBrowserFilter, cursor: String?) async throws -> LinearBrowserPage {
         try await browserRequest(orgID: orgID) { client in
-            try await client.issues(filter: filter)
+            try await client.issues(filter: filter, cursor: cursor)
         }
     }
 
@@ -154,12 +161,12 @@ extension LinearStore {
         }
     }
 
-    func browserComment(orgID: String, issueID: String, body: String) async throws -> LinearBrowserComment {
+    func browserComment(orgID: String, issueID: String, id: String, body: String) async throws -> LinearBrowserComment {
         guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw LinearError.failed("Enter a comment.")
         }
         return try await browserRequest(orgID: orgID) { client in
-            try await client.comment(issueID: issueID, body: body)
+            try await client.comment(issueID: issueID, id: id, body: body)
         }
     }
 }

@@ -377,11 +377,12 @@ enum ChildSessionFixtures {
 
     private static func seedLinearIssues() {
         LinearStore.shared.seedFixtureTeamKeys(["PLUME"])
+        let workspace = LinearStore.shared.browserFixture?.account.urlKey ?? "fixture"
         func issue(_ identifier: String, _ title: String, _ name: String, _ type: LinearStateType, _ color: String) {
             LinearStore.shared.seedFixture(identifier: identifier, state: .issue(LinearIssue(
                 identifier: identifier,
                 title: title,
-                url: "https://linear.app/fixture/issue/\(identifier)",
+                url: "https://linear.app/\(workspace)/issue/\(identifier)",
                 stateName: name,
                 stateType: type,
                 stateColor: color,

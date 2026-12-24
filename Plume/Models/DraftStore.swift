@@ -1,6 +1,37 @@
+import CryptoKit
 import Foundation
 import Observation
 import os
+
+/// An unsent comment on a Linear issue. It belongs to the issue and the Linear
+/// user writing it rather than to a tab, so it outlives the issue's tab.
+nonisolated struct IssueDraft: Codable, Equatable, Sendable {
+    struct Owner: Codable, Equatable, Sendable {
+        let orgID: String
+        let viewerID: String?
+        let issueID: String
+
+        var id: UUID {
+            let digest = SHA256.hash(data: Data([orgID, viewerID ?? "", issueID].joined(separator: "\n").utf8))
+            return Array(digest).withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
+        }
+
+        func belongs(to account: LinearAccount) -> Bool {
+            account.orgID == orgID && account.viewerID == viewerID
+        }
+    }
+
+    /// A comment Plume sent without learning whether Linear accepted it.
+    /// Sending the same text again reuses its ID.
+    struct Attempt: Codable, Equatable, Sendable {
+        let id: String
+        let body: String
+    }
+
+    let owner: Owner
+    var text = ""
+    var attempt: Attempt?
+}
 
 /// The unsent composer text and attached images of every tab, and whether
 /// that text is a shell command rather than a message.
@@ -30,6 +61,8 @@ final class DraftStore {
 
     private var drafts: [UUID: String] = [:]
     private var attachments: [UUID: [ChatImage]] = [:]
+    /// Keyed by `IssueDraft.Owner.id`, not by tab.
+    private var issueDrafts: [UUID: IssueDraft] = [:]
     /// The unsent note in a tab's plan feedback box. Not part of `draftedTabs`:
     /// it never blocks closing a tab.
     @ObservationIgnored private var planFeedbacks: [UUID: String] = [:]
@@ -163,6 +196,24 @@ final class DraftStore {
         scheduleWrite()
     }
 
+    func issueDraft(for owner: IssueDraft.Owner) -> IssueDraft {
+        issueDrafts[owner.id] ?? IssueDraft(owner: owner)
+    }
+
+    func setIssueDraft(_ draft: IssueDraft) {
+        guard issueDraft(for: draft.owner) != draft else { return }
+        issueDrafts[draft.owner.id] = draft.text.isEmpty ? nil : draft
+        noteEdit(draft.owner.id)
+        scheduleWrite()
+    }
+
+    /// Drops the comment drafts of every Linear user but those in `accounts`.
+    func keepIssueDrafts(of accounts: [LinearAccount]) {
+        for draft in issueDrafts.values where !accounts.contains(where: draft.owner.belongs(to:)) {
+            setIssueDraft(IssueDraft(owner: draft.owner))
+        }
+    }
+
     func isCommandMode(forTab id: UUID) -> Bool {
         commandModeTabs.contains(id)
     }
@@ -216,6 +267,7 @@ final class DraftStore {
         drafts.removeAll()
         planFeedbacks.removeAll()
         attachments.removeAll()
+        issueDrafts.removeAll()
         commandModeTabs.removeAll()
         draftedTabs.removeAll()
         restoredTabIDs.removeAll()
@@ -260,6 +312,11 @@ final class DraftStore {
         var attachments = attachments
         var restored: Set<UUID> = []
         for (id, entry) in stored where !editedBeforeLoad.contains(id) {
+            // Not a tab's, so `pruneRestored` must not see it.
+            if let draft = entry.issue {
+                issueDrafts[id] = draft
+                continue
+            }
             restored.insert(id)
             if !entry.text.isEmpty { drafts[id] = entry.text }
             if let feedback = entry.planFeedback, !feedback.isEmpty { planFeedbacks[id] = feedback }
@@ -293,6 +350,7 @@ final class DraftStore {
         var text: String
         var isCommandMode: Bool
         var planFeedback: String?
+        var issue: IssueDraft?
     }
 
     private func snapshot() -> [UUID: Entry] {
@@ -300,6 +358,7 @@ final class DraftStore {
         for (id, text) in drafts { stored[id] = Entry(text: text, isCommandMode: false) }
         for id in commandModeTabs { stored[id, default: Entry(text: "", isCommandMode: true)].isCommandMode = true }
         for (id, text) in planFeedbacks { stored[id, default: Entry(text: "", isCommandMode: false)].planFeedback = text }
+        for (id, draft) in issueDrafts { stored[id] = Entry(text: "", isCommandMode: false, issue: draft) }
         return stored
     }
 

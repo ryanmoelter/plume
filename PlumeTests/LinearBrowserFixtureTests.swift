@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import Plume
 
@@ -141,5 +142,24 @@ struct LinearBrowserFixtureTests {
         let row = try await readOnly.detail(issueID: "APP-123")
         #expect(row.row.priority == 2)
         #expect(row.comments.count == 1)
+    }
+
+    @MainActor
+    @Test func aSeededLinkOpensInATab() async throws {
+        let store = LinearStore(cacheDirectory: nil)
+        let fixture = LinearBrowserFixture(scenario: "standard")
+        store.browserFixture = fixture
+        let issue = LinearIssue(
+            identifier: "PLUME-210", title: "Edit notes while offline", url: "https://linear.app/studio/issue/PLUME-210",
+            stateName: "In Progress", stateType: .started, stateColor: "#f2c94c", assigneeName: nil, teamKey: "PLUME"
+        )
+        store.seedFixture(identifier: issue.identifier, state: .issue(issue))
+        await store.settle()
+        let target = try #require(store.issueTabTarget(identifier: issue.identifier, url: URL(string: issue.url)!))
+        #expect(target.lastStatus?.name == "In Progress")
+        let detail = try await fixture.detail(issueID: target.issueID)
+        #expect(detail.row.issue.title == issue.title)
+        let cycle = try await fixture.issues(filter: .currentCycle)
+        #expect(cycle.map(\.id) == ["APP-123", "APP-122", "APP-121", "APP-120"])
     }
 }
