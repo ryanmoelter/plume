@@ -216,7 +216,7 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
     private func captureBefore(spans: [ComposerChipTransition.ChangedSpan], edit: ComposerChipTransition.Edit?, in textView: MarkdownTextView) -> Before? {
         // The whole view hides while the overlay shows, so the captures
         // cover all of what it shows.
-        let rect = textView.visibleRect
+        let rect = captureRect(of: textView)
         guard rect.width > 0, rect.height > 0 else { return nil }
         let geometry = readGeometry(in: textView, rect: rect, ranges: spans.map(\.old))
         guard geometry.spans.contains(where: { $0.startLine != nil || $0.endLine != nil }),
@@ -224,6 +224,16 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         else { return nil }
         let unwashed = spans.contains(where: \.keepsChip) ? captureUnwashed(textView, rect) : nil
         return Before(capture: capture, unwashed: unwashed, geometry: geometry, spans: spans, edit: edit, contentHeight: contentHeight(of: textView))
+    }
+
+    /// What the text view shows, out to whole pixels of its own. A composer
+    /// between two window pixels has a visible rect off that grid, and a
+    /// capture of it would blur each line's edge rows into its neighbors.
+    private func captureRect(of textView: NSTextView) -> CGRect {
+        let rect = textView.visibleRect
+        guard let scale = textView.window?.backingScaleFactor, !rect.isEmpty else { return rect }
+        let toPoints = CGAffineTransform(scaleX: 1 / scale, y: 1 / scale)
+        return rect.applying(CGAffineTransform(scaleX: scale, y: scale)).integral.applying(toPoints)
     }
 
     private func contentHeight(of textView: NSTextView) -> CGFloat {
@@ -278,10 +288,12 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
             for line in fragment.textLineFragments {
                 let lineRect = self.lineRect(line, in: fragment, textView: textView)
                 guard lineRect.maxY > rect.minY, lineRect.minY < rect.maxY else { continue }
+                let range = NSRange(location: paragraph + line.characterRange.location, length: line.characterRange.length)
                 lines.append(.init(
-                    range: NSRange(location: paragraph + line.characterRange.location, length: line.characterRange.length),
+                    range: range,
                     rect: lineRect,
-                    paragraph: paragraph
+                    paragraph: paragraph,
+                    hasChip: textView.referenceChips.contains { NSIntersectionRange($0.range, range).length > 0 }
                 ))
                 fragments.append((line, frame.minX + origin.x + line.typographicBounds.minX))
             }
@@ -315,7 +327,7 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
 
     private func start(from before: Before, in textView: MarkdownTextView) {
         let startTime = CACurrentMediaTime()
-        let visible = textView.visibleRect
+        let visible = captureRect(of: textView)
         guard visible.width > 0, visible.height > 0,
               let scrollView = textView.enclosingScrollView,
               abs(contentHeight(of: textView) - before.contentHeight) < 0.5,

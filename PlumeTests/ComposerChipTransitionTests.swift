@@ -155,8 +155,8 @@ struct ComposerChipTransitionTests {
         ))
     }
 
-    /// The first line's descenders reach into the second, so the second's
-    /// pieces start below them and no row is drawn twice.
+    /// The first line's descenders reach into the second, whose top row
+    /// belongs to its own wash, so the first line's pieces stop above it.
     @Test func twoChangedLinesInARowShareNoRow() throws {
         let lines = try #require(T.slides(
             old: T.Geometry(lines: threeLines, spans: [span(50, 80), span(20, 40, line: 1)]),
@@ -167,8 +167,8 @@ struct ComposerChipTransitionTests {
             columnEnd: columnEnd,
             overhang: 0.5
         ))
-        #expect(lines.map(\.hole.minY) == [0, 16.5])
-        #expect(lines.map(\.hole.maxY) == [16.5, 32.5])
+        #expect(lines.map(\.hole.minY) == [0, 16])
+        #expect(lines.map(\.hole.maxY) == [16, 32.5])
         for line in lines {
             for rect in line.chips.flatMap({ [$0.old, $0.new] }) + line.runs.map(\.source) {
                 #expect(rect.minY == line.hole.minY)
@@ -180,6 +180,24 @@ struct ComposerChipTransitionTests {
         for (index, piece) in pieces.enumerated() {
             #expect(!pieces.dropFirst(index + 1).contains { !$0.intersection(piece).isEmpty })
         }
+    }
+
+    @Test func aLineAboveAnUnchangedChipLeavesItsWashAlone() throws {
+        var lines = threeLines
+        lines[1].hasChip = true
+        func hole(on line: Int) throws -> CGRect? {
+            try #require(T.slides(
+                old: T.Geometry(lines: lines, spans: [span(50, 80, line: line)]),
+                new: T.Geometry(lines: lines, spans: [span(50, 120, line: line)]),
+                spans: changed(),
+                edit: nil,
+                visibleRect: visible,
+                columnEnd: columnEnd,
+                overhang: 0.5
+            )).first?.hole
+        }
+        #expect(try hole(on: 0)?.maxY == 16)
+        #expect(try hole(on: 1)?.maxY == 32.5)
     }
 
     @Test func baseRectsLeaveTheHolesOut() {

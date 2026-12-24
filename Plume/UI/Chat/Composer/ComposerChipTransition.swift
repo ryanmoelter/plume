@@ -156,6 +156,8 @@ nonisolated enum ComposerChipTransition {
         var rect: CGRect
         /// Where the line's paragraph starts in the text.
         var paragraph: Int
+        /// A chip's wash fills the line's top pixel row.
+        var hasChip = false
     }
 
     struct SpanGeometry: Equatable, Sendable {
@@ -210,7 +212,8 @@ nonisolated enum ComposerChipTransition {
 
     /// Nil when the change can't slide, or no changed span is on screen
     /// before or after. `overhang` is how far descenders draw below a line's
-    /// rect, which the pieces take along.
+    /// rect. The pieces take it along unless the next line has a chip, whose
+    /// wash would move with them.
     static func slides(
         old: Geometry,
         new: Geometry,
@@ -255,9 +258,11 @@ nonisolated enum ComposerChipTransition {
         var slides: [LineSlide] = []
         for line in byLine.keys.sorted() {
             let lineRect = new.lines[line].rect
-            // Below the overhang of a changed line above, so no row is in two holes.
-            let top = max(lineRect.minY, slides.last?.hole.maxY ?? lineRect.minY)
-            let rect = CGRect(x: lineRect.minX, y: top, width: lineRect.width, height: lineRect.maxY + overhang - top)
+            let next = line + 1
+            let washBelow = byLine[next] != nil
+                || [old, new].contains { $0.lines.indices.contains(next) && $0.lines[next].hasChip }
+            var rect = lineRect
+            if !washBelow { rect.size.height += overhang }
             func wash(_ span: SpanGeometry) -> CGRect {
                 let left = span.left + SpanGeometry.washInset
                 return CGRect(x: left, y: lineRect.minY, width: max(0, min(span.end, columnEnd) - left), height: lineRect.height)

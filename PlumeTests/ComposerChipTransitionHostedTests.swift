@@ -112,8 +112,24 @@ struct ComposerChipTransitionHostedTests {
     /// The overlay's layers at their model values beside the live text
     /// view, as alpha per pixel, for the rows above `maxY`.
     private func compareOverlay(_ harness: Harness, above maxY: CGFloat? = nil, tolerance: CGFloat = 0.5) throws -> (inked: Int, mismatched: Int) {
+        let (live, got, rect) = try renders(harness)
+        let scale = CGFloat(live[0].count) / rect.width
+        let rows = maxY.map { Int((($0 - rect.minY) * scale).rounded(.down)) } ?? live.count
+        var inked = 0
+        var mismatched = 0
+        for (y, row) in live.prefix(max(0, rows)).enumerated() {
+            for x in row.indices {
+                if row[x] > 0.3 { inked += 1 }
+                if abs(row[x] - got[y][x]) > tolerance { mismatched += 1 }
+            }
+        }
+        return (inked, mismatched)
+    }
+
+    private func renders(_ harness: Harness) throws -> (live: [[CGFloat]], overlay: [[CGFloat]], rect: CGRect) {
         let view = harness.view
-        let rect = view.visibleRect
+        // On whole points, which are also whole pixels of the text view.
+        let rect = view.visibleRect.integral
         let expected = try #require(view.bitmapImageRepForCachingDisplay(in: rect))
         view.cacheDisplay(in: rect, to: expected)
 
@@ -135,18 +151,7 @@ struct ComposerChipTransitionHostedTests {
         try #require(overlay.layer).render(in: context.cgContext)
         context.flushGraphics()
 
-        let rows = maxY.map { Int((($0 - rect.minY) * scale).rounded(.down)) } ?? expected.pixelsHigh
-        let want = Self.alphas(expected).prefix(max(0, rows))
-        let got = Self.alphas(rendered)
-        var inked = 0
-        var mismatched = 0
-        for (y, row) in want.enumerated() {
-            for x in row.indices {
-                if row[x] > 0.3 { inked += 1 }
-                if abs(row[x] - got[y][x]) > tolerance { mismatched += 1 }
-            }
-        }
-        return (inked, mismatched)
+        return (Self.alphas(expected), Self.alphas(rendered), rect)
     }
 
     /// At their final values the pieces draw what the live text view draws,
@@ -223,6 +228,17 @@ struct ComposerChipTransitionHostedTests {
         #expect(Double(mismatched) < Double(inked) * 0.02, "mismatched \(mismatched) of \(inked) inked pixels")
     }
 
+    private func titleArrives(_ harness: Harness) throws {
+        let resolver = try #require(harness.coordinator.referenceResolver)
+        resolver.resolver.remember(
+            ResolvedMention(target: "x", title: "A title that arrives", state: .linear(.started, progress: .half, colorHex: "#f2c94c")),
+            for: .linear(identifier: "PLUME-2"),
+            tabID: resolver.tabID
+        )
+        harness.coordinator.restyle()
+        try #require(harness.transition.isRunning)
+    }
+
     /// A chip that stays a chip keeps one wash, which resizes with rounded
     /// ends, and only what is drawn over it crossfades.
     @Test func aTitleArrivingResizesOneWash() async throws {
@@ -235,14 +251,7 @@ struct ComposerChipTransitionHostedTests {
         func washRect() throws -> CGRect { try #require(harness.view.visibleReferenceChips.first?.rects.first) }
         try #require(harness.view.referenceChips.first?.title == nil)
         let old = try washRect()
-        let resolver = try #require(harness.coordinator.referenceResolver)
-        resolver.resolver.remember(
-            ResolvedMention(target: "x", title: "A title that arrives", state: .linear(.started, progress: .half, colorHex: "#f2c94c")),
-            for: .linear(identifier: "PLUME-2"),
-            tabID: resolver.tabID
-        )
-        harness.coordinator.restyle()
-        try #require(harness.transition.isRunning)
+        try titleArrives(harness)
         let new = try washRect()
 
         let washes = (harness.overlay.content.sublayers ?? []).filter { $0.cornerRadius > 0 }
@@ -257,6 +266,34 @@ struct ComposerChipTransitionHostedTests {
         let (inked, mismatched) = try compareOverlay(harness, tolerance: 0.02)
         #expect(inked > 50)
         #expect(mismatched < 40, "mismatched \(mismatched) of \(inked) inked pixels")
+    }
+
+    /// Each pixel row of a wash is drawn once, also where a line meets a
+    /// wash on the next one, and with the composer between two pixels.
+    @Test(arguments: [
+        "See @PLUME-2 gypq",
+        "@PLUME-2 gypq\nSee what comes after @PLUME-2 gypq",
+        "See what comes after @PLUME-2 gypq\n@PLUME-2 gypq",
+        "See @PLUME-2 gypq\nSee it, @PLUME-1 gypq",
+    ], [0, 0.25] as [CGFloat])
+    func aSlidingWashHasNoDarkerRow(text: String, offset: CGFloat) async throws {
+        let harness = try await Self.makeHarness()
+        defer { harness.close() }
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        harness.window.contentView = container
+        container.addSubview(harness.host)
+        harness.host.frame = NSRect(x: offset, y: offset, width: 380, height: 100)
+        harness.coordinator.referenceLookupDelay = .seconds(600)
+        harness.setText(text, caret: 0)
+        harness.host.layoutSubtreeIfNeeded()
+        try titleArrives(harness)
+
+        let (live, overlay, _) = try renders(harness)
+        let rows = zip(live, overlay).enumerated().filter { _, row in
+            // Ink fringes shift by a fraction of a pixel, a wash's row doesn't.
+            zip(row.0, row.1).filter { abs($0 - $1) > 0.02 }.count > 40
+        }
+        #expect(rows.isEmpty, "rows \(rows.map(\.offset))")
     }
 
     @Test func resizingTheComposerEndsTheSlide() async throws {
