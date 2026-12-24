@@ -847,6 +847,7 @@ final class ScrollableComposerTextView: NSView {
         if measuringLayoutManager.textContainers.isEmpty {
             measuringLayoutManager.addTextContainer(measuringContainer)
             measuringStorage.addLayoutManager(measuringLayoutManager)
+            measuringLayoutManager.delegate = self
             measuringContainer.lineFragmentPadding =
                 composerTextView.textContainer?.lineFragmentPadding ?? 0
         }
@@ -866,5 +867,11 @@ final class ScrollableComposerTextView: NSView {
         cachedKey = key
         cachedHeight = height
         return height
+    }
+}
+
+extension ScrollableComposerTextView: NSLayoutManagerDelegate {
+    func layoutManager(_ layoutManager: NSLayoutManager, shouldBreakLineByWordBeforeCharacterAt charIndex: Int) -> Bool {
+        composerTextView.mayBreakLine(before: charIndex)
     }
 }

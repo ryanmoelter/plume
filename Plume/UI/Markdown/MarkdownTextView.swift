@@ -25,7 +25,11 @@ class MarkdownTextView: NSTextView {
     var bodyFont: NSFont?
 
     var referenceChips: [ComposerReferenceChip] = [] {
-        didSet { if referenceChips != oldValue { needsDisplay = true } }
+        didSet {
+            guard referenceChips != oldValue else { return }
+            needsDisplay = true
+            if textLayoutManager?.delegate == nil { textLayoutManager?.delegate = self }
+        }
     }
 
     private let referenceToolTips = ComposerReferenceToolTips()
@@ -354,6 +358,25 @@ class MarkdownTextView: NSTextView {
             scrollRangeToVisible(result.selection)
         }
         breakUndoCoalescing()
+    }
+}
+
+/// A titled chip's token is hidden, and still has characters a line can break
+/// at. The end of a chip that almost fits would wrap alone.
+extension MarkdownTextView: NSTextLayoutManagerDelegate {
+    func textLayoutManager(
+        _ textLayoutManager: NSTextLayoutManager,
+        shouldBreakLineBefore location: any NSTextLocation,
+        hyphenating: Bool
+    ) -> Bool {
+        guard !referenceChips.isEmpty, let contentManager = textLayoutManager.textContentManager else { return true }
+        return mayBreakLine(before: contentManager.offset(from: textLayoutManager.documentRange.location, to: location))
+    }
+
+    func mayBreakLine(before location: Int) -> Bool {
+        !referenceChips.contains {
+            $0.title != nil && location > $0.range.location && location < NSMaxRange($0.range)
+        }
     }
 }
 

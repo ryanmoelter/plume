@@ -104,6 +104,31 @@ struct ComposerReferenceTitleFitTests {
         return (view, coordinator)
     }
 
+    /// Shows every link in the text as a chip titled `title`.
+    private final class LinkCoordinator: MarkdownTextCoordinator {
+        var chips: [ComposerReferenceChip] = []
+        override func referenceChips(in text: String, caret: NSRange) -> [ComposerReferenceChip] { chips }
+    }
+
+    private func linkComposer(_ text: String, title: String) -> (view: ComposerNSTextView, coordinator: LinkCoordinator) {
+        let coordinator = LinkCoordinator()
+        var parser = ComposerLink.Parser()
+        coordinator.chips = ComposerReferenceChip.chips(
+            for: parser.links(in: text, base: URL(fileURLWithPath: "/repo", isDirectory: true)),
+            caret: NSRange(location: 0, length: 0),
+            palette: palette,
+            title: { _ in title },
+            icon: { _ in nil }
+        )
+        let view = ComposerNSTextView()
+        view.frame = NSRect(x: 0, y: 0, width: 300, height: 300)
+        view.markdownCoordinator = coordinator
+        view.delegate = coordinator
+        coordinator.textView = view
+        coordinator.apply(text: text, fontSize: metrics.fontSize, to: view, caret: 0)
+        return (view, coordinator)
+    }
+
     private func columnEnd(of view: NSTextView) -> CGFloat {
         let container = view.textContainer!
         return view.textContainerOrigin.x + container.size.width - container.lineFragmentPadding
@@ -185,6 +210,49 @@ struct ComposerReferenceTitleFitTests {
             if let title = chip.title {
                 #expect(title.baselineOrigin.x + title.width <= end + 0.5, "width \(width)")
             }
+        }
+    }
+
+    @Test(arguments: [
+        "See [my notes](Notes.md), then",
+        "See https://github.com/o/r/pull/7. Then",
+        "See (https://github.com/o/r/pull/7), then",
+        "See [a b c d](Notes.md)",
+    ], ["Notes.md", "A fix", "A somewhat longer title"])
+    func noWidthBreaksALinksToken(_ text: String, title: String) throws {
+        var parser = ComposerLink.Parser()
+        let links = parser.links(in: text, base: URL(fileURLWithPath: "/repo", isDirectory: true))
+        let (view, coordinator) = linkComposer(text, title: title)
+        defer { _ = coordinator }
+        for width in stride(from: CGFloat(80), through: 260, by: 0.5) {
+            view.setFrameSize(NSSize(width: width, height: view.frame.height))
+            view.layOutAllText()
+            let chip = try chip(in: view)
+            try #require(chip.range == links.first?.range)
+            #expect(tokenLines(chip.range, in: view).count == 1, "width \(width)")
+            #expect(chip.rects.count == 1, "width \(width)")
+            #expect(chip.rects.allSatisfy { $0.maxX <= columnEnd(of: view) + 0.5 }, "width \(width)")
+        }
+    }
+
+    @Test func theComposersHeightMatchesTheLinesAroundAWrappedChip() throws {
+        let text = "See [my notes](Notes.md), then"
+        let host = ScrollableComposerTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 300))
+        let (laidOut, coordinator) = linkComposer(text, title: "Notes.md")
+        defer { _ = coordinator }
+        let view = host.composerTextView
+        view.markdownCoordinator = coordinator
+        coordinator.textView = view
+        coordinator.apply(text: text, fontSize: metrics.fontSize, to: view, caret: 0)
+        let lineHeight = try chip(in: laidOut).rects[0].height
+        for width in stride(from: CGFloat(80), through: 260, by: 0.5) {
+            view.setFrameSize(NSSize(width: width, height: view.frame.height))
+            view.layOutAllText()
+            let lines = (try #require(view.textLayoutManager).usageBoundsForTextContainer.height / lineHeight).rounded()
+            let insets = view.textContainerInset.height * 2
+            host.invalidateContentHeight()
+            let measured = ((host.contentHeight(forWidth: width) - insets) / lineHeight).rounded()
+            #expect(measured == lines, "width \(width)")
         }
     }
 
