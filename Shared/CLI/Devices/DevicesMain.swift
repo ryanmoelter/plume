@@ -602,7 +602,8 @@ nonisolated enum Devices {
             throw CLIFailure("rotating needs a running Plume, and none answered at \(socket): \(describe(error))")
         }
         guard response.ok, let orientation = response.orientation else {
-            throw CLIFailure(response.error ?? "Plume refused without saying why")
+            let error = response.error ?? "Plume refused without saying why"
+            throw CLIFailure(error.contains("unknown command") ? "the running Plume can't rotate a device; update it" : error)
         }
         return orientation
     }

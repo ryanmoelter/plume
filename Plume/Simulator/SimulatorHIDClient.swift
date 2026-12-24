@@ -179,6 +179,9 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
                 DeviceCoordinateMapper.naturalPoint(for: CGPoint(x: 0.5, y: y), rotation: interfaceRotation)
             }
             let start = 0.95, end = 0.35, steps = 10
+            // App Nap stretches the sleeps in a background app, and iOS reads a slow swipe as the app switcher.
+            let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "Home swipe")
+            defer { ProcessInfo.processInfo.endActivity(activity) }
             sendTouch(.down, at: point(start), edge: edge)
             for step in 1...steps {
                 usleep(16_000)
