@@ -428,11 +428,17 @@ struct ConversationSearchIndexerTests {
 /// Each window's model keeps its own query, results, focus and navigation,
 /// and searches through one shared index.
 @MainActor
+@Suite(.hangGuard)
 struct ConversationSearchModelTests {
     private let directory = FileManager.default.temporaryDirectory
         .appending(path: "conversation-search-\(UUID().uuidString)")
 
-    private func indexedService() async throws -> ConversationSearchService {
+    /// What the service searches, so a test can close the indexed tab.
+    @MainActor private final class Tabs {
+        var open: [ConversationSearchTab] = []
+    }
+
+    private func indexedService(tabs: Tabs = Tabs()) async throws -> ConversationSearchService {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let path = directory.appending(path: "session.jsonl").path
         let line = #"{"type":"user","uuid":"u1","timestamp":"2026-01-01T00:00:00Z","isSidechain":false,"message":{"role":"user","content":"Where is the needle? And the haystack?"}}"# + "\n"
@@ -444,15 +450,14 @@ struct ConversationSearchModelTests {
         let index = ConversationSearchIndex(url: directory.appending(path: "index.sqlite"))
         _ = await ConversationSearchIndexer.refresh([tab], in: index)
         let service = ConversationSearchService(index: index)
-        service.install { [tab] }
+        tabs.open = [tab]
+        service.install { tabs.open }
         return service
     }
 
     private func search(_ query: String, in model: ConversationSearchModel) async throws {
         model.setQuery(query)
-        for _ in 0..<200 where model.results?.query != query {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        await waitForObservedCondition { model.results?.query == query }
         try #require(model.results?.query == query)
     }
 
@@ -494,7 +499,8 @@ struct ConversationSearchModelTests {
 
     @Test func aStaleIndexReRunsEveryWindowsSearch() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
-        let service = try await indexedService()
+        let tabs = Tabs()
+        let service = try await indexedService(tabs: tabs)
         let models = [ConversationSearchModel(service: service), ConversationSearchModel(service: service)]
         for model in models {
             model.install { _, _, _ in }
@@ -502,6 +508,9 @@ struct ConversationSearchModelTests {
         }
         let before = models.map { $0.results }
 
+        // The launch refresh can land at any point here, and would index a
+        // tab that is still open again.
+        tabs.open = []
         await service.index.prune(keeping: [])
         service.searchesAreStale()
         for model in models {
@@ -516,6 +525,7 @@ struct ConversationSearchModelTests {
 /// excepted, and Return arms Esc in the opened tab's composer to come back
 /// to the field until the user edits, moves elsewhere or clears the search.
 @MainActor
+@Suite(.hangGuard)
 struct ConversationSearchPreviewTests {
     private let directory = FileManager.default.temporaryDirectory
         .appending(path: "conversation-search-preview-\(UUID().uuidString)")
@@ -557,9 +567,7 @@ struct ConversationSearchPreviewTests {
         let model = ConversationSearchModel(service: service, previewDelay: previewDelay)
         model.install { hit, _, opening in opened(Opened(tabID: hit.tabID, opening: opening)) }
         model.setQuery("needle")
-        for _ in 0..<200 where model.results?.query != "needle" {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        await waitForObservedCondition { model.results?.query == "needle" }
         try #require(model.results?.rows.count == 3)
         return model
     }
@@ -665,9 +673,7 @@ struct ConversationSearchPreviewTests {
         let model = ConversationSearchModel(service: service, previewDelay: .zero)
         model.install { hit, _, opening in opened.append((hit, opening)) }
         model.setQuery("Tab 1")
-        for _ in 0..<200 where model.results?.query != "Tab 1" {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        await waitForObservedCondition { model.results?.query == "Tab 1" }
 
         let rows = try #require(model.results?.rows)
         // The message "A needle in tab 1" matches too, below its title.
@@ -690,9 +696,7 @@ struct ConversationSearchPreviewTests {
         model.install(open: { _, _, _ in }, origin: { start }, restore: { restored.append($0) })
         func previewAgain() async throws -> UUID {
             model.setQuery("needle")
-            for _ in 0..<200 where model.results?.query != "needle" {
-                try await Task.sleep(for: .milliseconds(10))
-            }
+            await waitForObservedCondition { model.results?.query == "needle" }
             model.moveSelection(by: 1)
             model.moveSelection(by: -1)
             await model.previewJob?.value
@@ -801,9 +805,7 @@ struct ConversationSearchFollowUpTests {
 
     private func search(_ query: String, in model: ConversationSearchModel) async throws {
         model.setQuery(query)
-        for _ in 0..<200 where model.results?.query != query {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        await waitForObservedCondition { model.results?.query == query }
         try #require(model.results?.query == query)
     }
 
