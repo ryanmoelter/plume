@@ -11,7 +11,7 @@ xcodebuild -scheme Plume -destination 'platform=macOS' test -only-testing:PlumeT
 
 The last two flags end a hung test as a failure that names it. Without them, a hang in a suite with no `.timeLimit` stalls the run forever. xcodebuild ends the hang by killing the test host, so the run loses the results of the other tests in flight. Fix the hang and run again before trusting the counts.
 
-`PlumeUITests` launches the app, so a full `test` run is slow. Prefer `-only-testing:PlumeTests` while iterating.
+The `Plume` scheme runs only `PlumeTests`. `PlumeUITests` launches the app and asks for UI automation, which takes over the Mac, so only the `PlumeAllTests` scheme includes it. Run it in a VM (below), never on a Mac someone is using. If you must run it on a host, name it: `-scheme PlumeAllTests -only-testing:PlumeUITests`. With no filter, `PlumeAllTests` runs both targets.
 
 `-only-testing` with a name that matches no Swift Testing test prints `** TEST SUCCEEDED **` having run nothing, and `-parallel-testing-enabled NO` silently skips Swift Testing suites entirely. Both read as a pass. Confirm the test name appears in the output before believing a green run.
 
