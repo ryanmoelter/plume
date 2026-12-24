@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// The suggestion list under the icon name field: what it shows, which row is
 /// selected, and when it is open.
@@ -10,7 +11,11 @@ final class SymbolSuggestions {
     /// Nil when the text is already a symbol the list doesn't have, so Return
     /// keeps that name instead of replacing it.
     private(set) var selectedIndex: Int?
-    private(set) var isShowing = false
+    /// More symbols match than the list holds.
+    private(set) var isTruncated = false
+    private(set) var hasNoMatch = false
+
+    var isShowing: Bool { !matches.isEmpty }
 
     /// The text the list was last built for.
     @ObservationIgnored private(set) var text = ""
@@ -32,26 +37,29 @@ final class SymbolSuggestions {
         let name = trimmedText
         guard !name.isEmpty else { return dismiss() }
 
-        matches = firstDrawable(index().matches(name))
+        let drawable = firstDrawable(index().matches(name), limit: Self.limit + 1)
+        matches = Array(drawable.prefix(Self.limit))
+        isTruncated = drawable.count > Self.limit
         let isUnlistedSymbol = matches.first != name && isDrawable(name)
         selectedIndex = matches.isEmpty || isUnlistedSymbol ? nil : 0
-        isShowing = !matches.isEmpty || !isUnlistedSymbol
+        hasNoMatch = matches.isEmpty && !isUnlistedSymbol
     }
 
     /// Stops at the limit, since checking a name can load its symbol.
-    private func firstDrawable(_ names: [String]) -> [String] {
+    private func firstDrawable(_ names: [String], limit: Int) -> [String] {
         var drawable: [String] = []
         for name in names where isDrawable(name) {
             drawable.append(name)
-            if drawable.count == Self.limit { break }
+            if drawable.count == limit { break }
         }
         return drawable
     }
 
     func dismiss() {
-        isShowing = false
         matches = []
         selectedIndex = nil
+        isTruncated = false
+        hasNoMatch = false
     }
 
     func moveSelection(by delta: Int) {
@@ -66,9 +74,20 @@ final class SymbolSuggestions {
     /// The name Return should put in the field, or nil when the field already
     /// holds it and Return has nothing to pick.
     var pick: String? {
-        guard isShowing, let selectedIndex else { return nil }
-        let name = matches[selectedIndex]
-        return name == trimmedText ? nil : name
+        guard let selectedIndex, matches[selectedIndex] != trimmedText else { return nil }
+        return matches[selectedIndex]
+    }
+
+    static let noMatchMessage = "No matching symbols"
+
+    /// What VoiceOver should say about the list, since focus stays in the field.
+    var announcement: String? {
+        hasNoMatch ? Self.noMatchMessage : selectedIndex.map { matches[$0] }
+    }
+
+    /// Whether the list may take a key: a chord such as Shift-Up edits the field's text instead.
+    nonisolated static func takesKey(with modifiers: EventModifiers) -> Bool {
+        modifiers.isDisjoint(with: [.shift, .control, .option, .command])
     }
 }
 

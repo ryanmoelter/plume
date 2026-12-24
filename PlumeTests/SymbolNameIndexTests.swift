@@ -34,6 +34,33 @@ struct SymbolNameIndexTests {
         #expect(index.matches("badge.plus").first == "badge.plus.radiowaves.right")
     }
 
+    @Test func languageVariantsRankLast() {
+        let index = SymbolNameIndex(names: ["character.ar", "character.bubble", "character", "xcharacter"])
+        #expect(index.matches("character") == ["character", "character.bubble", "xcharacter", "character.ar"])
+    }
+
+    @Test func aVariantIsStillFoundByName() {
+        let index = SymbolNameIndex(names: ["character.ar", "character.arrow", "character"])
+        #expect(index.matches("character.ar") == ["character.ar", "character.arrow"])
+        #expect(index.matches("character ar").first == "character.ar")
+    }
+
+    @Test func aSuffixWithNoListedBaseIsNoVariant() {
+        let index = SymbolNameIndex(names: ["sign.or", "sign.or.fill"])
+        #expect(index.matches("sign") == ["sign.or", "sign.or.fill"])
+    }
+
+    /// The first 20 are what the icon name field shows.
+    @Test(arguments: [
+        ("textformat", ["textformat.size", "textformat.abc"]),
+        ("character", ["character.bubble", "character.book.closed"]),
+    ])
+    @MainActor func bundledVariantsLeaveRoomForOtherSymbols(query: String, expected: [String]) {
+        let shown = SymbolNameIndex.bundled.matches(query).prefix(SymbolSuggestions.limit)
+        #expect(shown.first == query)
+        #expect(Set(shown).isSuperset(of: expected))
+    }
+
     @Test(arguments: ["", "   ", "nosuchsymbol", "★"])
     func matchesNothing(_ query: String) {
         #expect(index.matches(query).isEmpty)

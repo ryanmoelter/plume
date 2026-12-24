@@ -40,6 +40,7 @@ enum AccessibilityID {
     static let sidebarSFSymbolsLink = "sidebar-sf-symbols-link"
     static let sidebarIconNameField = "sidebar-icon-name-field"
     static let sidebarIconSuggestions = "sidebar-icon-suggestions"
+    static let sidebarIconNoMatch = "sidebar-icon-no-match"
     static let sidebarIconSuggestionRow = "sidebar-icon-suggestion-row"
     static let sidebarIconClearButton = "sidebar-icon-clear-button"
     static let sidebarIconRevertButton = "sidebar-icon-revert-button"

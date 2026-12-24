@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The box an autocomplete list sits in: above the message field, below it when
@@ -17,12 +18,14 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
     /// Set when the list opens below the field, where the panel's bottom edge
     /// is owed the same inset.
     var isBottomOfPanel = false
-    /// A caption under the rows, set off by a divider, or a message in
-    /// place of them when there are none.
+    /// A caption under the rows, set off by a divider.
     var footer: String?
+    var footerEmphasis: Emphasis = .subtle
     /// An indeterminate progress caption on the edge away from the composer.
     var status: String?
     var maxListHeight: CGFloat = 200
+    /// Scrolls back to the top whenever this changes. Nil never does.
+    var scrollResetKey: String?
     @ViewBuilder let row: (Int, Item) -> Row
 
     var body: some View {
@@ -37,11 +40,8 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
                 statusCaption
             }
             if let footer {
-                if !items.isEmpty {
-                    Divider()
-                }
-                caption(footer, emphasis: items.isEmpty ? .secondary : .subtle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                Divider()
+                caption(footer, emphasis: footerEmphasis)
             }
         }
         .clipShape(shape)
@@ -102,13 +102,19 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
                     }
                 }
                 .padding(rowInset)
+                .id(Self.topID)
             }
             .onChange(of: selectedIndex, initial: true) { _, newValue in
                 proxy.scrollTo(newValue)
             }
+            .onChange(of: scrollResetKey) {
+                proxy.scrollTo(Self.topID, anchor: .top)
+            }
         }
         .frame(maxHeight: maxListHeight)
     }
+
+    private static var topID: String { "top" }
 
     private var textInset: CGFloat {
         ComposerPanelMetrics.suggestionTextInset(contentInset: dimensions.panelContentInset)
@@ -150,10 +156,24 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
                 )
             )
             .contentShape(.rect)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction { onSelect(index) }
     }
 
     private var washColor: AnyShapeStyle {
         colors.background.map(AnyShapeStyle.init) ?? AnyShapeStyle(.regularMaterial)
+    }
+}
+
+extension View {
+    /// Has VoiceOver speak `text` whenever it changes, for a list whose
+    /// selection moves while focus stays in a text field.
+    func announcesSelection(_ text: String?) -> some View {
+        onChange(of: text, initial: true) {
+            guard let text, NSWorkspace.shared.isVoiceOverEnabled else { return }
+            AccessibilityNotification.Announcement(text).post()
+        }
     }
 }
 

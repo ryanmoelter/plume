@@ -276,6 +276,9 @@ private struct SidebarIconPicker: View {
     private static let cellHeight: CGFloat = 24
     /// Ends the list above the popover's footer, partway through a row so it reads as scrollable.
     private static let suggestionListHeight: CGFloat = 150
+    /// Leaves room for the list's own footer.
+    private static let truncatedListHeight: CGFloat = 124
+    private static let coveredGridOpacity = 0.3
 
     static func isSymbol(_ name: String) -> Bool {
         DrawableSymbols.contains(name)
@@ -309,9 +312,17 @@ private struct SidebarIconPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Icon")
-                .font(.subheadline.weight(.semibold))
-                .emphasis(.secondary)
+            HStack {
+                sectionHeader("Icon")
+                Spacer()
+                if suggestions.hasNoMatch {
+                    Text(SymbolSuggestions.noMatchMessage)
+                        .font(.subheadline)
+                        .transition(.opacity)
+                        .plumeID(AccessibilityID.sidebarIconNoMatch, label: plumeLabel)
+                }
+            }
+            .animation(.easeOut(duration: 0.12), value: suggestions.hasNoMatch)
             HStack(spacing: 6) {
                 preview
                 TextField(
@@ -321,10 +332,7 @@ private struct SidebarIconPicker: View {
                 )
                     .textFieldStyle(.roundedBorder)
                     .focused($fieldIsFocused)
-                    .onKeyPress(.downArrow) { moveSelection(by: 1) }
-                    .onKeyPress(.upArrow) { moveSelection(by: -1) }
-                    .onKeyPress(.return, action: pickSelection)
-                    .onKeyPress(.escape, action: closeSuggestions)
+                    .onKeyPress(keys: [.upArrow, .downArrow, .return, .escape], action: handleKey)
                     .plumeID(
                         AccessibilityID.sidebarIconNameField,
                         label: plumeLabel,
@@ -356,6 +364,7 @@ private struct SidebarIconPicker: View {
                 sectionHeader("Popular")
                 grid(popular)
             }
+            .opacity(suggestions.isShowing ? Self.coveredGridOpacity : 1)
             .overlay(alignment: .top) {
                 if suggestions.isShowing {
                     suggestionList
@@ -369,6 +378,7 @@ private struct SidebarIconPicker: View {
             draft = iconName ?? ""
             original = iconName
         }
+        .announcesSelection(suggestions.announcement)
         .task {
             await Task.detached { _ = SymbolNameIndex.bundled }.value
         }
@@ -412,17 +422,22 @@ private struct SidebarIconPicker: View {
     }
 
     private var suggestionList: some View {
-        ComposerSuggestionPanel(
-            items: suggestions.matches.map(SymbolSuggestion.init),
+        // Choosing empties the live list while this one is still fading out.
+        let matches = suggestions.matches
+        return ComposerSuggestionPanel(
+            items: matches.map(SymbolSuggestion.init),
             selectedIndex: suggestions.selectedIndex ?? -1,
-            onSelect: { choose(suggestions.matches[$0]) },
+            onSelect: { choose(matches[$0]) },
             isTopOfPanel: false,
-            footer: suggestions.matches.isEmpty ? "No matching symbols" : nil,
-            maxListHeight: Self.suggestionListHeight
+            footer: suggestions.isTruncated ? "Keep typing to narrow the list" : nil,
+            footerEmphasis: .secondary,
+            maxListHeight: suggestions.isTruncated ? Self.truncatedListHeight : Self.suggestionListHeight,
+            scrollResetKey: suggestions.text
         ) { index, suggestion in
             HStack(spacing: 6) {
                 symbol(suggestion.name)
                     .frame(width: Self.cellWidth)
+                    .accessibilityHidden(true)
                 Text(suggestion.name)
                     .font(theme.typography.caption.font)
                     .lineLimit(1)
@@ -454,6 +469,17 @@ private struct SidebarIconPicker: View {
     private func choose(_ name: String) {
         draft = name
         suggestions.dismiss()
+    }
+
+    private func handleKey(_ press: KeyPress) -> KeyPress.Result {
+        guard SymbolSuggestions.takesKey(with: press.modifiers) else { return .ignored }
+        return switch press.key {
+        case .downArrow: moveSelection(by: 1)
+        case .upArrow: moveSelection(by: -1)
+        case .return: pickSelection()
+        case .escape: closeSuggestions()
+        default: .ignored
+        }
     }
 
     private func moveSelection(by delta: Int) -> KeyPress.Result {

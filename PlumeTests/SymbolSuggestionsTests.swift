@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Plume
 
@@ -26,7 +27,40 @@ struct SymbolSuggestionsTests {
         )
         list.update(text: "star")
         #expect(list.matches.count == SymbolSuggestions.limit)
-        #expect(checked <= SymbolSuggestions.limit + 1)
+        #expect(list.isTruncated)
+        #expect(checked <= SymbolSuggestions.limit + 2)
+    }
+
+    @Test func aListThatHoldsEveryMatchIsNotTruncated() {
+        let names = (100..<100 + SymbolSuggestions.limit).map { "star.\($0)" }
+        let list = SymbolSuggestions(
+            index: { SymbolNameIndex(names: names + ["star.undrawable"]) },
+            isDrawable: { $0 != "star.undrawable" }
+        )
+        list.update(text: "star.")
+        #expect(list.matches.count == SymbolSuggestions.limit)
+        #expect(!list.isTruncated)
+    }
+
+    @Test func announcesTheSelectionAndNoMatch() {
+        let list = suggestions()
+        #expect(list.announcement == nil)
+        list.update(text: "sta")
+        #expect(list.announcement == "star")
+        list.moveSelection(by: 1)
+        #expect(list.announcement == "star.fill")
+        list.update(text: "nosuch")
+        #expect(list.announcement == SymbolSuggestions.noMatchMessage)
+        list.dismiss()
+        #expect(list.announcement == nil)
+    }
+
+    @Test func leavesChordsToTheField() {
+        #expect(SymbolSuggestions.takesKey(with: []))
+        #expect(SymbolSuggestions.takesKey(with: .numericPad))
+        for chord: EventModifiers in [.shift, .option, .command, .control, [.shift, .numericPad]] {
+            #expect(!SymbolSuggestions.takesKey(with: chord))
+        }
     }
 
     @Test func returnHasNothingToPickOnAnExactName() {
@@ -48,13 +82,14 @@ struct SymbolSuggestionsTests {
 
         list.update(text: "unlisted")
         #expect(!list.isShowing)
+        #expect(!list.hasNoMatch)
     }
 
     @Test func saysSoWhenNothingMatches() {
         let list = suggestions()
         list.update(text: "nosuch")
-        #expect(list.isShowing)
-        #expect(list.matches.isEmpty)
+        #expect(list.hasNoMatch)
+        #expect(!list.isShowing)
         #expect(list.pick == nil)
     }
 
