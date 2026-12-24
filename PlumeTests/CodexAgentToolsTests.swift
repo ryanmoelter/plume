@@ -8,8 +8,8 @@ private func json(_ text: String) -> JSONValue {
 }
 
 /// The Codex tools for `plume agent` and `plume quota watch` answer as the
-/// commands do, for the tab they were called from. Outside Full Access each
-/// call waits for the user, as the sandboxed command would.
+/// commands do, for the tab they were called from. Only a message can wait for
+/// the user, depending on the sender's settings and the recipient's mode.
 @MainActor
 struct CodexAgentToolsTests {
     private let context: ModelContext
@@ -207,39 +207,224 @@ struct CodexAgentToolsTests {
 
     // MARK: - Permission
 
-    private enum Expected { case allow, ask, refuse }
+    private typealias Settings = CodexAgentTools.CallerSettings
+
+    nonisolated private static let onRequest = #""on-request""#
+    nonisolated private static let never = #""never""#
+    nonisolated private static let untrusted = #""untrusted""#
+    nonisolated private static let mayAsk = #"{"granular":{"sandbox_approval":true}}"#
+    nonisolated private static let mayNotAsk = #"{"granular":{"sandbox_approval":false}}"#
+
+    private func settings(
+        _ profile: String?, _ policy: String? = onRequest, reviewer: String? = "auto_review", isPlanning: Bool = false
+    ) -> Settings {
+        .init(profile: profile, approvalPolicy: policy.map(json), approvalsReviewer: reviewer, isPlanning: isPlanning)
+    }
 
     @Test(arguments: [
-        (":danger-full-access" as String?, ":danger-full-access" as String?, #""on-request""# as String?, Expected.allow),
-        (":danger-full-access", ":danger-full-access", #""never""#, .allow),
-        (":danger-full-access", ":danger-full-access", #"{"granular":{"sandbox_approval":false}}"#, .allow),
-        (":danger-full-access", ":danger-full-access", #""untrusted""#, .ask),
-        (":danger-full-access", ":danger-full-access", nil, .ask),
-        (":danger-full-access", ":workspace", #""on-request""#, .ask),
-        (":workspace", ":danger-full-access", #""on-request""#, .ask),
-        (nil, ":danger-full-access", #""on-request""#, .ask),
-        (":workspace", ":workspace", #""on-request""#, .ask),
-        (":read-only", ":read-only", #""on-request""#, .ask),
-        (":read-only", ":read-only", #""untrusted""#, .ask),
-        ("custom", "custom", #""on-request""#, .ask),
-        (":workspace", ":workspace", #"{"granular":{"sandbox_approval":true}}"#, .ask),
-        (":workspace", ":workspace", #"{"granular":{"sandbox_approval":false}}"#, .refuse),
-        (":workspace", ":workspace", #""never""#, .refuse),
-        (":read-only", ":read-only", #""never""#, .refuse),
+        (":danger-full-access" as String?, onRequest as String?, "user" as String?, false, CodexAgentTools.Gate.allow),
+        (":danger-full-access", never, "user", false, .allow),
+        (":danger-full-access", mayNotAsk, "user", false, .allow),
+        (":danger-full-access", onRequest, "auto_review", true, .allow),
+        (":danger-full-access", untrusted, "auto_review", false, .ask),
+        (":danger-full-access", nil, "auto_review", false, .ask),
+        (":workspace", onRequest, "auto_review", false, .allowToLimitedAgent),
+        (":workspace", mayAsk, "auto_review", false, .allowToLimitedAgent),
+        (":workspace", onRequest, "auto_review", true, .ask),
+        (":workspace", onRequest, "user", false, .ask),
+        (":workspace", onRequest, nil, false, .ask),
+        (":workspace", onRequest, "someone_new", false, .ask),
+        (":workspace", untrusted, "auto_review", false, .ask),
+        (":workspace", nil, "auto_review", false, .ask),
+        (":workspace", #"{"granular":{}}"#, "auto_review", false, .ask),
+        (":workspace", mayNotAsk, "auto_review", false, .refuse),
+        (":workspace", never, "auto_review", false, .refuse),
+        (":read-only", onRequest, "auto_review", false, .ask),
+        (":read-only", untrusted, "auto_review", false, .ask),
+        (":read-only", never, "auto_review", false, .refuse),
+        ("custom", onRequest, "auto_review", false, .ask),
+        ("custom", never, "auto_review", false, .refuse),
+        (nil, onRequest, "auto_review", false, .ask),
     ])
-    private func onlyFullAccessRunsWithoutAsking(active: String?, selected: String?, policy: String?, expected: Expected) {
-        let gate = CodexAgentTools.gate(activeProfile: active, selectedProfile: selected, approvalPolicy: policy.map(json))
-        switch expected {
-        case .allow: #expect(gate == .allow)
-        case .ask: #expect(gate == .ask)
-        case .refuse: if case .refuse = gate {} else { Issue.record("expected a refusal, got \(gate)") }
+    func aMessageNeedsWhatTheSettingsSay(
+        profile: String?, policy: String?, reviewer: String?, isPlanning: Bool, expected: CodexAgentTools.Gate
+    ) {
+        let settings = settings(profile, policy, reviewer: reviewer, isPlanning: isPlanning)
+        #expect(CodexAgentTools.messageGate(running: settings, selected: settings) == expected)
+    }
+
+    @Test func theStricterOfTheRunningAndSelectedSettingsWins() {
+        let (full, workspace) = (settings(":danger-full-access"), settings(":workspace"))
+        let pairs: [(Settings, Settings, CodexAgentTools.Gate)] = [
+            (full, workspace, .allowToLimitedAgent),
+            (workspace, settings(":read-only"), .ask),
+            (workspace, settings(":workspace", isPlanning: true), .ask),
+            (workspace, settings(":workspace", reviewer: "user"), .ask),
+            (workspace, settings(":workspace", Self.never), .refuse),
+            (full, settings(":workspace", Self.never), .refuse),
+        ]
+        for (one, other, expected) in pairs {
+            #expect(CodexAgentTools.messageGate(running: one, selected: other) == expected)
+            #expect(CodexAgentTools.messageGate(running: other, selected: one) == expected)
         }
+        for selected in [full, workspace] {
+            #expect(CodexAgentTools.messageGate(running: nil, selected: selected) == .ask)
+        }
+        #expect(CodexAgentTools.messageGate(running: nil, selected: settings(":danger-full-access", Self.never)) == .refuse)
+    }
+
+    @Test func onlyAMessageEverAsks() throws {
+        let cody = try agent("Cody", provider: .codex)
+        defer { forget(cody) }
+        let strict = settings(":read-only", Self.never, reviewer: "user", isPlanning: true)
+        for call in [CodexAgentTools.Call.list, .watchQuota(thresholds: nil, quiet: false), .unwatchQuota] {
+            guard case .run(let run) = tools(cody).decide(call, running: nil, selected: strict) else {
+                Issue.record("\(call) did not run")
+                continue
+            }
+            #expect(run == call)
+        }
+    }
+
+    // MARK: - The recipient
+
+    /// What an agent in Workspace, with automatic approval on, gets for a message to `name`.
+    private func decide(from sender: TaskTab, to name: String) -> CodexAgentTools.Decision {
+        tools(sender).decide(
+            .message(to: name, text: "Hi", quiet: false), running: settings(":workspace"), selected: settings(":workspace")
+        )
+    }
+
+    private func reason(_ decision: CodexAgentTools.Decision) -> String? {
+        if case .ask(let approval) = decision { approval.reason } else { nil }
+    }
+
+    private func runs(_ decision: CodexAgentTools.Decision, to tab: TaskTab) -> Bool {
+        if case .run(let call) = decision { call == .message(to: tab.id.uuidString, text: "Hi", quiet: false) } else { false }
+    }
+
+    @Test func aClaudeRecipientIsJudgedByItsLeastRestrictedMode() throws {
+        let (cody, ben) = (try agent("Cody", provider: .codex), try agent("Ben"))
+        defer { forget(cody, ben) }
+        let session = try #require(AgentSessionManager.shared.existingSession(for: ben.id) as? HeadlessSession)
+        let bypass = "Plume asks because “Ben” is in Bypass Permissions, so it can act on this message without asking you."
+
+        for mode in PermissionMode.allCases where mode != .bypassPermissions {
+            ben.permissionMode = mode
+            #expect(runs(decide(from: cody, to: "ben"), to: ben))
+        }
+        ben.permissionMode = .bypassPermissions
+        #expect(reason(decide(from: cody, to: "Ben")) == bypass)
+
+        ben.permissionMode = .auto
+        func report(_ mode: String) throws {
+            let line = #"{"type":"system","subtype":"init","session_id":"s1","permissionMode":"\#(mode)"}"#
+            session.handle(try #require(StreamJSONDecoder.decode(line: line)))
+        }
+        try report("auto")
+        #expect(runs(decide(from: cody, to: "Ben"), to: ben))
+        session.setPermissionMode(.bypassPermissions)
+        #expect(session.confirmedPermissionMode == .known(.auto))
+        #expect(reason(decide(from: cody, to: "Ben")) == bypass)
+
+        try report("bypassPermissions")
+        session.setPermissionMode(.auto)
+        #expect(session.permissionMode == .auto)
+        #expect(reason(decide(from: cody, to: "Ben")) == bypass)
+
+        try report("dontAsk")
+        #expect(reason(decide(from: cody, to: "Ben"))
+            == "Plume asks because it can't tell what “Ben” may do without asking you.")
+    }
+
+    @Test func anExitedClaudeRecipientIsJudgedByTheModeItRelaunchesIn() throws {
+        let (cody, ben) = (try agent("Cody", provider: .codex), try agent("Ben"))
+        defer { forget(cody, ben) }
+        _ = AgentSessionManager.shared.detachSession(for: ben.id)
+        ben.permissionMode = .auto
+        #expect(RecipientAccess(of: ben) == .limited)
+        ben.permissionMode = nil
+        ben.task?.permissionMode = .bypassPermissions
+        #expect(RecipientAccess(of: ben) == .unrestricted)
+    }
+
+    @Test func aCodexRecipientIsJudgedByItsLeastRestrictedProfile() async throws {
+        let (cody, dan) = (try agent("Cody", provider: .codex), try agent("Dan", provider: .codex))
+        defer { forget(cody, dan) }
+        for (profile, access) in [
+            (":workspace", RecipientAccess.limited), (":read-only", .limited), (":danger-full-access", .unrestricted), ("custom", .unknown)
+        ] {
+            dan.permissionModeRaw = profile
+            #expect(RecipientAccess(of: dan) == access)
+        }
+        dan.permissionModeRaw = ":workspace"
+
+        let server = Server(approvalPolicy: "on-request")
+        let session = CodexSession(tabID: dan.id, taskID: try #require(dan.task?.id), client: server.client)
+        AgentSessionManager.shared.debugHold(session)
+        defer { session.stop() }
+        try await start(session, on: server, profile: .codexDangerFullAccess)
+        session.setPermissionProfile(.codexWorkspace)
+        #expect(RecipientAccess(of: dan) == .unrestricted)
+        server.client.receive(#"{"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"turn","status":"completed"}}}"#)
+        #expect(RecipientAccess(of: dan) == .limited)
+        session.setPermissionProfile(.codexDangerFullAccess)
+        #expect(RecipientAccess(of: dan) == .unrestricted)
+    }
+
+    @Test func theCardSaysWhyItAsksAboutTheRecipient() throws {
+        let (cody, dan, ana) = (
+            try agent("Cody", provider: .codex), try agent("Dan", provider: .codex), try agent("Ana", provider: .antigravity)
+        )
+        defer { forget(cody, dan, ana) }
+        for tab in [dan, ana] { tab.agentSessionID = "resumable" }
+        dan.permissionModeRaw = ":danger-full-access"
+        #expect(reason(decide(from: cody, to: "Dan"))
+            == "Plume asks because “Dan” is in Full Access, so it can act on this message without asking you.")
+        #expect(reason(decide(from: cody, to: "Ana"))
+            == "Plume asks because it can't tell what “Ana” may do without asking you.")
+    }
+
+    @Test func anUnrecognizedClaudeModeCountsAsUnknown() {
+        #expect(RecipientAccess(claudeMode: nil) == .unknown)
+        #expect(RecipientAccess.leastRestricted([.limited, .unknown]) == .unknown)
+        #expect(RecipientAccess.leastRestricted([.unknown, .unrestricted]) == .unrestricted)
+        #expect(RecipientAccess.leastRestricted([]) == .unknown)
+    }
+
+    @Test func aMessageThatCanReachNobodyIsRefusedWithoutACard() throws {
+        let (cody, terminal) = (try agent("Cody", provider: .codex), try agent("TUI"))
+        defer { forget(cody, terminal) }
+        terminal.transport = .terminal
+        terminal.permissionMode = .bypassPermissions
+        for name in ["Zed", "TUI", "Cody"] {
+            guard case .run(let call) = decide(from: cody, to: name) else {
+                Issue.record("\(name) asked")
+                continue
+            }
+            #expect(tools(cody).run(call).isError)
+        }
+    }
+
+    @Test func aPlumeSubagentFollowsTheSameRules() throws {
+        let (cody, ben) = (try agent("Cody", provider: .codex), try agent("Ben"))
+        let subagent = PlumeSubagentStore.shared.add(to: cody, provider: .codex)
+        defer { PlumeSubagentStore.shared.forget(subagent); forget(cody, ben) }
+        #expect(runs(decide(from: subagent, to: "Ben"), to: ben))
+        ben.permissionMode = .bypassPermissions
+        #expect(reason(decide(from: subagent, to: "Ben")) != nil)
+    }
+
+    private func asked(_ tools: CodexAgentTools, to name: String, quiet: Bool = false) -> CodexAgentTools.Approval? {
+        let decision = tools.decide(.message(to: name, text: "Hi", quiet: quiet), running: nil, selected: settings(":read-only"))
+        return if case .ask(let approval) = decision { approval } else { nil }
     }
 
     @Test func theApprovalNamesTheRecipientAndKeepsIt() throws {
         let (cody, ben) = (try agent("Cody", provider: .codex), try agent("Ben"))
         defer { forget(cody, ben) }
-        let approval = tools(cody).approval(for: .message(to: "ben", text: "Hi", quiet: true))
+        let approval = try #require(asked(tools(cody), to: "ben", quiet: true))
+        #expect(approval.reason == nil)
         #expect(approval.description == "To “Ben”, in the task “Task of Ben”")
         #expect(approval.call == .message(to: ben.id.uuidString, text: "Hi", quiet: true))
     }
@@ -249,8 +434,8 @@ struct CodexAgentToolsTests {
         let cody = try agent("Cody", provider: .codex)
         let (one, two) = (try agent("Twin", lines: lines), try agent("Twin", lines: lines))
         let tools = tools(cody)
-        let unknown = tools.approval(for: .message(to: "Zed", text: "Hi", quiet: false))
-        let ambiguous = tools.approval(for: .message(to: "Twin", text: "Hi", quiet: false))
+        let unknown = try #require(asked(tools, to: "Zed"))
+        let ambiguous = try #require(asked(tools, to: "Twin"))
         for approval in [unknown, ambiguous] {
             #expect(approval.title == "Message another agent")
             #expect(approval.description == "No single open agent matches this name or ID, so nothing will be sent.")
@@ -282,7 +467,7 @@ struct CodexAgentToolsTests {
         var responses: [JSONValue] = []
         var threadParameters: [JSONValue] = []
 
-        init(approvalPolicy: String) {
+        init(approvalPolicy: String, reviewer: String = "user") {
             client = CodexAppServerClient { [weak self] line in
                 guard let self, let value = try? JSONDecoder().decode(JSONValue.self, from: Data(line.utf8)) else { return false }
                 guard let method = value["method"]?.stringValue else { responses.append(value); return true }
@@ -292,10 +477,10 @@ struct CodexAgentToolsTests {
                 case "initialize": result = .object([:])
                 case "thread/start", "thread/resume":
                     threadParameters.append(value["params"] ?? .null)
-                    result = json(#"{"thread":{"id":"thread"},"approvalPolicy":"\#(approvalPolicy)"}"#)
+                    result = json(#"{"thread":{"id":"thread"},"approvalPolicy":"\#(approvalPolicy)","approvalsReviewer":"\#(reviewer)"}"#)
                 case "turn/start": result = json(#"{"turn":{"id":"turn"}}"#)
                 case "permissionProfile/list":
-                    result = json(#"{"data":[{"id":":workspace","allowed":true},{"id":":danger-full-access","allowed":true}]}"#)
+                    result = json(#"{"data":[{"id":":read-only","allowed":true},{"id":":workspace","allowed":true},{"id":":danger-full-access","allowed":true}]}"#)
                 default: result = json(#"{"data":[]}"#)
                 }
                 let data = try! JSONEncoder().encode(JSONValue.object(["id": id, "result": result]))
@@ -318,13 +503,17 @@ struct CodexAgentToolsTests {
     private func start(_ tab: TaskTab, on server: Server, profile: AgentPermissionPreset, resuming thread: String? = nil) async throws -> CodexSession {
         let session = CodexSession(tabID: tab.id, taskID: try #require(tab.task?.id), client: server.client)
         session.agentTools = tools(tab)
+        try await start(session, on: server, profile: profile, resuming: thread)
+        return session
+    }
+
+    private func start(_ session: CodexSession, on server: Server, profile: AgentPermissionPreset, resuming thread: String? = nil) async throws {
         session.start(
             workingDirectory: nil, resumeThreadID: thread, model: nil, permissionProfile: profile.id, environment: [:]
         )
         session.submit(text: "Go")
         await waitFor { session.isWorking && session.sessionID == "thread" }
         server.client.receive(#"{"method":"turn/started","params":{"threadId":"thread","turn":{"id":"turn"}}}"#)
-        return session
     }
 
     @Test(arguments: [CodexCollaborationMode.default, .plan])
@@ -360,48 +549,124 @@ struct CodexAgentToolsTests {
         #expect(session.pendingPermissions.isEmpty)
     }
 
-    @Test(arguments: [
-        ("plume_list_agents", "{}", "The user declined to list the agents."),
-        ("plume_message_agent", #"{"to":"Ben","text":"Hi"}"#, "The user declined to send this message."),
-        ("plume_watch_quota", "{}", "The user declined to watch the quota."),
-        ("plume_unwatch_quota", "{}", "The user declined to stop watching the quota."),
-    ])
-    func aDeniedCallTellsTheAgentWhy(tool: String, arguments: String, declined: String) async throws {
+    @Test func aDeniedMessageWithoutAReasonSaysOnlyThat() async throws {
         let cody = try agent("Cody", provider: .codex)
         let server = Server(approvalPolicy: "on-request")
         let session = try await start(cody, on: server, profile: .codexWorkspace)
         defer { session.stop(); forget(cody) }
-        for (id, reason, expected) in [(1, "", declined), (2, "Not now", "\(declined) The user's reason: Not now")] {
-            server.call(id, tool, arguments)
-            session.resolve(
-                try #require(session.pendingPermissions.first), with: .deny(message: PlanResolution.denialMessage(reason: reason))
-            )
-            #expect(server.reply(id)?["result"] == CodexPresenceTool.result(expected, success: false))
+        server.call(1, "plume_message_agent", #"{"to":"Ben","text":"Hi"}"#)
+        session.resolve(try #require(session.pendingPermissions.first), with: .deny(message: PlanResolution.denialMessage(reason: "")))
+        #expect(server.reply(1)?["result"] == CodexPresenceTool.result("The user declined to send this message.", success: false))
+    }
+
+    @Test(arguments: [("on-request", AgentPermissionPreset.codexReadOnly), ("never", .codexWorkspace), ("untrusted", .codexReadOnly)])
+    func listingAndQuotaAlertsNeverAsk(policy: String, profile: AgentPermissionPreset) async throws {
+        let cody = try agent("Cody", provider: .codex)
+        let server = Server(approvalPolicy: policy)
+        let session = try await start(cody, on: server, profile: profile)
+        defer { session.stop(); forget(cody) }
+        session.setCollaborationMode(.plan)
+        for (id, tool) in [(1, "plume_list_agents"), (2, "plume_watch_quota"), (3, "plume_unwatch_quota")] {
+            server.call(id, tool, "{}")
+            #expect(server.reply(id)?["result"]?["success"] == .bool(true))
         }
+        #expect(session.pendingPermissions.isEmpty)
     }
 
     @Test func fullAccessSendsAtOnceUntilTheUserLeavesIt() async throws {
         let (cody, ben) = (try agent("Cody", provider: .codex), try agent("Ben"))
+        ben.permissionMode = .bypassPermissions
         let server = Server(approvalPolicy: "on-request")
         let session = try await start(cody, on: server, profile: .codexDangerFullAccess)
         defer { session.stop(); forget(cody, ben) }
-        server.call(1, "plume_list_agents", "{}")
-        await waitFor { server.reply(1) != nil }
+        server.call(1, "plume_message_agent", #"{"to":"Ben","text":"Hi"}"#)
         #expect(server.reply(1)?["result"]?["success"] == .bool(true))
         #expect(session.pendingPermissions.isEmpty)
 
         session.setPermissionProfile(.codexWorkspace)
-        server.call(2, "plume_list_agents", "{}")
+        server.call(2, "plume_message_agent", #"{"to":"Ben","text":"Hi"}"#)
         #expect(server.reply(2) == nil)
         #expect(session.pendingPermissions.count == 1)
     }
 
-    @Test func aPolicyThatNeverAsksRefuses() async throws {
-        let cody = try agent("Cody", provider: .codex)
-        let server = Server(approvalPolicy: "never")
+    @Test func automaticApprovalSendsFromWorkspaceUntilASettingChanges() async throws {
+        let lines = Lines()
+        let (cody, ben) = (try agent("Cody", provider: .codex), try agent("Ben", lines: lines))
+        let server = Server(approvalPolicy: "on-request", reviewer: "auto_review")
         let session = try await start(cody, on: server, profile: .codexWorkspace)
-        defer { session.stop(); forget(cody) }
-        server.call(1, "plume_list_agents", "{}")
+        defer { session.stop(); forget(cody, ben) }
+        #expect(server.threadParameters.first?["approvalsReviewer"] == nil)
+        server.call(1, "plume_message_agent", #"{"to":"Ben","text":"First text"}"#)
+        // Already answered, so nothing could change between the check and the send.
+        #expect(server.reply(1)?["result"]?["success"] == .bool(true))
+        #expect(lines.all.contains { $0.contains("First text") })
+        #expect(session.pendingPermissions.isEmpty)
+
+        func asks(_ id: Int) throws -> PendingPermission {
+            server.call(id, "plume_message_agent", #"{"to":"Ben","text":"Later text"}"#)
+            #expect(server.reply(id) == nil)
+            let card = try #require(session.pendingPermissions.first)
+            session.resolve(card, with: .deny(message: ""))
+            return card
+        }
+        ben.permissionMode = .bypassPermissions
+        #expect(try asks(2).decisionReason?.contains("Bypass Permissions") == true)
+        ben.permissionMode = .auto
+
+        session.setPermissionProfile(.codexReadOnly)
+        #expect(try asks(3).decisionReason == nil)
+        session.setPermissionProfile(.codexWorkspace)
+        session.setCollaborationMode(.plan)
+        #expect(try asks(4).decisionReason == nil)
+        session.setCollaborationMode(.default)
+
+        func report(_ settings: String) {
+            server.client.receive(#"{"method":"thread/settings/updated","params":{"threadId":"thread","threadSettings":\#(settings)}}"#)
+        }
+        report(#"{"approvalPolicy":"on-request","approvalsReviewer":"user"}"#)
+        _ = try asks(5)
+        report("{}")
+        _ = try asks(6)
+        report(#"{"approvalPolicy":"on-request","approvalsReviewer":"auto_review"}"#)
+        server.call(7, "plume_message_agent", #"{"to":"Ben","text":"Second text"}"#)
+        #expect(server.reply(7)?["result"]?["success"] == .bool(true))
+        #expect(!lines.all.contains { $0.contains("Later text") })
+    }
+
+    /// The running turn started with the user as reviewer, so it still asks.
+    @Test func turningOnAutomaticApprovalWaitsForTheNextTurn() async throws {
+        let (cody, ben) = (try agent("Cody", provider: .codex), try agent("Ben"))
+        let server = Server(approvalPolicy: "on-request")
+        let session = try await start(cody, on: server, profile: .codexWorkspace)
+        defer { session.stop(); forget(cody, ben) }
+        server.client.receive(#"{"method":"thread/settings/updated","params":{"threadId":"thread","threadSettings":{"approvalPolicy":"on-request","approvalsReviewer":"auto_review"}}}"#)
+        server.call(1, "plume_message_agent", #"{"to":"Ben","text":"Hi"}"#)
+        #expect(server.reply(1) == nil)
+        #expect(session.pendingPermissions.count == 1)
+    }
+
+    /// Another agent takes the name while the card waits.
+    @Test func aRecipientThatClosesWhileTheCardWaitsGetsNothing() async throws {
+        let lines = Lines()
+        let (cody, ben) = (try agent("Cody", provider: .codex), try agent("Ben", lines: lines))
+        let server = Server(approvalPolicy: "on-request")
+        let session = try await start(cody, on: server, profile: .codexWorkspace)
+        server.call(1, "plume_message_agent", #"{"to":"Ben","text":"Too late"}"#)
+        ben.task?.isArchived = true
+        let other = try agent("Ben", lines: lines)
+        defer { session.stop(); forget(cody, ben, other) }
+        session.resolve(try #require(session.pendingPermissions.first), with: .allow(updatedInput: [:]))
+        await waitFor { server.reply(1) != nil }
+        #expect(server.reply(1)?["result"]?["success"] == .bool(false))
+        #expect(!lines.all.contains { $0.contains("Too late") })
+    }
+
+    @Test func aPolicyThatNeverAsksRefusesAMessage() async throws {
+        let (cody, ben) = (try agent("Cody", provider: .codex), try agent("Ben"))
+        let server = Server(approvalPolicy: "never", reviewer: "auto_review")
+        let session = try await start(cody, on: server, profile: .codexWorkspace)
+        defer { session.stop(); forget(cody, ben) }
+        server.call(1, "plume_message_agent", #"{"to":"Ben","text":"Hi"}"#)
         #expect(server.reply(1)?["result"]?["success"] == .bool(false))
         #expect(session.pendingPermissions.isEmpty)
     }

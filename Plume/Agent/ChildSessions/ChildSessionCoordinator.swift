@@ -1252,7 +1252,7 @@ final class ChildSessionCoordinator {
             case .claudeCode:
                 let session = AgentSessionManager.shared.existingSession(for: tab.id) as? HeadlessSession
                 let running = session.flatMap { $0.hasExited ? nil : $0 }
-                permissionMode = running.map { $0.confirmedPermissionMode.known ?? .manual } ?? Self.recordedMode(of: tab)
+                permissionMode = running.map { $0.confirmedPermissionMode.known ?? .manual } ?? AgentLauncher.launchPermissionMode(of: tab)
                 model = running?.model ?? tab.model
                 effort = running?.effort ?? tab.effort
             case .codex:
@@ -1271,17 +1271,6 @@ final class ChildSessionCoordinator {
                 model = running?.model ?? tab.model
                 effort = running?.effort ?? tab.effort
             }
-        }
-
-        /// The mode the tab would launch in.
-        static func recordedMode(of tab: TaskTab) -> PermissionMode {
-            HeadlessCommand.launchPermissionMode(
-                AgentLauncher.resolvedPermissionMode(
-                    tab: tab.permissionMode,
-                    task: tab.task?.permissionMode,
-                    appDefault: AppSettings.shared.resolvedDefaultPermissionMode
-                )
-            )
         }
     }
 

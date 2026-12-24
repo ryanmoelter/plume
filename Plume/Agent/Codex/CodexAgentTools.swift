@@ -19,20 +19,42 @@ struct CodexAgentTools {
         let message: String
     }
 
-    nonisolated enum Gate: Equatable {
+    /// What decides whether the calling agent may message without asking.
+    nonisolated struct CallerSettings: Equatable {
+        var profile: String?
+        var approvalPolicy: JSONValue?
+        var approvalsReviewer: String?
+        var isPlanning = false
+    }
+
+    /// In order of strictness.
+    nonisolated enum Gate: Int, Comparable {
         case allow
+        /// Allowed, unless the recipient may do more than the sender.
+        case allowToLimitedAgent
         case ask
+        case refuse
+
+        static func < (one: Gate, other: Gate) -> Bool { one.rawValue < other.rawValue }
+    }
+
+    enum Decision {
+        case run(Call)
+        case ask(Approval)
         case refuse(String)
     }
 
+    /// A message that waits for the user.
     struct Approval {
         /// What runs once the user allows it.
         var call: Call
         /// What an allowed call answers instead of running.
         var refusal: String?
-        var title: String
         var description: String?
-        var declinedText: String
+        /// Why the user is asked, when their settings alone don't say.
+        var reason: String?
+        let title = "Message another agent"
+        let declinedText = "The user declined to send this message."
     }
 
     // MARK: - Definitions
@@ -172,41 +194,82 @@ struct CodexAgentTools {
 
     // MARK: - Approval
 
-    /// What Codex would do with the `plume` command itself, which leaves the
-    /// sandbox only in Full Access or with the user's approval. Both profiles
-    /// must be Full Access, so a switch away from it counts mid-turn.
-    nonisolated static func gate(activeProfile: String?, selectedProfile: String?, approvalPolicy: JSONValue?) -> Gate {
-        let fullAccess = AgentPermissionPreset.codexDangerFullAccess.id
-        if activeProfile == fullAccess, selectedProfile == fullAccess {
-            return ["on-request", "never"].contains(approvalPolicy?.stringValue) || approvalPolicy?["granular"] != nil ? .allow : .ask
-        }
-        guard approvalPolicy?.stringValue != "never", approvalPolicy?["granular"]?["sandbox_approval"] != .bool(false) else {
+    /// Only a message can ask. The other tools read a list, or change nothing
+    /// but the caller's own quota alerts.
+    func decide(_ call: Call, running: CallerSettings?, selected: CallerSettings) -> Decision {
+        guard case .message(let to, let text, let quiet) = call else { return .run(call) }
+        switch Self.messageGate(running: running, selected: selected) {
+        case .allow:
+            return .run(call)
+        case .allowToLimitedAgent:
+            // With no agent to reach, running the call only answers why.
+            guard case .success(let recipient) = handler.messageRecipient(to),
+                  AgentMessaging.Obstacle(of: recipient) == nil
+            else { return .run(call) }
+            guard let reason = Self.reasonToAsk(RecipientAccess(of: recipient), of: recipient) else {
+                return .run(.message(to: recipient.id.uuidString, text: text, quiet: quiet))
+            }
+            var approval = approval(to: recipient.id.uuidString, text: text, quiet: quiet)
+            approval.reason = reason
+            return .ask(approval)
+        case .ask:
+            return .ask(approval(to: to, text: text, quiet: quiet))
+        case .refuse:
             return .refuse("Codex's approval policy doesn't let this agent ask to leave its sandbox, and this tool needs that approval. Only the user can change it.")
         }
-        return .ask
     }
 
-    func approval(for call: Call) -> Approval {
-        switch call {
-        case .list:
-            return .init(call: call, title: "List the agents open in Plume", declinedText: "The user declined to list the agents.")
-        case .message(let to, let text, let quiet):
-            var approval = Approval(call: call, title: "Message another agent", declinedText: "The user declined to send this message.")
-            // Decided now, because a name could mean another agent by the time the user answers.
-            switch handler.messageRecipient(to) {
-            case .success(let recipient):
-                approval.call = .message(to: recipient.id.uuidString, text: text, quiet: quiet)
-                let task = recipient.task.map { ", in the task “\(TitleStore.shared.displayTitle(for: $0))”" } ?? ""
-                approval.description = "To “\(TitleStore.shared.chipTitle(for: recipient))”\(task)"
-            case .failure(let refusal):
-                approval.refusal = refusal.message(for: .codexTool)
-                approval.description = "No single open agent matches this name or ID, so nothing will be sent."
-            }
-            return approval
-        case .watchQuota:
-            return .init(call: call, title: "Watch this tab's quota", declinedText: "The user declined to watch the quota.")
-        case .unwatchQuota:
-            return .init(call: call, title: "Stop watching this tab's quota", declinedText: "The user declined to stop watching the quota.")
+    /// The stricter of the running turn's settings and the selected ones, so a
+    /// change counts mid-turn. `running` is nil for a turn Plume didn't start.
+    nonisolated static func messageGate(running: CallerSettings?, selected: CallerSettings) -> Gate {
+        max(messageGate(running ?? .init(approvalPolicy: selected.approvalPolicy)), messageGate(selected))
+    }
+
+    /// Codex never reviews a client's tools. Its `auto_review` setting only
+    /// tells Plume that the user doesn't want to approve each action.
+    nonisolated private static func messageGate(_ settings: CallerSettings) -> Gate {
+        let policy = settings.approvalPolicy
+        let granular = policy?["granular"]
+        if settings.profile == AgentPermissionPreset.codexDangerFullAccess.id {
+            return ["on-request", "never"].contains(policy?.stringValue) || granular != nil ? .allow : .ask
+        }
+        if policy?.stringValue == "never" || granular?["sandbox_approval"] == .bool(false) { return .refuse }
+        let mayAsk = policy?.stringValue == "on-request" || granular?["sandbox_approval"] == .bool(true)
+        guard settings.profile == AgentPermissionPreset.codexWorkspace.id, mayAsk,
+              settings.approvalsReviewer == "auto_review", !settings.isPlanning
+        else { return .ask }
+        return .allowToLimitedAgent
+    }
+
+    private static func reasonToAsk(_ access: RecipientAccess, of recipient: TaskTab) -> String? {
+        let name = "“\(TitleStore.shared.chipTitle(for: recipient))”"
+        switch access {
+        case .limited:
+            return nil
+        case .unrestricted:
+            let mode = recipient.provider == .codex
+                ? AgentPermissionPreset.codexDangerFullAccess.label : PermissionMode.bypassPermissions.label
+            return "Plume asks because \(name) is in \(mode), so it can act on this message without asking you."
+        case .unknown:
+            return "Plume asks because it can't tell what \(name) may do without asking you."
+        }
+    }
+
+    private func approval(to: String, text: String, quiet: Bool) -> Approval {
+        // Decided now, because a name could mean another agent by the time the user answers.
+        switch handler.messageRecipient(to) {
+        case .success(let recipient):
+            let task = recipient.task.map { ", in the task “\(TitleStore.shared.displayTitle(for: $0))”" } ?? ""
+            return .init(
+                call: .message(to: recipient.id.uuidString, text: text, quiet: quiet),
+                description: "To “\(TitleStore.shared.chipTitle(for: recipient))”\(task)"
+            )
+        case .failure(let refusal):
+            return .init(
+                call: .message(to: to, text: text, quiet: quiet),
+                refusal: refusal.message(for: .codexTool),
+                description: "No single open agent matches this name or ID, so nothing will be sent."
+            )
         }
     }
 }

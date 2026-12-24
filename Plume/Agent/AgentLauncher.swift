@@ -21,6 +21,20 @@ enum AgentLauncher {
         tab ?? task ?? appDefault
     }
 
+    /// The mode a Claude Code tab would launch in.
+    static func launchPermissionMode(of tab: TaskTab) -> PermissionMode {
+        HeadlessCommand.launchPermissionMode(resolvedPermissionMode(
+            tab: tab.permissionMode,
+            task: tab.task?.permissionMode,
+            appDefault: AppSettings.shared.resolvedDefaultPermissionMode
+        ))
+    }
+
+    /// The profile a Codex tab launches with when it records none of its own.
+    static func defaultCodexProfile(of tab: TaskTab) -> AgentPermissionPreset {
+        tab.isChildSession ? .codexWorkspace : AppSettings.shared.defaultCodexPermissionProfile
+    }
+
     static func launch(
         message: String?,
         task: WorkTask,
@@ -652,8 +666,7 @@ enum AgentLauncher {
             model: resumeSessionID == nil || tab.isModelUserChosen ? tab.model : nil,
             collaborationMode: tab.codexCollaborationMode,
             permissionProfile: tab.permissionModeRaw,
-            defaultPermissionProfile: tab.isChildSession
-                ? AgentPermissionPreset.codexWorkspace.id : AppSettings.shared.defaultCodexPermissionProfile.id,
+            defaultPermissionProfile: defaultCodexProfile(of: tab).id,
             isChildSession: tab.isChildSession,
             childNotesDirectories: notesDirectories,
             // One app-server runs every headless Codex tab, so the tab's own

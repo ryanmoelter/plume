@@ -287,8 +287,21 @@ final class CodexSession: AgentSession, SideQuestionSession {
     @ObservationIgnored private var pendingOffers: Set<String> = []
     private var activeCollaborationMode: CodexCollaborationMode?
     /// The running turn's, or nil when Plume didn't start it.
-    private var activePermissionProfile: String?
+    private var activeSettings: CodexAgentTools.CallerSettings?
     private var approvalPolicy: JSONValue?
+    private var approvalsReviewer: String?
+
+    private var selectedSettings: CodexAgentTools.CallerSettings {
+        .init(
+            profile: selectedPermissionProfile, approvalPolicy: approvalPolicy, approvalsReviewer: approvalsReviewer,
+            isPlanning: collaborationMode == .plan
+        )
+    }
+
+    /// The selected profile and the running turn's. Nil stands for one Plume doesn't know.
+    var permissionProfilesInUse: [String?] {
+        [selectedPermissionProfile] + (isWorking ? [activeSettings?.profile] : [])
+    }
 
     /// A Plume tool call that waits for the user, or is about to run.
     private struct PlumeToolRun {
@@ -593,6 +606,11 @@ final class CodexSession: AgentSession, SideQuestionSession {
         return values
     }
 
+    private func recordApprovalSettings(_ settings: JSONValue) {
+        approvalPolicy = settings["approvalPolicy"]
+        approvalsReviewer = settings["approvalsReviewer"]?.stringValue
+    }
+
     /// Start and resume report model and effort beside `thread`, not inside
     /// it. The nested fields are persisted summaries and can be stale.
     @discardableResult
@@ -600,7 +618,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         guard let id = result["thread"]?["id"]?.stringValue, !id.isEmpty else { return false }
         itemStore.bind(tabID: tabID, threadID: id)
         sessionID = id
-        approvalPolicy = result["approvalPolicy"]
+        recordApprovalSettings(result)
         onThreadAdopted?(id)
         restoreRuntimeState(from: result["thread"] ?? .null)
         serverTitle = CodexThreadTitle.name(result["thread"]?["name"]?.stringValue)
@@ -931,7 +949,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         if let effort { params["effort"] = .string(effort.rawValue) }
         if let model { params["model"] = .string(model.id) }
         activeCollaborationMode = collaborationMode
-        activePermissionProfile = selectedPermissionProfile
+        activeSettings = selectedSettings
         if let collaborationMode = collaborationModeValue() {
             params["collaborationMode"] = collaborationMode
         }
@@ -1037,7 +1055,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         guard pendingTurnStartSequence == sequence else { return }
         pendingTurnStartSequence = nil
         activeCollaborationMode = nil
-        activePermissionProfile = nil
+        activeSettings = nil
         if let failure = error as? CodexAppServerClient.Failure, failure == .notRunning {
             queue.insert(QueuedMessage(parts: turn.parts), at: 0)
             if !turn.preamble.isEmpty { onHostMessagesReturned?(turn.preamble) }
@@ -1506,6 +1524,8 @@ final class CodexSession: AgentSession, SideQuestionSession {
                 titleRevision += 1
                 TitleStore.shared.setTitle(title, forTab: tabID, source: .reply)
             }
+        case "thread/settings/updated":
+            recordApprovalSettings(params["threadSettings"] ?? .null)
         case "thread/started":
             break
         case "turn/started":
@@ -1675,7 +1695,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         workingSince = nil
         currentTurnID = nil
         activeCollaborationMode = nil
-        activePermissionProfile = nil
+        activeSettings = nil
         interruptRequested = false
         cancelChildSessionTools()
         pendingPermissions.removeAll { permission in
@@ -1896,19 +1916,18 @@ final class CodexSession: AgentSession, SideQuestionSession {
             client.respond(to: id, result: CodexPresenceTool.result(refusal.message, success: false))
             return
         }
-        switch CodexAgentTools.gate(
-            activeProfile: activePermissionProfile, selectedProfile: selectedPermissionProfile, approvalPolicy: approvalPolicy
-        ) {
+        switch tools.decide(call, running: activeSettings, selected: selectedSettings) {
         case .refuse(let reason):
             client.respond(to: id, result: CodexPresenceTool.result(reason, success: false))
-        case .allow:
-            runChildTool(.init(declinedText: "") { _ in tools.run(call) }, id: id, approved: false)
-        case .ask:
-            let request = tools.approval(for: call)
+        case .run(let call):
+            // At once, so the recipient can't change after `decide` checked it.
+            let result = tools.run(call)
+            client.respond(to: id, result: CodexPresenceTool.result(result.text, success: !result.isError))
+        case .ask(let request):
             childToolApprovals[key] = .init(declinedText: request.declinedText) { _ in tools.run(request) }
             enqueue(permission: PendingPermission(
                 id: key, toolName: tool.rawValue, displayName: request.title,
-                input: params["arguments"]?.objectValue ?? [:], description: request.description, decisionReason: nil,
+                input: params["arguments"]?.objectValue ?? [:], description: request.description, decisionReason: request.reason,
                 toolUseID: plumeToolUseID(params), agentID: nil, interactive: nil
             ), id: id)
         }
