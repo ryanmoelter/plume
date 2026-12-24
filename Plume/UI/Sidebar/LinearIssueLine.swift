@@ -23,7 +23,7 @@ struct LinearIssueLine: View {
                 LinkedLineTitle(title: issue.title, key: identifier, emphasis: look.isCurrent ? .primary : .secondary)
             }
             Text(identifier)
-                .emphasis(look.isCurrent && state?.issue == nil ? .primary : .secondary)
+                .animation(AgentGroupBar.fade) { $0.emphasis(look.referenceEmphasis(hasTitle: state?.issue != nil)) }
                 .lineLimit(1)
                 .fixedSize()
             if state?.issue == nil, let word = TaskRowDetails.linearStatusWord(state) {

@@ -118,6 +118,12 @@ struct LinkedLineLook: Equatable {
         isCurrent ? [text, Self.currentHelp].filter { !$0.isEmpty }.joined(separator: "\n") : text
     }
 
+    /// The identifier or number: dim after a title, or standing in for it.
+    func referenceEmphasis(hasTitle: Bool) -> Emphasis {
+        if hasTitle { return .subtle }
+        return isCurrent ? .primary : .secondary
+    }
+
     var controlValues: [String] {
         (stack.map { [$0.controlValue] } ?? []) + (mark.map { ["mark: \($0.rawValue)"] } ?? [])
             + (requestLead.map { ["leads: \($0.forge?.rawValue ?? "request")"] } ?? [])

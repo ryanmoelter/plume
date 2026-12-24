@@ -46,7 +46,7 @@ struct PullRequestLine<Chips: View>: View {
                 LinkedLineTitle(title: title, key: titleKey, emphasis: look.isCurrent ? .primary : .secondary)
             }
             Text(verbatim: numberLabel)
-                .emphasis(look.isCurrent && summary?.title == nil ? .primary : .secondary)
+                .animation(AgentGroupBar.fade) { $0.emphasis(look.referenceEmphasis(hasTitle: summary?.title != nil)) }
                 .lineLimit(1)
                 .fixedSize()
             if let summary {

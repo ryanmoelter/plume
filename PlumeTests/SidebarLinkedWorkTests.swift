@@ -390,6 +390,15 @@ struct SidebarLinkedWorkTests {
         #expect(TaskRowDetails.reservesForgeMark(work([linked("P-1")]).lines) == [false])
     }
 
+    @Test func anIdentifierIsDimOnlyAfterATitle() {
+        let current = LinkedLineLook(stack: SidebarStackPlace(isCurrent: true))
+        for look in [LinkedLineLook(), current] {
+            #expect(look.referenceEmphasis(hasTitle: true) == .subtle)
+        }
+        #expect(LinkedLineLook().referenceEmphasis(hasTitle: false) == .secondary)
+        #expect(current.referenceEmphasis(hasTitle: false) == .primary)
+    }
+
     @Test func theForgeLeadsAPullRequestOnlyOutsideAStack() throws {
         let gitHub = LinkedLineLook.RequestLead(forge: .github)
         let pinned = try #require(work([], pinned: [ref(9)]).lines.first)
