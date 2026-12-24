@@ -453,6 +453,10 @@ enum AgentLauncher {
                 excluding: workingDirectory
             )
         )
+        // `register` keeps the status a failed launch left behind.
+        if started, !blocks.hasContent, StatusEngine.shared.ownStatus(forTab: tab.id) == .error {
+            StatusEngine.shared.setStatus(.awaitingReply, taskID: task.id, tabID: tab.id, notifiable: false)
+        }
         session.onAdoptDirectories = { [weak tab] paths in
             guard let tab else { return }
             AdditionalDirectoryStore.adopt(paths, into: tab)
