@@ -84,8 +84,9 @@ struct ComposerReferenceResolver: Equatable {
 
 extension ComposerReferenceChip {
     /// The draft's references as chips. One `resolution` doesn't know yet
-    /// shows its own text, unless its lookup has failed. A reference the caret sits inside or just after is still being typed,
-    /// so it stays plain text.
+    /// shows its own text, unless its lookup has failed. A reference the
+    /// caret sits inside or just after is still being typed, so it stays
+    /// plain text.
     @MainActor
     static func chips(
         in text: String,
