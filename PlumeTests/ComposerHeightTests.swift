@@ -181,6 +181,56 @@ struct ComposerHeightTests {
         #expect(checks.pendingCount == 1)
     }
 
+    /// The live text can lay out taller than the composer measured it, as with
+    /// a fallback font.
+    @Test func textTallerThanAComposerAtItsHeightStillScrolls() async throws {
+        let harness = try await Harness("one two three four five six seven eight nine ten eleven twelve")
+        defer { harness.close() }
+        let view = harness.view
+        #expect(abs(harness.clip.bounds.height - harness.settledHeight) < 0.5)
+        view.textContainer?.widthTracksTextView = false
+        view.textContainer?.size.width = 100
+        harness.host.needsLayout = true
+        try await harness.layOut()
+        view.scrollRangeToVisible(view.selectedRange())
+
+        #expect(abs(harness.clip.bounds.height - harness.settledHeight) < 0.5)
+        #expect(harness.isCaretVisible)
+        #expect(view.enclosingScrollView?.hasVerticalScroller == true)
+    }
+
+    /// With "Show scroll bars: Always" a scroller takes up width.
+    @Test func aScrollerNeverNarrowsTextTheComposerIsResizingToFit() async throws {
+        let harness = try await Harness("one\ntwo")
+        defer { harness.close() }
+        let scrollView = try #require(harness.view.enclosingScrollView)
+        scrollView.scrollerStyle = .legacy
+        try await harness.layOut()
+        let width = harness.clip.bounds.width
+
+        harness.type("\nthree")
+        #expect(harness.clip.bounds.width == width)
+        _ = try await harness.settle()
+        #expect(harness.clip.bounds.width == width)
+
+        var widths: Set<CGFloat> = []
+        let observer = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: harness.clip, queue: nil) { _ in
+            MainActor.assumeIsolated { _ = widths.insert(harness.clip.bounds.width) }
+        }
+        harness.clip.postsFrameChangedNotifications = true
+        // AppKit can go back to the system's style between turns.
+        scrollView.scrollerStyle = .legacy
+        harness.view.insertText("", replacementRange: NSRange(location: 3, length: 4))
+        _ = try await harness.settle()
+        NotificationCenter.default.removeObserver(observer)
+        #expect(widths == [width])
+
+        for number in 4...20 { harness.type("\n\(number)") }
+        _ = try await harness.settle()
+        #expect(scrollView.hasVerticalScroller)
+        #expect(harness.isCaretVisible)
+    }
+
     @Test func anEditThatKeepsTheHeightSchedulesNoCheck() async throws {
         let harness = try await Harness(Self.line)
         defer { harness.close() }

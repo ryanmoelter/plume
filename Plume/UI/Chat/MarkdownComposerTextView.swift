@@ -721,7 +721,7 @@ final class ScrollableComposerTextView: NSView {
         clipView.didHoldScroll = { [weak self] in self?.scrollWasHeld() }
         scrollView.contentView = clipView
         scrollView.documentView = composerTextView
-        scrollView.hasVerticalScroller = true
+        scrollView.hasVerticalScroller = false
         scrollView.hasHorizontalScroller = false
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
@@ -735,6 +735,12 @@ final class ScrollableComposerTextView: NSView {
             selector: #selector(clipViewDidScroll),
             name: NSView.boundsDidChangeNotification,
             object: scrollView.contentView
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(textDidResize),
+            name: NSView.frameDidChangeNotification,
+            object: composerTextView
         )
 
         addSubview(scrollView)
@@ -753,6 +759,7 @@ final class ScrollableComposerTextView: NSView {
     override func layout() {
         super.layout()
         if followsCaretUnresized, fitsContent { followsCaretUnresized = false }
+        updateScroller()
         chipTransitionOverlay.frame = chipTransition.overlayFrame(over: convert(scrollView.contentView.frame, from: scrollView))
         chipTransition.finishIfScrolledOrResized()
     }
@@ -794,6 +801,12 @@ final class ScrollableComposerTextView: NSView {
         chipTransition.finishIfScrolledOrResized()
         guard composerTextView.markdownMetrics != nil else { return }
         composerTextView.setNeedsDisplay(composerTextView.visibleRect)
+    }
+
+    /// The text can lay out after this view has, so `updateScroller` needs
+    /// another turn.
+    @objc private func textDidResize(_ notification: Notification) {
+        needsLayout = true
     }
 
     func setVerticalInset(_ inset: CGFloat) {
@@ -862,9 +875,25 @@ final class ScrollableComposerTextView: NSView {
     private func highestScrollOrigin(clipHeight: CGFloat) -> CGFloat? {
         guard !followsCaretUnresized else { return nil }
         let settled = contentHeight(forWidth: bounds.width)
-        if settled < maxContentHeight { return 0 }
-        guard clipHeight < settled else { return nil }
-        return max(0, composerTextView.frame.height - settled)
+        guard clipHeight < settled - Self.heightTolerance else { return nil }
+        return settled < maxContentHeight ? 0 : max(0, composerTextView.frame.height - settled)
+    }
+
+    private static let heightTolerance: CGFloat = 0.5
+
+    /// The text grows before the composer does. A scroller shown in between
+    /// flashes, and one that takes up width rewraps the text, so the scroller
+    /// waits until the composer is as tall as it will get.
+    private func updateScroller() {
+        guard fitsContent || followsCaretUnresized else { return }
+        let scrolls = laidOutTextHeight > bounds.height + Self.heightTolerance
+        if scrollView.hasVerticalScroller != scrolls { scrollView.hasVerticalScroller = scrolls }
+    }
+
+    /// The text view's own frame shrinks to this a turn after the text does.
+    private var laidOutTextHeight: CGFloat {
+        let usage = composerTextView.textLayoutManager?.usageBoundsForTextContainer.height ?? 0
+        return usage + composerTextView.textContainerInset.height * 2
     }
 
     /// Fires on the main queue.
@@ -887,7 +916,7 @@ final class ScrollableComposerTextView: NSView {
     }
 
     private var fitsContent: Bool {
-        bounds.height >= contentHeight(forWidth: bounds.width) - 0.5
+        bounds.height >= contentHeight(forWidth: bounds.width) - Self.heightTolerance
     }
 
     private func scrollWasHeld() {
@@ -902,8 +931,10 @@ final class ScrollableComposerTextView: NSView {
                 guard let self else { return }
                 if remaining > 1, !self.fitsContent { return self.checkResize(remaining: remaining - 1) }
                 self.isCheckingResize = false
-                guard !self.fitsContent else { return }
-                self.followsCaretUnresized = true
+                if !self.fitsContent {
+                    self.followsCaretUnresized = true
+                    self.updateScroller()
+                }
                 self.composerTextView.scrollRangeToVisible(self.composerTextView.selectedRange())
             }
         }
