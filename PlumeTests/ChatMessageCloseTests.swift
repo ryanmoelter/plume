@@ -537,6 +537,33 @@ struct ChatMessageCloseTests {
         #expect(abs(list.distanceFromBottom) < 1)
     }
 
+    /// The faded piece of a message this tall shrinks far above the viewport,
+    /// where rows lose their hosts. Real frames, since `settle` ends every
+    /// animation at once.
+    @Test(arguments: [Motion.on, .reduced], [true, false])
+    func closingATallPieceFollowsPastWhatArrivedWhileOpen(motion: Motion, isAgentMessage: Bool) async throws {
+        let list = List(motion)
+        defer { list.tearDown() }
+        let earlier = filler("e", 40), after = filler("n", 60)
+        let body = "```\n" + (1...150).map { "Line \($0)" }.joined(separator: "\n") + "\n```"
+        func pieces(open: Bool, group isOpen: Bool) -> [ChatPiece] {
+            earlier + (isAgentMessage ? message(open: open, body: body) : userMessage(open: open, body: body))
+                + group(open: isOpen) + filler("r", 4)
+        }
+        let row = isAgentMessage ? toggle : ChatPieceSplitter.userMessageToggleID("u")
+        list.show(pieces(open: true, group: false))
+        list.toggleGroup(isExpanding: true)
+        list.show(pieces(open: true, group: true))
+        list.show(pieces(open: true, group: true) + after)
+        try list.requireOnScreen(row)
+        try #require(list.controller.readingPosition != .bottom)
+
+        list.controller.toggle(rowID: row, turnKey: nil, isExpanding: false)
+        try await list.play(pieces(open: false, group: true) + after, frames: 60, every: 16)
+        #expect(list.controller.readingPosition == .bottom)
+        #expect(abs(list.distanceFromBottom) < 1)
+    }
+
     /// A chat restored mid-list has never measured its last rows. The faded
     /// piece holds still, or moves down as the text above the toggle row goes.
     /// It climbs only if the list changes which row it holds.
@@ -611,11 +638,11 @@ struct ChatMessageCloseTests {
             + (open ? filler("step", 6) : [])
     }
 
-    private func userMessage(open: Bool) -> [ChatPiece] {
+    private func userMessage(open: Bool, body: String? = nil) -> [ChatPiece] {
         ChatPieceSplitter.pieces(
             for: [ChatMessage(
                 id: "u", role: .user,
-                blocks: [.markdown((1...14).map { "Line \($0)." }.joined(separator: "\n\n"))],
+                blocks: [.markdown(body ?? (1...14).map { "Line \($0)." }.joined(separator: "\n\n"))],
                 timestamp: nil
             )],
             status: .awaitingReply,
@@ -632,8 +659,8 @@ struct ChatMessageCloseTests {
             + (open ? filler("step", steps) : [])
     }
 
-    private func message(_ id: String = "m", open: Bool = false, oneParagraph: Bool = false, lines: Int = 20) -> [ChatPiece] {
-        let body = (1...lines).map { "Line \($0)." }.joined(separator: oneParagraph ? " A sentence to wrap it. " : "\n\n")
+    private func message(_ id: String = "m", open: Bool = false, oneParagraph: Bool = false, lines: Int = 20, body: String? = nil) -> [ChatPiece] {
+        let body = body ?? (1...lines).map { "Line \($0)." }.joined(separator: oneParagraph ? " A sentence to wrap it. " : "\n\n")
         return ChatPieceSplitter.pieces(
             for: [ChatMessage(
                 id: id, role: .user,

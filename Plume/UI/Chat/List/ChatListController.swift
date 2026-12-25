@@ -2346,8 +2346,10 @@ final class ChatListController: NSObject {
         lastRealizedRange = range
         let kept = Set(model.realizedRange(offset: offset, overscan: model.overscan * 3).map { model.id(at: $0) })
         // Freeing a departure cancels the ease that would retire it, and it
-        // would come back as a working indicator that never leaves.
-        for id in Array(hosts.keys) where !kept.contains(id) && departing[id] == nil && foldOfRow[id] == nil { free(id) }
+        // would come back as a working indicator that never leaves. Freeing a
+        // closing message's faded piece would likewise leave it half closed.
+        for id in Array(hosts.keys) where !kept.contains(id) && departing[id] == nil && foldOfRow[id] == nil
+            && closingRow?.foldedTail?.id != id { free(id) }
         for index in range {
             let id = model.id(at: index)
             guard hosts[id] == nil, !model.isWithheld(id), let item = items[id] else { continue }
