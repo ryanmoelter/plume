@@ -61,8 +61,25 @@ nonisolated struct FakeAntigravityUsageServer: Equatable, Sendable {
             ? []
             : [.object(["name": .string("Gemini"), "buckets": .array(rawBuckets)])]
         let payload: JSONValue = .object([
-            "quota": .object(["groups": .array(groups)]),
-            "credits": .object(credits),
+            "conversation_id": .string(""),
+            "status": .string("SUCCESS"),
+            "response": .string(""),
+            "duration_seconds": .number(0),
+            "num_turns": .number(0),
+            "usage": .object([
+                "input_tokens": .number(0),
+                "output_tokens": .number(0),
+                "thinking_tokens": .number(0),
+                "cache_read_tokens": .number(0),
+                "total_tokens": .number(0),
+            ]),
+            "command": .object([
+                "name": .string("usage"),
+                "data": .object([
+                    "groups": .array(groups),
+                    "credits": .object(credits),
+                ]),
+            ]),
         ])
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
