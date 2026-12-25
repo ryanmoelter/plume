@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The composer's panel content: the rows above the field, the field, and the
@@ -13,13 +14,20 @@ struct ComposerFieldStack<Rows: View, Field: View, Controls: View>: View {
     @ViewBuilder let rows: Rows
     @ViewBuilder let field: Field
     @ViewBuilder let controls: Controls
+    @State private var fieldEdge = ComposerFieldEdge()
 
     var body: some View {
         VStack(spacing: 0) {
             VStack(spacing: 0) { rows }
                 .animatedHeight(animation, alignment: growsUp ? .bottom : .top)
             field
+                .environment(\.composerFieldEdge, fieldEdge)
                 .animatedHeight(animation, alignment: .top)
+                .overlay {
+                    ComposerFieldEdgeOverlay(edge: fieldEdge, eases: animation != nil)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
                 #if DEBUG
                 .composerResizeProbe(.field)
                 #endif
@@ -29,12 +37,88 @@ struct ComposerFieldStack<Rows: View, Field: View, Controls: View>: View {
 }
 
 enum ComposerHeightMotion {
+    /// Shared by the height and the crossfade of text that rewraps.
+    static let duration: TimeInterval = 0.2
+
     static func animation(
         reducesMotion: Bool,
         animatesChatMotion: Bool,
         slowFactor: Double = SwitchTransitionStyle.slowFactor
     ) -> Animation? {
         guard animatesChatMotion, !reducesMotion else { return nil }
-        return .snappy(duration: 0.2 * slowFactor)
+        return .snappy(duration: duration * slowFactor)
+    }
+}
+
+/// Lets the field's text view draw against the field's eased bottom edge,
+/// which only SwiftUI knows: the text view itself takes its new height at once.
+@MainActor
+final class ComposerFieldEdge {
+    fileprivate(set) weak var view: ComposerFieldEdgeView?
+    fileprivate(set) var eases = false
+}
+
+extension EnvironmentValues {
+    /// Nil in a field whose height doesn't ease.
+    @Entry var composerFieldEdge: ComposerFieldEdge?
+}
+
+private struct ComposerFieldEdgeOverlay: NSViewRepresentable {
+    let edge: ComposerFieldEdge
+    let eases: Bool
+
+    func makeNSView(context: Context) -> ComposerFieldEdgeView { ComposerFieldEdgeView() }
+
+    func updateNSView(_ view: ComposerFieldEdgeView, context: Context) {
+        edge.view = view
+        edge.eases = eases
+    }
+}
+
+/// Fills the field at its eased height, and keeps one layer at a fixed
+/// distance above its bottom edge.
+final class ComposerFieldEdgeView: NSView {
+    private var pinned: (layer: CALayer, aboveBottom: CGFloat)?
+    /// Called as the edge moves, with the pinned layer's new top.
+    var onMove: ((_ top: CGFloat) -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = true
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override var isFlipped: Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// How far the pinned layer's top is above the edge, or nil without one.
+    var pinnedAboveBottom: CGFloat? { pinned?.aboveBottom }
+
+    func pin(_ layer: CALayer, aboveBottom: CGFloat) {
+        clear()
+        layer.frame.origin.y = bounds.height - aboveBottom
+        self.layer?.addSublayer(layer)
+        pinned = (layer, aboveBottom)
+    }
+
+    func clear() {
+        pinned?.layer.removeFromSuperlayer()
+        pinned = nil
+        onMove = nil
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        guard let pinned else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pinned.layer.frame.origin.y = newSize.height - pinned.aboveBottom
+        onMove?(pinned.layer.frame.minY)
+        CATransaction.commit()
     }
 }

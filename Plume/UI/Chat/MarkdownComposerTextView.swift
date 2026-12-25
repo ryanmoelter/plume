@@ -124,6 +124,7 @@ struct MarkdownComposerTextView: NSViewRepresentable {
         context.coordinator.isUpdatingView = true
         defer { context.coordinator.isUpdatingView = false }
         let textView = view.composerTextView
+        view.chipTransition.fieldEdge = context.environment.composerFieldEdge
         context.coordinator.onSend = onSend
         context.coordinator.placeholder = placeholder
         context.coordinator.onTextChange = onTextChange
@@ -734,12 +735,13 @@ final class ScrollableComposerTextView: NSView {
         ])
         addSubview(chipTransitionOverlay)
         composerTextView.chipTransition = chipTransition
+        chipTransition.wholeTextHeight = { [weak self] in self?.wholeTextHeight }
     }
 
     override func layout() {
         super.layout()
         if followsCaretUnresized, fitsContent { followsCaretUnresized = false }
-        chipTransitionOverlay.frame = convert(scrollView.contentView.frame, from: scrollView)
+        chipTransitionOverlay.frame = chipTransition.overlayFrame(over: convert(scrollView.contentView.frame, from: scrollView))
         chipTransition.finishIfScrolledOrResized()
     }
 
@@ -864,6 +866,13 @@ final class ScrollableComposerTextView: NSView {
     /// scroll to a caret the held scroll would leave hidden.
     private var followsCaretUnresized = false
     private var isCheckingResize = false
+
+    /// The height the composer rests at, or nil when that doesn't show all
+    /// of its text.
+    private var wholeTextHeight: CGFloat? {
+        let height = contentHeight(forWidth: bounds.width)
+        return height < maxContentHeight ? height : nil
+    }
 
     private var fitsContent: Bool {
         bounds.height >= contentHeight(forWidth: bounds.width) - 0.5

@@ -6,7 +6,8 @@ import Foundation
 ///
 /// A change that leaves every visible line break where it was slides: the
 /// changed chips crossfade while their width opens or closes, and the rest of
-/// each line follows. Anything else doesn't animate.
+/// each line follows. A change that moves line breaks or the text's height
+/// crossfades the text that changed, in place.
 nonisolated enum ComposerChipTransition {
     struct Edit: Equatable, Sendable {
         /// What the edit replaces, in the old text.
@@ -299,6 +300,101 @@ nonisolated enum ComposerChipTransition {
             ))
         }
         return slides
+    }
+
+    // MARK: - Reflow
+
+    /// A change that moves line breaks: the old text fades out where it was
+    /// while the new text fades in where it is.
+    struct Reflow: Equatable, Sendable {
+        /// Regions of the old image that fade out.
+        var fadingOut: [CGRect] = []
+        /// Regions of the new layout that fade in. Text in neither list is
+        /// the same in both layouts.
+        var fadingIn: [CGRect] = []
+        var tail: Tail?
+    }
+
+    /// The last lines, unchanged but moved up or down by the lines above.
+    struct Tail: Equatable, Sendable {
+        /// Their region in the old image.
+        var old: CGRect
+        /// Where they start in the new layout.
+        var newTop: CGFloat
+    }
+
+    /// Nil when every line break and the height stay where they were.
+    /// `overhang` is as in `slides`. `movesTail` keeps the unchanged last
+    /// lines out of the crossfade.
+    static func reflow(
+        old: Geometry,
+        new: Geometry,
+        edit: Edit?,
+        visibleRect: CGRect,
+        overhang: CGFloat = 0,
+        movesTail: Bool
+    ) -> Reflow? {
+        guard !sameLineBreaks(old, new, edit: edit) else { return nil }
+
+        func isChanged(_ line: Int, in geometry: Geometry) -> Bool {
+            geometry.spans.contains { span in
+                guard let start = span.startLine ?? span.endLine, let end = span.endLine ?? span.startLine else { return false }
+                return start <= line && line <= end
+            }
+        }
+        func sameText(_ oldLine: Int, _ newLine: Int) -> Bool {
+            guard !isChanged(oldLine, in: old), !isChanged(newLine, in: new) else { return false }
+            let (o, n) = (old.lines[oldLine], new.lines[newLine])
+            return edit.map { $0.mapping(o.range) } ?? o.range == n.range && abs(o.rect.height - n.rect.height) < 0.5
+        }
+
+        var tailCount = 0
+        if movesTail {
+            while tailCount < min(old.lines.count, new.lines.count),
+                  sameText(old.lines.count - 1 - tailCount, new.lines.count - 1 - tailCount) {
+                tailCount += 1
+            }
+        }
+        let common = min(old.lines.count, new.lines.count)
+        let still = Set((0..<common).filter {
+            sameText($0, $0) && abs(old.lines[$0].rect.minY - new.lines[$0].rect.minY) < 0.5
+        })
+
+        /// Where the first difference on a line both layouts start alike is.
+        func left(of line: Int) -> CGFloat {
+            guard line < common, sameLine(old.lines[line], new.lines[line], edit: edit),
+                  abs(old.lines[line].rect.minX - new.lines[line].rect.minX) < 0.5
+            else { return visibleRect.minX }
+            let spans = (old.spans + new.spans).filter { $0.startLine == line }.map(\.left)
+            return max(visibleRect.minX, min(old.lines[line].rect.maxX, new.lines[line].rect.maxX, spans.min() ?? .infinity))
+        }
+        /// Descenders draw below their line, so each region starts and ends
+        /// that much lower, unless a chip's wash fills the row.
+        func top(of line: Int, in geometry: Geometry) -> CGFloat {
+            guard geometry.lines.indices.contains(line) else { return (geometry.lines.last?.rect.maxY ?? 0) + overhang }
+            return geometry.lines[line].rect.minY + (line == 0 || geometry.lines[line].hasChip ? 0 : overhang)
+        }
+        func regions(_ geometry: Geometry) -> [CGRect] {
+            (0..<geometry.lines.count - tailCount).filter { !still.contains($0) }.map { line in
+                let x = left(of: line)
+                let y = top(of: line, in: geometry)
+                return CGRect(x: x, y: y, width: visibleRect.maxX - x, height: top(of: line + 1, in: geometry) - y)
+            }
+        }
+
+        var reflow = Reflow(fadingOut: regions(old), fadingIn: regions(new))
+        if tailCount > 0 {
+            let oldTop = top(of: old.lines.count - tailCount, in: old)
+            let newTop = top(of: new.lines.count - tailCount, in: new)
+            let bottom = top(of: old.lines.count, in: old)
+            if abs(oldTop - newTop) >= 0.5 {
+                reflow.tail = Tail(
+                    old: CGRect(x: visibleRect.minX, y: oldTop, width: visibleRect.width, height: bottom - oldTop),
+                    newTop: newTop
+                )
+            }
+        }
+        return reflow
     }
 
     /// `rect` less `holes`, as rects. Each hole runs from its left edge to

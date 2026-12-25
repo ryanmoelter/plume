@@ -1,0 +1,298 @@
+import AppKit
+import QuartzCore
+import SwiftUI
+import Testing
+
+@testable import Plume
+
+/// A chip change that rewraps the composer's text, in the real field with its
+/// eased height. The old text fades out over the live text, which fades in,
+/// and the unchanged last lines keep their place above the field's edge.
+@MainActor @Suite(.hangGuard)
+struct ComposerChipCrossfadeTests {
+    private typealias Harness = ComposerField.Harness
+    private typealias T = ComposerChipTransition
+
+    private static let link = "[the plan](https://claude.ai/code/artifact/0a1b2c3d-1111-4222-8333-444455556666)"
+    private static let middle = "First line.\nSee \(link) today\nThird line.\nFourth line."
+
+    /// `text` with the caret at its end, so its link shows as a chip on one
+    /// line. Moving the caret into the chip wraps it onto more lines.
+    private func harness(_ text: String = middle) async throws -> Harness {
+        let harness = try await Harness(text, resolver: ComposerReferenceResolver(tabID: UUID(), directory: nil))
+        harness.host.chipTransition.durationOverride = 600
+        try #require(harness.view.referenceChips.count == 1)
+        return harness
+    }
+
+    private func enterChip(_ harness: Harness) {
+        let link = (harness.view.string as NSString).range(of: Self.link)
+        harness.view.setSelectedRange(NSRange(location: link.location + 3, length: 0))
+    }
+
+    private func leaveChip(_ harness: Harness) {
+        harness.view.setSelectedRange(NSRange(location: (harness.view.string as NSString).length, length: 0))
+    }
+
+    private func mask(_ harness: Harness) -> CALayer? { harness.clip.layer?.mask }
+
+    private func overlay(_ harness: Harness) throws -> ComposerChipTransitionOverlay {
+        try #require(ViewFinder.first(ComposerChipTransitionOverlay.self, in: harness.host))
+    }
+
+    private func edge(_ harness: Harness) throws -> ComposerFieldEdgeView {
+        try #require(harness.host.chipTransition.fieldEdge?.view)
+    }
+
+    private func fade(_ layer: CALayer) -> CABasicAnimation? {
+        layer.animation(forKey: "opacity") as? CABasicAnimation
+    }
+
+    private func expectNothingLeft(_ harness: Harness, _ location: SourceLocation = #_sourceLocation) throws {
+        #expect(!harness.host.chipTransition.isRunning, sourceLocation: location)
+        #expect(mask(harness) == nil, sourceLocation: location)
+        #expect(!harness.host.chipTransition.hidesText, sourceLocation: location)
+        #expect(try overlay(harness).isEmpty, sourceLocation: location)
+        #expect(try edge(harness).pinnedAboveBottom == nil, sourceLocation: location)
+        #expect(try edge(harness).layer?.sublayers?.isEmpty ?? true, sourceLocation: location)
+    }
+
+    // MARK: The fade
+
+    /// The render server can draw a frame timed before the fades begin, so
+    /// both hold their first value until then.
+    @Test func bothFadesShareOneCurveAndHoldTheirStart() async throws {
+        let harness = try await harness()
+        defer { harness.close() }
+        enterChip(harness)
+
+        let out = try #require(try overlay(harness).content.sublayers)
+        let fadesOut = out.compactMap(fade)
+        let fadesIn = try #require(mask(harness)?.sublayers).compactMap(fade)
+        #expect(fadesOut.count == out.count)
+        #expect(!fadesOut.isEmpty)
+        #expect(!fadesIn.isEmpty)
+        #expect(fadesOut.allSatisfy { $0.fromValue as? CGFloat == 1 && $0.toValue as? CGFloat == 0 })
+        #expect(fadesIn.allSatisfy { $0.fromValue as? CGFloat == 0 && $0.toValue as? CGFloat == 1 })
+        let all = fadesOut + fadesIn
+        #expect(all.allSatisfy { $0.fillMode == .backwards })
+        #expect(Set(all.map(\.beginTime)).count == 1)
+        #expect(Set(all.map(\.duration)) == [600])
+        #expect(all.allSatisfy { $0.timingFunction == CAMediaTimingFunction(name: .easeInEaseOut) })
+    }
+
+    /// The mask covers the live text above the last lines once: a gap would
+    /// hide text, and two layers on one spot would show it before its fade.
+    /// The last lines draw elsewhere, so the mask leaves them out.
+    @Test(arguments: [true, false])
+    func theMaskShowsEachPlaceOnce(growing: Bool) async throws {
+        let harness = try await harness()
+        defer { harness.close() }
+        try await start(harness, growing: growing)
+
+        let mask = try #require(mask(harness))
+        let layers = try #require(mask.sublayers).map(\.frame)
+        let tail = try #require(harness.host.chipTransition.lastReflow?.tail)
+        let shown = CGRect(x: 0, y: 0, width: harness.clip.bounds.width, height: tail.newTop)
+        var covered: CGFloat = 0
+        for (index, layer) in layers.enumerated() {
+            let part = layer.intersection(shown)
+            if !part.isNull { covered += part.width * part.height }
+            #expect(!layers.dropFirst(index + 1).contains { !$0.intersection(layer).isEmpty })
+        }
+        #expect(layers.allSatisfy { $0.maxY <= tail.newTop + 0.5 })
+        #expect(abs(covered - shown.width * shown.height) < shown.width)
+    }
+
+    /// Starts a crossfade that makes the text taller or shorter, from rest.
+    private func start(_ harness: Harness, growing: Bool) async throws {
+        if growing {
+            enterChip(harness)
+        } else {
+            harness.host.chipTransition.durationOverride = 0
+            enterChip(harness)
+            _ = try await harness.settle()
+            harness.host.chipTransition.finish()
+            harness.host.chipTransition.durationOverride = 600
+            leaveChip(harness)
+        }
+        try #require(harness.host.chipTransition.isRunning)
+        try #require(harness.host.chipTransition.lastReflow != nil)
+    }
+
+    /// The composer takes its new height, eases and redraws while the fade
+    /// runs, and none of that ends it.
+    @Test(arguments: [true, false])
+    func theFadeOutlivesTheResizeItCauses(growing: Bool) async throws {
+        let harness = try await harness()
+        defer { harness.close() }
+        let height = harness.host.bounds.height
+        try await start(harness, growing: growing)
+
+        let samples = try await harness.settle()
+        harness.host.viewDidChangeBackingProperties()
+        try await harness.layOut()
+
+        #expect((harness.host.bounds.height > height) == growing)
+        #expect(samples.count > 1)
+        #expect(harness.host.chipTransition.isRunning)
+        #expect(mask(harness) != nil)
+        #expect(try !overlay(harness).isEmpty)
+    }
+
+    // MARK: The last lines
+
+    @Test(arguments: [true, false])
+    func theLastLinesStayAboveTheEdgeAndEndWhereTheTextIs(growing: Bool) async throws {
+        let harness = try await harness()
+        defer { harness.close() }
+        try await start(harness, growing: growing)
+        let edge = try edge(harness)
+        let distance = try #require(edge.pinnedAboveBottom)
+        let tail = try #require(harness.host.chipTransition.lastReflow?.tail)
+
+        _ = try await harness.settle()
+
+        #expect(edge.pinnedAboveBottom == distance)
+        let pinned = try #require(edge.layer?.sublayers?.first)
+        let live = harness.view.convert(NSPoint(x: 0, y: tail.newTop), to: edge).y
+        #expect(abs(pinned.frame.minY - live) <= 0.5)
+    }
+
+    /// The changing text would otherwise show through the lines pinned over it.
+    @Test(arguments: [true, false])
+    func theChangingTextStopsAtTheLastLines(growing: Bool) async throws {
+        let harness = try await harness()
+        defer { harness.close() }
+        try await start(harness, growing: growing)
+        let edge = try edge(harness)
+        for _ in 0..<10 {
+            harness.content.layoutSubtreeIfNeeded()
+            let top = try #require(edge.layer?.sublayers?.first).frame.minY
+            let mask = try #require(mask(harness))
+            let maskBottom = harness.view.convert(NSPoint(x: 0, y: mask.bounds.maxY), to: edge).y
+            let overlay = try overlay(harness)
+            let overlayBottom = overlay.convert(NSPoint(x: 0, y: overlay.bounds.maxY), to: edge).y
+            #expect(abs(maskBottom - top) < 0.01)
+            #expect(abs(overlayBottom - top) < 0.01)
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    @Test func turningBackMidEaseKeepsTheLastLinesInPlace() async throws {
+        let harness = try await harness()
+        defer { harness.close() }
+        harness.draft.animation = .linear(duration: 600)
+        try await harness.layOut()
+        enterChip(harness)
+        try await harness.layOut()
+        let edge = try edge(harness)
+        let before = try #require(edge.layer?.sublayers?.first).frame.minY
+
+        leaveChip(harness)
+
+        #expect(harness.host.chipTransition.isRunning)
+        let after = try #require(edge.layer?.sublayers?.first).frame.minY
+        #expect(abs(after - before) <= 0.5)
+    }
+
+    /// A shrunk composer is shorter than the text fading out.
+    @Test func textFadingOutShowsPastAComposerThatShrank() async throws {
+        let harness = try await harness("First line.\nSee \(Self.link) ")
+        defer { harness.close() }
+        try await start(harness, growing: false)
+        try await harness.layOut()
+
+        let overlay = try overlay(harness)
+        #expect(overlay.frame.height > harness.host.bounds.height)
+        let top = overlay.convert(NSPoint.zero, to: harness.content).y
+        let clipTop = harness.clip.convert(NSPoint(x: 0, y: harness.clip.bounds.minY), to: harness.content).y
+        #expect(abs(top - clipTop) < 0.5)
+    }
+
+    // MARK: What ends it
+
+    enum Interruption: CaseIterable {
+        case typing, sending, scrolling, resizing, switchingTabs
+    }
+
+    @Test(arguments: Interruption.allCases)
+    func anythingElseEndsItAtOnce(_ interruption: Interruption) async throws {
+        let harness = try await harness()
+        defer { harness.close() }
+        enterChip(harness)
+        try await harness.layOut(turns: 2)
+        try #require(harness.host.chipTransition.isRunning)
+
+        switch interruption {
+        case .typing:
+            harness.type("x")
+        case .sending:
+            harness.draft.markdown = ""
+            try await harness.layOut()
+            #expect(harness.view.string.isEmpty)
+        case .scrolling:
+            harness.clip.setBoundsOrigin(NSPoint(x: 0, y: harness.clip.bounds.minY + 5))
+            harness.host.needsLayout = true
+            harness.host.layoutSubtreeIfNeeded()
+        case .resizing:
+            harness.draft.width = 360
+            try await harness.layOut()
+            try #require(harness.host.bounds.width == 360)
+        case .switchingTabs:
+            let transition = harness.host.chipTransition
+            harness.window.contentView = nil
+            #expect(!transition.isRunning)
+        }
+
+        try expectNothingLeft(harness)
+    }
+
+    @Test(arguments: [true, false])
+    func itEndsWithNothingLeftOver(growing: Bool) async throws {
+        let harness = try await harness()
+        defer { harness.close() }
+        try await start(harness, growing: growing)
+        _ = try await harness.settle()
+        harness.host.chipTransition.finish()
+        try await harness.layOut()
+
+        try expectNothingLeft(harness)
+        let clip = harness.host.convert(harness.clip.frame, from: harness.clip.superview)
+        #expect(try overlay(harness).frame == clip)
+    }
+
+    // MARK: When it doesn't run
+
+    @Test func aHeightThatDoesNotEaseChangesTheTextAtOnce() async throws {
+        let harness = try await harness()
+        defer { harness.close() }
+        harness.draft.animation = nil
+        try await harness.layOut()
+        let height = harness.host.bounds.height
+
+        enterChip(harness)
+        try expectNothingLeft(harness)
+        try await harness.layOut()
+
+        #expect(harness.host.bounds.height > height)
+        try expectNothingLeft(harness)
+    }
+
+    @Test func aChangeThatKeepsItsLinesStillSlides() async throws {
+        let harness = try await harness("See https://github.com/acme/widgets/pull/12 ")
+        defer { harness.close() }
+        harness.view.setSelectedRange(NSRange(location: 10, length: 0))
+
+        #expect(harness.host.chipTransition.isRunning)
+        #expect(harness.host.chipTransition.lastSlides != nil)
+        #expect(harness.host.chipTransition.lastReflow == nil)
+        #expect(mask(harness) == nil)
+        #expect(harness.host.chipTransition.hidesText)
+    }
+
+    @Test func theFadeTakesAsLongAsTheHeight() {
+        #expect(ComposerHeightMotion.animation(reducesMotion: false, animatesChatMotion: true, slowFactor: 1)
+            == .snappy(duration: ComposerHeightMotion.duration))
+    }
+}

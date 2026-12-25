@@ -5,7 +5,7 @@ import Testing
 @testable import Plume
 
 /// The chip transition in the real `MarkdownComposerTextView`, sized by
-/// SwiftUI to its content, with keys delivered through `keyDown`.
+/// SwiftUI to its content outside a `ComposerFieldStack`, with keys delivered through `keyDown`.
 @MainActor
 struct ComposerChipTransitionSwiftUITests {
     @Observable
@@ -107,7 +107,8 @@ struct ComposerChipTransitionSwiftUITests {
 
     /// Closing the mention menu re-applies the text in the next update, and
     /// the chip's title wraps it onto a second line, so the composer grows.
-    @Test func aChangeThatMovesLineBreaksAppliesAtOnce() async throws {
+    /// This host's height doesn't ease, so nothing could fade along with it.
+    @Test func aChangeThatMovesLineBreaksAppliesAtOnceWithoutAnEasedHeight() async throws {
         let harness = try await Self.makeHarness(text: Self.wrappingText)
         defer { harness.close() }
         harness.draft.activeMention = (Self.wrappingText as NSString).range(of: "@PLUME-1")
@@ -130,6 +131,7 @@ struct ComposerChipTransitionSwiftUITests {
         // The before image, taken before the new layout showed the change.
         #expect(harness.transition.captureCount == captures + 1)
         #expect(harness.transition.lastSlides == nil)
+        #expect(harness.transition.lastReflow == nil)
     }
 
     /// SwiftUI updates and lays out the composer after the edit, and none of
