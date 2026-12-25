@@ -40,6 +40,8 @@ kill "$PID"
 
 A scratch instance is never active, so menu commands and chords read disabled, activation and focus behavior can't be tested, and a screenshot needs a visible window. For those checks, run the build in a macOS VM instead. The guest has its own window server, so the host's focus never moves. `docs/vm-testing.md` is the reference. VMs are a Labs feature: the Plume that owns them needs Settings ▸ Labs ▸ macOS VMs for testing turned on, or `claim` fails saying so. Ask the user before turning it on in an app they are running.
 
+Also try a VM when `plume presence` prints `locked` or `asleep` and you need a screenshot or recording, rather than waiting for the user to come back. Nobody has confirmed a guest capture while the host is locked, so open the file and check it before you rely on it.
+
 ```
 scripts/vm/plume-vm claim
 scripts/vm/plume-vm launch --seed 1
@@ -47,6 +49,11 @@ c() { scripts/debug/plume-control.py --socket "<controlSocket from launch>" "$@"
 ```
 
 `launch` prints the `--socket` line. Drive the VM like a scratch instance, but skip `--assert-frontmost`, which checks the host. Release the VM when you finish: `scripts/vm/plume-vm release vm:<n>`. Never leave one claimed.
+
+- **One agent per VM.** Every agent in a Plume tab shares the tab's lease: a second `claim` returns the same VM, and any agent's `release` stops it for all of them. So let only one sub-agent use the VM at a time. If two must run at once and each has its own worktree, prefix every `plume-vm` command with `env -u PLUME_TAB_ID`, so the worktree owns the lease. Closing the tab no longer releases that lease, so release it yourself.
+- **Build first.** `launch` runs this worktree's Debug build.
+- **If `launch` times out** right after a claim, the guest is still settling. Wait a minute and retry.
+- **Save captures to the share.** The guest can't write to `~/Library/Caches`. Pass `path=` under `~/Library/Application Support/Plume/vms/vm<n>/share/`, which is the same path on both sides, then copy the files out.
 
 ## Inspect before you screenshot
 
