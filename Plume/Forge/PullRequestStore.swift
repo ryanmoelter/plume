@@ -381,7 +381,7 @@ extension PullRequestStore {
 }
 
 /// The repository a pull request lookup asked.
-nonisolated struct ForgeIdentity: Equatable, Sendable {
+nonisolated struct ForgeIdentity: Hashable, Sendable {
     var originURL: String?
     var forge: ForgeKind
 }
