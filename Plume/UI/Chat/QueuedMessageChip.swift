@@ -168,7 +168,6 @@ struct QueuedMessageStack: View, ThemedView {
     private var chips: some View {
         ScrollView {
             VStack(spacing: 0) {
-                Spacer(minLength: 0)
                 ForEach(items) { item in
                     QueuedMessageChip(item: item, isExpanded: expandedIDs.contains(item.id)) { hiddenHeight in
                         toggleChip(item.id, hiddenHeight: hiddenHeight)
@@ -185,7 +184,7 @@ struct QueuedMessageStack: View, ThemedView {
                 }
             }
             .padding(.bottom, items.isEmpty ? 0 : bottomSpacing)
-            .frame(maxWidth: .infinity, minHeight: viewportHeight)
+            .frame(maxWidth: .infinity, minHeight: viewportHeight, alignment: .bottom)
             .animation(animation, value: items.map(\.id))
             // Masks the chips and not the scroll view, or the scroll bar
             // would fade too.

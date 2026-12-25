@@ -14,23 +14,30 @@ struct QueuedMessageStackTests {
         var items: [QueuedMessageItem] = []
         var maxHeight: CGFloat = 200
         var reduceMotion = false
-        /// Sets the cap from the chat's measured height, as the chat tab does.
-        @ObservationIgnored var capFollowsWindow = false
+        /// Sets the cap from the measured heights, as the chat tab does.
+        var capFollowsWindow = false
         @ObservationIgnored var heights: [CGFloat] = []
     }
 
     private struct Root: View {
         let model: Model
+        @State private var chatHeight: CGFloat = 0
+
+        private var cap: CGFloat? {
+            QueuedMessageStack.maxHeight(inChatOfHeight: chatHeight)
+        }
 
         var body: some View {
             // Stands for the chat behind the chips.
             ScrollView { Color.gray.frame(height: 2000) }.overlay(alignment: .bottom) {
-                QueuedMessageStack(items: model.items, maxHeight: model.maxHeight, bottomSpacing: 8)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { model.heights.append($0) }
+                VStack(spacing: 0) {
+                    QueuedMessageStack(items: model.items, maxHeight: model.maxHeight, bottomSpacing: 8)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { model.heights.append($0) }
+                }
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                guard model.capFollowsWindow, let cap = QueuedMessageStack.maxHeight(inChatOfHeight: height) else { return }
-                model.maxHeight = cap
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { chatHeight = $0 }
+            .onChange(of: cap) { _, cap in
+                if model.capFollowsWindow, let cap { model.maxHeight = cap }
             }
             .environment(\.theme, Snapshot.fixedTheme(.light))
             .environment(\._accessibilityReduceMotion, model.reduceMotion)
@@ -107,7 +114,7 @@ struct QueuedMessageStackTests {
         func find(_ view: NSView) -> [NSScrollView] {
             ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(find)
         }
-        return window.contentView.map(find)?.first { $0.frame.height == maxHeight }
+        return window.contentView.map(find)?.first { abs($0.frame.height - maxHeight) < 0.5 }
     }
 
     private func scrollToTop() throws { try scroll(to: 0) }
@@ -439,6 +446,79 @@ struct QueuedMessageStackTests {
         #expect(fade(-30, 300) == [0, 24])
         // A short viewport keeps half of itself clear.
         #expect(fade(300, 300, in: 80) == [20, 20])
+    }
+
+    private func remove(_ label: String) throws -> ControlEntry {
+        try #require(ControlRegistry.shared.entries(id: AccessibilityID.queuedMessageRemoveButton).map(\.entry).first {
+            $0.window === window && $0.label == label
+        })
+    }
+
+    // MARK: - A stack too short to scroll
+
+    /// 324.8 is a cap between two pixels, which the scroll view rounds.
+    private nonisolated static let caps: [CGFloat] = [100, 200, 324.8, 340]
+
+    private func expectOnTheComposer(_ chip: ControlEntry?, sourceLocation: SourceLocation = #_sourceLocation) throws {
+        #expect(abs(try #require(chip).frame.maxY - (viewport.maxY - 8)) < 0.5, sourceLocation: sourceLocation)
+    }
+
+    @Test(arguments: caps) func aLoneChipSitsOnTheComposerAndTakesItsClicks(maxHeight: CGFloat) async throws {
+        defer { window.contentView = nil }
+        model.maxHeight = maxHeight
+        model.items = [item("One")]
+        try await settle()
+        try expectOnTheComposer(chips.last)
+        let chip = try #require(chips.last).frame
+        let button = try remove("One").frame
+        let stack = try #require(stackScrollView)
+        for point in [CGPoint(x: chip.midX, y: chip.midY), CGPoint(x: button.midX, y: button.midY)] {
+            #expect(scrollView(at: point) === stack)
+        }
+    }
+
+    @Test(arguments: caps) func theChipThatRemainsStaysByTheComposer(maxHeight: CGFloat) async throws {
+        defer { window.contentView = nil }
+        model.maxHeight = maxHeight
+        let (one, two) = (item("One"), item("Two"))
+        model.items = [one, two]
+        try await settle()
+        try expectOnTheComposer(chips.last)
+
+        model.items = [one]
+        var bottom = try #require(chips.first).frame.maxY
+        for _ in 0..<20 {
+            try await Task.sleep(for: .milliseconds(16))
+            let next = try #require(chips.first { $0.label == "One" }).frame.maxY
+            #expect(next >= bottom - 0.5 && next <= viewport.maxY - 7.5)
+            bottom = next
+        }
+        try expectOnTheComposer(chips.last)
+
+        model.items = [one, two]
+        try await settle()
+        model.items = [two]
+        for _ in 0..<20 {
+            try expectOnTheComposer(chips.first { $0.label == "Two" })
+            try await Task.sleep(for: .milliseconds(16))
+        }
+    }
+
+    @Test(arguments: [324.8, 340] as [CGFloat]) func aChipOpensUpwards(maxHeight: CGFloat) async throws {
+        defer { window.contentView = nil }
+        model.maxHeight = maxHeight
+        model.items = [item((1...8).map { "Line \($0)" }.joined(separator: "\n"))]
+        try await settle()
+        let closed = try #require(longChip).frame
+        for opens in [true, false] {
+            try invoke(longChip)
+            for _ in 0..<20 {
+                try expectOnTheComposer(longChip)
+                try await Task.sleep(for: .milliseconds(16))
+            }
+            let top = try #require(longChip).frame.minY
+            #expect(opens ? top < closed.minY - 20 : abs(top - closed.minY) < 0.5)
+        }
     }
 
     @Test func theChatKeepsItsClicksAroundTheChips() async throws {
