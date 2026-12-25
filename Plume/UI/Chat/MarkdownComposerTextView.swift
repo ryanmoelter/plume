@@ -891,17 +891,32 @@ final class ScrollableComposerTextView: NSView {
         if scrollView.hasVerticalScroller != scrolls { scrollView.hasVerticalScroller = scrolls }
     }
 
-    /// What `hideNarrowingScroller` last ran for.
-    private var unnarrowedKey: MeasurementKey?
+    /// What `hideNarrowingScroller` last ran for. The chips leave out their
+    /// title limits, which hiding the scroller can change.
+    private struct UnnarrowedText: Equatable {
+        let measurement: MeasurementKey?
+        let textVersion: Int
+        let chips: [ComposerChipTransition.Chip]
+    }
+
+    private var unnarrowedText: UnnarrowedText?
 
     /// A scroller that takes up width can rewrap text the composer would
     /// otherwise fit, and then the taller text keeps the scroller. Once per
-    /// text and width, since hiding it relays the text out.
+    /// edit, chip change and width, since hiding it relays the text out.
     private func hideNarrowingScroller() {
-        guard scrollView.hasVerticalScroller, scrollView.contentView.frame.width < bounds.width - Self.heightTolerance,
-              contentHeight(forWidth: bounds.width) < maxContentHeight, unnarrowedKey != cachedKey
-        else { return }
-        unnarrowedKey = cachedKey
+        guard contentHeight(forWidth: bounds.width) < maxContentHeight else {
+            unnarrowedText = nil
+            return
+        }
+        guard scrollView.hasVerticalScroller, scrollView.contentView.frame.width < bounds.width - Self.heightTolerance else { return }
+        let text = UnnarrowedText(
+            measurement: cachedKey,
+            textVersion: composerTextView.textVersion,
+            chips: composerTextView.referenceChips.map { .init(range: $0.range, title: $0.title, titleWidthLimit: nil, brand: $0.brand) }
+        )
+        guard text != unnarrowedText else { return }
+        unnarrowedText = text
         scrollView.hasVerticalScroller = false
         scrollView.tile()
         if let layoutManager = composerTextView.textLayoutManager { layoutManager.ensureLayout(for: layoutManager.documentRange) }

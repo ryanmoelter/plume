@@ -240,16 +240,22 @@ struct ComposerHeightTests {
         while harness.host.contentHeight(forWidth: harness.host.bounds.width - 10) == harness.settledHeight { harness.type(" m") }
         let line = "\n" + harness.view.string
         harness.type(String(repeating: line, count: 14))
-        scrollView.scrollerStyle = .legacy
-        _ = try await harness.settle()
-        try #require(harness.clip.bounds.width < harness.host.bounds.width)
+        // The second round comes back to a text the scroller already left.
+        for _ in 0..<2 {
+            _ = try await harness.settle()
+            // AppKit can go back to the system's style between turns.
+            scrollView.scrollerStyle = .legacy
+            try #require(harness.clip.bounds.width < harness.host.bounds.width)
 
-        let removed = (line as NSString).length * 7
-        harness.view.insertText("", replacementRange: NSRange(location: (harness.view.string as NSString).length - removed, length: removed))
-        _ = try await harness.settle()
+            let removed = String(repeating: line, count: 7)
+            let length = (removed as NSString).length
+            harness.view.insertText("", replacementRange: NSRange(location: (harness.view.string as NSString).length - length, length: length))
+            _ = try await harness.settle()
 
-        #expect(!scrollView.hasVerticalScroller)
-        #expect(harness.clip.bounds.width == harness.host.bounds.width)
+            #expect(!scrollView.hasVerticalScroller)
+            #expect(harness.clip.bounds.width == harness.host.bounds.width)
+            harness.type(removed)
+        }
     }
 
     @Test func anEditThatKeepsTheHeightSchedulesNoCheck() async throws {
