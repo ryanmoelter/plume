@@ -200,26 +200,37 @@ struct FileMentionIndexTests {
         #expect { try result.get() } throws: { ($0 as? GitError)?.timedOut == true }
     }
 
-    @Test func aGitTimeoutKillsWhatGitStarted() throws {
+    @Test(.hangGuard) func aGitTimeoutKillsWhatGitStarted() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(atPath: directory) }
         let pidFile = directory + "/sleep.pid"
+        let scheduler = ManualTimeoutScheduler()
 
         // A shell alias leaves `sleep` a grandchild of the run, the way
         // an `xcrun` git shim leaves the real git.
-        #expect {
-            try GitRunner.run(
-                ["-c", "alias.hang=!sleep 30 & echo $! > '\(pidFile)'; wait", "hang"],
-                in: directory, timeout: .seconds(1)
-            )
-        } throws: { ($0 as? GitError)?.timedOut == true }
+        let run = Task.detached {
+            Result {
+                try GitRunner.run(
+                    ["-c", "alias.hang=!sleep 600 & echo $! > '\(pidFile)'; wait", "hang"],
+                    in: directory, timeout: .seconds(10), scheduler: scheduler
+                )
+            }
+        }
+        var written: String?
+        while written?.hasSuffix("\n") != true, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(20))
+            written = try? String(contentsOfFile: pidFile, encoding: .utf8)
+        }
+        try await scheduler.advanceOnceScheduled(by: .seconds(10))
 
-        let written = try String(contentsOfFile: pidFile, encoding: .utf8)
-        let grandchild = try #require(pid_t(written.trimmingCharacters(in: .whitespacesAndNewlines)))
-        defer { kill(grandchild, SIGKILL) }
+        let grandchild = try #require(pid_t((written ?? "").trimmingCharacters(in: .whitespacesAndNewlines)))
         // Orphaned, the grandchild is reaped by launchd once it dies.
-        for _ in 0..<300 where kill(grandchild, 0) == 0 { usleep(10_000) }
+        for _ in 0..<600 where kill(grandchild, 0) == 0 { try? await Task.sleep(for: .milliseconds(50)) }
         #expect(kill(grandchild, 0) == -1)
+        // It holds git's output open, so a survivor would keep the run from ending.
+        kill(grandchild, SIGKILL)
+        let result = await run.value
+        #expect { try result.get() } throws: { ($0 as? GitError)?.timedOut == true }
     }
 
     @Test func aTimedOutGitListingIsRetriedOnTheNextLookup() async {

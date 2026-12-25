@@ -76,19 +76,22 @@ struct ChildProcessTests {
     @Test(.hangGuard) func cancellingKillsTheChildsChildrenToo() async throws {
         let grandchild = Mutex<pid_t?>(nil)
         let run = Task {
-            try await ChildProcess.run(executable: "/bin/sh", arguments: ["-c", "sleep 30 & echo $!; wait"]) { text in
+            try await ChildProcess.run(executable: "/bin/sh", arguments: ["-c", "sleep 600 & echo $!; wait"]) { text in
                 if let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)) { grandchild.withLock { $0 = pid } }
             }
         }
+        defer { run.cancel() }
         try await poll { grandchild.withLock { $0 } != nil }
         let pid = try #require(grandchild.withLock { $0 })
         #expect(kill(pid, 0) == 0)
 
         run.cancel()
-        await #expect(throws: CancellationError.self) { try await run.value }
         // Orphaned, the grandchild is reaped by launchd once it dies.
         try await poll { kill(pid, 0) != 0 }
         #expect(kill(pid, 0) == -1)
+        // Ends the run even if the cancel didn't, so awaiting it can't hang.
+        kill(pid, SIGKILL)
+        await #expect(throws: CancellationError.self) { try await run.value }
     }
 
     @Test func deliversEachNewPieceOfOutputOnce() async throws {
@@ -151,7 +154,7 @@ struct ChildProcessTests {
 
     @Test func capturedOutputKillsWhatTheChildBackgrounded() async throws {
         let output = try #require(ChildProcess.capturedOutput(
-            executable: "/bin/sh", arguments: ["-c", "sleep 30 & echo $!"], timeout: 10
+            executable: "/bin/sh", arguments: ["-c", "sleep 600 & echo $!"], timeout: 10
         ))
         let grandchild = try #require(pid_t(output.trimmingCharacters(in: .whitespacesAndNewlines)))
         defer { kill(grandchild, SIGKILL) }
