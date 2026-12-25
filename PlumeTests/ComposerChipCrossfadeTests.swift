@@ -44,8 +44,8 @@ struct ComposerChipCrossfadeTests {
         try #require(harness.host.chipTransition.fieldEdge?.view)
     }
 
-    private func fade(_ layer: CALayer) -> CABasicAnimation? {
-        layer.animation(forKey: "opacity") as? CABasicAnimation
+    private func fade(_ layer: CALayer) -> CAKeyframeAnimation? {
+        layer.animation(forKey: "opacity") as? CAKeyframeAnimation
     }
 
     private func expectNothingLeft(_ harness: Harness, _ location: SourceLocation = #_sourceLocation) throws {
@@ -61,7 +61,7 @@ struct ComposerChipCrossfadeTests {
 
     /// The render server can draw a frame timed before the fades begin, so
     /// both hold their first value until then.
-    @Test func bothFadesShareOneCurveAndHoldTheirStart() async throws {
+    @Test func bothFadesFollowTheHeightAndHoldTheirStart() async throws {
         let harness = try await harness()
         defer { harness.close() }
         enterChip(harness)
@@ -72,13 +72,23 @@ struct ComposerChipCrossfadeTests {
         #expect(fadesOut.count == out.count)
         #expect(!fadesOut.isEmpty)
         #expect(!fadesIn.isEmpty)
-        #expect(fadesOut.allSatisfy { $0.fromValue as? CGFloat == 1 && $0.toValue as? CGFloat == 0 })
-        #expect(fadesIn.allSatisfy { $0.fromValue as? CGFloat == 0 && $0.toValue as? CGFloat == 1 })
+        #expect(fadesOut.allSatisfy { $0.values as? [Double] == ComposerHeightMotion.progress.map { 1 - $0 } })
+        #expect(fadesIn.allSatisfy { $0.values as? [Double] == ComposerHeightMotion.progress })
         let all = fadesOut + fadesIn
         #expect(all.allSatisfy { $0.fillMode == .backwards })
         #expect(Set(all.map(\.beginTime)).count == 1)
         #expect(Set(all.map(\.duration)) == [600])
-        #expect(all.allSatisfy { $0.timingFunction == CAMediaTimingFunction(name: .easeInEaseOut) })
+        #expect(all.allSatisfy { $0.calculationMode == .linear && $0.timingFunction == nil })
+    }
+
+    @Test func theHeightsProgressRunsFromZeroToOneFrontLoaded() {
+        let progress = ComposerHeightMotion.progress
+        #expect(progress.first == 0)
+        #expect(progress.last == 1)
+        #expect(zip(progress, progress.dropFirst()).allSatisfy { $0 <= $1 })
+        #expect(progress[progress.count / 2] > 0.75)
+        // The step to exactly 1 at the end is too small to see.
+        #expect(progress[progress.count - 2] > 0.98)
     }
 
     /// The mask covers the live text above the last lines once: a gap would

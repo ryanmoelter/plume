@@ -40,6 +40,16 @@ enum ComposerHeightMotion {
     /// Shared by the height and the crossfade of text that rewraps.
     static let duration: TimeInterval = 0.2
 
+    /// How far `animation` has moved the height, from 0 to 1, at even steps
+    /// through its duration.
+    static let progress: [Double] = {
+        let spring = Spring.snappy(duration: duration)
+        let steps = 40
+        return (0..<steps).map { step in
+            min(1, spring.value(target: 1.0, time: duration * Double(step) / Double(steps)))
+        } + [1]
+    }()
+
     static func animation(
         reducesMotion: Bool,
         animatesChatMotion: Bool,

@@ -678,20 +678,28 @@ private struct PieceAnimator {
         layer.add(animation, forKey: keyPath)
     }
 
-    /// The two fades of a crossfade add up to one, so text is never brighter
-    /// than at either end, and two texts never both show in full.
-    static let crossfade = CAMediaTimingFunction(name: .easeInEaseOut)
+    /// Fades with the height's progress. The two fades of a crossfade add up
+    /// to one throughout, so text is never brighter than at either end, and
+    /// two texts never both show in full.
+    private func fade(_ layer: CALayer, isAppearing: Bool) {
+        let animation = CAKeyframeAnimation(keyPath: "opacity")
+        animation.values = ComposerHeightMotion.progress.map { isAppearing ? $0 : 1 - $0 }
+        animation.duration = duration
+        animation.beginTime = beginTime
+        animation.fillMode = .backwards
+        layer.add(animation, forKey: "opacity")
+    }
 
     func fadeOut(_ region: CGRect) {
         guard let piece = piece(before, region) else { return }
         piece.opacity = 0
-        animate(piece, "opacity", from: 1, to: 0, timing: Self.crossfade)
+        fade(piece, isAppearing: false)
         add(piece)
     }
 
     func fadeIn(_ region: CGRect, in mask: CALayer) {
         let layer = opaque(region)
-        animate(layer, "opacity", from: 0, to: 1, timing: Self.crossfade)
+        fade(layer, isAppearing: true)
         mask.addSublayer(layer)
     }
 
