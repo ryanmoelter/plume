@@ -457,7 +457,7 @@ struct CodexAgentToolsTests {
         let (cody, ben) = (try agent("Cody", provider: .codex), try agent("Ben"))
         defer { forget(cody, ben) }
         #expect(try #require(asked(tools(cody), to: "ben")).details == ["Message": .string("Hi")])
-        #expect(try #require(asked(tools(cody), to: "ben", quiet: true)).details == ["Message": .string("Hi"), "quiet": .bool(true)])
+        #expect(try #require(asked(tools(cody), to: "ben", quiet: true)).details == ["Message": .string("Hi"), "Quiet": .bool(true)])
     }
 
     /// The recipient closed while the card waited, and another agent took its ID as a name.

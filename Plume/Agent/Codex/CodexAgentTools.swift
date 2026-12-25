@@ -262,7 +262,7 @@ struct CodexAgentTools {
     private func approval(of call: Call, to recipient: TaskTab, text: String, quiet: Bool, reason: String?) -> Approval {
         let task = recipient.task.map { ", in the task “\(TitleStore.shared.displayTitle(for: $0))”" } ?? ""
         var details: [String: JSONValue] = ["Message": .string(text)]
-        if quiet { details["quiet"] = .bool(true) }
+        if quiet { details["Quiet"] = .bool(true) }
         return .init(
             call: call,
             description: "To “\(TitleStore.shared.chipTitle(for: recipient))”\(task)",
