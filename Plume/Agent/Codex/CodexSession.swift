@@ -292,9 +292,17 @@ final class CodexSession: AgentSession, SideQuestionSession {
     @ObservationIgnored private var runningChildTools: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var childToolApprovals: [String: PlumeToolRun] = [:]
     @ObservationIgnored private var pendingOffers: Set<String> = []
-    private var activeCollaborationMode: CodexCollaborationMode?
-    /// The running turn's, or nil when Plume didn't start it.
-    private var activeSettings: CodexAgentTools.CallerSettings?
+
+    /// What a turn Plume started runs under.
+    private struct TurnSettings {
+        let turnID: String
+        let settings: CodexAgentTools.CallerSettings
+    }
+    /// Only `finishTurnStart` sets it, and `runningSettings(forTurn:)` is the only way to read it.
+    private var turnSettings: TurnSettings?
+    /// Every turn ID Codex has named. Codex can add a `turn/start` to one of
+    /// these turns, which then keeps its own settings.
+    @ObservationIgnored private var knownTurnIDs: Set<String> = []
     private var approvalPolicy: JSONValue?
     private var approvalsReviewer: String?
 
@@ -305,9 +313,16 @@ final class CodexSession: AgentSession, SideQuestionSession {
         )
     }
 
+    /// Nil when Plume doesn't know them: another client started the turn, or
+    /// Codex hasn't answered Plume's `turn/start` yet.
+    private func runningSettings(forTurn turnID: String?) -> CodexAgentTools.CallerSettings? {
+        guard let turnSettings, turnSettings.turnID == turnID else { return nil }
+        return turnSettings.settings
+    }
+
     /// The selected profile and the running turn's. Nil stands for one Plume doesn't know.
     var permissionProfilesInUse: [String?] {
-        [selectedPermissionProfile] + (isWorking ? [activeSettings?.profile] : [])
+        [selectedPermissionProfile] + (isWorking ? [runningSettings(forTurn: currentTurnID)?.profile] : [])
     }
 
     /// A Plume tool call that waits for the user, or is about to run.
@@ -326,7 +341,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
     }
 
     var childSessionCollaborationMode: CodexCollaborationMode {
-        activeCollaborationMode == .plan ? .plan : collaborationMode
+        runningSettings(forTurn: currentTurnID)?.isPlanning == true ? .plan : collaborationMode
     }
     private var nextTurnStartSequence = 0
     private var pendingTurnStartSequence: Int?
@@ -672,6 +687,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
     /// notifications; newer completion/start events then always win. History
     /// hydration must never reapply this older runtime snapshot.
     private func restoreRuntimeState(from thread: JSONValue) {
+        knownTurnIDs.formUnion(thread["turns"]?.arrayValue?.compactMap { $0["id"]?.stringValue } ?? [])
         let status = thread["status"]?["type"]?.stringValue
         let activeTurn = thread["turns"]?.arrayValue?.last {
             $0["status"]?.stringValue == "inProgress"
@@ -989,8 +1005,9 @@ final class CodexSession: AgentSession, SideQuestionSession {
         if let selectedPermissionProfile { params["permissions"] = .string(selectedPermissionProfile) }
         if let effort { params["effort"] = .string(effort.rawValue) }
         if let model { params["model"] = .string(model.id) }
-        activeCollaborationMode = collaborationMode
-        activeSettings = selectedSettings
+        turnSettings = nil
+        let requestedSettings = selectedSettings
+        let earlierTurnIDs = knownTurnIDs
         if let collaborationMode = collaborationModeValue() {
             params["collaborationMode"] = collaborationMode
         }
@@ -1002,7 +1019,9 @@ final class CodexSession: AgentSession, SideQuestionSession {
                 if TitleStore.shared.title(forTab: tabID) == nil, let title = CodexThreadTitle.preview(blocks.plainText) {
                     TitleStore.shared.setTitle(title, forTab: tabID, source: .fallback)
                 }
-                finishTurnStart(sequence: sequence, result: result)
+                finishTurnStart(
+                    sequence: sequence, result: result, settings: requestedSettings, earlierTurnIDs: earlierTurnIDs
+                )
                 requestTitleIfDue()
             } catch {
                 // Whether or not Codex took it, the queue or the error now says so.
@@ -1078,10 +1097,16 @@ final class CodexSession: AgentSession, SideQuestionSession {
         return queue.flatMap(\.parts)
     }
 
-    private func finishTurnStart(sequence: Int, result: JSONValue) {
+    private func finishTurnStart(
+        sequence: Int, result: JSONValue, settings: CodexAgentTools.CallerSettings, earlierTurnIDs: Set<String>
+    ) {
         guard pendingTurnStartSequence == sequence else { return }
         pendingTurnStartSequence = nil
         let turnID = result["turn"]?["id"]?.stringValue
+        if let turnID {
+            knownTurnIDs.insert(turnID)
+            if !earlierTurnIDs.contains(turnID) { turnSettings = TurnSettings(turnID: turnID, settings: settings) }
+        }
         assignStartedTurn(turnID)
         // A very short turn can complete before this request continuation is
         // resumed. Do not resurrect it after `turn/completed` cleared it.
@@ -1101,8 +1126,6 @@ final class CodexSession: AgentSession, SideQuestionSession {
     private func failTurnStart(sequence: Int, error: Error, turn: OutgoingTurn) {
         guard pendingTurnStartSequence == sequence else { return }
         pendingTurnStartSequence = nil
-        activeCollaborationMode = nil
-        activeSettings = nil
         if let failure = error as? CodexAppServerClient.Failure, failure == .notRunning {
             queue.insert(QueuedMessage(parts: turn.parts), at: 0)
             if !turn.preamble.isEmpty { onHostMessagesReturned?(turn.preamble) }
@@ -1559,6 +1582,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
     }
 
     private func route(notification method: String, params: JSONValue) {
+        if let turnID = params["turnId"]?.stringValue ?? params["turn"]?["id"]?.stringValue { knownTurnIDs.insert(turnID) }
         switch method {
         case "remoteControl/status/changed":
             remoteControl.receive(params)
@@ -1578,9 +1602,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         case "turn/started":
             pendingCompact = nil
             let startedID = params["turn"]?["id"]?.stringValue
-            let answersTurnStart = pendingTurnStartSequence != nil && currentTurnID == nil
             if pendingTurnStartSequence != nil { assignStartedTurn(startedID) }
-            if !answersTurnStart, currentTurnID != startedID { activeSettings = nil }
             currentTurnID = startedID
             isWorking = true
             awaitFailedTurnsEnd()
@@ -1733,7 +1755,6 @@ final class CodexSession: AgentSession, SideQuestionSession {
             awaitFailedTurnsEnd()
             return
         }
-        activeSettings = nil
         queuePaused = true
         StatusEngine.shared.setStatus(.error, taskID: taskID, tabID: tabID, notifiable: hasUserSubmitted)
         reportChildOutcome(text: lastError, isError: true)
@@ -1799,8 +1820,6 @@ final class CodexSession: AgentSession, SideQuestionSession {
         isWorking = false
         workingSince = nil
         currentTurnID = nil
-        activeCollaborationMode = nil
-        activeSettings = nil
         interruptRequested = false
         cancelChildSessionTools()
         pendingPermissions.removeAll { permission in
@@ -2021,7 +2040,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
             client.respond(to: id, result: CodexPresenceTool.result(refusal.message, success: false))
             return
         }
-        switch tools.decide(call, running: activeSettings, selected: selectedSettings) {
+        switch tools.decide(call, running: runningSettings(forTurn: params["turnId"]?.stringValue), selected: selectedSettings) {
         case .refuse(let reason):
             client.respond(to: id, result: CodexPresenceTool.result(reason, success: false))
         case .run(let call):

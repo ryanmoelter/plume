@@ -165,7 +165,21 @@ ending the watch always run, in every profile, policy and plan mode.
   message from Workspace, the user sets `approvals_reviewer = "user"` in Codex's
   configuration.
 - **The stricter settings win.** The gate judges the running turn's settings and
-  the selected ones. A turn Plume didn't start counts as unknown.
+  the selected ones.
+- **Running settings belong to one turn.** `CodexSession.TurnSettings` holds what
+  a `turn/start` asked for together with the turn ID Codex answered it with, and
+  a tool call is judged by them only if its own `turnId` matches. They don't
+  count if Codex had named that turn before Plume sent the start: the start was
+  then added to a turn that runs under other settings. For every other turn, and
+  until the answer arrives, the running settings are unknown, so a message asks,
+  or is refused under policy `never`.
+- **The answer normally comes first.** In 8 turns measured on codex-cli 0.177.4,
+  it arrived 0.5 to 17 ms before `turn/started`, and the model's first output
+  came more than a second later. A tool call handled before the answer would show
+  a card.
+- **One case is not detected.** If another client's turn starts after Plume wrote
+  its `turn/start` and Codex adds Plume's input to that turn, the answer names
+  it, and nothing in the protocol tells it from a new turn.
 - **The policy and the reviewer** come from the `thread/start` or `thread/resume`
   response, then from each `thread/settings/updated`. A missing value asks.
 - **A recipient with more access brings the card back**, with a sentence that

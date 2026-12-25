@@ -475,6 +475,11 @@ struct CodexAgentToolsTests {
         var client: CodexAppServerClient!
         var responses: [JSONValue] = []
         var threadParameters: [JSONValue] = []
+        /// The turn each `turn/start` is answered with, or nil to hold the answer.
+        var startedTurn: String? = "turn"
+        private var heldTurnStarts: [JSONValue] = []
+        /// Appended to the thread of a `thread/resume` answer.
+        var resumedState = ""
 
         init(approvalPolicy: String, reviewer: String = "user") {
             client = CodexAppServerClient { [weak self] line in
@@ -486,8 +491,11 @@ struct CodexAgentToolsTests {
                 case "initialize": result = .object([:])
                 case "thread/start", "thread/resume":
                     threadParameters.append(value["params"] ?? .null)
-                    result = json(#"{"thread":{"id":"thread"},"approvalPolicy":"\#(approvalPolicy)","approvalsReviewer":"\#(reviewer)"}"#)
-                case "turn/start": result = json(#"{"turn":{"id":"turn"}}"#)
+                    result = json(#"{"thread":{"id":"thread"\#(resumedState)},"approvalPolicy":"\#(approvalPolicy)","approvalsReviewer":"\#(reviewer)"}"#)
+                case "turn/start":
+                    heldTurnStarts.append(id)
+                    if let startedTurn { answerTurnStart(startedTurn) }
+                    return true
                 case "permissionProfile/list":
                     result = json(#"{"data":[{"id":":read-only","allowed":true},{"id":":workspace","allowed":true},{"id":":danger-full-access","allowed":true}]}"#)
                 default: result = json(#"{"data":[]}"#)
@@ -498,11 +506,39 @@ struct CodexAgentToolsTests {
             }
         }
 
+        var isHoldingATurnStart: Bool { !heldTurnStarts.isEmpty }
+
+        func answerTurnStart(_ turn: String) {
+            answerTurnStart(with: #""result":{"turn":{"id":"\#(turn)"}}"#)
+        }
+
+        func refuseTurnStart() {
+            answerTurnStart(with: #""error":{"code":-32603,"message":"refused"}"#)
+        }
+
+        private func answerTurnStart(with answer: String) {
+            guard case .number(let id)? = heldTurnStarts.popLast() else { return }
+            client.receive("{\"id\":\(Int(id)),\(answer)}")
+        }
+
+        func turn(_ event: String, _ turn: String, status: String = "completed") {
+            client.receive(#"{"method":"turn/\#(event)","params":{"threadId":"thread","turn":{"id":"\#(turn)","status":"\#(status)"}}}"#)
+        }
+
+        func fail(_ turn: String) {
+            client.receive(#"{"method":"error","params":{"threadId":"thread","turnId":"\#(turn)","willRetry":false,"error":{"message":"failed"}}}"#)
+        }
+
         func call(_ id: Int, _ tool: String, _ arguments: String, thread: String = "thread", turn: String = "turn") {
             client.receive(#"{"id":\#(id),"method":"item/tool/call","params":{"threadId":"\#(thread)","turnId":"\#(turn)","callId":"call-\#(id)","tool":"\#(tool)","arguments":\#(arguments)}}"#)
         }
 
         func reply(_ id: Int) -> JSONValue? { responses.first { $0["id"] == .number(Double(id)) } }
+    }
+
+    /// Lets the session take an answer the server has already given.
+    private func settle() async {
+        for _ in 0..<50 { await Task.yield() }
     }
 
     private func waitFor(_ condition: () -> Bool) async {
@@ -522,7 +558,43 @@ struct CodexAgentToolsTests {
         )
         session.submit(text: "Go")
         await waitFor { session.isWorking && session.sessionID == "thread" }
-        server.client.receive(#"{"method":"turn/started","params":{"threadId":"thread","turn":{"id":"turn"}}}"#)
+        guard let turn = server.startedTurn else { return }
+        server.turn("started", turn)
+        await waitFor { !session.permissionProfilesInUse.contains(nil) }
+    }
+
+    /// Whether a message sent from `turn` reaches Ben without a card.
+    private func sendsAtOnce(_ id: Int, from turn: String, on server: Server, _ session: CodexSession) -> Bool {
+        let cards = session.pendingPermissions.count
+        server.call(id, "plume_message_agent", #"{"to":"Ben","text":"Hi"}"#, turn: turn)
+        guard server.reply(id) == nil else { return server.reply(id)?["result"]?["success"] == .bool(true) }
+        #expect(session.pendingPermissions.count == cards + 1)
+        return false
+    }
+
+    /// Cody's session with automatic approval on. `resuming` is the state of a
+    /// resumed thread, which starts no turn.
+    private func withCody(
+        policy: String = "on-request", profile: AgentPermissionPreset = .codexWorkspace, startedTurn: String? = "turn",
+        resuming state: String? = nil, _ body: (CodexSession, Server) async throws -> Void
+    ) async throws {
+        let (cody, ben) = (try agent("Cody", provider: .codex), try agent("Ben"))
+        defer { forget(cody, ben) }
+        let server = Server(approvalPolicy: policy, reviewer: "auto_review")
+        server.startedTurn = startedTurn
+        server.resumedState = state ?? ""
+        let session = CodexSession(tabID: cody.id, taskID: try #require(cody.task?.id), client: server.client)
+        session.agentTools = tools(cody)
+        defer { session.stop() }
+        if state != nil {
+            session.start(
+                workingDirectory: nil, resumeThreadID: "thread", model: nil, permissionProfile: profile.id, environment: [:]
+            )
+            await waitFor { session.sessionID == "thread" && !session.isLoadingHistory }
+        } else {
+            try await start(session, on: server, profile: profile)
+        }
+        try await body(session, server)
     }
 
     @Test(arguments: [CodexCollaborationMode.default, .plan])
@@ -707,6 +779,135 @@ struct CodexAgentToolsTests {
         defer { session.stop(); forget(cody) }
         #expect(server.threadParameters.count == 1)
         #expect(server.threadParameters.first?["dynamicTools"] == nil)
+    }
+
+    // MARK: - Whose turn a message comes from
+
+    /// The turn still runs in Read Only, whatever the user has selected since.
+    @Test func aStartAddedToATimedOutTurnStillAsks() async throws {
+        try await withCody(profile: .codexReadOnly) { session, server in
+            let scheduler = ManualTimeoutScheduler()
+            session.failedTurnScheduler = scheduler
+            server.fail("turn")
+            try await scheduler.advanceOnceScheduled(by: CodexSession.failedTurnTimeout)
+            await waitFor { !session.isWorking }
+
+            session.setPermissionProfile(.codexWorkspace)
+            server.startedTurn = nil
+            session.submit(text: "Again")
+            await waitFor { server.isHoldingATurnStart }
+            server.answerTurnStart("turn")
+            await settle()
+            #expect(!sendsAtOnce(1, from: "turn", on: server, session))
+            #expect(session.permissionProfilesInUse == [AgentPermissionPreset.codexWorkspace.id, nil])
+        }
+    }
+
+    @Test func anotherClientsTurnAsksWhilePlumesStartIsPendingAndAfterItsAnswer() async throws {
+        try await withCody(startedTurn: nil) { session, server in
+            await waitFor { server.isHoldingATurnStart }
+            server.turn("started", "theirs")
+            #expect(!sendsAtOnce(1, from: "theirs", on: server, session))
+            #expect(session.permissionProfilesInUse == [AgentPermissionPreset.codexWorkspace.id, nil])
+
+            server.answerTurnStart("mine")
+            await settle()
+            #expect(!sendsAtOnce(2, from: "theirs", on: server, session))
+            #expect(session.permissionProfilesInUse == [AgentPermissionPreset.codexWorkspace.id, nil])
+
+            server.turn("completed", "theirs")
+            server.turn("started", "mine")
+            #expect(sendsAtOnce(3, from: "mine", on: server, session))
+        }
+    }
+
+    @Test func aPolicyThatNeverAsksRefusesWhilePlumesStartIsPending() async throws {
+        try await withCody(policy: "never", profile: .codexDangerFullAccess, startedTurn: nil) { session, server in
+            await waitFor { server.isHoldingATurnStart }
+            server.turn("started", "theirs")
+            server.call(1, "plume_message_agent", #"{"to":"Ben","text":"Hi"}"#, turn: "theirs")
+            #expect(server.reply(1)?["result"]?["success"] == .bool(false))
+            #expect(session.pendingPermissions.isEmpty)
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func plumesTurnSendsOnceCodexAnswersItsStart(startedComesFirst: Bool) async throws {
+        try await withCody(startedTurn: nil) { session, server in
+            await waitFor { server.isHoldingATurnStart }
+            if startedComesFirst {
+                server.turn("started", "mine")
+                #expect(!sendsAtOnce(1, from: "mine", on: server, session))
+            }
+            server.answerTurnStart("mine")
+            await settle()
+            if !startedComesFirst { server.turn("started", "mine") }
+            #expect(sendsAtOnce(2, from: "mine", on: server, session))
+        }
+    }
+
+    @Test func steeringAndInterruptingKeepTheTurnsSettings() async throws {
+        try await withCody { session, server in
+            #expect(await session.steer(text: "Also this"))
+            #expect(sendsAtOnce(1, from: "turn", on: server, session))
+            session.interrupt()
+            #expect(sendsAtOnce(2, from: "turn", on: server, session))
+            server.turn("completed", "turn", status: "interrupted")
+            server.turn("started", "theirs")
+            #expect(!sendsAtOnce(3, from: "theirs", on: server, session))
+        }
+    }
+
+    @Test func aRefusedStartLeavesNoSettingsBehind() async throws {
+        try await withCody { session, server in
+            server.turn("completed", "turn")
+            server.startedTurn = nil
+            session.submit(text: "Again")
+            await waitFor { server.isHoldingATurnStart }
+            server.refuseTurnStart()
+            await waitFor { !session.isWorking }
+            server.turn("started", "theirs")
+            #expect(!sendsAtOnce(1, from: "theirs", on: server, session))
+        }
+    }
+
+    @Test func aTurnFoundOnResumeAsksUntilPlumeStartsItsOwn() async throws {
+        let state = #","status":{"type":"active"},"turns":[{"id":"found","status":"inProgress"}]"#
+        try await withCody(startedTurn: nil, resuming: state) { session, server in
+            #expect(session.isWorking)
+            #expect(!sendsAtOnce(1, from: "found", on: server, session))
+            server.turn("completed", "found")
+            session.submit(text: "Go")
+            await waitFor { server.isHoldingATurnStart }
+            server.answerTurnStart("mine")
+            await settle()
+            #expect(sendsAtOnce(2, from: "mine", on: server, session))
+        }
+    }
+
+    @Test func aStartAddedToATurnKnownOnlyByItsItemsAsks() async throws {
+        try await withCody(startedTurn: nil, resuming: #","status":{"type":"idle"}"#) { session, server in
+            server.client.receive(#"{"method":"item/started","params":{"threadId":"thread","turnId":"found","item":{"type":"reasoning","id":"r"}}}"#)
+            session.submit(text: "Go")
+            await waitFor { server.isHoldingATurnStart }
+            server.answerTurnStart("found")
+            await settle()
+            #expect(!sendsAtOnce(1, from: "found", on: server, session))
+        }
+    }
+
+    @Test func aModeChangedMidTurnCountsOnlyWhenStricter() async throws {
+        try await withCody(profile: .codexReadOnly) { session, server in
+            session.setPermissionProfile(.codexWorkspace)
+            #expect(!sendsAtOnce(1, from: "turn", on: server, session))
+            server.turn("completed", "turn")
+            server.startedTurn = "next"
+            session.submit(text: "Again")
+            await settle()
+            #expect(sendsAtOnce(2, from: "next", on: server, session))
+            session.setPermissionProfile(.codexReadOnly)
+            #expect(!sendsAtOnce(3, from: "next", on: server, session))
+        }
     }
 
     // MARK: - The blocked command
