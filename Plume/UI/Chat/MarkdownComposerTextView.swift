@@ -886,8 +886,25 @@ final class ScrollableComposerTextView: NSView {
     /// waits until the composer is as tall as it will get.
     private func updateScroller() {
         guard fitsContent || followsCaretUnresized else { return }
+        hideNarrowingScroller()
         let scrolls = laidOutTextHeight > bounds.height + Self.heightTolerance
         if scrollView.hasVerticalScroller != scrolls { scrollView.hasVerticalScroller = scrolls }
+    }
+
+    /// What `hideNarrowingScroller` last ran for.
+    private var unnarrowedKey: MeasurementKey?
+
+    /// A scroller that takes up width can rewrap text the composer would
+    /// otherwise fit, and then the taller text keeps the scroller. Once per
+    /// text and width, since hiding it relays the text out.
+    private func hideNarrowingScroller() {
+        guard scrollView.hasVerticalScroller, scrollView.contentView.frame.width < bounds.width - Self.heightTolerance,
+              contentHeight(forWidth: bounds.width) < maxContentHeight, unnarrowedKey != cachedKey
+        else { return }
+        unnarrowedKey = cachedKey
+        scrollView.hasVerticalScroller = false
+        scrollView.tile()
+        if let layoutManager = composerTextView.textLayoutManager { layoutManager.ensureLayout(for: layoutManager.documentRange) }
     }
 
     /// The text view's own frame shrinks to this a turn after the text does.

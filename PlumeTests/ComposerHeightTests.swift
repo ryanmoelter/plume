@@ -231,6 +231,27 @@ struct ComposerHeightTests {
         #expect(harness.isCaretVisible)
     }
 
+    /// The scroller narrows the text, so the text can need it only because
+    /// it shows.
+    @Test func aScrollerThatTakesUpWidthGoesOnceTheTextFits() async throws {
+        let harness = try await Harness("start")
+        defer { harness.close() }
+        let scrollView = try #require(harness.view.enclosingScrollView)
+        while harness.host.contentHeight(forWidth: harness.host.bounds.width - 10) == harness.settledHeight { harness.type(" m") }
+        let line = "\n" + harness.view.string
+        harness.type(String(repeating: line, count: 14))
+        scrollView.scrollerStyle = .legacy
+        _ = try await harness.settle()
+        try #require(harness.clip.bounds.width < harness.host.bounds.width)
+
+        let removed = (line as NSString).length * 7
+        harness.view.insertText("", replacementRange: NSRange(location: (harness.view.string as NSString).length - removed, length: removed))
+        _ = try await harness.settle()
+
+        #expect(!scrollView.hasVerticalScroller)
+        #expect(harness.clip.bounds.width == harness.host.bounds.width)
+    }
+
     @Test func anEditThatKeepsTheHeightSchedulesNoCheck() async throws {
         let harness = try await Harness(Self.line)
         defer { harness.close() }
