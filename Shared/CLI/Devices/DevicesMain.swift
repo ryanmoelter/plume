@@ -504,17 +504,25 @@ nonisolated enum Devices {
                 let releasedLeases = try pool.releaseMine(owner: claimant.owner)
                 let released = releasedLeases.map(\.key)
                 for (_, lease) in releasedLeases { closeClaimedTab(for: lease, app: app) }
-                let remote = try pool.remoteLeases(ownedBy: claimant.owner)
-                for (key, lease) in remote { try releaseRemote(key: key, lease: lease, pool: pool, app: app, console: console) }
+                var remoteFailures: [String] = []
+                var releasedRemote: [String] = []
+                for (key, lease) in try pool.remoteLeases(ownedBy: claimant.owner) {
+                    do {
+                        try releaseRemote(key: key, lease: lease, pool: pool, app: app, console: console)
+                        releasedRemote.append(key)
+                    } catch {
+                        remoteFailures.append("\(key): \(describe(error))")
+                    }
+                }
                 let vms = releaseVMs(ownedBy: claimant.owner, environment: environment, app: app)
-                var failures = vms.failures
+                var failures = remoteFailures + vms.failures
                 var releasedSimulators: [String] = []
                 do {
                     releasedSimulators = try releaseSimulators(ownedBy: claimant.owner, pool: simulators, app: app)
                 } catch {
                     failures.append("simulators: \(describe(error))")
                 }
-                let all = released + remote.map(\.key) + vms.released + releasedSimulators
+                let all = released + releasedRemote + vms.released + releasedSimulators
                 if !all.isEmpty || failures.isEmpty {
                     console.print(all.isEmpty ? "no leases held" : "released " + all.joined(separator: ", "))
                 }
@@ -563,7 +571,7 @@ nonisolated enum Devices {
             }
         case .list(let json):
             let rows = try pool.listing()
-            let vms = vmRowsIfAnswering(environment: environment, app: app)
+            let vms = vmRowsIfAnswering(environment: environment, app: app, console: console)
             let simulatorListing = simulatorListingIfAvailable(simulators)
             if json {
                 try console.print(jsonLine(ListResult(devices: rows, vms: vms.isEmpty ? nil : vms, simulators: simulatorListing), pretty: true))
@@ -743,6 +751,8 @@ nonisolated enum Devices {
                 let response = try app.send(.releaseDevice(.init(key: key)), to: socket)
                 if response.ok { return }
                 console.printError("\(programName): Plume didn't release \(key): \(response.error ?? "no reason given"); dropping the lease")
+            } catch let error as CLISocket.ClientError where CLISocket.blockedMessage(for: error) != nil {
+                throw error
             } catch {
                 console.printError(
                     "\(programName): couldn't reach the Plume holding \(key) (\(describe(error))); dropping the lease, "

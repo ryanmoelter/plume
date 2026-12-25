@@ -56,9 +56,11 @@ nonisolated extension PlumeAppClient {
 /// app is reachable, so every request fails.
 nonisolated final class SocketPlumeAppClient: PlumeAppClient {
     let socketPath: String?
+    private let console: (any CLIConsole)?
 
-    init(socketPath: String?) {
+    init(socketPath: String?, console: (any CLIConsole)? = nil) {
         self.socketPath = socketPath
+        self.console = console
     }
 
     /// Every request changes the app, which answers on its main queue — late
@@ -67,7 +69,12 @@ nonisolated final class SocketPlumeAppClient: PlumeAppClient {
 
     private func succeeds(_ request: CLIRequest) -> Bool {
         guard let socketPath, !socketPath.isEmpty else { return false }
-        return (try? CLISocket.send(request, to: socketPath, replyTimeout: Self.replyTimeout))?.ok == true
+        do {
+            return try CLISocket.send(request, to: socketPath, replyTimeout: Self.replyTimeout).ok
+        } catch {
+            if let blocked = CLISocket.blockedMessage(for: error) { console?.printError("plume: \(blocked)") }
+            return false
+        }
     }
 
     func openTab(directory: String, caller: PlumeCaller, created: WorktreeCreation) -> Bool {

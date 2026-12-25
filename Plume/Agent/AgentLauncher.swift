@@ -21,6 +21,20 @@ enum AgentLauncher {
         tab ?? task ?? appDefault
     }
 
+    /// The mode a Claude Code tab would launch in.
+    static func launchPermissionMode(of tab: TaskTab) -> PermissionMode {
+        HeadlessCommand.launchPermissionMode(resolvedPermissionMode(
+            tab: tab.permissionMode,
+            task: tab.task?.permissionMode,
+            appDefault: AppSettings.shared.resolvedDefaultPermissionMode
+        ))
+    }
+
+    /// The profile a Codex tab launches with when it records none of its own.
+    static func defaultCodexProfile(of tab: TaskTab) -> AgentPermissionPreset {
+        tab.isChildSession ? .codexWorkspace : AppSettings.shared.defaultCodexPermissionProfile
+    }
+
     static func launch(
         message: String?,
         task: WorkTask,
@@ -244,7 +258,7 @@ enum AgentLauncher {
         return .restarting
     }
 
-    private static func queue(of session: (any AgentSession)?) -> [QueuedMessage] {
+    static func queue(of session: (any AgentSession)?) -> [QueuedMessage] {
         if let headless = session as? HeadlessSession { return headless.queue }
         if let codex = session as? CodexSession { return codex.queue }
         if let antigravity = session as? AntigravitySession { return antigravity.queue }
@@ -292,9 +306,9 @@ enum AgentLauncher {
                 let draft = [DraftStore.shared.draft(forTab: tab.id), written.plainText]
                 DraftStore.shared.setDraft(draft.filter { !$0.isEmpty }.joined(separator: "\n\n"), forTab: tab.id)
             }
-            (previous as? HeadlessSession)?.onHostMessagesReturned?(parts.hosts)
-            (previous as? CodexSession)?.onHostMessagesReturned?(parts.hosts)
-            (previous as? AntigravitySession)?.onHostMessagesReturned?(parts.hosts)
+            (previous as? HeadlessSession)?.onHostMessagesReturned?(parts.hosts, .undelivered)
+            (previous as? CodexSession)?.onHostMessagesReturned?(parts.hosts, .undelivered)
+            (previous as? AntigravitySession)?.onHostMessagesReturned?(parts.hosts, .undelivered)
         }
         return resumed
     }
@@ -471,7 +485,7 @@ enum AgentLauncher {
             isModelExplicitlyChosen: tab.isModelUserChosen,
             effort: effort,
             environment: HeadlessCommand.environment
-                .merging(LoginShellCommand.plumeEnvironment(taskID: task.id, tabID: tab.cliTabID)) { current, _ in current },
+                .merging(LoginShellCommand.plumeEnvironment(taskID: task.id, tabID: tab.cliTabID, isSubagent: tab.isPlumeSubagent)) { current, _ in current },
             fork: fork,
             sessionID: sessionID,
             addDirectories: AdditionalDirectories.list(
@@ -652,14 +666,13 @@ enum AgentLauncher {
             model: resumeSessionID == nil || tab.isModelUserChosen ? tab.model : nil,
             collaborationMode: tab.codexCollaborationMode,
             permissionProfile: tab.permissionModeRaw,
-            defaultPermissionProfile: tab.isChildSession
-                ? AgentPermissionPreset.codexWorkspace.id : AppSettings.shared.defaultCodexPermissionProfile.id,
+            defaultPermissionProfile: defaultCodexProfile(of: tab).id,
             isChildSession: tab.isChildSession,
             childNotesDirectories: notesDirectories,
             // One app-server runs every headless Codex tab, so the tab's own
             // IDs ride on its thread rather than on the process.
             environment: LoginShellCommand.sharedPlumeEnvironment(),
-            threadEnvironment: LoginShellCommand.plumeEnvironment(taskID: task.id, tabID: tab.cliTabID),
+            threadEnvironment: LoginShellCommand.plumeEnvironment(taskID: task.id, tabID: tab.cliTabID, isSubagent: tab.isPlumeSubagent),
             additionalDirectories: tab.additionalDirectories,
             replaceAdditionalDirectories: !tab.removedAdditionalDirectories.isEmpty
         )

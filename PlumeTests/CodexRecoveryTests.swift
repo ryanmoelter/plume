@@ -473,6 +473,7 @@ struct CodexRecoveryTests {
             result: .object(["turn": .object(["id": .string("t1")])])
         )
         await Task.yield()
+        h.client.receive(#"{"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"t1","status":"failed"}}}"#)
 
         #expect(h.turns.count == 1)
         #expect(session.queuedMessages.map(\.plainText) == ["two"])

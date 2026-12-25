@@ -51,6 +51,7 @@ final class AntigravitySession: AgentSession {
 
     private(set) var queue: [QueuedMessage] = []
     var queuedMessages: [[UserContentBlock]] { queue.map(\.display) }
+    var queuedMessageIDs: [UUID] { queue.map(\.id) }
     private(set) var withdrawnQueuedMessages: [[UserContentBlock]] = []
 
     var mcpServer: PlumeMCPServer?
@@ -63,7 +64,7 @@ final class AntigravitySession: AgentSession {
     private var activeHostsDelivered = false
     private var turnBaselineMessageIDs: Set<String> = []
     @ObservationIgnored var onTurnFinished: ((AgentTurnOutcome) -> Void)?
-    @ObservationIgnored var onHostMessagesReturned: (([HostMessage]) -> Void)?
+    @ObservationIgnored var onHostMessagesReturned: (([HostMessage], HostMessageReturn) -> Void)?
     @ObservationIgnored var onHostMessagesWritten: (([HostMessage]) -> Void)?
     @ObservationIgnored var userMessagePreamble: (() -> HostMessage?)?
 
@@ -184,7 +185,7 @@ final class AntigravitySession: AgentSession {
         do {
             try client.start(
                 workingDirectory: workingDirectory,
-                environment: ACPCommand.environment(taskID: taskID, tabID: cliTabID ?? tabID)
+                environment: ACPCommand.environment(taskID: taskID, tabID: cliTabID ?? tabID, isSubagent: cliTabID.map { $0 != tabID } ?? false)
             )
         } catch {
             Log.agent.error("Antigravity launch failed: \(error.localizedDescription, privacy: .public)")
@@ -519,7 +520,7 @@ final class AntigravitySession: AgentSession {
     }
 
     @discardableResult
-    func removeQueuedMessage(at index: Int) -> [UserContentBlock]? {
+    func removeQueuedMessage(at index: Int, _ reason: HostMessageReturn) -> [UserContentBlock]? {
         guard queue.indices.contains(index) else { return nil }
         let removed = queue.remove(at: index)
         if queue.isEmpty {
@@ -528,8 +529,21 @@ final class AntigravitySession: AgentSession {
         }
         withdrawnQueuedMessages.append(removed.display)
         if !isWorking, !hasPendingParentBrief { workingSince = nil }
-        if !removed.parts.hosts.isEmpty { onHostMessagesReturned?(removed.parts.hosts) }
+        if !removed.parts.hosts.isEmpty { onHostMessagesReturned?(removed.parts.hosts, reason) }
         return removed.parts.userBlocks
+    }
+
+    /// Changes the queued host messages, dropping those `rewrite` returns nil
+    /// for. One left unable to start a turn goes back to the host.
+    func rewriteUnreadHostMessages(_ rewrite: (HostMessage) -> HostMessage?) {
+        let held = queue.rewriteHostMessages(rewrite)
+        if !held.isEmpty { onHostMessagesReturned?(held, .undelivered) }
+    }
+
+    /// The user stopped the agent, so nothing they didn't ask for may run next.
+    private func returnUnaskedMessages() {
+        let unasked = queue.takeUnasked()
+        if !unasked.isEmpty { onHostMessagesReturned?(unasked, .undelivered) }
     }
 
     func canEditQueuedMessage(at index: Int) -> Bool {
@@ -565,8 +579,9 @@ final class AntigravitySession: AgentSession {
         if turn.userBlocks != nil, let preamble = userMessagePreamble?() {
             turn.preamble = [preamble]
         }
-        if turn.display.hasContent {
-            itemStore.recordUserMessage(tabID: tabID, blocks: turn.display)
+        let shown = turn.transcriptBlocks
+        if shown.hasContent {
+            itemStore.recordUserMessage(tabID: tabID, blocks: shown)
         }
         if turn.userBlocks != nil {
             recordFallbackTitleIfNeeded(from: turn.display.plainText)
@@ -632,9 +647,9 @@ final class AntigravitySession: AgentSession {
 
         let stopReason = response.stopReason ?? "end_turn"
         let reply = lastAssistantReplySinceTurnStart()
-        let userTurnFollows = stopReason == "cancelled"
+        let askedTurnFollows = stopReason == "cancelled"
             && (sendsQueueAsOneTurn || hasPendingPlanFeedback)
-            && queue.contains { $0.parts.userBlocks != nil }
+            && queue.contains(where: \.parts.areAskedFor)
         let outcome: AgentTurnOutcome
         switch stopReason {
         case "end_turn":
@@ -642,7 +657,7 @@ final class AntigravitySession: AgentSession {
                 text: reply.text,
                 isError: false,
                 wasInterrupted: false,
-                userTurnFollows: false,
+                askedTurnFollows: false,
                 replyID: reply.id
             )
             StatusEngine.shared.setStatus(.awaitingReply, taskID: taskID, tabID: tabID)
@@ -654,7 +669,7 @@ final class AntigravitySession: AgentSession {
                 text: reply.text,
                 isError: false,
                 wasInterrupted: true,
-                userTurnFollows: userTurnFollows,
+                askedTurnFollows: askedTurnFollows,
                 replyID: reply.id
             )
             StatusEngine.shared.setStatus(.interrupted, taskID: taskID, tabID: tabID)
@@ -664,6 +679,7 @@ final class AntigravitySession: AgentSession {
                 flushQueue()
             } else {
                 queuePaused = true
+                returnUnaskedMessages()
             }
         case "error":
             let errorText = response.errorMessage ?? "Antigravity stopped with an error."
@@ -672,7 +688,7 @@ final class AntigravitySession: AgentSession {
                 text: errorText,
                 isError: true,
                 wasInterrupted: false,
-                userTurnFollows: false,
+                askedTurnFollows: false,
                 replyID: nil
             )
             queuePaused = true
@@ -683,7 +699,7 @@ final class AntigravitySession: AgentSession {
                 text: reply.text,
                 isError: false,
                 wasInterrupted: false,
-                userTurnFollows: false,
+                askedTurnFollows: false,
                 replyID: reply.id
             )
             queuePaused = true
@@ -708,6 +724,7 @@ final class AntigravitySession: AgentSession {
         if isCancellation {
             text = reply.text
             StatusEngine.shared.setStatus(.interrupted, taskID: taskID, tabID: tabID)
+            returnUnaskedMessages()
         } else {
             let message = errorMessage(error)
             lastError = message
@@ -722,7 +739,7 @@ final class AntigravitySession: AgentSession {
             activeHostsDelivered = false
             turnBaselineMessageIDs = []
             if !undelivered.isEmpty {
-                onHostMessagesReturned?(undelivered)
+                onHostMessagesReturned?(undelivered, .undelivered)
             }
             onTurnFinished?(AgentTurnOutcome(
                 text: text,
@@ -731,7 +748,7 @@ final class AntigravitySession: AgentSession {
                 isHostDriven: false,
                 isParentDriven: false,
                 exitedMidTurn: false,
-                userTurnFollows: false,
+                askedTurnFollows: false,
                 replyID: isCancellation ? reply.id : nil
             ))
             return
@@ -741,7 +758,7 @@ final class AntigravitySession: AgentSession {
             text: text,
             isError: !isCancellation,
             wasInterrupted: isCancellation,
-            userTurnFollows: false,
+            askedTurnFollows: false,
             replyID: isCancellation ? reply.id : nil
         )
         onTurnFinished?(outcome)
@@ -1500,7 +1517,7 @@ final class AntigravitySession: AgentSession {
                 isHostDriven: true,
                 isParentDriven: activeHosts.contains(where: \.isFromParent),
                 exitedMidTurn: true,
-                userTurnFollows: false,
+                askedTurnFollows: false,
                 replyID: nil
             )
             activeHosts = []
@@ -1546,7 +1563,7 @@ final class AntigravitySession: AgentSession {
         text: String?,
         isError: Bool,
         wasInterrupted: Bool,
-        userTurnFollows: Bool,
+        askedTurnFollows: Bool,
         replyID: String?
     ) -> AgentTurnOutcome {
         let hasText = text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
@@ -1557,7 +1574,7 @@ final class AntigravitySession: AgentSession {
             isHostDriven: !activeHosts.isEmpty,
             isParentDriven: activeHosts.contains(where: \.isFromParent),
             exitedMidTurn: false,
-            userTurnFollows: userTurnFollows,
+            askedTurnFollows: askedTurnFollows,
             replyID: (!isError && hasText) ? replyID : nil
         )
         activeHosts = []
@@ -1590,7 +1607,7 @@ final class AntigravitySession: AgentSession {
             }
         }
         if !returned.isEmpty {
-            onHostMessagesReturned?(returned)
+            onHostMessagesReturned?(returned, .undelivered)
         }
     }
 

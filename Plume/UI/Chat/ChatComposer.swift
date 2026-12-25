@@ -928,7 +928,7 @@ struct ChatComposer: View, ThemedView {
             return
         }
         var messages: [[UserContentBlock]] = []
-        while let queued = headlessSession.removeQueuedMessage(at: 0) { messages.append(queued) }
+        while let queued = headlessSession.removeQueuedMessage(at: 0, .undelivered) { messages.append(queued) }
         let merged = (messages + [draftBlocks]).mergedIntoOneTurn
         if !merged.isEmpty { dispatch(merged) }
     }

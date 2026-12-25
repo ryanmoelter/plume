@@ -53,6 +53,7 @@ struct PlumeApp: App {
             // when it is built, and keeps that environment for life.
             CLIServer.shared.startIfEnabled()
             CLICommandHandler.shared.modelContext = modelContainer.mainContext
+            QuotaWatchCoordinator.shared.start(in: modelContainer.mainContext)
             GitConfigSettingsImport.runOnce(modelContext: modelContainer.mainContext)
             RemoteReservationLedger.sweepAtLaunch()
             if let socket = CLIServer.shared.socketPath {

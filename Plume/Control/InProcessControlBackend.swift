@@ -786,7 +786,7 @@ final class InProcessControlBackend: ControlBackend {
 
     func injectUsage(_ params: InjectUsageParams) async throws -> InjectUsageResult {
         let result = try UsageInjection.apply(
-            params, store: .shared, settings: .shared, poller: .shared
+            params, store: .shared, settings: .shared, poller: .shared, codex: .shared, antigravity: .shared
         )
         await UsageInjection.settle(NSApp.windows)
         return result

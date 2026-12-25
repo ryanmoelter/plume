@@ -133,6 +133,13 @@ final class AgentSessionManager {
 
     var activeSessionCount: Int { sessions.count }
 
+#if DEBUG
+    /// Holds a session whose transport a test supplies.
+    func debugHold(_ session: any AgentSession) {
+        sessions[session.tabID] = session
+    }
+#endif
+
     /// Pids of every agent this app currently owns. A `claude` process that
     /// looks like Plume's but is absent here outlived a previous run.
     var ownedProcessIdentifiers: Set<pid_t> {

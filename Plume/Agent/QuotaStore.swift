@@ -41,6 +41,8 @@ final class QuotaStore {
     /// window is unaffected.
     @ObservationIgnored private(set) var acceptsUsageReadings: Bool
 
+    @ObservationIgnored var onReading: ((QuotaReadingEvent) -> Void)?
+
     init(defaults: UserDefaults? = nil, now: Date = Date(), acceptsUsageReadings: Bool = true) {
         self.defaults = defaults
         self.now = now
@@ -112,6 +114,15 @@ final class QuotaStore {
 #endif
         persist(next)
         now = date
+        reportRecorded(at: date)
+    }
+
+    /// While a driver's readings stand in, a real one changes no watch.
+    private func reportRecorded(at date: Date) {
+#if DEBUG
+        guard injection == nil else { return }
+#endif
+        onReading?(.recorded(at: date))
     }
 
     private func recordLimit(_ rateLimit: RateLimitInfo) {
@@ -167,6 +178,7 @@ final class QuotaStore {
         next.credit = credit
         next.creditReceivedAt = credit == nil ? nil : date
         persist(next)
+        reportRecorded(at: date)
     }
 
     /// Drops what only `get_usage` reports, for when reading it is
@@ -243,6 +255,7 @@ final class QuotaStore {
             setRejection(RejectedLimit(rejected))
         }
         now = date
+        onReading?(.recorded(at: date))
     }
 
     /// Puts back the real readings an injection covered.
@@ -253,6 +266,7 @@ final class QuotaStore {
             self.snapshot = withoutInjection(snapshot)
         }
         self.injection = nil
+        onReading?(.injectionEnded)
     }
 
     private func withoutInjection(_ snapshot: QuotaSnapshot) -> QuotaSnapshot {
@@ -574,15 +588,19 @@ enum QuotaFreshness {
     /// never reaches a week out, so the day name is unambiguous and reads
     /// faster than a date. Either form carries its own "at", so it follows
     /// "Resets " directly.
-    static func absoluteResetLabel(resetsAt: Date, now: Date) -> String {
+    nonisolated static func absoluteResetLabel(resetsAt: Date, now: Date, timeZone: TimeZone = .current) -> String {
+        var calendar = Calendar.current
+        calendar.timeZone = timeZone
         let formatter = DateFormatter()
         formatter.locale = .current
+        formatter.timeZone = timeZone
         formatter.timeStyle = .short
-        guard !Calendar.current.isDate(resetsAt, inSameDayAs: now) else {
+        guard !calendar.isDate(resetsAt, inSameDayAs: now) else {
             return "at \(formatter.string(from: resetsAt))"
         }
         let weekday = DateFormatter()
         weekday.locale = .current
+        weekday.timeZone = timeZone
         weekday.setLocalizedDateFormatFromTemplate("EEEE")
         return "\(weekday.string(from: resetsAt)) at \(formatter.string(from: resetsAt))"
     }

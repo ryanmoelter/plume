@@ -123,8 +123,10 @@ struct CodexSharedSessionTests {
         #expect(calls.isEmpty)
         let approval = try #require(codex.pendingPermissions.first)
         #expect(approval.toolUseID == "turn-a#start-a")
-        codex.resolve(approval, with: .deny(message: "Declined"))
-        #expect(h.responses.first { $0["id"] == .number(902) }?["result"]?["success"] == .bool(false))
+        codex.resolve(approval, with: .deny(message: PlanResolution.denialMessage(reason: "Check it here")))
+        #expect(h.responses.first { $0["id"] == .number(902) }?["result"] == CodexPresenceTool.result(
+            "The user declined to start this session. The user's reason: Check it here", success: false
+        ))
         #expect(calls.isEmpty)
 
         h.client.receive(#"{"id":903,"method":"item/tool/call","params":{"threadId":"parent","turnId":"turn-a","callId":"start-b","tool":"plume_start_session","arguments":{"title":"Verify report","prompt":"Check the generated report","initiation":"user_asked"}}}"#)
@@ -183,7 +185,8 @@ struct CodexSharedSessionTests {
         }
         try #require(childSession.sessionID == "child")
         #expect(h.newThreadParameters.first?["dynamicTools"]?.arrayValue?.compactMap { $0["name"]?.stringValue } == [
-            "plume_presence", "plume_start_session", "plume_send_message", "plume_dismiss_task", "plume_close_session"
+            "plume_presence", "plume_start_session", "plume_send_message", "plume_dismiss_task", "plume_close_session",
+            "plume_list_agents", "plume_message_agent", "plume_watch_quota", "plume_unwatch_quota"
         ])
         h.client.receive(#"{"method":"turn/started","params":{"threadId":"child","turn":{"id":"user-turn"}}}"#)
 
@@ -203,8 +206,9 @@ struct CodexSharedSessionTests {
         h.client.receive(#"{"id":912,"method":"item/tool/call","params":{"threadId":"child","turnId":"user-turn","callId":"call-912","tool":"plume_start_session","arguments":{"title":"Verify","prompt":"Check the result","initiation":"user_asked","presentation":"subagent"}}}"#)
         let approval = try #require(childSession.pendingPermissions.first)
         #expect(approval.toolUseID == "user-turn#call-912")
-        childSession.resolve(approval, with: .deny(message: "Declined"))
-        #expect(h.responses.first { $0["id"] == .number(912) }?["result"]?["success"] == .bool(false))
+        childSession.resolve(approval, with: .deny(message: PlanResolution.denialMessage(reason: "")))
+        #expect(h.responses.first { $0["id"] == .number(912) }?["result"]
+            == CodexPresenceTool.result("The user declined to start this session.", success: false))
         let dismiss = try await call(913, "plume_dismiss_task", to: "parent", message: "Dismiss")
         #expect(dismiss["result"]?["success"] == .bool(false))
         #expect(parentSession.userMessagePreamble?() == nil)

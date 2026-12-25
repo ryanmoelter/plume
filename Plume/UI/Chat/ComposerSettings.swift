@@ -360,6 +360,8 @@ struct ComposerSettings {
             AgentSessionManager.shared.closeSession(for: tab.id)
         }
         antigravityCatalogs.forget(tabID: tab.id)
+        // Another provider has its own quota.
+        QuotaWatchCoordinator.shared.unwatch(tab)
         tab.provider = provider
         tab.transport = provider.resolvedTransport(preferring: tab.transport)
         tab.model = nil

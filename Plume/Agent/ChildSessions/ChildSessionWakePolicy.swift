@@ -8,36 +8,67 @@ import Foundation
 /// - A message that wakes does not wait for working children: it reaches an
 ///   idle parent `messageDebounce` after it arrived, so a burst of messages
 ///   makes one turn. Every other waking note waiting then goes with it.
+///   Removal notices alone wait that long even when no child works, because
+///   the user may remove several messages in a row.
 /// - A note that does not wake (an interrupted child turn, or a child started
 ///   with `wake_when_done: false`) is held and rides in front of the parent's
 ///   next turn. A turn report replaces the same child's held report; a
 ///   message is never dropped or replaced.
 /// - After the user interrupts the parent, nothing wakes it: every note waits
-///   for the user's next message.
+///   for the user's next message, or for one from the session that started it.
+///   Nothing wakes it while a plan of its waits for the user's answer either.
 nonisolated struct ChildSessionWakePolicy: Equatable {
     struct Note: Equatable {
         enum Kind: Equatable {
             case turnReport
             /// What a child sent with `send_message`.
             case message
+            /// What no child sent: another agent's `plume agent message`,
+            /// or Plume's own text. It waits and wakes as a message does.
+            case fromOutside
         }
 
-        let childID: UUID
+        /// The tab it came from, or nil for Plume's own text.
+        let childID: UUID?
         let text: String
         var kind: Kind = .turnReport
         /// The child's chat message this turn report quotes, if any.
         var replyID: String?
+        /// The quota windows an alert reports on. Empty for any other note.
+        var quotaWindows: Set<String> = []
+        /// Names the note while the chat shows it waiting.
+        var waitingID: UUID?
+        /// False for the only word an agent gets that a session of its own is
+        /// running.
+        var isRemovable = true
+        /// Whether its sender asked that it wake no one.
+        var isQuiet = false
+        /// Whether it tells its reader that the user removed a message of its.
+        var isRemovalNotice = false
+
+        /// Whether it is an alert on none but `windows`, or any alert for nil.
+        func isQuotaAlert(on windows: Set<String>?) -> Bool {
+            !quotaWindows.isEmpty && windows.map(quotaWindows.isSubset(of:)) ?? true
+        }
+
+        func isQuotaAlert(onAnyOf windows: Set<String>) -> Bool { !quotaWindows.isDisjoint(with: windows) }
+
+        /// Whether it goes when the user removes the notes `ids` name.
+        func isRemoved(by ids: Set<UUID>) -> Bool { isRemovable && waitingID.map(ids.contains) ?? false }
     }
 
     /// What decides whether a batch may wake the parent now.
     struct Activity: Equatable {
         var parentIsWorking = false
         var childIsWorking = false
+        /// A finished plan waits for the user's answer, which a turn no one
+        /// asked for would get ahead of.
+        var parentAwaitsPlanAnswer = false
         var now = Date()
     }
 
-    /// How long a waking message waits for others to join its turn while a
-    /// child is working.
+    /// How long a waking message that can't go at once waits for others to
+    /// join its turn.
     static let messageDebounce: TimeInterval = 2
 
     /// A child working longer than this stops holding its parent's wakes, so
@@ -75,11 +106,39 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
         }
         if wakes {
             waking.append(note)
-            if note.kind == .message, messageWaitingSince == nil { messageWaitingSince = activity.now }
+            if note.kind != .turnReport, messageWaitingSince == nil { messageWaitingSince = activity.now }
         } else {
             held.append(note)
         }
         return dueWake(activity)
+    }
+
+    /// Drops the waiting quota alerts on `windows` alone, or all of them for
+    /// nil: a newer alert replaces them, or nothing watches any more.
+    mutating func withdrawQuotaAlerts(on windows: Set<String>?) {
+        drop { $0.isQuotaAlert(on: windows) }
+    }
+
+    /// Drops the waiting notes `ids` name, and returns them.
+    mutating func removeWaiting(_ ids: Set<UUID>) -> [Note] {
+        defer { drop { $0.isRemoved(by: ids) } }
+        return (held + waking).filter { $0.isRemoved(by: ids) }
+    }
+
+    private mutating func drop(where isDropped: (Note) -> Bool) {
+        held.removeAll(where: isDropped)
+        waking.removeAll(where: isDropped)
+        if !waking.contains(where: { $0.kind != .turnReport }) { messageWaitingSince = nil }
+    }
+
+    /// Keeps the waiting quota alerts on any of `windows` from waking the
+    /// parent, which could not run the turn.
+    mutating func holdQuotaAlerts(onAnyOf windows: Set<String>) {
+        let alerts = waking.filter { $0.isQuotaAlert(onAnyOf: windows) }
+        guard !alerts.isEmpty else { return }
+        held += alerts
+        waking.removeAll { $0.isQuotaAlert(onAnyOf: windows) }
+        if !waking.contains(where: { $0.kind != .turnReport }) { messageWaitingSince = nil }
     }
 
     /// The notes to deliver now that the parent's turn has ended, or nil.
@@ -102,12 +161,12 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
         held = notes.filter(isNotSuperseded) + held
     }
 
-    /// Notes taken for a message of the user's that never reached the
-    /// parent go back where they were, so a waking one can still wake it.
-    mutating func userMessageWithdrawn(_ taken: Taken, _ activity: Activity) -> [Note]? {
+    /// Notes taken for a turn that never carried them go back where they
+    /// were, so a waking one can still wake the parent.
+    mutating func notesPutBack(_ taken: Taken, _ activity: Activity) -> [Note]? {
         held = taken.held.filter(isNotSuperseded) + held
         waking = taken.waking.filter(isNotSuperseded) + waking
-        if messageWaitingSince == nil, waking.contains(where: { $0.kind == .message }) {
+        if messageWaitingSince == nil, waking.contains(where: { $0.kind != .turnReport }) {
             messageWaitingSince = activity.now
         }
         return dueWake(activity)
@@ -115,13 +174,18 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
 
     /// Whether `note` is not a turn report older than one already waiting.
     private func isNotSuperseded(_ note: Note) -> Bool {
-        note.kind == .message || !(held + waking).contains { $0.isTurnReport(from: note.childID) }
+        note.kind != .turnReport || !(held + waking).contains { $0.isTurnReport(from: note.childID) }
     }
 
     /// Whether `note` is waiting for the user's next message rather than
     /// for a turn to end.
     func waitsForUser(_ note: Note) -> Bool {
         held.contains(note) || (isInterrupted && waking.contains(note))
+    }
+
+    /// Whether `note` goes out on its own, with no message from the user.
+    func waitsForTurnEnd(_ note: Note) -> Bool {
+        !isInterrupted && waking.contains(note)
     }
 
     /// The notes taken in one go, split by whether they were waking.
@@ -137,9 +201,25 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
         return takeAll()
     }
 
+    /// The session that started this one gave it work again, so notes wake it
+    /// as before.
+    mutating func parentPutToWork() { isInterrupted = false }
+
+    /// The work never arrived, so the interrupt still stands.
+    mutating func parentCouldNotReach() { isInterrupted = true }
+
+    /// The held notes no child sent, for a turn someone other than the user
+    /// starts. None while the tab is interrupted.
+    mutating func takeHeldFromOutside() -> [Note] {
+        guard !isInterrupted else { return [] }
+        defer { held.removeAll { $0.kind == .fromOutside } }
+        return held.filter { $0.kind == .fromOutside }
+    }
+
     private mutating func dueWake(_ activity: Activity) -> [Note]? {
-        guard !isInterrupted, !activity.parentIsWorking, !waking.isEmpty else { return nil }
-        if activity.childIsWorking {
+        guard !isInterrupted, !activity.parentIsWorking, !activity.parentAwaitsPlanAnswer, !waking.isEmpty
+        else { return nil }
+        if activity.childIsWorking || waking.allSatisfy(\.isRemovalNotice) {
             guard let messageWakeDeadline, activity.now >= messageWakeDeadline else { return nil }
         }
         return takeAll().all
@@ -156,7 +236,7 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
 }
 
 nonisolated private extension ChildSessionWakePolicy.Note {
-    func isTurnReport(from child: UUID) -> Bool {
+    func isTurnReport(from child: UUID?) -> Bool {
         kind == .turnReport && childID == child
     }
 }

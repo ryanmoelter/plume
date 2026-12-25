@@ -31,6 +31,7 @@ struct ClaudeQuotaGlyphs: View, ThemedView {
     let now: Date
     let isChecking: Bool
     let ids: IDs
+    var alertTab: TaskTab?
 
     var body: some View {
         if extras.showsFable {
@@ -75,7 +76,7 @@ struct ClaudeQuotaGlyphs: View, ThemedView {
             popoverValue: summary?.lines.joined(separator: "; ") ?? "none"
         ) {
             if let summary {
-                QuotaDetailsPopover(summaries: [summary])
+                QuotaDetailsPopover(summaries: [summary], alertTab: alertTab)
             } else {
                 Text("Fable weekly quota: no reading yet").usagePopoverStyle(typography: typography)
             }

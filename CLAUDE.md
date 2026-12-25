@@ -38,7 +38,7 @@ Plume/
   Models/     SwiftData models, TaskStore (CRUD/ordering), TitleStore, enums
   Ghostty/    GhosttyRuntime, GhosttyConfigLoader, GhosttyThemeResolver, TerminalSession, TerminalTabView, ThemeChrome
   Sessions/   SurfaceManager, LoginShellCommand
-  Agent/      AgentProvider, ClaudeCodeProvider, AgentLauncher, hook plumbing, SessionJSONLReader, Skills/ (BundledSkills, AgentPromptRule), ChildSessions/ (PlumeMCPServer, ChildSessionCoordinator)
+  Agent/      AgentProvider, ClaudeCodeProvider, AgentLauncher, hook plumbing, SessionJSONLReader, Skills/ (BundledSkills, AgentPromptRule), ChildSessions/ (PlumeMCPServer, ChildSessionCoordinator), QuotaAlerts/ (QuotaWatch, QuotaWatchCoordinator)
   Status/     StatusEngine, StatusPersistence
   Workspace/  WorkspaceProvisioner, GitRunner, ProjectRoot (the key Settings ▸ Projects shares with `plume wt`)
   Workspace/Diff/  GitDiffEngine, GitDiffParser, RepositoryWatchScope, ReviewChangeTriage (the review's git side)

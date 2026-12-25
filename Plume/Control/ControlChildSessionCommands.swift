@@ -148,6 +148,31 @@ nonisolated struct ChildSessionProposalsParams: Decodable, Equatable {
     var parent: String?
 }
 
+nonisolated struct AgentMessageWaitParams: Decodable, Equatable {
+    var from: String?
+    var to: String?
+    var text: String?
+    var quiet: Bool?
+    /// A sample quota alert instead of a message, which needs no `from` or `text`.
+    var alert: Bool?
+    var kind: Kind?
+    /// Backs `from` with a fake agent, so what Plume tells it shows in its chat.
+    var fakeSender: Bool?
+
+    enum Kind: String, Decodable {
+        case message
+        /// The turn report of `from`, a child session of `to`.
+        case report
+        /// The note that the user started `from` from a proposal of `to`.
+        case started
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case from, to, text, quiet, alert, kind
+        case fakeSender = "fake_sender"
+    }
+}
+
 nonisolated struct ChildSessionResult: Encodable, Equatable {
     let parentTabID: UUID
     let childTabID: UUID?
@@ -278,6 +303,49 @@ enum ControlChildSessionCommands {
         let parent = try tab(params.parent, in: context)
         let taken = ChildSessionCoordinator.shared.simulateUserMessage(in: parent)
         return ChildSessionResult(parentTabID: parent.id, childTabID: nil, message: taken ?? "")
+    }
+
+    /// Leaves a `plume agent message`, a child session's note or a quota alert
+    /// waiting for `to`, which needs no running turn. The result's parent is the recipient.
+    static func waitAgentMessage(_ params: AgentMessageWaitParams, in context: ModelContext) throws -> ChildSessionResult {
+        let recipient = try tab(params.to, in: context)
+        let isQuiet = params.quiet ?? false
+        let sender: TaskTab?
+        let note: ChildSessionWakePolicy.Note
+        if params.alert == true {
+            sender = nil
+            note = sampleQuotaAlert(for: recipient)
+        } else {
+            let from = try tab(params.from, in: context)
+            sender = from
+            let kind = params.kind ?? .message
+            guard kind == .message || from.parentTabID == recipient.id else {
+                throw ControlError.badParams("kind \(kind.rawValue) needs a child session of the recipient as from")
+            }
+            func text() throws -> String {
+                guard let text = params.text else { throw ControlError.badParams("agent-message.wait needs text") }
+                return text
+            }
+            note = switch kind {
+            case .message: AgentMessaging.note(try text(), from: from, to: recipient, isQuiet: isQuiet)
+            case .report: ChildSessionCoordinator.shared.simulatedReport(try text(), from: from)
+            case .started: ChildSessionCoordinator.shared.simulatedStart(of: from)
+            }
+            if params.fakeSender == true { try ControlFakeAgent.attach(to: from) }
+        }
+        ChildSessionCoordinator.shared.simulateWaiting(note, for: recipient, isQuiet: isQuiet)
+        return ChildSessionResult(parentTabID: recipient.id, childTabID: sender?.id, message: isQuiet ? "held" : "queued")
+    }
+
+    private static func sampleQuotaAlert(for recipient: TaskTab) -> ChildSessionWakePolicy.Note {
+        let alert = QuotaWatch.Alert(
+            windowID: "5h", label: "5h", percent: 90, resetsAt: .now.addingTimeInterval(2 * 60 * 60), threshold: 90
+        )
+        return .init(
+            childID: nil,
+            text: ChildSessionFormats.quotaAlertNote([alert], provider: recipient.provider.quotaName, now: .now),
+            kind: .fromOutside, quotaWindows: [alert.windowID], waitingID: UUID()
+        )
     }
 
     static func propose(_ params: ChildSessionProposeParams, in context: ModelContext) throws -> ChildSessionResult {

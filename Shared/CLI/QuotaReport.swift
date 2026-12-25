@@ -87,7 +87,7 @@ nonisolated struct QuotaReport: Codable, Equatable, Sendable {
         return probe.maximumFractionDigits
     }
 
-    private static func resetSuffix(_ resetsAt: Date?, now: Date, timeZone: TimeZone) -> String {
+    static func resetSuffix(_ resetsAt: Date?, now: Date, timeZone: TimeZone) -> String {
         guard let resetsAt else { return "" }
         guard resetsAt > now else { return ", reset time has passed" }
         let formatter = DateFormatter()

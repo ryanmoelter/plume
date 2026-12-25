@@ -1076,6 +1076,7 @@ enum TaskStore {
         DeviceSessionManager.shared.closeSession(for: tabID)
         DeviceLeaseCoordinator.shared.tabForgotten(tabID)
         VMManager.shared.tabForgotten(tabID)
+        QuotaWatchCoordinator.shared.unwatch(tab)
         ChildSessionCoordinator.shared.tabForgotten(tabID)
         TitleStore.shared.forget(tabID: tabID)
         TabDirectoryStore.shared.forget(tabID: tabID)

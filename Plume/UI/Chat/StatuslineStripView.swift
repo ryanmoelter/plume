@@ -60,6 +60,8 @@ struct StatuslineStripView: View, ThemedView {
     /// on every tab but a headless Claude one.
     let headlessSession: HeadlessSession?
     let compact: CompactAction?
+    /// The tab whose agent the quota popovers can alert, or nil to offer none.
+    let alertTab: TaskTab?
 
     @State private var showingUsage = false
     @State private var showingContext = false
@@ -83,6 +85,7 @@ struct StatuslineStripView: View, ThemedView {
         antigravityCredits: AntigravityCredits? = nil,
         headlessSession: HeadlessSession? = nil,
         compact: CompactAction? = nil,
+        alertTab: TaskTab? = nil,
         quota: QuotaStore = .shared,
         settings: AppSettings = .shared,
         poller: ClaudeUsagePoller = .shared
@@ -101,6 +104,7 @@ struct StatuslineStripView: View, ThemedView {
         self.antigravityCredits = antigravityCredits
         self.headlessSession = headlessSession
         self.compact = compact
+        self.alertTab = alertTab
     }
 
     var body: some View {
@@ -148,7 +152,8 @@ struct StatuslineStripView: View, ThemedView {
                 extras: extras,
                 now: quota.now,
                 isChecking: poller.status == .checking,
-                ids: .statusline
+                ids: .statusline,
+                alertTab: alertTab
             )
         }
     }
@@ -169,7 +174,8 @@ struct StatuslineStripView: View, ThemedView {
                     isStale: isStale,
                     receivedAt: receivedAt,
                     barWidth: StatuslineMeterWidth.shortQuota,
-                    windowLength: QuotaWindowLength.fiveHour
+                    windowLength: QuotaWindowLength.fiveHour,
+                    alertTab: alertTab
                 )
                 .plumeID(AccessibilityID.statuslineFiveHourMeter)
                 .transition(.opacity)
@@ -183,7 +189,8 @@ struct StatuslineStripView: View, ThemedView {
                     isStale: isStale,
                     receivedAt: receivedAt,
                     barWidth: StatuslineMeterWidth.quota,
-                    windowLength: QuotaWindowLength.sevenDay
+                    windowLength: QuotaWindowLength.sevenDay,
+                    alertTab: alertTab
                 )
                 .plumeID(AccessibilityID.statuslineSevenDayMeter)
                 .transition(.opacity)
@@ -287,7 +294,8 @@ struct StatuslineStripView: View, ThemedView {
                 isCreditStale: QuotaFreshness.isCreditStale(quota.snapshot, now: quota.now),
                 antigravityCredits: antigravityCredits,
                 headlessSession: headlessSession,
-                compact: compact
+                compact: compact,
+                alertTab: alertTab
             )
             .environment(\.theme, theme)
         }
@@ -576,6 +584,7 @@ struct StatuslineMeterSegment: View, ThemedView {
     var readingAlignment: HorizontalAlignment = .center
     /// False inside a control that opens its own popover for every meter.
     var isInteractive: Bool = true
+    var alertTab: TaskTab?
 
     var body: some View {
         if isInteractive {
@@ -590,7 +599,7 @@ struct StatuslineMeterSegment: View, ThemedView {
             .accessibilityLabel("\(label) quota")
             .accessibilityValue(summary.lines.joined(separator: ", "))
             .popover(isPresented: $showingDetails) {
-                QuotaDetailsPopover(summaries: [summary])
+                QuotaDetailsPopover(summaries: [summary], alertTab: alertTab)
                     .environment(\.theme, theme)
             }
         } else {
@@ -641,12 +650,17 @@ struct QuotaDetailsPopover: View, ThemedView {
     @Environment(\.theme) var theme
 
     let summaries: [QuotaWindowSummary]
+    var alertTab: TaskTab?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(summaries.enumerated()), id: \.offset) { index, summary in
                 if index > 0 { Divider() }
                 QuotaSummarySection(summary: summary)
+            }
+            if let alertTab {
+                Divider()
+                QuotaAlertToggle(tab: alertTab)
             }
         }
         .usagePopoverStyle(typography: typography)

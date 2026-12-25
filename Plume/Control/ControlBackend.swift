@@ -159,6 +159,10 @@ enum ControlDispatcher {
                 result = .childSession(
                     try ControlChildSessionCommands.takeHeld(params, in: try ControlTabCommands.frontmostContext())
                 )
+            case .waitAgentMessage(let params):
+                result = .childSession(
+                    try ControlChildSessionCommands.waitAgentMessage(params, in: try ControlTabCommands.frontmostContext())
+                )
             case .injectUsage(let params):
                 result = .injectUsage(try await backend.injectUsage(params))
             case .injectTurnEnd(let params):

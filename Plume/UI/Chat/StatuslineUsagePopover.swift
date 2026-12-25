@@ -35,6 +35,7 @@ struct StatuslineUsagePopover: View, ThemedView {
     /// Asked for a fresh breakdown each time the popover opens.
     let headlessSession: HeadlessSession?
     var compact: CompactAction?
+    var alertTab: TaskTab?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -62,6 +63,10 @@ struct StatuslineUsagePopover: View, ThemedView {
             if let antigravityCredits {
                 if !sections.isEmpty || hasContext { Divider() }
                 AntigravityCreditsSection(credits: antigravityCredits)
+            }
+            if let alertTab, !sections.isEmpty || antigravityCredits != nil {
+                Divider()
+                QuotaAlertToggle(tab: alertTab)
             }
         }
         .usagePopoverStyle(typography: typography)

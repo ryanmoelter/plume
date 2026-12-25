@@ -66,6 +66,7 @@ nonisolated struct ControlServerRequest: Decodable {
         case "child-session.close": command = .closeChildSession(try ChildSessionCloseParams(from: decoder))
         case "child-session.message": command = .messageChildSession(try ChildSessionMessageParams(from: decoder))
         case "child-session.take-held": command = .takeHeldChildSessionNotes(try ChildSessionProposalsParams(from: decoder))
+        case "agent-message.wait": command = .waitAgentMessage(try AgentMessageWaitParams(from: decoder))
         case "injectUsage": command = .injectUsage(try InjectUsageParams(from: decoder))
         case "injectTurnEnd": command = .injectTurnEnd(try InjectTurnEndParams(from: decoder))
         case "markTurnCutOff": command = .markTurnCutOff(try MarkTurnCutOffParams(from: decoder))
@@ -144,6 +145,7 @@ nonisolated enum ControlCommand {
     case closeChildSession(ChildSessionCloseParams)
     case messageChildSession(ChildSessionMessageParams)
     case takeHeldChildSessionNotes(ChildSessionProposalsParams)
+    case waitAgentMessage(AgentMessageWaitParams)
     case injectUsage(InjectUsageParams)
     case injectTurnEnd(InjectTurnEndParams)
     case markTurnCutOff(MarkTurnCutOffParams)
@@ -540,8 +542,12 @@ nonisolated enum TaskQuery {
 /// the stream had. Amounts are dollars; an omitted Fable or credit reading is
 /// cleared, while an omitted window or limit keeps what is shown. The
 /// readings never reach disk, but `alwaysShow` sets the real, persisted
-/// setting.
+/// setting. For Codex and Antigravity, only the 5h and 7d windows can be set.
 nonisolated struct InjectUsageParams: Decodable, Equatable {
+    /// An `AgentProviderKind` raw value; Claude without one. A call with no
+    /// reading ends that provider's injection, or every provider's when it
+    /// names none.
+    var provider: String?
     /// 0–1, like the stream's `utilization`.
     var fable: Double?
     var fableResetsInHours: Double?
@@ -577,7 +583,25 @@ nonisolated struct InjectUsageParams: Decodable, Equatable {
             || fiveHour != nil || sevenDay != nil || limitHit != nil
     }
 
+    /// The provider the readings are for.
+    func providerKind() throws -> AgentProviderKind {
+        guard let provider else { return .claudeCode }
+        guard let kind = AgentProviderKind(rawValue: provider) else {
+            throw ControlError.badParams("provider is \(AgentProviderKind.allCases.map(\.rawValue).joined(separator: ", "))")
+        }
+        return kind
+    }
+
+    private var hasClaudeOnlyParams: Bool {
+        fable != nil || fableResetsInHours != nil || creditUsed != nil || creditLimit != nil || creditBalance != nil
+            || creditResetsInDays != nil || isUsingOverage != nil || alwaysShow != nil || limitHit != nil
+            || limitResetsInMinutes != nil
+    }
+
     func validate() throws {
+        if try providerKind() != .claudeCode, hasClaudeOnlyParams {
+            throw ControlError.badParams("only fiveHour, sevenDay, their reset times and clearWindows apply to \(provider ?? "")")
+        }
         for (name, utilization) in [("fable", fable), ("fiveHour", fiveHour), ("sevenDay", sevenDay)] {
             if let utilization, !(0...1).contains(utilization) {
                 throw ControlError.badParams("\(name) is a 0–1 utilization")
