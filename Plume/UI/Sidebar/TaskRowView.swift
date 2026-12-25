@@ -182,7 +182,8 @@ struct TaskRowView: View {
     private func linkedWork(
         _ links: TaskRowDetails.LinkSet,
         in scope: [String?],
-        checkouts: [String: SidebarLinkedWork.Checkout]
+        checkouts: [String: SidebarLinkedWork.Checkout],
+        repositories: [String]
     ) -> SidebarLinkedWork.Result {
         let scoped = Set(scope.compactMap { $0 })
         return SidebarLinkedWork.lines(
@@ -192,7 +193,7 @@ struct TaskRowView: View {
             details: pinnedDetail,
             checkouts: directories.filter(scoped.contains).compactMap { checkouts[$0] },
             otherCheckouts: directories.filter { !scoped.contains($0) }.compactMap { checkouts[$0] },
-            teamKeys: showsLinear ? LinearStore.shared.teamKeys : []
+            teamKeys: showsLinear ? LinearStore.shared.teamKeys(forRepositories: repositories) : []
         )
     }
 
@@ -202,12 +203,18 @@ struct TaskRowView: View {
         checkouts: [String: SidebarLinkedWork.Checkout]
     ) -> (lines: [TaskRowDetails.Line], issueIDs: Set<String>) {
         let tabs = nestedAgentTabs.map(\.item)
-        let parents = TaskRowDetails.parentIndices(of: tabs, topLevel: TaskStore.topLevelAgentTabs(of: task))
+        let topLevel = TaskStore.topLevelAgentTabs(of: task)
+        let parents = TaskRowDetails.parentIndices(of: tabs, topLevel: topLevel)
         let placement = nestedAgentTabs.isEmpty
             ? (task: links.first ?? TaskRowDetails.LinkSet(), agents: [])
             : TaskRowDetails.linkPlacement(links, parents: parents, depths: nestedAgentTabs.map(\.depth))
         if nestedAgentTabs.count <= 1 {
-            let work = linkedWork(placement.task, in: directories, checkouts: checkouts)
+            let work = linkedWork(
+                placement.task,
+                in: directories,
+                checkouts: checkouts,
+                repositories: tabs.first.map(LinearStore.scopeRepositories(of:)) ?? task.tabRepositories
+            )
             let groups = directories.map { directory in
                 var group = group(for: directory)
                 group.pullRequestInLinks = work.shownDirectories.contains(directory)
@@ -222,7 +229,12 @@ struct TaskRowView: View {
             depths: nestedAgentTabs.map(\.depth)
         )
         let (taskWork, agentWork) = TaskRowDetails.pairedWork(placement, sets: links, parents: parents) { links, agent in
-            linkedWork(links, in: [agent.map { scopes.agents[$0] } ?? scopes.task], checkouts: checkouts)
+            linkedWork(
+                links,
+                in: [agent.map { scopes.agents[$0] } ?? scopes.task],
+                checkouts: checkouts,
+                repositories: (agent.map { [tabs[$0]] } ?? topLevel).flatMap(LinearStore.scopeRepositories(of:))
+            )
         }
         let agents = agentGroups(
             for: nestedAgentTabs,

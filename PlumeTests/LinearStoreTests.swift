@@ -751,6 +751,31 @@ struct LinearStoreTests {
         #expect(links.last?.role == .mentioned)
     }
 
+    @Test func aPullRequestNamesNoIssueOfAWorkspaceItsProjectLeavesOut() async throws {
+        let a = FakeLinearWorkspace(orgID: "A", teamKeys: ["PLUME"])
+        let b = FakeLinearWorkspace(orgID: "B", teamKeys: ["ENG"])
+        let store = try await makeHarness([a, b]).store
+        let configuration = ProjectsConfiguration(repositories: [
+            "/a": ProjectSettings(linearOrgIDs: ["A"]),
+            "/b": ProjectSettings(linearOrgIDs: ["B"]),
+            "/none": ProjectSettings(linearOrgIDs: []),
+        ])
+        func named(in repositories: [String]) -> [String] {
+            LinearPullRequestMatcher.adding(
+                [.init(branch: "eng-12-fix"), .init(branch: "plume-3-fix")],
+                to: [],
+                teamKeys: store.teamKeys(forRepositories: repositories, configuration: configuration)
+            ).map(\.identifier)
+        }
+
+        #expect(named(in: ["/a"]) == ["PLUME-3"])
+        #expect(named(in: ["/b"]) == ["ENG-12"])
+        #expect(named(in: ["/none"]).isEmpty)
+        #expect(named(in: ["/a", "/b"]) == ["ENG-12", "PLUME-3"])
+        #expect(named(in: ["/unscoped"]) == ["ENG-12", "PLUME-3"])
+        #expect(named(in: []) == ["ENG-12", "PLUME-3"])
+    }
+
     @Test func aTabsLinksIgnoreEveryOtherTab() async throws {
         let a = FakeLinearWorkspace(orgID: "A", teamKeys: ["PLUME"])
         let harness = try await makeHarness([a])

@@ -355,7 +355,7 @@ struct ChatTabView: View, ThemedView {
         return LinearPullRequestMatcher.adding(
             shownRequests.linearRequests,
             to: LinearStore.shared.links(for: tab, in: task),
-            teamKeys: LinearStore.shared.teamKeys
+            teamKeys: LinearStore.shared.teamKeys(forRepositories: LinearStore.scopeRepositories(of: tab))
         )
     }
 
