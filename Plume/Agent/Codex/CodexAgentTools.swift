@@ -47,12 +47,13 @@ struct CodexAgentTools {
     /// A message that waits for the user.
     struct Approval {
         /// What runs once the user allows it.
-        var call: Call
-        /// What an allowed call answers instead of running.
-        var refusal: String?
-        var description: String?
+        let call: Call
+        /// Names the recipient.
+        let description: String
+        /// The card's rows, by label.
+        let details: [String: JSONValue]
         /// Why the user is asked, when their settings alone don't say.
-        var reason: String?
+        let reason: String?
         let title = "Message another agent"
         let declinedText = "The user declined to send this message."
     }
@@ -165,10 +166,6 @@ struct CodexAgentTools {
         return Int(exactly: number)
     }
 
-    func run(_ approval: Approval) -> PlumeMCPServer.ToolResult {
-        approval.refusal.map { .failure($0) } ?? run(approval.call)
-    }
-
     func run(_ call: Call) -> PlumeMCPServer.ToolResult {
         guard tab.isSessionOpen else { return .failure("This session's tab is closed.") }
         let tabID = tab.cliTabID
@@ -198,25 +195,32 @@ struct CodexAgentTools {
     /// but the caller's own quota alerts.
     func decide(_ call: Call, running: CallerSettings?, selected: CallerSettings) -> Decision {
         guard case .message(let to, let text, let quiet) = call else { return .run(call) }
-        switch Self.messageGate(running: running, selected: selected) {
+        let gate = Self.messageGate(running: running, selected: selected)
+        switch gate {
         case .allow:
             return .run(call)
-        case .allowToLimitedAgent:
+        case .allowToLimitedAgent, .ask:
             // With no agent to reach, running the call only answers why.
-            guard case .success(let recipient) = handler.messageRecipient(to),
-                  AgentMessaging.Obstacle(of: recipient) == nil
-            else { return .run(call) }
-            guard let reason = Self.reasonToAsk(RecipientAccess(of: recipient), of: recipient) else {
-                return .run(.message(to: recipient.id.uuidString, text: text, quiet: quiet))
+            guard let recipient = reachableRecipient(to) else { return .run(call) }
+            // By ID, because a name could mean another agent by the time the user answers.
+            let call = Call.message(to: recipient.id.uuidString, text: text, quiet: quiet)
+            var reason: String?
+            if gate == .allowToLimitedAgent {
+                reason = Self.reasonToAsk(RecipientAccess(of: recipient), of: recipient)
+                if reason == nil { return .run(call) }
             }
-            var approval = approval(to: recipient.id.uuidString, text: text, quiet: quiet)
-            approval.reason = reason
-            return .ask(approval)
-        case .ask:
-            return .ask(approval(to: to, text: text, quiet: quiet))
+            return .ask(approval(of: call, to: recipient, text: text, quiet: quiet, reason: reason))
         case .refuse:
             return .refuse("Codex's approval policy doesn't let this agent ask to leave its sandbox, and this tool needs that approval. Only the user can change it.")
         }
+    }
+
+    /// The agent `reference` names, or nil if sending to it is always refused.
+    private func reachableRecipient(_ reference: String) -> TaskTab? {
+        guard case .success(let recipient) = handler.messageRecipient(reference),
+              recipient.id != tab.cliTabID, AgentMessaging.Obstacle(of: recipient) == nil
+        else { return nil }
+        return recipient
     }
 
     /// The stricter of the running turn's settings and the selected ones, so a
@@ -255,21 +259,15 @@ struct CodexAgentTools {
         }
     }
 
-    private func approval(to: String, text: String, quiet: Bool) -> Approval {
-        // Decided now, because a name could mean another agent by the time the user answers.
-        switch handler.messageRecipient(to) {
-        case .success(let recipient):
-            let task = recipient.task.map { ", in the task “\(TitleStore.shared.displayTitle(for: $0))”" } ?? ""
-            return .init(
-                call: .message(to: recipient.id.uuidString, text: text, quiet: quiet),
-                description: "To “\(TitleStore.shared.chipTitle(for: recipient))”\(task)"
-            )
-        case .failure(let refusal):
-            return .init(
-                call: .message(to: to, text: text, quiet: quiet),
-                refusal: refusal.message(for: .codexTool),
-                description: "No single open agent matches this name or ID, so nothing will be sent."
-            )
-        }
+    private func approval(of call: Call, to recipient: TaskTab, text: String, quiet: Bool, reason: String?) -> Approval {
+        let task = recipient.task.map { ", in the task “\(TitleStore.shared.displayTitle(for: $0))”" } ?? ""
+        var details: [String: JSONValue] = ["Message": .string(text)]
+        if quiet { details["quiet"] = .bool(true) }
+        return .init(
+            call: call,
+            description: "To “\(TitleStore.shared.chipTitle(for: recipient))”\(task)",
+            details: details,
+            reason: reason
+        )
     }
 }

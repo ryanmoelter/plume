@@ -2029,10 +2029,10 @@ final class CodexSession: AgentSession, SideQuestionSession {
             let result = tools.run(call)
             client.respond(to: id, result: CodexPresenceTool.result(result.text, success: !result.isError))
         case .ask(let request):
-            childToolApprovals[key] = .init(declinedText: request.declinedText) { _ in tools.run(request) }
+            childToolApprovals[key] = .init(declinedText: request.declinedText) { _ in tools.run(request.call) }
             enqueue(permission: PendingPermission(
                 id: key, toolName: tool.rawValue, displayName: request.title,
-                input: params["arguments"]?.objectValue ?? [:], description: request.description, decisionReason: request.reason,
+                input: request.details, description: request.description, decisionReason: request.reason,
                 toolUseID: plumeToolUseID(params), agentID: nil, interactive: nil
             ), id: id)
         }

@@ -392,18 +392,42 @@ struct CodexAgentToolsTests {
         #expect(RecipientAccess.leastRestricted([]) == .unknown)
     }
 
-    @Test func aMessageThatCanReachNobodyIsRefusedWithoutACard() throws {
-        let (cody, terminal) = (try agent("Cody", provider: .codex), try agent("TUI"))
-        defer { forget(cody, terminal) }
+    /// Read Only asks about every message that can be sent.
+    @Test(arguments: [":workspace", ":read-only"])
+    func aMessageThatCanReachNobodyIsRefusedWithoutACard(profile: String) throws {
+        let lines = Lines()
+        let (cody, terminal) = (try agent("Cody", provider: .codex), try agent("TUI", lines: lines))
+        let twins = (try agent("Twin", lines: lines), try agent("Twin", lines: lines))
+        defer { forget(cody, terminal, twins.0, twins.1) }
         terminal.transport = .terminal
+        cody.permissionMode = .bypassPermissions
         terminal.permissionMode = .bypassPermissions
-        for name in ["Zed", "TUI", "Cody"] {
-            guard case .run(let call) = decide(from: cody, to: name) else {
+        for (name, refusal) in [
+            ("Zed", "no open agent is called \"Zed\""), (UUID().uuidString, "no open agent"),
+            ("TUI", "it runs in a terminal"), ("Twin", "2 agents are called \"Twin\""), ("Cody", "")
+        ] {
+            let call = CodexAgentTools.Call.message(to: name, text: "Hi", quiet: false)
+            guard case .run(let run) = tools(cody).decide(call, running: settings(profile), selected: settings(profile)) else {
                 Issue.record("\(name) asked")
                 continue
             }
-            #expect(tools(cody).run(call).isError)
+            let result = tools(cody).run(run)
+            #expect(result.isError)
+            #expect(refusal.isEmpty || result.text.contains(refusal))
         }
+        #expect(!lines.all.contains { $0.contains("Hi") })
+    }
+
+    @Test func aPolicyThatNeverAsksRefusesBeforeLookingForTheRecipient() throws {
+        let cody = try agent("Cody", provider: .codex)
+        defer { forget(cody) }
+        let never = settings(":workspace", Self.never)
+        guard case .refuse(let reason) = tools(cody).decide(.message(to: "Zed", text: "Hi", quiet: false), running: never, selected: never)
+        else {
+            Issue.record("Not refused")
+            return
+        }
+        #expect(reason.contains("approval policy"))
     }
 
     @Test func aPlumeSubagentFollowsTheSameRules() throws {
@@ -429,26 +453,11 @@ struct CodexAgentToolsTests {
         #expect(approval.call == .message(to: ben.id.uuidString, text: "Hi", quiet: true))
     }
 
-    @Test func aMessageToNoSingleAgentKeepsTheRefusalFromTheCard() throws {
-        let lines = Lines()
-        let cody = try agent("Cody", provider: .codex)
-        let (one, two) = (try agent("Twin", lines: lines), try agent("Twin", lines: lines))
-        let tools = tools(cody)
-        let unknown = try #require(asked(tools, to: "Zed"))
-        let ambiguous = try #require(asked(tools, to: "Twin"))
-        for approval in [unknown, ambiguous] {
-            #expect(approval.title == "Message another agent")
-            #expect(approval.description == "No single open agent matches this name or ID, so nothing will be sent.")
-        }
-
-        let zed = try agent("Zed", lines: lines)
-        defer { forget(cody, one, two, zed) }
-        two.title = "Other"
-        #expect(tools.run(unknown) == .failure("no open agent is called \"Zed\"; \(AgentCommandSurface.codexTool.listAgents)"))
-        #expect(tools.run(ambiguous).isError)
-        #expect(tools.run(ambiguous).text.hasPrefix("2 agents are called \"Twin\""))
-        #expect(!lines.all.contains { $0.contains("Hi") })
-        #expect(!tools.run(.message(to: "Zed", text: "Hi", quiet: false)).isError)
+    @Test func theCardShowsTheWholeMessageAndNoSecondRecipient() throws {
+        let (cody, ben) = (try agent("Cody", provider: .codex), try agent("Ben"))
+        defer { forget(cody, ben) }
+        #expect(try #require(asked(tools(cody), to: "ben")).details == ["Message": .string("Hi")])
+        #expect(try #require(asked(tools(cody), to: "ben", quiet: true)).details == ["Message": .string("Hi"), "quiet": .bool(true)])
     }
 
     /// The recipient closed while the card waited, and another agent took its ID as a name.
@@ -531,6 +540,8 @@ struct CodexAgentToolsTests {
         let declined = try #require(session.pendingPermissions.first)
         #expect(declined.displayName == "Message another agent")
         #expect(declined.toolUseID == "turn#call-1")
+        #expect(declined.description == "To “Ben”, in the task “Task of Ben”")
+        #expect(declined.input == ["Message": .string("Declined text")])
         session.resolve(declined, with: .deny(message: PlanResolution.denialMessage(reason: " Ask Dan instead ")))
         #expect(server.reply(1)?["result"] == CodexPresenceTool.result(
             "The user declined to send this message. The user's reason: Ask Dan instead", success: false
@@ -544,16 +555,20 @@ struct CodexAgentToolsTests {
         #expect(lines.all.contains { $0.contains("Allowed text") })
         #expect(!lines.all.contains { $0.contains("Declined text") })
 
+        server.call(4, "plume_message_agent", #"{"to":"Nobody","text":"Hi"}"#)
+        #expect(server.reply(4)?["result"]?["success"] == .bool(false))
+        #expect(session.pendingPermissions.isEmpty)
+
         server.call(3, "plume_message_agent", #"{"to":"Ben","text":"From a native subagent"}"#, thread: "other")
         #expect(server.reply(3)?["result"] == nil)
         #expect(session.pendingPermissions.isEmpty)
     }
 
     @Test func aDeniedMessageWithoutAReasonSaysOnlyThat() async throws {
-        let cody = try agent("Cody", provider: .codex)
+        let (cody, ben) = (try agent("Cody", provider: .codex), try agent("Ben"))
         let server = Server(approvalPolicy: "on-request")
         let session = try await start(cody, on: server, profile: .codexWorkspace)
-        defer { session.stop(); forget(cody) }
+        defer { session.stop(); forget(cody, ben) }
         server.call(1, "plume_message_agent", #"{"to":"Ben","text":"Hi"}"#)
         session.resolve(try #require(session.pendingPermissions.first), with: .deny(message: PlanResolution.denialMessage(reason: "")))
         #expect(server.reply(1)?["result"] == CodexPresenceTool.result("The user declined to send this message.", success: false))

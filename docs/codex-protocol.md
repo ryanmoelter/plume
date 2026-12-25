@@ -179,10 +179,11 @@ ending the watch always run, in every profile, policy and plan mode.
 The recipient's own permissions are what limit it. The note only tells it that
 the text is another agent's and gives no permission.
 
-The card names the recipient, and the message goes to that agent even if its name
-changes before the user answers. If no single open agent matches, the card says
-so, and the approved call returns the refusal decided when the card appeared. It
-never looks the name up again. Where no card is due, such a call fails at once.
+The card names the recipient and shows the whole message. The message goes to
+that agent even if its name changes before the user answers. If the message can
+reach nobody, the call fails at once without a card: no single open agent
+matches, the agent runs in a terminal or has no conversation to resume, or the
+sender named itself. Policy `never` still refuses first.
 
 A denied message returns "The user declined to send this message." If the user
 typed a reason, "The user's reason: <reason>" follows. The child-session tools do
