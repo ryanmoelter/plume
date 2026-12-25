@@ -376,10 +376,10 @@ struct ControlChildSessionCommandsTests {
 
         parentSession.onHostMessagesReturned?([
             HostMessage(display: [.text("shown")], wire: [.text("WAKE NOTE")], origin: .notes([wake]))
-        ])
+        ], .withdrawnByUser)
         childSession.onHostMessagesReturned?([
             HostMessage(display: [.text("Run the tests")], wire: [.text("framed")], origin: .fromParent(text: "Run the tests"))
-        ])
+        ], .withdrawnByUser)
 
         let preamble = try #require(parentSession.userMessagePreamble?()?.wire.plainText)
         #expect(preamble.contains("WAKE NOTE"))

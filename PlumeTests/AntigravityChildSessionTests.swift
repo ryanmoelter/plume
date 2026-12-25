@@ -7,11 +7,12 @@ import Testing
 @MainActor
 struct AntigravityChildSessionTests {
     private func makeSession(
-        knobs: FakeACPKnobs = FakeACPKnobs(scenario: .default)
+        knobs: FakeACPKnobs = FakeACPKnobs(scenario: .default),
+        client: ACPClient? = nil
     ) -> (AntigravitySession, AntigravityItemStore) {
         let store = AntigravityItemStore()
         let catalogStore = AntigravityCatalogStore()
-        let client = FakeACPBackend.makeClient(knobs: knobs)
+        let client = client ?? FakeACPBackend.makeClient(knobs: knobs)
         let session = AntigravitySession(
             tabID: UUID(),
             taskID: UUID(),
@@ -43,7 +44,7 @@ struct AntigravityChildSessionTests {
         let alert = HostMessage(display: [.text("shown")], wire: [.text("ALERT")], origin: .outsideNotes([]))
         let brief = HostMessage(display: [.text("shown")], wire: [.text("BRIEF")], origin: .fromParent(text: "BRIEF"))
         var returned: [HostMessage] = []
-        session.onHostMessagesReturned = { returned += $0 }
+        session.onHostMessagesReturned = { messages, _ in returned += messages }
         session.start(workingDirectory: "/tmp/stop-queue")
         await waitForObservedCondition { session.isReady }
         session.submit(text: "Run tests")
@@ -56,6 +57,105 @@ struct AntigravityChildSessionTests {
 
         #expect(returned == [alert])
         #expect(session.queue.map(\.parts) == [[.host(brief)]])
+    }
+
+    // MARK: - A parent's message its child never got
+
+    enum Failure: String, CaseIterable { case handshake, exit, prompt }
+
+    /// A client whose server is ready but takes no prompt.
+    private func clientRefusingPrompts() -> ACPClient {
+        final class Server {
+            var fake = FakeACPServer(knobs: .init())
+            weak var client: ACPClient?
+        }
+        let server = Server()
+        let client = ACPClient { line in
+            guard !line.contains("session\\/prompt"), !line.contains("session/prompt") else { return false }
+            Task { @MainActor in
+                for reply in server.fake.handle(line: line) { server.client?.receive(line: reply) }
+            }
+            return true
+        }
+        server.client = client
+        return client
+    }
+
+    /// The note the parent holds once `change` ran on a child whose queue has
+    /// the parent's message.
+    private func parentsNote(
+        client: ACPClient? = nil, after change: (AntigravitySession, TaskTab) async throws -> Void
+    ) async throws -> String {
+        let context = ModelContext(try ModelContainer(
+            for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),
+            configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
+        ))
+        let task = TaskStore.createTask(in: context, title: "Task", siblings: [])
+        let parent = try #require(task.tabs.first)
+        let child = TaskStore.addChildTab(to: task, parent: parent, in: context)
+        try context.save()
+        let parentSession = HeadlessSession(tabID: parent.id, taskID: task.id)
+        let (childSession, _) = makeSession(client: client)
+        ChildSessionCoordinator.shared.attach(to: parentSession, task: task, tab: parent)
+        ChildSessionCoordinator.shared.attach(to: childSession, tab: child)
+        defer {
+            cleanup(childSession)
+            ChildSessionCoordinator.shared.tabForgotten(child.id)
+            ChildSessionCoordinator.shared.tabForgotten(parent.id)
+        }
+        childSession.submit(QueuedMessage(parts: [.host(
+            HostMessage(display: [.text("Run the tests")], wire: [.text("framed")], origin: .fromParent(text: "Run the tests"))
+        )]))
+        try await change(childSession, child)
+        return try #require(parentSession.userMessagePreamble?()?.wire.plainText)
+    }
+
+    @Test(arguments: Failure.allCases)
+    func aFailedDeliveryIsNotReportedAsARemoval(failure: Failure) async throws {
+        let client = switch failure {
+        case .handshake: FakeACPBackend.makeClient(knobs: .init(failingMethods: ["initialize"]))
+        case .exit: FakeACPBackend.makeClient(knobs: .init())
+        case .prompt: clientRefusingPrompts()
+        }
+        let note = try await parentsNote(client: client) { session, _ in
+            switch failure {
+            case .handshake:
+                session.start(workingDirectory: "/tmp/undelivered")
+            case .exit:
+                session.failBeforeLaunch(status: 1, stderr: "gone")
+            case .prompt:
+                session.start(workingDirectory: "/tmp/undelivered")
+            }
+            await waitForObservedCondition { session.lastError != nil && !session.isWorking }
+        }
+        #expect(note.contains("could not be delivered") && note.contains("has not read it"))
+        #expect(note.contains("Run the tests"))
+        #expect(!note.contains("The user") && !note.contains("Don't send it again"))
+    }
+
+    @Test func aMessageSendNowDropsIsNotReportedAsARemoval() async throws {
+        let note = try await parentsNote { session, _ in session.removeQueuedMessage(at: 0, .undelivered) }
+        #expect(note.contains("could not be delivered") && !note.contains("The user"))
+    }
+
+    @Test func closingAChildTellsTheParentOnce() async throws {
+        let note = try await parentsNote { _, tab in
+            let live = AgentSessionManager.shared.session(for: tab.id, taskID: UUID(), provider: .antigravity)
+            let session = try #require(live as? AntigravitySession)
+            ChildSessionCoordinator.shared.attach(to: session, tab: tab)
+            session.submit(QueuedMessage(parts: [.host(
+                HostMessage(display: [.text("Run the tests")], wire: [.text("framed")], origin: .fromParent(text: "Fix the build"))
+            )]))
+            TaskStore.closeTab(tab, in: try #require(tab.modelContext))
+        }
+        #expect(note.contains("The user closed the session") && note.contains("Fix the build"))
+        #expect(!note.contains("could not be delivered"))
+    }
+
+    @Test func aMessageTheUserRemovesIsReportedAsARemoval() async throws {
+        let note = try await parentsNote { session, _ in session.removeQueuedMessage(at: 0) }
+        #expect(note.contains("The user removed your message to the session"))
+        #expect(note.contains("before its agent read it: \"Run the tests\" Don't send it again unless the user asks you to."))
     }
 
     // MARK: - Provider Capabilities & Request Validation
@@ -213,7 +313,7 @@ struct AntigravityChildSessionTests {
     @Test func removingQueuedMessageAndStopReturnUnsentHostMessages() {
         let (session, _) = makeSession()
         var returned: [[HostMessage]] = []
-        session.onHostMessagesReturned = { returned.append($0) }
+        session.onHostMessagesReturned = { messages, _ in returned.append(messages) }
 
         let first = HostMessage(display: [.text("One")], wire: [.text("One")], origin: .fromParent(text: "One"))
         let second = HostMessage(display: [.text("Two")], wire: [.text("Two")], origin: .fromParent(text: "Two"))

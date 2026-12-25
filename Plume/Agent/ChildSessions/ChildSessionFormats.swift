@@ -293,6 +293,8 @@ nonisolated enum ChildSessionFormats {
         case removed
         /// The user closed the recipient's tab with the message still unread.
         case closed
+        /// The recipient's session failed or stopped before it took the message.
+        case undelivered
     }
 
     /// To the sender of a message its recipient never read.
@@ -302,11 +304,13 @@ nonisolated enum ChildSessionFormats {
         let reminder = switch removal {
         case .removed: "The user removed your message to \(session) before its agent read it: \"\(neutralized(clipped))\" Don't send it again unless the user asks you to."
         case .closed: "The user closed \(session) before it read your message, so it never will: \"\(neutralized(clipped))\""
+        case .undelivered: "Your message to \(session) could not be delivered, and its agent has not read it: \"\(neutralized(clipped))\""
         }
         let name = recipient.name ?? recipient.title
         let (kind, summary): (SideSessionEvent.Kind, String) = switch removal {
         case .removed: (.messageRemoved, clipped)
         case .closed: (.other, "\(name) was closed before it read your message: \(clipped)")
+        case .undelivered: (.other, "This agent's message to \(name) could not be delivered: \(clipped)")
         }
         let event = SideSessionEvent(
             kind: kind, sessionID: recipient.sessionID, name: recipient.name, title: recipient.title, text: summary

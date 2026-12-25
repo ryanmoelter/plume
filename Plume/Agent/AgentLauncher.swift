@@ -306,9 +306,9 @@ enum AgentLauncher {
                 let draft = [DraftStore.shared.draft(forTab: tab.id), written.plainText]
                 DraftStore.shared.setDraft(draft.filter { !$0.isEmpty }.joined(separator: "\n\n"), forTab: tab.id)
             }
-            (previous as? HeadlessSession)?.onHostMessagesReturned?(parts.hosts)
-            (previous as? CodexSession)?.onHostMessagesReturned?(parts.hosts)
-            (previous as? AntigravitySession)?.onHostMessagesReturned?(parts.hosts)
+            (previous as? HeadlessSession)?.onHostMessagesReturned?(parts.hosts, .undelivered)
+            (previous as? CodexSession)?.onHostMessagesReturned?(parts.hosts, .undelivered)
+            (previous as? AntigravitySession)?.onHostMessagesReturned?(parts.hosts, .undelivered)
         }
         return resumed
     }

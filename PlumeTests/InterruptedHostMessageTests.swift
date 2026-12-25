@@ -31,7 +31,7 @@ struct InterruptedHostMessageTests {
         engine.register(tabID: session.tabID, taskID: session.taskID)
         let recorder = Recorder()
         session.debugLineSink = { recorder.lines.append($0) }
-        session.onHostMessagesReturned = { recorder.returned += $0 }
+        session.onHostMessagesReturned = { messages, _ in recorder.returned += messages }
         session.onHostMessagesMissedTurn = { recorder.missed += $0 }
         session.onTurnFinished = { recorder.outcomes.append($0) }
         if let prompt {

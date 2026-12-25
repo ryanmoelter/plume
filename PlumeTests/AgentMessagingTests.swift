@@ -749,6 +749,15 @@ struct AgentMessagingTests {
         #expect(SideSessionEventRow.help(for: closed) == "Show this session")
     }
 
+    @Test func anUndeliveredMessageIsAnEventLineThatNamesNoUser() throws {
+        let recipient = ChildSessionFormats.Participant(sessionID: "6F1C", title: "Fix login", name: nil)
+        let note = ChildSessionFormats.messageRemovedNote(recipient: recipient, text: "Run the tests", .undelivered)
+        #expect(note.contains(#"Your message to the session "Fix login" (6F1C) could not be delivered, and its agent has not read it: "Run the tests""#))
+        let event = try #require(ChildSessionFormats.events(inNotes: note).first)
+        #expect(event.kind == .other && event.sessionID == "6F1C")
+        #expect(event.sentence == "This agent's message to Fix login could not be delivered: Run the tests")
+    }
+
     private func tellsSender(_ recipient: Agent) -> [Bool] {
         waiting(for: recipient).map { coordinator.removalTellsSender(ofWaiting: $0.id, in: recipient.tab) }
     }

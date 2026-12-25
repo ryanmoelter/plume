@@ -92,9 +92,9 @@ final class ChildSessionCoordinator {
         session.userMessagePreamble = { [weak self] in
             self?.takePreamble(forParent: tabID)
         }
-        session.onHostMessagesReturned = { [weak self, weak tab] messages in
+        session.onHostMessagesReturned = { [weak self, weak tab] messages, reason in
             guard let self, let tab, tab.isSessionOpen else { return }
-            self.hostMessagesReturned(messages, by: tab)
+            self.hostMessagesReturned(messages, by: tab, reason)
         }
         session.onHostMessagesDiscarded = { [weak self, weak tab] messages in
             guard let self, let tab, tab.isSessionOpen else { return }
@@ -135,9 +135,9 @@ final class ChildSessionCoordinator {
             guard let self, let tab, tab.isSessionOpen else { return }
             self.hostMessagesMissedTurn(messages, in: tab)
         }
-        session.onHostMessagesReturned = { [weak self, weak tab] messages in
+        session.onHostMessagesReturned = { [weak self, weak tab] messages, reason in
             guard let self, let tab, tab.isSessionOpen else { return }
-            self.hostMessagesReturned(messages, by: tab)
+            self.hostMessagesReturned(messages, by: tab, reason)
             if messages.contains(where: \.isFromParent), let parent = self.parent(of: tab) {
                 self.recheckWake(of: parent)
             }
@@ -174,9 +174,9 @@ final class ChildSessionCoordinator {
             guard let self, let tab, tab.isSessionOpen else { return }
             self.turnFinished(in: tab, outcome: outcome)
         }
-        session.onHostMessagesReturned = { [weak self, weak tab] messages in
+        session.onHostMessagesReturned = { [weak self, weak tab] messages, reason in
             guard let self, let tab, tab.isSessionOpen else { return }
-            self.hostMessagesReturned(messages, by: tab)
+            self.hostMessagesReturned(messages, by: tab, reason)
             if messages.contains(where: \.isFromParent), let parent = self.parent(of: tab) {
                 self.recheckWake(of: parent)
             }
@@ -212,6 +212,8 @@ final class ChildSessionCoordinator {
             let note = ChildSessionFormats.messageRemovedNote(recipient: participant(child), text: text, .closed)
             hold([.init(childID: child.id, text: note, kind: .message, waitingID: UUID())], for: parent)
         }
+        // Stopping it hands the same messages back.
+        (session as? AntigravitySession)?.onHostMessagesReturned = nil
         recheckWake(of: parent, excluding: child.id)
     }
 
@@ -1103,9 +1105,9 @@ final class ChildSessionCoordinator {
     /// Notes the user took off the parent's queue are held for its next
     /// turn, whoever starts it. Notes that rode a message the user withdrew
     /// go back as they were, so a waking one still wakes the parent. A
-    /// parent's message taken off a child's queue goes back to the parent as
-    /// a held note saying so.
-    private func hostMessagesReturned(_ messages: [HostMessage], by tab: TaskTab) {
+    /// parent's message goes back to the parent as a held note that gives
+    /// `reason`.
+    private func hostMessagesReturned(_ messages: [HostMessage], by tab: TaskTab, _ reason: HostMessageReturn) {
         guard tabRemovingForUser != tab.id else { return hostMessagesDiscarded(messages, by: tab) }
         recordReplies(in: messages, sent: false, toParent: tab)
         for message in messages {
@@ -1116,7 +1118,11 @@ final class ChildSessionCoordinator {
                 putBack(taken, for: tab)
             case .fromParent(let text):
                 guard let parent = parent(of: tab) else { continue }
-                let note = ChildSessionFormats.messageRemovedNote(recipient: participant(tab), text: text)
+                let removal: ChildSessionFormats.Removal = switch reason {
+                case .withdrawnByUser: .removed
+                case .undelivered: .undelivered
+                }
+                let note = ChildSessionFormats.messageRemovedNote(recipient: participant(tab), text: text, removal)
                 hold([.init(childID: tab.id, text: note, kind: .message, waitingID: UUID())], for: parent)
             case nil:
                 break
@@ -1206,7 +1212,7 @@ final class ChildSessionCoordinator {
     private func hostMessagesMissedTurn(_ messages: [HostMessage], in tab: TaskTab) {
         for message in messages {
             guard case .outsideNotes(let notes, let wakes) = message.origin else {
-                hostMessagesReturned([message], by: tab)
+                hostMessagesReturned([message], by: tab, .undelivered)
                 continue
             }
             putBack(wakes ? .init(waking: notes) : .init(held: notes), for: tab)

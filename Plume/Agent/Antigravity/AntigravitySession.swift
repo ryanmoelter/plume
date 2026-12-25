@@ -64,7 +64,7 @@ final class AntigravitySession: AgentSession {
     private var activeHostsDelivered = false
     private var turnBaselineMessageIDs: Set<String> = []
     @ObservationIgnored var onTurnFinished: ((AgentTurnOutcome) -> Void)?
-    @ObservationIgnored var onHostMessagesReturned: (([HostMessage]) -> Void)?
+    @ObservationIgnored var onHostMessagesReturned: (([HostMessage], HostMessageReturn) -> Void)?
     @ObservationIgnored var onHostMessagesWritten: (([HostMessage]) -> Void)?
     @ObservationIgnored var userMessagePreamble: (() -> HostMessage?)?
 
@@ -520,7 +520,7 @@ final class AntigravitySession: AgentSession {
     }
 
     @discardableResult
-    func removeQueuedMessage(at index: Int) -> [UserContentBlock]? {
+    func removeQueuedMessage(at index: Int, _ reason: HostMessageReturn) -> [UserContentBlock]? {
         guard queue.indices.contains(index) else { return nil }
         let removed = queue.remove(at: index)
         if queue.isEmpty {
@@ -529,7 +529,7 @@ final class AntigravitySession: AgentSession {
         }
         withdrawnQueuedMessages.append(removed.display)
         if !isWorking, !hasPendingParentBrief { workingSince = nil }
-        if !removed.parts.hosts.isEmpty { onHostMessagesReturned?(removed.parts.hosts) }
+        if !removed.parts.hosts.isEmpty { onHostMessagesReturned?(removed.parts.hosts, reason) }
         return removed.parts.userBlocks
     }
 
@@ -537,13 +537,13 @@ final class AntigravitySession: AgentSession {
     /// for. One left unable to start a turn goes back to the host.
     func rewriteUnreadHostMessages(_ rewrite: (HostMessage) -> HostMessage?) {
         let held = queue.rewriteHostMessages(rewrite)
-        if !held.isEmpty { onHostMessagesReturned?(held) }
+        if !held.isEmpty { onHostMessagesReturned?(held, .undelivered) }
     }
 
     /// The user stopped the agent, so nothing they didn't ask for may run next.
     private func returnUnaskedMessages() {
         let unasked = queue.takeUnasked()
-        if !unasked.isEmpty { onHostMessagesReturned?(unasked) }
+        if !unasked.isEmpty { onHostMessagesReturned?(unasked, .undelivered) }
     }
 
     func canEditQueuedMessage(at index: Int) -> Bool {
@@ -739,7 +739,7 @@ final class AntigravitySession: AgentSession {
             activeHostsDelivered = false
             turnBaselineMessageIDs = []
             if !undelivered.isEmpty {
-                onHostMessagesReturned?(undelivered)
+                onHostMessagesReturned?(undelivered, .undelivered)
             }
             onTurnFinished?(AgentTurnOutcome(
                 text: text,
@@ -1607,7 +1607,7 @@ final class AntigravitySession: AgentSession {
             }
         }
         if !returned.isEmpty {
-            onHostMessagesReturned?(returned)
+            onHostMessagesReturned?(returned, .undelivered)
         }
     }
 

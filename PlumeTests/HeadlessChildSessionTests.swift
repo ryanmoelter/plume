@@ -265,7 +265,7 @@ struct HeadlessChildSessionTests {
     @Test func removingAQueuedHostMessageHandsItBackToTheHost() throws {
         let (session, recorder) = makeSession()
         var returned: [HostMessage] = []
-        session.onHostMessagesReturned = { returned += $0 }
+        session.onHostMessagesReturned = { messages, _ in returned += messages }
         session.submit(text: "typed")
         session.submitFromHost(blocks: [.text("wire")], display: [.text("same")], origin: .fromParent(text: "same"))
 
@@ -282,7 +282,7 @@ struct HeadlessChildSessionTests {
     @Test func identicalTextFromTheHostAndTheUserKeepsEachRole() throws {
         let (session, recorder) = makeSession()
         var returned: [HostMessage] = []
-        session.onHostMessagesReturned = { returned += $0 }
+        session.onHostMessagesReturned = { messages, _ in returned += messages }
         session.submit(text: "first")
         session.submit(text: "same")
         session.submitFromHost(blocks: [.text("wire")], display: [.text("same")])
@@ -302,7 +302,7 @@ struct HeadlessChildSessionTests {
     @Test func withdrawingTheOnlyHostMessageInATurnLeavesItUserDriven() throws {
         let (session, recorder) = makeSession()
         var returned: [HostMessage] = []
-        session.onHostMessagesReturned = { returned += $0 }
+        session.onHostMessagesReturned = { messages, _ in returned += messages }
         var handedBack: [UserContentBlock]? = [.text("unset")]
         session.submit(text: "typed")
         session.submitFromHost(blocks: [.text("wire")], display: [.text("shown")], origin: .fromParent(text: "shown"))
@@ -461,7 +461,7 @@ struct HeadlessChildSessionTests {
         var notes = ["OLD", "NEW"]
         session.userMessagePreamble = { notes.isEmpty ? nil : Self.note(notes.removeFirst()) }
         var returned: [HostMessage] = []
-        session.onHostMessagesReturned = { returned += $0 }
+        session.onHostMessagesReturned = { messages, _ in returned += messages }
         session.submitFromHost(blocks: [.text("host")])
         session.sendNow(appending: [.text("first")])
         let delivering = try #require(session.deliveringMessages.first)

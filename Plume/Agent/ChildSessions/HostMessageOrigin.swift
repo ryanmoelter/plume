@@ -14,6 +14,14 @@ enum HostMessageOrigin: Equatable {
     case fromParent(text: String)
 }
 
+/// Why a session hands back host messages its agent never read.
+enum HostMessageReturn {
+    /// The user took them off the queue or withdrew them.
+    case withdrawnByUser
+    /// The session failed or stopped first, or had no turn to put them in.
+    case undelivered
+}
+
 extension HostMessage {
     /// Notes as a message of their own. The wake footer talks about the
     /// recipient's child sessions, so notes from elsewhere alone get none.

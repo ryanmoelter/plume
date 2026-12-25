@@ -134,7 +134,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
     var hasPendingParentBrief: Bool { !hasExited && !isReady && unreadHostMessages.contains(where: \.isFromParent) }
     private(set) var workingSince: Date?
     @ObservationIgnored var onTurnFinished: ((AgentTurnOutcome) -> Void)?
-    @ObservationIgnored var onHostMessagesReturned: (([HostMessage]) -> Void)?
+    @ObservationIgnored var onHostMessagesReturned: (([HostMessage], HostMessageReturn) -> Void)?
     /// Handed the messages the turn ended without taking, before it reports.
     @ObservationIgnored var onHostMessagesMissedTurn: (([HostMessage]) -> Void)?
     /// Told when host messages, preambles included, reach app-server.
@@ -916,7 +916,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         if isWorking {
             hostMessagesAwaitingToolCall.insert(message, at: 0)
         } else if hasExited, exitStatus == nil {
-            returnToHost([message])
+            returnToHost([message], .undelivered)
         } else {
             onHostMessagesMissedTurn?([message])
         }
@@ -935,11 +935,11 @@ final class CodexSession: AgentSession, SideQuestionSession {
     func rewriteUnreadHostMessages(_ rewrite: (HostMessage) -> HostMessage?) {
         hostMessagesAwaitingToolCall = hostMessagesAwaitingToolCall.compactMap(rewrite)
         hostMessageBeingSteered = hostMessageBeingSteered.flatMap(rewrite)
-        returnToHost(queue.rewriteHostMessages(rewrite))
+        returnToHost(queue.rewriteHostMessages(rewrite), .undelivered)
     }
 
-    private func returnToHost(_ messages: [HostMessage]) {
-        if !messages.isEmpty { onHostMessagesReturned?(messages) }
+    private func returnToHost(_ messages: [HostMessage], _ reason: HostMessageReturn) {
+        if !messages.isEmpty { onHostMessagesReturned?(messages, reason) }
     }
 
     private func steerTurn(
@@ -1084,7 +1084,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
               !queue.isEmpty
         else { return }
         if planProposal != nil, !sendsQueueAsOneTurn {
-            returnToHost(queue.takeUnasked())
+            returnToHost(queue.takeUnasked(), .undelivered)
             guard !queue.isEmpty else { return }
         }
         let next = sendsQueueAsOneTurn ? takeQueueAsOneTurn() : queue.removeFirst().parts
@@ -1128,7 +1128,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         pendingTurnStartSequence = nil
         if let failure = error as? CodexAppServerClient.Failure, failure == .notRunning {
             queue.insert(QueuedMessage(parts: turn.parts), at: 0)
-            if !turn.preamble.isEmpty { onHostMessagesReturned?(turn.preamble) }
+            if !turn.preamble.isEmpty { onHostMessagesReturned?(turn.preamble, .undelivered) }
         }
         // Once the request was written, a transport failure cannot tell us
         // whether Codex accepted it. Never put the text back in the queue and
@@ -1138,12 +1138,12 @@ final class CodexSession: AgentSession, SideQuestionSession {
     }
 
     @discardableResult
-    func removeQueuedMessage(at index: Int) -> [UserContentBlock]? {
+    func removeQueuedMessage(at index: Int, _ reason: HostMessageReturn) -> [UserContentBlock]? {
         guard queue.indices.contains(index) else { return nil }
         let message = queue.remove(at: index)
         withdrawnQueuedMessages.append(message.display)
         if !isWorking, !hasPendingParentBrief { workingSince = nil }
-        if !message.parts.hosts.isEmpty { onHostMessagesReturned?(message.parts.hosts) }
+        if !message.parts.hosts.isEmpty { onHostMessagesReturned?(message.parts.hosts, reason) }
         return message.parts.userBlocks
     }
 
@@ -1216,7 +1216,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         }
         let unsent = hostMessagesAwaitingToolCall
         hostMessagesAwaitingToolCall = []
-        returnToHost(unsent)
+        returnToHost(unsent, .undelivered)
         workingSince = nil
         pendingTurnStartSequence = nil
         pendingPermissions.removeAll()
@@ -1844,7 +1844,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         case "interrupted":
             StatusEngine.shared.setStatus(.interrupted, taskID: taskID, tabID: tabID)
             queuePaused = !sendsQueueAsOneTurn
-            if queuePaused { returnToHost(queue.takeUnasked()) }
+            if queuePaused { returnToHost(queue.takeUnasked(), .undelivered) }
             if pendingTurnStartSequence == nil { flushQueue() }
         default:
             StatusEngine.shared.setStatus(.awaitingReply, taskID: taskID, tabID: tabID)
@@ -2367,7 +2367,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         detachedProcesses?.stop()
         CodexSubagentStore.shared.connectionClosed(tabID: tabID)
         reportMissedTurn()
-        if isStopping { returnToHost(queue.takeUnasked()) }
+        if isStopping { returnToHost(queue.takeUnasked(), .undelivered) }
         hasExited = true
         exitStatus = status
         isWorking = false

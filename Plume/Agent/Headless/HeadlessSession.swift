@@ -393,7 +393,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     @ObservationIgnored private var unsentPreamble: [HostMessage] = []
     /// Handed host messages the user took off the queue or withdrew, which
     /// never reach the composer.
-    @ObservationIgnored var onHostMessagesReturned: (([HostMessage]) -> Void)?
+    @ObservationIgnored var onHostMessagesReturned: (([HostMessage], HostMessageReturn) -> Void)?
     /// Handed host messages `discardDeliveringMessage` dropped, once the
     /// model can no longer read them.
     @ObservationIgnored var onHostMessagesDiscarded: (([HostMessage]) -> Void)?
@@ -782,9 +782,9 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         onHostMessagesMissedTurn?(messages)
     }
 
-    private func returnToHost(_ messages: [HostMessage]) {
+    private func returnToHost(_ messages: [HostMessage], _ reason: HostMessageReturn) {
         guard !messages.isEmpty else { return }
-        onHostMessagesReturned?(messages)
+        onHostMessagesReturned?(messages, reason)
     }
 
     /// Starts a turn carrying `messages`. False puts them back in the queue,
@@ -864,11 +864,11 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// the host instead. Nil when the index is out of range or the message
     /// holds nothing the user wrote.
     @discardableResult
-    func removeQueuedMessage(at index: Int) -> [UserContentBlock]? {
+    func removeQueuedMessage(at index: Int, _ reason: HostMessageReturn) -> [UserContentBlock]? {
         guard queue.indices.contains(index) else { return nil }
         let removed = queue.remove(at: index)
         withdrawnQueuedMessages.append(removed.display)
-        returnToHost(removed.parts.hosts)
+        returnToHost(removed.parts.hosts, reason)
         return removed.parts.userBlocks
     }
 
@@ -963,7 +963,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
                 deliveringMessages[index].turn = OutgoingTurn(parts: parts, preamble: message.turn.preamble)
             }
         }
-        returnToHost(held)
+        returnToHost(held, .undelivered)
     }
 
     private func takeMessagesAwaitingToolCall() -> [HostMessage] {
@@ -1041,8 +1041,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         let startingATurn = wasInterrupted ? [] : waiting.filter(\.mayStartTurn)
         queue.insert(contentsOf: startingATurn.map { QueuedMessage(parts: [.host($0)]) }, at: 0)
         requeue(delivering: messages)
-        returnToHost(waiting.filter { !startingATurn.contains($0) })
-        if wasInterrupted { returnToHost(queue.takeUnasked()) }
+        returnToHost(waiting.filter { !startingATurn.contains($0) }, .undelivered)
+        if wasInterrupted { returnToHost(queue.takeUnasked(), .undelivered) }
     }
 
     private func requeue(delivering messages: [DeliveringMessage]) {
@@ -1062,7 +1062,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         }
         deliveringMessages = []
         discardedMessageIDs = []
-        returnToHost(discarded.flatMap(\.turn.preamble) + stopped)
+        returnToHost(discarded.flatMap(\.turn.preamble) + stopped, .undelivered)
         reportDiscarded(discarded.filter { $0.state != .absorbed }.flatMap(\.turn.hosts))
     }
 
@@ -1128,7 +1128,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         let awaiting = HostMessageTally.min(withdrawn, hostMessagesAwaitingTurn)
         hostMessagesAwaitingTurn -= awaiting
         turnHostMessages -= withdrawn - awaiting
-        returnToHost(message.turn.preamble + (isDiscarded ? [] : message.turn.hosts))
+        returnToHost(message.turn.preamble + (isDiscarded ? [] : message.turn.hosts), .withdrawnByUser)
         if isDiscarded { reportDiscarded(message.turn.hosts) }
         completion(message.turn.userBlocks)
         // Nothing is left for the CLI to run after the `result` it already sent.
@@ -2256,7 +2256,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         retireSentMessagesAfterGrace()
         // Before the queue moves on, so they can ride its next message.
         reportMissedTurn(takeMessagesAwaitingToolCall())
-        if wasInterrupted { returnToHost(queue.takeUnasked()) }
+        if wasInterrupted { returnToHost(queue.takeUnasked(), .undelivered) }
         var outcome = outcome(of: result)
         let endedHostMessages = turnHostMessages
         turnHostMessages = HostMessageTally()
