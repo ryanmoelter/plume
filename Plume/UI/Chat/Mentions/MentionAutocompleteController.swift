@@ -87,8 +87,6 @@ final class MentionAutocompleteController: ComposerAutocompleteHandler {
     /// Called with the reference an accepted row leaves and what it names,
     /// before `onAccept`.
     @ObservationIgnored var onResolve: (MentionReference.Kind, ResolvedMention) -> Void = { _, _ in }
-    /// Called each time a query's every source has answered. For tests.
-    @ObservationIgnored var didSettle: (() -> Void)?
     /// Called when a superseded query's results arrive and are dropped. For
     /// tests.
     @ObservationIgnored var didDiscard: (() -> Void)?
@@ -338,7 +336,6 @@ final class MentionAutocompleteController: ComposerAutocompleteHandler {
             abandoned = (query.triggerLocation, query.text)
             close()
         }
-        didSettle?()
     }
 
     private func publish() {

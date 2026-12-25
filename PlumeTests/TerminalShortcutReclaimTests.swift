@@ -39,7 +39,7 @@ import Testing
             state = TerminalViewState(configSource: .generated(config))
             state.configuration = TerminalSurfaceOptions(
                 workingDirectory: NSTemporaryDirectory(),
-                command: "/bin/sh -c 'sleep 30; true'"
+                command: "/bin/sh -c 'sleep 600; true'"
             )
             let host = NSHostingView(rootView: TerminalSurfaceView(context: state))
             host.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
@@ -57,14 +57,13 @@ import Testing
 
         /// Focuses the terminal's view once the surface has put one in the
         /// window, which a loaded machine can take seconds to do. Nil if none
-        /// appears by the deadline.
+        /// appears in 200 polls, about 20 seconds without a stall.
         func waitForFocus() async throws -> NSView? {
-            let deadline = ContinuousClock.now + .seconds(20)
-            while true {
+            for _ in 0..<200 {
                 if let view = focusTerminalView(), window.firstResponder === view { return view }
-                if ContinuousClock.now >= deadline { return focusTerminalView() }
                 try await Task.sleep(for: .milliseconds(100))
             }
+            return focusTerminalView()
         }
 
         /// The deepest view that accepts first responder — the terminal's own
@@ -180,21 +179,22 @@ import Testing
     /// Whatever the answer, the monitor has already had its turn by then; this
     /// documents how much the monitor is actually saving.
     @Test func focusedSurfaceConsumesBoundOptionChordsWithoutTheMonitor() async throws {
+        try requireAwakeDisplay()
         let terminal = FocusedTerminal(config: Self.optionJBound)
         defer { terminal.close() }
 
         let focused = try await terminal.waitForFocus()
         #expect(focused != nil, "no view in the terminal hierarchy accepted first responder")
 
-        // Offered until the surface takes it or the deadline passes, since a
-        // surface that has not finished coming up declines every chord.
+        // Offered up to 50 times, since a surface that has not finished coming
+        // up declines every chord.
         let optionJ = keyDown("j", flags: [.option], in: terminal.window)
         var consumedBySurface = false
-        let deadline = ContinuousClock.now + .seconds(10)
-        while !consumedBySurface, ContinuousClock.now < deadline {
+        for _ in 0..<50 where !consumedBySurface {
             consumedBySurface = terminal.window.contentView?.performKeyEquivalent(with: optionJ) ?? false
             if !consumedBySurface { try await Task.sleep(for: .milliseconds(200)) }
         }
+        if !consumedBySurface { try requireAwakeDisplay() }
 
         // A surface whose config binds ⌥J claims it for itself, which is
         // exactly why the binding cannot rely on menu dispatch alone: by the

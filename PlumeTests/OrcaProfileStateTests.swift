@@ -247,7 +247,7 @@ struct OrcaProfileStateTests {
     @Test func aProcessWithAChildHasChildProcesses() throws {
         let child = Process()
         child.executableURL = URL(fileURLWithPath: "/bin/sleep")
-        child.arguments = ["5"]
+        child.arguments = ["600"]
         try child.run()
         defer { child.terminate() }
         #expect(OrcaRunningState.hasChildProcesses(getpid()))

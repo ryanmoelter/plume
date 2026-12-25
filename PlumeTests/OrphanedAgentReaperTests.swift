@@ -124,7 +124,7 @@ struct AgentProcessCloseOnExecTests {
         for await line in lines where line.contains("ready") { break }
 
         var inheritor: pid_t = 0
-        let arguments = ["/bin/sleep", "30"]
+        let arguments = ["/bin/sleep", "600"]
         var argv: [UnsafeMutablePointer<CChar>?] = arguments.map { strdup($0) } + [nil]
         defer { argv.forEach { free($0) } }
         #expect(posix_spawn(&inheritor, "/bin/sleep", nil, nil, &argv, environ) == 0)

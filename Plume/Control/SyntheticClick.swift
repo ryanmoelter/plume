@@ -84,20 +84,21 @@ enum SyntheticClick {
             // common modes; a sleeping task would never resume to post them.
             installWindowHook()
             let runner = FollowUpRunner(followUps)
-            directDelivery = DirectDelivery(eventNumber: down.eventNumber, view: view)
+            directDeliveries[down.eventNumber] = DirectDelivery(view: view)
             runner.schedule()
             let start = ContinuousClock.now
             NSApp.postEvent(down, atStart: false)
             let remaining = total - (ContinuousClock.now - start)
             if remaining > .zero { try? await Task.sleep(for: remaining) }
             // A busy run loop can dequeue the mouse-down late; returning first
-            // would let it land after the caller's next step.
+            // would let it land after the caller's next step. Past the deadline
+            // the delivery stays pending, or a later mouse-down would be spent
+            // on making the window key.
             let deadline = ContinuousClock.now + .seconds(2)
-            while directDelivery != nil, ContinuousClock.now < deadline {
+            while directDeliveries[down.eventNumber] != nil, ContinuousClock.now < deadline {
                 try? await Task.sleep(for: .milliseconds(10))
             }
             runner.flush()
-            directDelivery = nil
         } else {
             NSApp.postEvent(down, atStart: false)
             for followUp in followUps {
@@ -113,11 +114,11 @@ enum SyntheticClick {
     /// monitor, as a real click does; only the window's own first-click
     /// handling is skipped.
     private struct DirectDelivery {
-        let eventNumber: Int
-        let view: NSView
+        weak var view: NSView?
     }
 
-    private static var directDelivery: DirectDelivery?
+    /// Keyed by the mouse-down's event number.
+    private static var directDeliveries: [Int: DirectDelivery] = [:]
     private static var nextEventNumber = 4242
 
     /// The view that accepts first mouse for the mouse-down being handled.
@@ -128,11 +129,9 @@ enum SyntheticClick {
     /// `event`. True when the event is the pending mouse-down, whose view now
     /// accepts first mouse until `finishDelivery()`.
     fileprivate static func beginDelivery(_ event: NSEvent, in window: NSWindow) -> Bool {
-        guard event.type == .leftMouseDown, let pending = directDelivery,
-              event.eventNumber == pending.eventNumber, pending.view.window === window
+        guard event.type == .leftMouseDown, let pending = directDeliveries.removeValue(forKey: event.eventNumber),
+              let view = pending.view, view.window === window
         else { return false }
-        directDelivery = nil
-        let view = pending.view
         if view.acceptsFirstResponder, window.firstResponder !== view { window.makeFirstResponder(view) }
         acceptFirstMouse(in: view)
         firstMouseView = view

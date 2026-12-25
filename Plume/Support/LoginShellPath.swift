@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// The PATH the user's terminals see. A GUI-launched app inherits only the
 /// launchd PATH, so tools the user's shell profile puts on it are invisible.
@@ -14,9 +15,10 @@ nonisolated enum LoginShellPath {
         shell: String = "/bin/zsh",
         environment: [String: String] = ProcessInfo.processInfo.environment,
         timeout: TimeInterval = 5,
-        fallback: [String] = fallbackDirectories()
+        fallback: [String] = fallbackDirectories(),
+        scheduler: any TimeoutScheduler = DispatchTimeoutScheduler(clock: .wall, queue: BlockingWork.timers)
     ) -> [String] {
-        guard let output = run(shell: shell, environment: environment, timeout: timeout),
+        guard let output = run(shell: shell, environment: environment, timeout: timeout, scheduler: scheduler),
               let path = parse(output)
         else { return fallback }
         return path.split(separator: ":").map(String.init)
@@ -52,7 +54,12 @@ nonisolated enum LoginShellPath {
     /// holds the pipe open. The shell leads its own process group, and the
     /// whole group is killed afterwards: an interactive zsh ignores SIGTERM,
     /// and its background jobs would otherwise outlive every read.
-    private static func run(shell: String, environment: [String: String], timeout: TimeInterval) -> String? {
+    private static func run(
+        shell: String,
+        environment: [String: String],
+        timeout: TimeInterval,
+        scheduler: any TimeoutScheduler
+    ) -> String? {
         var descriptors: [Int32] = [0, 0]
         guard pipe(&descriptors) == 0 else { return nil }
         let (readEnd, writeEnd) = (descriptors[0], descriptors[1])
@@ -65,10 +72,12 @@ nonisolated enum LoginShellPath {
         close(writeEnd)
 
         var output = Data()
-        let deadline = Date().addingTimeInterval(timeout)
+        let timedOut = Mutex(false)
+        let cancelTimeout = scheduler.schedule(after: .seconds(timeout)) { timedOut.withLock { $0 = true } }
+        defer { cancelTimeout() }
         var exited = false
         var reachedEOF = false
-        while !exited, Date() < deadline {
+        while !exited, !timedOut.withLock({ $0 }) {
             exited = hasExited(pid)
             var poller = pollfd(fd: readEnd, events: Int16(POLLIN), revents: 0)
             _ = poll(&poller, reachedEOF ? 0 : 1, exited ? 0 : 50)

@@ -16,7 +16,7 @@ struct VMCloneLockTests {
     func withOtherProcess(_ body: (pid_t) throws -> Void) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sleep")
-        process.arguments = ["30"]
+        process.arguments = ["600"]
         try process.run()
         defer { process.terminate() }
         try body(process.processIdentifier)

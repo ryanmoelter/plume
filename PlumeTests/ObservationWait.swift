@@ -8,19 +8,28 @@ import Synchronization
 @MainActor
 func waitForObservedCondition(_ condition: () -> Bool) async {
     while !condition(), !Task.isCancelled {
-        let change = ObservedChange()
-        await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                change.waiting(continuation)
-                withObservationTracking { _ = condition() } onChange: { change.resume() }
-            }
-        } onCancel: {
-            change.resume()
+        await waitForCallback { resume in
+            withObservationTracking { _ = condition() } onChange: { resume() }
         }
     }
 }
 
-private nonisolated final class ObservedChange: Sendable {
+/// Returns once the closure handed to `install` is called, or at once when
+/// the task is cancelled.
+@MainActor
+func waitForCallback(_ install: (@escaping @Sendable () -> Void) -> Void) async {
+    let wait = OneShotWait()
+    await withTaskCancellationHandler {
+        await withCheckedContinuation { continuation in
+            wait.waiting(continuation)
+            install { wait.resume() }
+        }
+    } onCancel: {
+        wait.resume()
+    }
+}
+
+private nonisolated final class OneShotWait: Sendable {
     private let state = Mutex<(continuation: CheckedContinuation<Void, Never>?, resumed: Bool)>((nil, false))
 
     func waiting(_ continuation: CheckedContinuation<Void, Never>) {

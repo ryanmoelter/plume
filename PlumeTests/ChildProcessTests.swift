@@ -76,19 +76,19 @@ struct ChildProcessTests {
     @Test(.hangGuard) func cancellingKillsTheChildsChildrenToo() async throws {
         let grandchild = Mutex<pid_t?>(nil)
         let run = Task {
-            try await ChildProcess.run(executable: "/bin/sh", arguments: ["-c", "sleep 30 & echo $!; wait"]) { text in
+            try await ChildProcess.run(executable: "/bin/sh", arguments: ["-c", "sleep 600 & echo $!; wait"]) { text in
                 if let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)) { grandchild.withLock { $0 = pid } }
             }
         }
+        defer { run.cancel() }
         try await poll { grandchild.withLock { $0 } != nil }
         let pid = try #require(grandchild.withLock { $0 })
         #expect(kill(pid, 0) == 0)
 
         run.cancel()
+        // Before the run, because a surviving grandchild keeps it from ending.
+        #expect(await isGone(pid))
         await #expect(throws: CancellationError.self) { try await run.value }
-        // Orphaned, the grandchild is reaped by launchd once it dies.
-        try await poll { kill(pid, 0) != 0 }
-        #expect(kill(pid, 0) == -1)
     }
 
     @Test func deliversEachNewPieceOfOutputOnce() async throws {
@@ -135,13 +135,22 @@ struct ChildProcessTests {
         #expect(ChildProcess.capturedOutput(executable: "/bin/sh", arguments: ["-c", "echo hi; echo err >&2"], timeout: 5) == "hi\n")
     }
 
-    @Test func capturedOutputIsNilOnATimeoutEvenWhenABackgroundedHelperHoldsTheOutput() {
-        let start = Date()
-        let output = ChildProcess.capturedOutput(
-            executable: "/bin/sh", arguments: ["-c", "sleep 30 & echo partial; sleep 30"], timeout: 0.5
-        )
+    @Test func capturedOutputIsNilOnATimeoutEvenWhenABackgroundedHelperHoldsTheOutput() async throws {
+        let marker = FileManager.default.temporaryDirectory.appending(path: "plume-helper-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: marker) }
+        let output = try await blockingRun(
+            failure: "the timeout did not end the read",
+            end: { if let pid = processID(in: marker) { kill(pid, SIGKILL) } }
+        ) {
+            ChildProcess.capturedOutput(
+                executable: "/bin/sh",
+                arguments: ["-c", "sleep 600 & echo $! > '\(marker.path)'; echo partial; wait"],
+                timeout: 0.5
+            )
+        }
         #expect(output == nil)
-        #expect(Date().timeIntervalSince(start) < 10)
+        // Missing when the timeout fired before the shell got this far.
+        if let helper = processID(in: marker) { #expect(await isGone(helper)) }
     }
 
     @Test func aSignalledChildReportsTheShellsStatus() async throws {
@@ -151,13 +160,10 @@ struct ChildProcessTests {
 
     @Test func capturedOutputKillsWhatTheChildBackgrounded() async throws {
         let output = try #require(ChildProcess.capturedOutput(
-            executable: "/bin/sh", arguments: ["-c", "sleep 30 & echo $!"], timeout: 10
+            executable: "/bin/sh", arguments: ["-c", "sleep 600 & echo $!"], timeout: 10
         ))
         let grandchild = try #require(pid_t(output.trimmingCharacters(in: .whitespacesAndNewlines)))
-        defer { kill(grandchild, SIGKILL) }
-        // Orphaned, the grandchild is reaped by launchd once it dies.
-        for _ in 0..<300 where kill(grandchild, 0) == 0 { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(kill(grandchild, 0) == -1)
+        #expect(await isGone(grandchild))
     }
 
     @Test func aChildJoinsTheCallersProcessGroupOnlyWhenAsked() throws {
