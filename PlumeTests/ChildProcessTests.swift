@@ -149,6 +149,8 @@ struct ChildProcessTests {
             )
         }
         #expect(output == nil)
+        // Missing when the timeout fired before the shell got this far.
+        if let helper = processID(in: marker) { #expect(await isGone(helper)) }
     }
 
     @Test func aSignalledChildReportsTheShellsStatus() async throws {
