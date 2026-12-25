@@ -39,7 +39,7 @@ import Testing
             state = TerminalViewState(configSource: .generated(config))
             state.configuration = TerminalSurfaceOptions(
                 workingDirectory: NSTemporaryDirectory(),
-                command: "/bin/sh -c 'sleep 30; true'"
+                command: "/bin/sh -c 'sleep 600; true'"
             )
             let host = NSHostingView(rootView: TerminalSurfaceView(context: state))
             host.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
@@ -180,6 +180,7 @@ import Testing
     /// Whatever the answer, the monitor has already had its turn by then; this
     /// documents how much the monitor is actually saving.
     @Test func focusedSurfaceConsumesBoundOptionChordsWithoutTheMonitor() async throws {
+        try requireAwakeDisplay()
         let terminal = FocusedTerminal(config: Self.optionJBound)
         defer { terminal.close() }
 
@@ -195,6 +196,7 @@ import Testing
             consumedBySurface = terminal.window.contentView?.performKeyEquivalent(with: optionJ) ?? false
             if !consumedBySurface { try await Task.sleep(for: .milliseconds(200)) }
         }
+        if !consumedBySurface { try requireAwakeDisplay() }
 
         // A surface whose config binds ⌥J claims it for itself, which is
         // exactly why the binding cannot rely on menu dispatch alone: by the

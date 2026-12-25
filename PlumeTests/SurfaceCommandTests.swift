@@ -65,7 +65,7 @@ import Testing
 
         /// `text` is expanded by the shell; nil prints the marker.
         init(printing text: String? = nil) throws {
-            try #require(CGDisplayIsAsleep(CGMainDisplayID()) == 0, "ghostty can't create a surface while the display is asleep")
+            try requireAwakeDisplay()
             directory = FileManager.default.temporaryDirectory.appending(path: marker)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let file = directory.appending(path: "output").path
