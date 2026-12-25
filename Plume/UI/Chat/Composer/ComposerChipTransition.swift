@@ -239,7 +239,9 @@ nonisolated enum ComposerChipTransition {
             && abs(old.rect.height - new.rect.height) < 0.5
     }
 
-    private static func sameLineBreaks(_ old: Geometry, _ new: Geometry, edit: Edit?) -> Bool {
+    /// Whether every line starts at the same text and place. Both sides must
+    /// cover the same rect.
+    static func sameLineBreaks(_ old: Geometry, _ new: Geometry, edit: Edit?) -> Bool {
         old.lines.count == new.lines.count && zip(old.lines, new.lines).allSatisfy { sameLine($0, $1, edit: edit) }
     }
 

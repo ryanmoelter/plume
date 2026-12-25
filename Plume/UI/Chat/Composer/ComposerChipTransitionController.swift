@@ -470,6 +470,10 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         guard let fieldEdge, fieldEdge.eases, let edge = fieldEdge.view,
               let scrollView = textView.enclosingScrollView, let clipLayer = hiddenView?.layer
         else { return }
+        let shown = readGeometry(in: textView, rect: before.capture.rect, ranges: before.spans.map(\.new))
+        guard abs(contentHeight(of: textView) - before.contentHeight) >= 0.5
+            || !ComposerChipTransition.sameLineBreaks(before.geometry, shown, edit: before.edit)
+        else { return }
         let scale = before.capture.scale
         // The new lines can reach past a composer that hasn't grown yet.
         var newRect = visible

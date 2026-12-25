@@ -264,6 +264,27 @@ struct ComposerChipCrossfadeTests {
 
     // MARK: When it doesn't run
 
+    /// The composer shows only some of a draft past its maximum height.
+    @Test func deletingAChipInALongDraftThatRewrapsNothingDoesNotFade() async throws {
+        let below = (4...20).map { "Line \($0)" }.joined(separator: "\n")
+        let harness = try await harness("Line 1\nLine 2\nSee \(Self.link) \n" + below)
+        defer { harness.close() }
+        harness.host.chipTransition.durationOverride = 0
+        harness.view.scrollRangeToVisible(NSRange(location: 0, length: 0))
+        harness.view.setSelectedRange((harness.view.string as NSString).range(of: Self.link))
+        _ = try await harness.settle()
+        harness.host.chipTransition.finish()
+        harness.host.chipTransition.durationOverride = 600
+        try #require(harness.view.referenceChips.count == 1)
+        try #require(harness.clip.bounds.maxY < harness.view.frame.height)
+
+        harness.view.deleteBackward(nil)
+
+        #expect(harness.view.referenceChips.isEmpty)
+        #expect(harness.host.chipTransition.lastReflow == nil)
+        try expectNothingLeft(harness)
+    }
+
     @Test func aHeightThatDoesNotEaseChangesTheTextAtOnce() async throws {
         let harness = try await harness()
         defer { harness.close() }
