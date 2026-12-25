@@ -21,7 +21,7 @@ struct SideSessionEventRow: View, ThemedView {
             } else {
                 Button(action: select) { line }
                     .buttonStyle(.plain)
-                    .help("Show this session")
+                    .help(Self.help(for: event))
                     .plumeID(
                         AccessibilityID.sideSessionEventRow,
                         label: event.displayName ?? event.sentence,
@@ -31,6 +31,11 @@ struct SideSessionEventRow: View, ThemedView {
             }
         }
         .listItemPadding(vertical: false)
+    }
+
+    /// A removal notice quotes a message, which a narrow window cuts off.
+    static func help(for event: SideSessionEvent) -> String {
+        event.kind == .messageRemoved ? "\(event.sentence)\nShow this session" : "Show this session"
     }
 
     private var line: some View {

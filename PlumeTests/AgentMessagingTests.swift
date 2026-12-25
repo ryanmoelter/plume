@@ -744,6 +744,9 @@ struct AgentMessagingTests {
         #expect(event.sentence == "You removed this agent's message to Fix login before it was read: \(String(repeating: "a", count: 119))…")
         #expect(!note.contains(long))
         #expect(InjectedContent.sideSessionEvent(event).markerSymbol == "bubble.left.and.bubble.right")
+        #expect(SideSessionEventRow.help(for: event) == "\(event.sentence)\nShow this session")
+        let closed = SideSessionEvent(kind: .other, sessionID: "6F1C", text: "Fix login was closed")
+        #expect(SideSessionEventRow.help(for: closed) == "Show this session")
     }
 
     private func tellsSender(_ recipient: Agent) -> [Bool] {
