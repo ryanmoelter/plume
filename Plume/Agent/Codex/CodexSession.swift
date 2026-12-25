@@ -57,7 +57,11 @@ final class CodexSession: AgentSession, SideQuestionSession {
     #endif
 
     private(set) var isWorking = false {
-        didSet { if !isWorking { turnProgress = nil } }
+        didSet {
+            guard !isWorking else { return }
+            turnProgress = nil
+            turnFailure = nil
+        }
     }
     private(set) var hasExited = false
     private(set) var exitStatus: Int32?
@@ -154,7 +158,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
     let supportsSteering = true
     private(set) var isSteering = false
     var canSteer: Bool {
-        isWorking && currentTurnID != nil && sessionID != nil && !isSteering && !hasExited
+        isWorking && currentTurnID != nil && sessionID != nil && !isSteering && !hasExited && turnFailure == nil
     }
     private(set) var planProposal: CodexItemStore.PlanProposal?
 
@@ -328,6 +332,23 @@ final class CodexSession: AgentSession, SideQuestionSession {
     private var currentTurnID: String? {
         didSet { if oldValue != currentTurnID { turnProgress = nil } }
     }
+
+    /// A turn's final `error`. Codex still counts the turn as active until its
+    /// `turn/completed`, and would add a `turn/start` sent before that to it.
+    private struct TurnFailure {
+        let turnID: String?
+        let message: String?
+    }
+    private var turnFailure: TurnFailure? {
+        didSet { if turnFailure == nil { cancelFailedTurnTimeout() } }
+    }
+    static let failedTurnTimeout: Duration = .seconds(10)
+    @ObservationIgnored var failedTurnScheduler: any TimeoutScheduler = DispatchTimeoutScheduler()
+    @ObservationIgnored private var pendingFailedTurnTimeout: (@Sendable () -> Void)?
+    /// Failed turns Plume ended itself because their `turn/completed` didn't
+    /// come. One that came while a `turn/start` waited for its ID is kept as
+    /// the value, in case that start was added to the same turn.
+    private var turnsEndedByTimeout: [String: JSONValue?] = [:]
     /// The composer reports work as soon as `turn/start` is written, before
     /// either source of the turn id may have arrived. Remember an interrupt
     /// requested in that window and deliver it once the id is known.
@@ -1040,11 +1061,17 @@ final class CodexSession: AgentSession, SideQuestionSession {
     private func finishTurnStart(sequence: Int, result: JSONValue) {
         guard pendingTurnStartSequence == sequence else { return }
         pendingTurnStartSequence = nil
-        assignStartedTurn(result["turn"]?["id"]?.stringValue)
+        let turnID = result["turn"]?["id"]?.stringValue
+        assignStartedTurn(turnID)
         // A very short turn can complete before this request continuation is
         // resumed. Do not resurrect it after `turn/completed` cleared it.
         if isWorking, currentTurnID == nil {
-            currentTurnID = result["turn"]?["id"]?.stringValue
+            currentTurnID = turnID
+            if let turnID, let completion = turnsEndedByTimeout.removeValue(forKey: turnID) ?? nil {
+                endTurn(completion, threadID: sessionID)
+                return
+            }
+            awaitFailedTurnsEnd()
             deliverPendingInterruptIfPossible()
         } else if !isWorking {
             flushQueue()
@@ -1530,9 +1557,13 @@ final class CodexSession: AgentSession, SideQuestionSession {
             break
         case "turn/started":
             pendingCompact = nil
-            currentTurnID = params["turn"]?["id"]?.stringValue
-            if pendingTurnStartSequence != nil { assignStartedTurn(currentTurnID) }
+            let startedID = params["turn"]?["id"]?.stringValue
+            let answersTurnStart = pendingTurnStartSequence != nil && currentTurnID == nil
+            if pendingTurnStartSequence != nil { assignStartedTurn(startedID) }
+            if !answersTurnStart, currentTurnID != startedID { activeSettings = nil }
+            currentTurnID = startedID
             isWorking = true
+            awaitFailedTurnsEnd()
             if workingSince == nil { workingSince = .now }
             streamingText = ""
             streamingThinking = ""
@@ -1542,7 +1573,8 @@ final class CodexSession: AgentSession, SideQuestionSession {
             if let sessionID { backgroundTasks.refresh(threadID: sessionID) }
             detachedProcesses?.refresh()
             let ended = sentMessageIDs(inTurn: params["turn"]?["id"]?.stringValue)
-            endTurn(params["turn"] ?? .null, threadID: threadID(in: params) ?? sessionID)
+            let turn = params["turn"] ?? .null
+            if !isLateCompletion(turn) { endTurn(turn, threadID: threadID(in: params) ?? sessionID) }
             Task {
                 await itemStore.flush(tabID: tabID)
                 retireSentMessages(ended)
@@ -1593,15 +1625,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
             // A retry is still the same turn in flight, so it is not a failure
             // the user has to act on.
             if params["willRetry"] != .bool(true) {
-                pendingCompact = nil
-                reportMissedTurn()
-                isWorking = false
-                workingSince = nil
-                currentTurnID = nil
-                interruptRequested = false
-                queuePaused = true
-                StatusEngine.shared.setStatus(.error, taskID: taskID, tabID: tabID, notifiable: hasUserSubmitted)
-                reportChildOutcome(text: lastError, isError: true)
+                receiveFinalError(turnID: params["turnId"]?.stringValue)
             }
         case "serverRequest/resolved":
             dropPermission(requestID: params["requestId"])
@@ -1678,6 +1702,66 @@ final class CodexSession: AgentSession, SideQuestionSession {
         isStopping = false
     }
 
+    /// Codex also reports requests it rejected this way, a `/compact` for
+    /// one, with an ID that is no turn's and no `turn/completed` to follow.
+    private func receiveFinalError(turnID: String?) {
+        pendingCompact = nil
+        if let turnID, turnsEndedByTimeout[turnID] != nil { return }
+        guard !isWorking else {
+            if let turnID, let currentTurnID, turnID != currentTurnID { return }
+            turnFailure = TurnFailure(turnID: turnID, message: lastError)
+            awaitFailedTurnsEnd()
+            return
+        }
+        activeSettings = nil
+        queuePaused = true
+        StatusEngine.shared.setStatus(.error, taskID: taskID, tabID: tabID, notifiable: hasUserSubmitted)
+        reportChildOutcome(text: lastError, isError: true)
+    }
+
+    /// Ends the running turn if it failed and its `turn/completed` never
+    /// comes. While a `turn/start` waits for its ID, nothing says yet whether
+    /// the error was that turn's.
+    private func awaitFailedTurnsEnd() {
+        guard let failure = turnFailure, currentTurnID != nil || pendingTurnStartSequence == nil else { return }
+        if let failedID = failure.turnID, let currentTurnID, failedID != currentTurnID {
+            turnFailure = nil
+            return
+        }
+        cancelFailedTurnTimeout()
+        pendingFailedTurnTimeout = failedTurnScheduler.schedule(after: Self.failedTurnTimeout) { [weak self] in
+            Task { @MainActor [weak self] in self?.endFailedTurn(failure) }
+        }
+    }
+
+    private func cancelFailedTurnTimeout() {
+        pendingFailedTurnTimeout?()
+        pendingFailedTurnTimeout = nil
+    }
+
+    private func endFailedTurn(_ failure: TurnFailure) {
+        // The timeout can fire just as the turn ends and another one starts.
+        guard let turnFailure, turnFailure.turnID == failure.turnID, isWorking else { return }
+        var turn: [String: JSONValue] = ["status": .string("failed")]
+        if let id = currentTurnID ?? failure.turnID {
+            turn["id"] = .string(id)
+            turnsEndedByTimeout.updateValue(nil, forKey: id)
+        }
+        endTurn(.object(turn), threadID: sessionID)
+    }
+
+    /// True for the late `turn/completed` of a turn Plume already ended, which
+    /// must not end the one after it.
+    private func isLateCompletion(_ turn: JSONValue) -> Bool {
+        guard let id = turn["id"]?.stringValue, id != currentTurnID, turnsEndedByTimeout[id] != nil else { return false }
+        if pendingTurnStartSequence != nil, currentTurnID == nil {
+            turnsEndedByTimeout.updateValue(turn, forKey: id)
+        } else {
+            turnsEndedByTimeout.removeValue(forKey: id)
+        }
+        return true
+    }
+
     private func endTurn(_ turn: JSONValue, threadID: String?) {
         let completedID = turn["id"]?.stringValue
         cancelTurnElicitations(threadID: threadID, turnID: completedID)
@@ -1688,6 +1772,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
             )
         }
         if let currentTurnID, let completedID, currentTurnID != completedID { return }
+        let failureMessage = turn["error"]?["message"]?.stringValue ?? turnFailure?.message
         // Before the queue moves on, so they can ride its next message.
         reportMissedTurn()
         pendingCompact = nil
@@ -1705,7 +1790,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
             return true
         }
         let status = turn["status"]?.stringValue
-        let reply = status == "failed" ? turn["error"]?["message"]?.stringValue : finalReply
+        let reply = status == "failed" ? failureMessage : finalReply
         var outcome = takeChildOutcome(
             text: reply, isError: status == "failed", interrupted: status == "interrupted",
             replyID: status == "failed" ? nil : finalReplyID
@@ -1715,7 +1800,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         case "failed":
             queuePaused = true
             sendsQueueAsOneTurn = false
-            lastError = turn["error"]?["message"]?.stringValue
+            lastError = failureMessage
             StatusEngine.shared.setStatus(.error, taskID: taskID, tabID: tabID, notifiable: hasUserSubmitted)
         case "interrupted":
             StatusEngine.shared.setStatus(.interrupted, taskID: taskID, tabID: tabID)

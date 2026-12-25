@@ -981,8 +981,16 @@ struct CodexSessionTests {
             try receive("item/completed", ["id": .string(text), "type": .string("agentMessage"), "text": .string(text)])
         }
 
-        func finishTurn(_ status: String = "completed") {
-            client.receive(#"{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"\#(status)"}}}"#)
+        func finishTurn(_ status: String = "completed", id: String = "turn-1") {
+            client.receive(#"{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"\#(id)","status":"\#(status)"}}}"#)
+        }
+
+        func startTurn(_ id: String) {
+            client.receive(#"{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"\#(id)"}}}"#)
+        }
+
+        func reportError(turn id: String = "turn-1", _ message: String = "out of quota") {
+            client.receive(#"{"method":"error","params":{"threadId":"thread-1","turnId":"\#(id)","willRetry":false,"error":{"message":"\#(message)"}}}"#)
         }
     }
 
@@ -1005,6 +1013,122 @@ struct CodexSessionTests {
             ? .object(["id": id, "error": .object(["code": .number(-32000), "message": .string("turn cannot be steered")])])
             : .object(["id": id, "result": .object([:])])
         agent.client.receive(String(decoding: try JSONEncoder().encode(answer), as: UTF8.self))
+    }
+
+    private func answerTurnStart(_ agent: NotedAgent, id: String) throws {
+        let start = try #require(requests("turn/start", agent).last)
+        let answer = JSONValue.object([
+            "id": try #require(decodedObject(start)?["id"]),
+            "result": .object(["turn": .object(["id": .string(id)])])
+        ])
+        agent.client.receive(String(decoding: try JSONEncoder().encode(answer), as: UTF8.self))
+    }
+
+    // MARK: - A turn that fails
+
+    /// Codex sends the error first and completes the turn after it.
+    @Test func aWaitingNoteStartsItsTurnOnlyOnceTheFailedOneCompletes() async throws {
+        let agent = try NotedAgent()
+        defer { agent.forget() }
+        _ = try await startedTurn(agent.session, client: agent.client, sent: agent.sent)
+        agent.session.submit(text: "Then this")
+        #expect(agent.coordinator.deliver(Self.alertNote, to: agent.tab, wakes: true) == .queued)
+
+        agent.reportError()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(requests("turn/start", agent).count == 1)
+        agent.finishTurn("failed")
+        #expect(agent.session.isWorking)
+        try await waitUntil { requests("turn/start", agent).count == 2 }
+        #expect(agent.outcomes.map(\.text) == ["out of quota"])
+        #expect(agent.outcomes.map(\.isError) == [true])
+
+        try answerTurnStart(agent, id: "turn-2")
+        agent.startTurn("turn-2")
+        agent.finishTurn(id: "turn-2")
+        try await waitUntil { agent.session.queuedMessages.isEmpty }
+        #expect(agent.session.isWorking)
+    }
+
+    /// Codex never completes the failed turn, or does once another one runs.
+    /// Until Codex names the new turn, nothing but its ID marks the completion as old.
+    @Test(arguments: [false, true])
+    func aFailedTurnWithoutACompletionEndsAndLeavesTheNextOneAlone(hasNextTurnID: Bool) async throws {
+        let agent = try NotedAgent()
+        defer { agent.forget() }
+        let scheduler = ManualTimeoutScheduler()
+        agent.session.failedTurnScheduler = scheduler
+        _ = try await startedTurn(agent.session, client: agent.client, sent: agent.sent)
+        agent.session.submit(text: "Then this")
+
+        agent.reportError()
+        #expect(agent.session.isWorking)
+        try await scheduler.advanceOnceScheduled(by: CodexSession.failedTurnTimeout)
+        try await waitUntil { !agent.session.isWorking }
+        #expect(agent.outcomes.map(\.text) == ["out of quota"])
+        #expect(agent.session.lastError == "out of quota")
+        #expect(agent.session.queuedMessages.map(\.plainText) == ["Then this"])
+
+        #expect(agent.coordinator.deliver(Self.alertNote, to: agent.tab, wakes: true) == .sent)
+        try await waitUntil { requests("turn/start", agent).count == 2 }
+        if hasNextTurnID { agent.startTurn("turn-2") }
+        agent.finishTurn("failed")
+        #expect(agent.session.isWorking)
+        #expect(agent.outcomes.count == 1)
+
+        try answerTurnStart(agent, id: "turn-2")
+        agent.startTurn("turn-2")
+        agent.finishTurn(id: "turn-2")
+        #expect(agent.outcomes.map(\.isHostDriven) == [false, true])
+        try await waitUntil { agent.session.queuedMessages.isEmpty }
+    }
+
+    /// Codex adds a `turn/start` to a turn that is still ending, and answers with that turn's ID.
+    @Test func aTurnStartAddedToTheFailedTurnEndsWithIt() async throws {
+        let agent = try NotedAgent()
+        defer { agent.forget() }
+        let scheduler = ManualTimeoutScheduler()
+        agent.session.failedTurnScheduler = scheduler
+        _ = try await startedTurn(agent.session, client: agent.client, sent: agent.sent)
+        agent.reportError()
+        try await scheduler.advanceOnceScheduled(by: CodexSession.failedTurnTimeout)
+        try await waitUntil { !agent.session.isWorking }
+
+        agent.session.submit(text: "Again")
+        try await waitUntil { requests("turn/start", agent).count == 2 }
+        agent.finishTurn("failed")
+        #expect(agent.session.isWorking)
+        try answerTurnStart(agent, id: "turn-1")
+
+        try await waitUntil { !agent.session.isWorking }
+        #expect(agent.outcomes.map(\.isError) == [true, true])
+    }
+
+    @Test func aFailedTurnThatCompletesLeavesNoTimeout() async throws {
+        let agent = try NotedAgent()
+        defer { agent.forget() }
+        let scheduler = ManualTimeoutScheduler()
+        agent.session.failedTurnScheduler = scheduler
+        _ = try await startedTurn(agent.session, client: agent.client, sent: agent.sent)
+        agent.reportError()
+        #expect(scheduler.pendingCount == 1)
+        #expect(!agent.session.canSteer)
+        agent.finishTurn("failed")
+        #expect(scheduler.pendingCount == 0)
+        #expect(!agent.session.isWorking)
+        #expect(agent.session.lastError == "out of quota")
+    }
+
+    @Test func anErrorForAnotherTurnLeavesTheRunningOneAlone() async throws {
+        let agent = try NotedAgent()
+        defer { agent.forget() }
+        _ = try await startedTurn(agent.session, client: agent.client, sent: agent.sent)
+
+        agent.reportError(turn: "rejected-request")
+
+        #expect(agent.session.isWorking)
+        #expect(agent.outcomes.isEmpty)
+        #expect(agent.session.lastError == "out of quota")
     }
 
     /// The watch ends while Codex decides whether to take the alert.

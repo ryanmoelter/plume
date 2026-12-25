@@ -64,6 +64,16 @@ A turn is `turn/start`, ended by a `turn/completed` notification.
 `turn/interrupt` is a request, never a signal. `turn/steer` amends a turn
 already in flight, which stream-json has no equivalent of.
 
+A turn that fails sends `error` with `willRetry: false`, then its
+`turn/completed` with status `failed`. The turn is still active in between, and
+Codex adds a `turn/start` that arrives then to it and answers with its ID. So
+`CodexSession` keeps the tab working until the completion. If none comes within
+10 seconds, the session ends the turn itself and ignores a later completion.
+Codex also sends a final `error` for a request it rejected, such as a
+`thread/compact/start`. That one carries an ID that is no turn's, and no
+`turn/completed` follows. This order was read from the source of codex-cli
+0.177, not measured.
+
 Codex reads a steered message in the turn's next model request. If the turn has
 no further request to make, the message causes one, and that reply becomes the
 turn's last `agentMessage`. So `CodexSession.steerAfterToolCall` steers a quota

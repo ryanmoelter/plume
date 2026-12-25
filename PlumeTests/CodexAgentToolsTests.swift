@@ -489,8 +489,8 @@ struct CodexAgentToolsTests {
             }
         }
 
-        func call(_ id: Int, _ tool: String, _ arguments: String, thread: String = "thread") {
-            client.receive(#"{"id":\#(id),"method":"item/tool/call","params":{"threadId":"\#(thread)","turnId":"turn","callId":"call-\#(id)","tool":"\#(tool)","arguments":\#(arguments)}}"#)
+        func call(_ id: Int, _ tool: String, _ arguments: String, thread: String = "thread", turn: String = "turn") {
+            client.receive(#"{"id":\#(id),"method":"item/tool/call","params":{"threadId":"\#(thread)","turnId":"\#(turn)","callId":"call-\#(id)","tool":"\#(tool)","arguments":\#(arguments)}}"#)
         }
 
         func reply(_ id: Int) -> JSONValue? { responses.first { $0["id"] == .number(Double(id)) } }
@@ -643,6 +643,20 @@ struct CodexAgentToolsTests {
         server.call(1, "plume_message_agent", #"{"to":"Ben","text":"Hi"}"#)
         #expect(server.reply(1) == nil)
         #expect(session.pendingPermissions.count == 1)
+    }
+
+    /// Another client starts a turn after an error Codex never completed.
+    @Test func aTurnPlumeDidNotStartInheritsNoApprovalFromAFailedOne() async throws {
+        let (cody, ben) = (try agent("Cody", provider: .codex), try agent("Ben"))
+        let server = Server(approvalPolicy: "on-request", reviewer: "auto_review")
+        let session = try await start(cody, on: server, profile: .codexWorkspace)
+        defer { session.stop(); forget(cody, ben) }
+        server.client.receive(#"{"method":"error","params":{"threadId":"thread","turnId":"turn","willRetry":false,"error":{"message":"failed"}}}"#)
+        server.client.receive(#"{"method":"turn/started","params":{"threadId":"thread","turn":{"id":"another"}}}"#)
+        server.call(1, "plume_message_agent", #"{"to":"Ben","text":"Hi"}"#, turn: "another")
+        #expect(server.reply(1) == nil)
+        #expect(session.pendingPermissions.count == 1)
+        #expect(session.permissionProfilesInUse == [AgentPermissionPreset.codexWorkspace.id, nil])
     }
 
     /// Another agent takes the name while the card waits.
