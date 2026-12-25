@@ -450,10 +450,26 @@ struct SidebarLinkedWorkTests {
         #expect(TaskRowDetails.lines(for: group) == [.project("a"), .branch("x")])
     }
 
+    @Test func aLinkedPullRequestLineSpeaksItsStatusOnce() throws {
+        let request = PullRequest(
+            number: 4, state: .open, isDraft: false, url: ref(4).url, title: "T",
+            reviewDecision: .changesRequested, checkContexts: [CheckContext(name: "build", status: "FAILURE")]
+        )
+        let checkout = SidebarLinkedWork.Checkout(
+            directory: "/a",
+            pullRequest: InfoPaneFacts.PullRequestFacts(
+                state: .pullRequest(request), checkRollup: .failure, forge: .github, headBranch: "p-1-p-2"
+            ),
+            stack: nil
+        )
+        let line = try #require(work([linked("P-1"), linked("P-2")], checkouts: [checkout]).lines.first)
+        #expect(TaskRowDetails.accessibilityText(line) == "Pull request 4, T, checks fail changes requested, for P-1 and P-2")
+    }
+
     @Test func linkedPullRequestLinesHaveDistinctWipeKeysAndText() throws {
         let result = work([linked("P-1"), linked("P-2")], checkouts: [checkout(number: 4, branch: "p-1-p-2")])
         let line = try #require(result.lines.first)
-        #expect(TaskRowDetails.accessibilityText(line) == "Pull request 4, T, for P-1 and P-2")
+        #expect(TaskRowDetails.accessibilityText(line) == "Pull request 4, T, open, for P-1 and P-2")
         #expect(TaskRowDetails.wipeKeys(result.lines) == ["request directory:/a"])
     }
 }

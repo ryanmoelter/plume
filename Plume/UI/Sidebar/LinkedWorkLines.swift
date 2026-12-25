@@ -253,6 +253,7 @@ struct LinkedPullRequestLine: View {
             AccessibilityID.taskLinkedPullRequestLine,
             label: owner.map { "\(item.numberLabel) · \($0)" } ?? item.numberLabel,
             value: ((issues.isEmpty ? [] : ["issues: " + issues.map(\.identifier).joined(separator: ", ")])
+                + ["status: " + (item.summary.map(PullRequestRowContent.accessibilityText) ?? "loading")]
                 + look.controlValues
                 + (owner.map { ["agent: \($0)"] } ?? [])).joined(separator: "; ")
         )

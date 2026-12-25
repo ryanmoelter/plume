@@ -902,7 +902,11 @@ enum TaskRowDetails {
                 })
                 .joined(separator: ", ")
         case .linkedPullRequest(let item, let issues, let place):
-            ([(item.forge == .gitlab ? "Merge request" : "Pull request") + " \(item.number)", item.summary?.title].compactMap { $0 }
+            ([
+                (item.forge == .gitlab ? "Merge request" : "Pull request") + " \(item.number)",
+                item.summary?.title,
+                item.summary.map(PullRequestRowContent.accessibilityText),
+            ].compactMap { $0 }
                 + (issues.isEmpty ? [] : ["for " + issues.map(\.identifier).joined(separator: " and ")])
                 + stackAccessibilityText(place))
                 .joined(separator: ", ")
