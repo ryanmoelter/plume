@@ -20,12 +20,13 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
     var isBottomOfPanel = false
     /// A caption under the rows, set off by a divider.
     var footer: String?
-    var footerEmphasis: Emphasis = .subtle
     /// An indeterminate progress caption on the edge away from the composer.
     var status: String?
     var maxListHeight: CGFloat = 200
     /// Scrolls back to the top whenever this changes. Nil never does.
     var scrollResetKey: String?
+    /// A row's side padding, or nil for the panel's content inset.
+    var rowPadding: CGFloat?
     @ViewBuilder let row: (Int, Item) -> Row
 
     var body: some View {
@@ -41,13 +42,13 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
             }
             if let footer {
                 Divider()
-                caption(footer, emphasis: footerEmphasis)
+                caption(footer)
             }
         }
         .clipShape(shape)
         .background(washColor, in: shape)
         .overlay { shape.strokeBorder(.separator) }
-        .padding(.horizontal, -textInset)
+        .padding(.horizontal, -(rowPadding.map(ComposerPanelMetrics.suggestionTextInset) ?? textInset))
         .padding(.top, isTopOfPanel ? -textInset : 0)
         .padding(.bottom, isBottomOfPanel ? -textInset : 0)
     }
@@ -72,11 +73,11 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
             .padding(isBottomOfPanel ? .bottom : .top, verticalPadding)
     }
 
-    private func caption(_ text: String, showsProgress: Bool = false, emphasis: Emphasis = .subtle) -> some View {
+    private func caption(_ text: String, showsProgress: Bool = false) -> some View {
         let spinnerWidth: CGFloat = 12
         return Text(text)
             .font(typography.caption.font)
-            .emphasis(emphasis)
+            .emphasis(.subtle)
             .padding(.leading, showsProgress ? spinnerWidth + 6 : 0)
             .overlay(alignment: .leading) {
                 if showsProgress {
@@ -143,7 +144,7 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
 
     private func rowChrome(_ item: Item, at index: Int, isSelected: Bool) -> some View {
         row(index, item)
-            .padding(.horizontal, dimensions.panelContentInset)
+            .padding(.horizontal, rowPadding ?? dimensions.panelContentInset)
             .padding(.vertical, verticalPadding)
             .background(
                 isSelected ? colors.selection.emphasized(.divider, in: colors) : .clear,

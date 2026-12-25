@@ -11,8 +11,6 @@ final class SymbolSuggestions {
     /// Nil when the text is already a symbol the list doesn't have, so Return
     /// keeps that name instead of replacing it.
     private(set) var selectedIndex: Int?
-    /// More symbols match than the list holds.
-    private(set) var isTruncated = false
     private(set) var hasNoMatch = false
 
     var isShowing: Bool { !matches.isEmpty }
@@ -37,20 +35,18 @@ final class SymbolSuggestions {
         let name = trimmedText
         guard !name.isEmpty else { return dismiss() }
 
-        let drawable = firstDrawable(index().matches(name), limit: Self.limit + 1)
-        matches = Array(drawable.prefix(Self.limit))
-        isTruncated = drawable.count > Self.limit
+        matches = firstDrawable(index().matches(name))
         let isUnlistedSymbol = matches.first != name && isDrawable(name)
         selectedIndex = matches.isEmpty || isUnlistedSymbol ? nil : 0
         hasNoMatch = matches.isEmpty && !isUnlistedSymbol
     }
 
     /// Stops at the limit, since checking a name can load its symbol.
-    private func firstDrawable(_ names: [String], limit: Int) -> [String] {
+    private func firstDrawable(_ names: [String]) -> [String] {
         var drawable: [String] = []
         for name in names where isDrawable(name) {
             drawable.append(name)
-            if drawable.count == limit { break }
+            if drawable.count == Self.limit { break }
         }
         return drawable
     }
@@ -58,7 +54,6 @@ final class SymbolSuggestions {
     func dismiss() {
         matches = []
         selectedIndex = nil
-        isTruncated = false
         hasNoMatch = false
     }
 

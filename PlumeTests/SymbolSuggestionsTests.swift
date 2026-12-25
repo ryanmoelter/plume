@@ -27,19 +27,7 @@ struct SymbolSuggestionsTests {
         )
         list.update(text: "star")
         #expect(list.matches.count == SymbolSuggestions.limit)
-        #expect(list.isTruncated)
-        #expect(checked <= SymbolSuggestions.limit + 2)
-    }
-
-    @Test func aListThatHoldsEveryMatchIsNotTruncated() {
-        let names = (100..<100 + SymbolSuggestions.limit).map { "star.\($0)" }
-        let list = SymbolSuggestions(
-            index: { SymbolNameIndex(names: names + ["star.undrawable"]) },
-            isDrawable: { $0 != "star.undrawable" }
-        )
-        list.update(text: "star.")
-        #expect(list.matches.count == SymbolSuggestions.limit)
-        #expect(!list.isTruncated)
+        #expect(checked <= SymbolSuggestions.limit + 1)
     }
 
     @Test func announcesTheSelectionAndNoMatch() {

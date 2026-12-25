@@ -259,7 +259,7 @@ private struct SidebarTintPicker: View {
 }
 
 /// A field for any SF Symbol's name, the recently used custom icons and a grid of popular ones.
-private struct SidebarIconPicker: View {
+struct SidebarIconPicker: View {
     @Binding var iconName: String?
     let tint: SidebarTint?
     let weight: Font.Weight
@@ -273,12 +273,10 @@ private struct SidebarIconPicker: View {
     @State private var suggestions = SymbolSuggestions()
     @FocusState private var fieldIsFocused: Bool
 
-    private static let cellWidth: CGFloat = 28
+    private static let cellWidth = SymbolFieldMetrics.iconWidth
     private static let cellHeight: CGFloat = 24
     /// Ends the list above the popover's footer, partway through a row so it reads as scrollable.
     private static let suggestionListHeight: CGFloat = 150
-    /// Leaves room for the list's own footer.
-    private static let truncatedListHeight: CGFloat = 124
     private static let coveredGridOpacity = 0.3
 
     static func isSymbol(_ name: String) -> Bool {
@@ -324,7 +322,7 @@ private struct SidebarIconPicker: View {
                 }
             }
             .animation(.easeOut(duration: 0.12), value: suggestions.hasNoMatch)
-            HStack(spacing: 6) {
+            HStack(spacing: SymbolFieldMetrics.fieldSpacing) {
                 preview
                 TextField(
                     "Icon name",
@@ -433,12 +431,11 @@ private struct SidebarIconPicker: View {
             selectedIndex: suggestions.selectedIndex ?? -1,
             onSelect: { choose(matches[$0]) },
             isTopOfPanel: false,
-            footer: suggestions.isTruncated ? "Keep typing to narrow the list" : nil,
-            footerEmphasis: .secondary,
-            maxListHeight: suggestions.isTruncated ? Self.truncatedListHeight : Self.suggestionListHeight,
-            scrollResetKey: suggestions.text
+            maxListHeight: Self.suggestionListHeight,
+            scrollResetKey: suggestions.text,
+            rowPadding: SymbolFieldMetrics.rowPadding
         ) { index, suggestion in
-            HStack(spacing: 6) {
+            HStack(spacing: SymbolFieldMetrics.fieldSpacing + SymbolFieldMetrics.fieldTextInset) {
                 symbol(suggestion.name)
                     .frame(width: Self.cellWidth)
                     .accessibilityHidden(true)
@@ -457,8 +454,6 @@ private struct SidebarIconPicker: View {
             )
         }
         .fixedSize(horizontal: false, vertical: true)
-        // The panel steps out past a composer's text; here it lines up with the field.
-        .padding(.horizontal, ComposerPanelMetrics.suggestionTextInset(contentInset: theme.dimensions.panelContentInset))
         .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
         .plumeID(AccessibilityID.sidebarIconSuggestions, label: plumeLabel)
     }
@@ -561,6 +556,25 @@ private struct SidebarIconPicker: View {
             invoke: { draft = name }
         )
     }
+}
+
+/// The columns the icon name field and its suggestions share, so a symbol sits
+/// under the current icon and a name under the typed text.
+enum SymbolFieldMetrics {
+    static let iconWidth: CGFloat = 28
+    static let fieldSpacing: CGFloat = 6
+    /// Keeps the list, which steps out past the field, clear of the popover's edge.
+    static let rowPadding: CGFloat = 4
+
+    /// Where a rounded field starts its text. AppKit decides this, so ask it.
+    static let fieldTextInset: CGFloat = {
+        let field = NSTextField(string: "")
+        field.isBezeled = true
+        field.bezelStyle = .roundedBezel
+        let fieldEditorPadding: CGFloat = 2
+        let bounds = NSRect(x: 0, y: 0, width: 200, height: 24)
+        return (field.cell?.drawingRect(forBounds: bounds).minX ?? 0) + fieldEditorPadding
+    }()
 }
 
 private struct SymbolSuggestion: Identifiable {
