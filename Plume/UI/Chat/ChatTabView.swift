@@ -52,6 +52,8 @@ struct ChatTabView: View, ThemedView {
     /// it; `floatingPanelHeight` falls back to the tab's last measurement.
     @State private var panelHeight: CGFloat?
     @State private var chatHeight: CGFloat = 0
+    /// The composer panel's alone, without the chips above it.
+    @State private var composerHeight: CGFloat = 0
     /// Set to pull a queued message back into the composer for editing, from
     /// the chip's own edit button. `ChatComposer` owns the actual draft/state
     /// sync (`editQueuedMessage(at:)`) since it also serves the Up-arrow
@@ -931,11 +933,14 @@ struct ChatTabView: View, ThemedView {
             VStack(spacing: 0) {
                 QueuedMessageStack(
                     items: queuedMessageItems,
-                    maxHeight: QueuedMessageStack.maxHeight(inChatOfHeight: chatHeight),
+                    maxHeight: QueuedMessageStack.maxHeight(
+                        inChatOfHeight: chatHeight, composerHeight: composerHeight
+                    ),
                     bottomSpacing: dimensions.panelContentInset
                 )
                 .listItemPadding(bleed: true, vertical: false)
                 composerPanel(transcript: transcript)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
             }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: claudeSession?.turnRecovery.reason)

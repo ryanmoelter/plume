@@ -150,8 +150,10 @@ struct WaitingAgentMessageTests {
 
     @MainActor
     @Test func theStackLeavesRoomForTheChat() {
-        #expect(QueuedMessageStack.maxHeight(inChatOfHeight: 0) == nil)
-        #expect(QueuedMessageStack.maxHeight(inChatOfHeight: 1000) == 400)
-        #expect(QueuedMessageStack.maxHeight(inChatOfHeight: 100) == 80)
+        #expect(QueuedMessageStack.maxHeight(inChatOfHeight: 0, composerHeight: 0) == nil)
+        #expect(QueuedMessageStack.maxHeight(inChatOfHeight: 1000, composerHeight: 200) == 400)
+        #expect(QueuedMessageStack.maxHeight(inChatOfHeight: 1000, composerHeight: 300) == 350)
+        #expect(QueuedMessageStack.maxHeight(inChatOfHeight: 811, composerHeight: 100) == 355)
+        #expect(QueuedMessageStack.maxHeight(inChatOfHeight: 200, composerHeight: 100) == 80)
     }
 }

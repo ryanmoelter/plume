@@ -14,6 +14,7 @@ struct QueuedMessageStackTests {
         var items: [QueuedMessageItem] = []
         var maxHeight: CGFloat = 200
         var reduceMotion = false
+        var composerHeight: CGFloat = 0
         /// Sets the cap from the measured heights, as the chat tab does.
         var capFollowsWindow = false
         @ObservationIgnored var heights: [CGFloat] = []
@@ -22,9 +23,10 @@ struct QueuedMessageStackTests {
     private struct Root: View {
         let model: Model
         @State private var chatHeight: CGFloat = 0
+        @State private var measuredComposerHeight: CGFloat = 0
 
         private var cap: CGFloat? {
-            QueuedMessageStack.maxHeight(inChatOfHeight: chatHeight)
+            QueuedMessageStack.maxHeight(inChatOfHeight: chatHeight, composerHeight: measuredComposerHeight)
         }
 
         var body: some View {
@@ -33,6 +35,8 @@ struct QueuedMessageStackTests {
                 VStack(spacing: 0) {
                     QueuedMessageStack(items: model.items, maxHeight: model.maxHeight, bottomSpacing: 8)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { model.heights.append($0) }
+                    Color.gray.frame(height: model.composerHeight)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measuredComposerHeight = $0 }
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { chatHeight = $0 }
@@ -100,7 +104,7 @@ struct QueuedMessageStackTests {
     /// Where the chips show, in the same coordinates as a chip's frame.
     private var viewport: CGRect {
         let bounds = window.contentView?.bounds ?? .zero
-        return CGRect(x: 0, y: bounds.maxY - maxHeight, width: bounds.width, height: maxHeight)
+        return CGRect(x: 0, y: bounds.maxY - model.composerHeight - maxHeight, width: bounds.width, height: maxHeight)
     }
 
     private func scrollView(at point: CGPoint) -> NSScrollView? {
@@ -209,6 +213,27 @@ struct QueuedMessageStackTests {
         window.setContentSize(CGSize(width: 260, height: 500))
         try await settle()
         try expectScrolledToBottom()
+    }
+
+    @Test func theNewestStaysInViewAsTheDraftGrows() async throws {
+        defer { window.contentView = nil }
+        model.capFollowsWindow = true
+        model.composerHeight = 100
+        window.setContentSize(CGSize(width: 500, height: 610))
+        model.items = (1...12).map { item("Message \($0)") }
+        try await settle()
+        #expect(maxHeight == 255)
+        try expectNewestInView()
+
+        for height in stride(from: CGFloat(120), through: 260, by: 20) {
+            model.composerHeight = height
+            try await settle()
+            #expect(maxHeight == (610 - height) / 2)
+            try expectNewestInView()
+        }
+        model.composerHeight = 100
+        try await settle()
+        try expectNewestInView()
     }
 
     @Test(arguments: [1, 12])

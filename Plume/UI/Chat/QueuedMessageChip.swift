@@ -215,10 +215,9 @@ struct QueuedMessageStack: View, ThemedView {
         .allowsHitTesting(!items.isEmpty)
     }
 
-    /// The share of the chat's height the chips may take. It leaves some
-    /// chat above the composer at the smallest window height.
-    static func maxHeight(inChatOfHeight height: CGFloat) -> CGFloat? {
-        height > 0 ? max(80, height * 0.4) : nil
+    /// Half of the chat that shows above the composer.
+    static func maxHeight(inChatOfHeight height: CGFloat, composerHeight: CGFloat) -> CGFloat? {
+        height > 0 ? max(80, ((height - composerHeight) / 2).rounded(.down)) : nil
     }
 
     private let spacing: CGFloat = 6
