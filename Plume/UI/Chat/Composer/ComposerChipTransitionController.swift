@@ -301,7 +301,9 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         guard geometry.spans.contains(where: { $0.startLine != nil || $0.endLine != nil }),
               let capture = capture(textView, rect)
         else { return nil }
-        let unwashed = spans.contains(where: \.keepsChip) ? captureUnwashed(textView, rect) : nil
+        // A selection would show over a wash that slides beneath the capture.
+        let slidesWashes = textView.selectedRange().length == 0 && spans.contains(where: \.keepsChip)
+        let unwashed = slidesWashes ? captureUnwashed(textView, rect) : nil
         return Before(capture: capture, unwashed: unwashed, geometry: geometry, spans: spans, edit: edit, contentHeight: contentHeight(of: textView), wholeTextHeight: wholeTextHeight())
     }
 
