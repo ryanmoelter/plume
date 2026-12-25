@@ -414,10 +414,6 @@ struct ChatComposer: View, ThemedView {
 
     private var opensUp: Bool { suggestionDirection == .up }
 
-    private var heightAnimation: Animation? {
-        ComposerHeightMotion.animation(reducesMotion: reducesMotion, animatesChatMotion: settings.animateChatMotion)
-    }
-
     /// The panel steps out past the composer's content on the sides, and
     /// past the panel's edge on the side it opens toward when nothing else
     /// sits there.
@@ -459,7 +455,11 @@ struct ChatComposer: View, ThemedView {
                 )
             }
 
-            ComposerFieldStack(animation: heightAnimation, growsUp: opensUp) {
+            ComposerFieldStack(
+                animation: ComposerHeightMotion.editAnimation(reducesMotion: reducesMotion, animatesChatMotion: settings.animateChatMotion),
+                crossfadeAnimation: ComposerHeightMotion.crossfadeAnimation(reducesMotion: reducesMotion, animatesChatMotion: settings.animateChatMotion),
+                growsUp: opensUp
+            ) {
                 if let aboveField {
                     aboveField
                         .frame(maxWidth: .infinity, alignment: .leading)

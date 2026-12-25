@@ -9,6 +9,8 @@ import SwiftUI
 struct ComposerFieldStack<Rows: View, Field: View, Controls: View>: View {
     /// Nil changes the height at once.
     let animation: Animation?
+    /// Replaces `animation` for a height change that rewrapped text fades with.
+    let crossfadeAnimation: Animation?
     /// Whether the panel is pinned by its bottom edge.
     let growsUp: Bool
     @ViewBuilder let rows: Rows
@@ -22,7 +24,7 @@ struct ComposerFieldStack<Rows: View, Field: View, Controls: View>: View {
                 .animatedHeight(animation, alignment: growsUp ? .bottom : .top)
             field
                 .environment(\.composerFieldEdge, fieldEdge)
-                .animatedHeight(animation, alignment: .top)
+                .animatedHeight(animation, alignment: .top, changing: { fieldEdge.isCrossfading ? crossfadeAnimation : animation })
                 .overlay {
                     ComposerFieldEdgeOverlay(edge: fieldEdge, eases: animation != nil)
                         .allowsHitTesting(false)
@@ -37,26 +39,34 @@ struct ComposerFieldStack<Rows: View, Field: View, Controls: View>: View {
 }
 
 enum ComposerHeightMotion {
-    /// Shared by the height and the crossfade of text that rewraps.
-    static let duration: TimeInterval = 0.2
+    /// For typing and every other edit.
+    static let editDuration: TimeInterval = 0.2
+    /// For a chip change that rewraps text, whose fade shares it. Longer,
+    /// since a fade as quick as an edit looks like a cut.
+    static let crossfadeDuration: TimeInterval = 0.35
 
-    /// How far `animation` has moved the height, from 0 to 1, at even steps
-    /// through its duration.
-    static let progress: [Double] = {
-        let spring = Spring.snappy(duration: duration)
-        let steps = 40
-        return (0..<steps).map { step in
-            min(1, spring.value(target: 1.0, time: duration * Double(step) / Double(steps)))
-        } + [1]
-    }()
+    private static let crossfadeCurve = UnitCurve.easeInOut
 
-    static func animation(
+    /// How far `crossfadeAnimation` has moved the height, from 0 to 1, at even
+    /// steps through its duration.
+    static let crossfadeProgress: [Double] = (0...40).map { crossfadeCurve.value(at: Double($0) / 40) }
+
+    static func editAnimation(
         reducesMotion: Bool,
         animatesChatMotion: Bool,
         slowFactor: Double = SwitchTransitionStyle.slowFactor
     ) -> Animation? {
         guard animatesChatMotion, !reducesMotion else { return nil }
-        return .snappy(duration: duration * slowFactor)
+        return .snappy(duration: editDuration * slowFactor)
+    }
+
+    static func crossfadeAnimation(
+        reducesMotion: Bool,
+        animatesChatMotion: Bool,
+        slowFactor: Double = SwitchTransitionStyle.slowFactor
+    ) -> Animation? {
+        guard animatesChatMotion, !reducesMotion else { return nil }
+        return .timingCurve(crossfadeCurve, duration: crossfadeDuration * slowFactor)
     }
 }
 
@@ -66,6 +76,8 @@ enum ComposerHeightMotion {
 final class ComposerFieldEdge {
     fileprivate(set) weak var view: ComposerFieldEdgeView?
     fileprivate(set) var eases = false
+    /// Whether rewrapped text is fading, so a height change is its own.
+    var isCrossfading = false
 }
 
 extension EnvironmentValues {

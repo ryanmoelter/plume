@@ -284,10 +284,10 @@ struct ComposerHeightTests {
     }
 
     @Test func motionSettingsTurnTheEaseOff() {
-        #expect(ComposerHeightMotion.animation(reducesMotion: false, animatesChatMotion: true) != nil)
-        #expect(ComposerHeightMotion.animation(reducesMotion: true, animatesChatMotion: true) == nil)
-        #expect(ComposerHeightMotion.animation(reducesMotion: false, animatesChatMotion: false) == nil)
-        #expect(ComposerHeightMotion.animation(reducesMotion: false, animatesChatMotion: true, slowFactor: 4) == .snappy(duration: 0.8))
+        #expect(ComposerHeightMotion.editAnimation(reducesMotion: false, animatesChatMotion: true) != nil)
+        #expect(ComposerHeightMotion.editAnimation(reducesMotion: true, animatesChatMotion: true) == nil)
+        #expect(ComposerHeightMotion.editAnimation(reducesMotion: false, animatesChatMotion: false) == nil)
+        #expect(ComposerHeightMotion.editAnimation(reducesMotion: false, animatesChatMotion: true, slowFactor: 4) == .snappy(duration: 0.8))
     }
 
     @Test func withoutAnAnimationTheHeightChangesOnce() async throws {

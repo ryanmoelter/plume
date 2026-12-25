@@ -13,6 +13,7 @@ enum ComposerField {
         var markdown = ""
         var width: CGFloat = 400
         var animation: Animation? = .snappy(duration: 0.2)
+        var crossfadeAnimation: Animation? = .easeInOut(duration: 0.2)
         var referenceResolver: ComposerReferenceResolver?
         let palette = ReferenceChipPalette(
             colors: Palette(colorScheme: .dark, definitions: nil), colorScheme: .dark, linearStrategy: .themePalette
@@ -48,7 +49,7 @@ enum ComposerField {
             composer.referencePalette = draft.palette
             return VStack(spacing: 0) {
                 Spacer(minLength: 0)
-                ComposerFieldStack(animation: draft.animation, growsUp: true) {
+                ComposerFieldStack(animation: draft.animation, crossfadeAnimation: draft.crossfadeAnimation, growsUp: true) {
                     FieldTopMarker().frame(height: 1)
                 } field: {
                     composer.padding(.horizontal, -5)

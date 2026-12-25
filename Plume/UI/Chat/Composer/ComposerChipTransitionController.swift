@@ -211,6 +211,7 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         Log.app.debug("chip-transition finish after \(elapsed, format: .fixed(precision: 3)) of \(running.duration, format: .fixed(precision: 3)) s")
         #endif
         self.running = nil
+        fieldEdge?.isCrossfading = false
         interruptedTail = fieldEdge?.view.flatMap { edge in
             edge.pinnedAboveBottom.map { ($0, edge.bounds.height) }
         }
@@ -516,7 +517,7 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
             } ?? false
             if !continues { reflow = plan(movesTail: false) ?? reflow }
         }
-        var duration = ComposerHeightMotion.duration * SwitchTransitionStyle.slowFactor
+        var duration = ComposerHeightMotion.crossfadeDuration * SwitchTransitionStyle.slowFactor
         #if DEBUG
         if let durationOverride { duration = durationOverride }
         lastReflow = reflow
@@ -589,6 +590,7 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
                 tail: tail
             )
         )
+        fieldEdge.isCrossfading = true
         clipAboveTail()
         CATransaction.commit()
         overlay.superview?.needsLayout = true
@@ -700,7 +702,7 @@ private struct PieceAnimator {
     /// two texts never both show in full.
     private func fade(_ layer: CALayer, isAppearing: Bool) {
         let animation = CAKeyframeAnimation(keyPath: "opacity")
-        animation.values = ComposerHeightMotion.progress.map { isAppearing ? $0 : 1 - $0 }
+        animation.values = ComposerHeightMotion.crossfadeProgress.map { isAppearing ? $0 : 1 - $0 }
         animation.duration = duration
         animation.beginTime = beginTime
         animation.fillMode = .backwards

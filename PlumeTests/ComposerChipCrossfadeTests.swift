@@ -72,8 +72,8 @@ struct ComposerChipCrossfadeTests {
         #expect(fadesOut.count == out.count)
         #expect(!fadesOut.isEmpty)
         #expect(!fadesIn.isEmpty)
-        #expect(fadesOut.allSatisfy { $0.values as? [Double] == ComposerHeightMotion.progress.map { 1 - $0 } })
-        #expect(fadesIn.allSatisfy { $0.values as? [Double] == ComposerHeightMotion.progress })
+        #expect(fadesOut.allSatisfy { $0.values as? [Double] == ComposerHeightMotion.crossfadeProgress.map { 1 - $0 } })
+        #expect(fadesIn.allSatisfy { $0.values as? [Double] == ComposerHeightMotion.crossfadeProgress })
         let all = fadesOut + fadesIn
         #expect(all.allSatisfy { $0.fillMode == .backwards })
         #expect(Set(all.map(\.beginTime)).count == 1)
@@ -81,14 +81,12 @@ struct ComposerChipCrossfadeTests {
         #expect(all.allSatisfy { $0.calculationMode == .linear && $0.timingFunction == nil })
     }
 
-    @Test func theHeightsProgressRunsFromZeroToOneFrontLoaded() {
-        let progress = ComposerHeightMotion.progress
+    @Test func theFadesProgressIsEvenAboutItsMiddle() {
+        let progress = ComposerHeightMotion.crossfadeProgress
         #expect(progress.first == 0)
         #expect(progress.last == 1)
         #expect(zip(progress, progress.dropFirst()).allSatisfy { $0 <= $1 })
-        #expect(progress[progress.count / 2] > 0.75)
-        // The step to exactly 1 at the end is too small to see.
-        #expect(progress[progress.count - 2] > 0.98)
+        #expect(zip(progress, progress.reversed()).allSatisfy { abs($0 + $1 - 1) < 0.01 })
     }
 
     /// The mask covers the live text above the last lines once: a gap would
@@ -192,7 +190,7 @@ struct ComposerChipCrossfadeTests {
     @Test func turningBackMidEaseKeepsTheLastLinesInPlace() async throws {
         let harness = try await harness()
         defer { harness.close() }
-        harness.draft.animation = .linear(duration: 600)
+        harness.draft.crossfadeAnimation = .linear(duration: 600)
         try await harness.layOut()
         enterChip(harness)
         try await harness.layOut()
@@ -211,7 +209,7 @@ struct ComposerChipCrossfadeTests {
     @Test func theLastLinesStayOnOnePixelOfTheWindow() async throws {
         let harness = try await harness()
         defer { harness.close() }
-        harness.draft.animation = .linear(duration: 1)
+        harness.draft.crossfadeAnimation = .linear(duration: 1)
         try await start(harness, growing: true)
         let edge = try edge(harness)
         var tops: Set<CGFloat> = []
@@ -492,6 +490,7 @@ struct ComposerChipCrossfadeTests {
         let harness = try await harness()
         defer { harness.close() }
         harness.draft.animation = nil
+        harness.draft.crossfadeAnimation = nil
         try await harness.layOut()
         let height = harness.host.bounds.height
 
@@ -516,7 +515,46 @@ struct ComposerChipCrossfadeTests {
     }
 
     @Test func theFadeTakesAsLongAsTheHeight() {
-        #expect(ComposerHeightMotion.animation(reducesMotion: false, animatesChatMotion: true, slowFactor: 1)
-            == .snappy(duration: ComposerHeightMotion.duration))
+        #expect(ComposerHeightMotion.crossfadeAnimation(reducesMotion: false, animatesChatMotion: true, slowFactor: 1)
+            == .easeInOut(duration: ComposerHeightMotion.crossfadeDuration))
+        #expect(ComposerHeightMotion.crossfadeAnimation(reducesMotion: true, animatesChatMotion: true) == nil)
+        #expect(ComposerHeightMotion.crossfadeAnimation(reducesMotion: false, animatesChatMotion: false) == nil)
+    }
+
+    // MARK: Which ease a height change takes
+
+    @Test(arguments: [true, false])
+    func aChipChangeEasesTheHeightWithItsFadeAndAnEditDoesNot(isChipChange: Bool) async throws {
+        let harness = try await harness()
+        defer { harness.close() }
+        let start = harness.sample().fieldTop
+        let (quick, still) = (Animation.linear(duration: 0.02), Animation.linear(duration: 6000))
+        harness.draft.animation = isChipChange ? still : quick
+        harness.draft.crossfadeAnimation = isChipChange ? quick : still
+        try await harness.layOut()
+
+        if isChipChange { enterChip(harness) } else { harness.type("\nfour") }
+
+        _ = try await harness.settle()
+        #expect(abs(harness.sample().fieldTop - start) > 5)
+    }
+
+    @Test func typingDuringAChipsEaseMovesTheHeightOnFromWhereItIs() async throws {
+        let harness = try await harness()
+        defer { harness.close() }
+        harness.draft.crossfadeAnimation = .easeInOut(duration: 2)
+        try await harness.layOut()
+        try await start(harness, growing: true)
+        let end = harness.sample().fieldTop
+        while abs(harness.sample().fieldTop - end) < 4 { try await harness.layOut(turns: 1) }
+        let before = harness.sample().fieldTop
+
+        harness.view.setSelectedRange(NSRange(location: (harness.view.string as NSString).length, length: 0))
+        harness.type("\nfour")
+        harness.content.layoutSubtreeIfNeeded()
+        #expect(abs(harness.sample().fieldTop - before) < 2)
+        try expectNothingLeft(harness)
+
+        _ = try await harness.settle()
     }
 }
