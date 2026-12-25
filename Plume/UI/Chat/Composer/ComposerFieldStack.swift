@@ -89,6 +89,7 @@ private struct ComposerFieldEdgeOverlay: NSViewRepresentable {
 /// distance above its bottom edge.
 final class ComposerFieldEdgeView: NSView {
     private var pinned: (layer: CALayer, aboveBottom: CGFloat)?
+    private var pinnedCaret: (view: NSView, belowTop: CGFloat)?
     /// Called as the edge moves, with the pinned layer's new top.
     var onMove: ((_ top: CGFloat) -> Void)?
 
@@ -111,12 +112,37 @@ final class ComposerFieldEdgeView: NSView {
 
     func pin(_ layer: CALayer, aboveBottom: CGFloat) {
         clear()
+        let aboveBottom = onWindowPixel(aboveBottom)
         layer.frame.origin.y = bounds.height - aboveBottom
         self.layer?.addSublayer(layer)
         pinned = (layer, aboveBottom)
     }
 
+    /// `aboveBottom`, moved so the layer's top is on a pixel of the window. The
+    /// height eases between pixels while the bottom edge stays where it is, so
+    /// a top rounded in this view's own coordinates would jitter.
+    private func onWindowPixel(_ aboveBottom: CGFloat) -> CGFloat {
+        guard let window else { return aboveBottom }
+        let y = convert(NSPoint(x: 0, y: bounds.height - aboveBottom), to: nil).y
+        let scale = window.backingScaleFactor
+        return aboveBottom + (y * scale).rounded() / scale - y
+    }
+
+    /// Shows `caret`, `belowTop` under the pinned layer's top.
+    func pinCaret(_ caret: NSView, belowTop: CGFloat) {
+        addSubview(caret)
+        pinnedCaret = (caret, belowTop)
+        moveCaret()
+    }
+
+    private func moveCaret() {
+        guard let pinned, let pinnedCaret else { return }
+        pinnedCaret.view.setFrameOrigin(NSPoint(x: pinnedCaret.view.frame.minX, y: pinned.layer.frame.minY + pinnedCaret.belowTop))
+    }
+
     func clear() {
+        pinnedCaret?.view.removeFromSuperview()
+        pinnedCaret = nil
         pinned?.layer.removeFromSuperlayer()
         pinned = nil
         onMove = nil
@@ -128,6 +154,7 @@ final class ComposerFieldEdgeView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         pinned.layer.frame.origin.y = newSize.height - pinned.aboveBottom
+        moveCaret()
         onMove?(pinned.layer.frame.minY)
         CATransaction.commit()
     }

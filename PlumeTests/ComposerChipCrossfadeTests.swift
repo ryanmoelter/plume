@@ -206,6 +206,53 @@ struct ComposerChipCrossfadeTests {
         #expect(abs(after - before) <= 0.5)
     }
 
+    /// The height eases between pixels. Lines that followed it off the pixel
+    /// grid would shimmer.
+    @Test func theLastLinesStayOnOnePixelOfTheWindow() async throws {
+        let harness = try await harness()
+        defer { harness.close() }
+        try await start(harness, growing: true)
+        let edge = try edge(harness)
+        var tops: Set<CGFloat> = []
+        var heights: Set<CGFloat> = []
+        for _ in 0..<20 {
+            try await harness.layOut(turns: 1)
+            let pinned = try #require(edge.layer?.sublayers?.first)
+            let y = edge.convert(NSPoint(x: 0, y: pinned.frame.minY), to: nil).y * harness.window.backingScaleFactor
+            tops.insert(y.rounded())
+            heights.insert(edge.bounds.height)
+            #expect(abs(y - y.rounded()) < 0.001)
+        }
+        #expect(heights.count > 2)
+        #expect(tops.count == 1)
+    }
+
+    /// The mask hides the text view's own caret with the live last lines.
+    @Test func aCaretInTheLastLinesShowsWithThem() async throws {
+        let harness = try await Harness(Self.middle, resolver: ComposerReferenceResolver(tabID: UUID(), directory: nil), isKey: true)
+        defer { harness.close() }
+        harness.view.updateInsertionPointStateAndRestartTimer(true)
+        let live = try #require(harness.view.subviews.compactMap { $0 as? NSTextInsertionIndicator }.first)
+        enterChip(harness)
+        _ = try await harness.settle()
+        harness.host.chipTransition.finish()
+        harness.host.chipTransition.durationOverride = 600
+        leaveChip(harness)
+        try #require(harness.host.chipTransition.isRunning)
+        let edge = try edge(harness)
+
+        _ = try await harness.settle()
+
+        let caret = try #require(edge.subviews.compactMap { $0 as? NSTextInsertionIndicator }.first)
+        #expect(caret.displayMode == .visible)
+        harness.view.updateInsertionPointStateAndRestartTimer(true)
+        let expected = harness.view.convert(live.frame, to: edge)
+        #expect(abs(caret.frame.minX - expected.minX) <= 0.5)
+        #expect(abs(caret.frame.minY - expected.minY) <= 0.5)
+        harness.host.chipTransition.finish()
+        #expect(edge.subviews.isEmpty)
+    }
+
     /// A shrunk composer is shorter than the text fading out.
     @Test func textFadingOutShowsPastAComposerThatShrank() async throws {
         let harness = try await harness("First line.\nSee \(Self.link) ")
@@ -270,6 +317,52 @@ struct ComposerChipCrossfadeTests {
         try expectNothingLeft(harness)
         let clip = harness.host.convert(harness.clip.frame, from: harness.clip.superview)
         #expect(try overlay(harness).frame == clip)
+    }
+
+    // MARK: Its own end
+
+    enum End: CaseIterable {
+        /// The fades end first, so the field's edge arriving ends it.
+        case edgeArrivesLast
+        case fadesEndLast
+        case fallback
+    }
+
+    @Test(arguments: End.allCases, [true, false])
+    func itEndsOnItsOwnWhereTheTextIs(_ end: End, growing: Bool) async throws {
+        let harness = try await harness()
+        defer { harness.close() }
+        let transition = harness.host.chipTransition
+        let fallback = ManualTimeoutScheduler()
+        transition.fallbackScheduler = fallback
+        var fadesDidEnd: (() -> Void)?
+        transition.onAnimationsEnd = { fadesDidEnd = $0 }
+        try await start(harness, growing: growing)
+        let edge = try edge(harness)
+        let tail = try #require(transition.lastReflow?.tail)
+        var lastTop: CGFloat?
+        func note() { lastTop = edge.layer?.sublayers?.first?.frame.minY ?? lastTop }
+        let endFades = try #require(fadesDidEnd)
+
+        if end == .edgeArrivesLast {
+            endFades()
+            #expect(transition.isRunning)
+            while transition.isRunning {
+                harness.content.layoutSubtreeIfNeeded()
+                note()
+                try await Task.sleep(for: .milliseconds(1))
+            }
+        } else {
+            _ = try await harness.settle()
+            #expect(transition.isRunning)
+            note()
+            if end == .fadesEndLast { endFades() } else { fallback.advance(by: .seconds(600) + ComposerChipTransitionController.fallbackDelay) }
+        }
+
+        try expectNothingLeft(harness)
+        _ = try await harness.settle()
+        let live = harness.view.convert(NSPoint(x: 0, y: tail.newTop), to: edge).y
+        #expect(abs(try #require(lastTop) - live) <= 0.5)
     }
 
     // MARK: When it doesn't run

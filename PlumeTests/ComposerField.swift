@@ -69,6 +69,10 @@ enum ComposerField {
         var firstLineTop: CGFloat
     }
 
+    private final class KeyWindow: NSWindow {
+        override var isKeyWindow: Bool { true }
+    }
+
     @MainActor final class Harness {
         let window: NSWindow
         let content: NSView
@@ -77,10 +81,12 @@ enum ComposerField {
         let draft: Draft
         let checks = ManualTimeoutScheduler()
 
-        init(_ text: String, resolver: ComposerReferenceResolver? = nil, store: ReferenceChipStore? = nil) async throws {
+        /// `isKey` makes the window claim to be key, which is when a text view
+        /// has a caret.
+        init(_ text: String, resolver: ComposerReferenceResolver? = nil, store: ReferenceChipStore? = nil, isKey: Bool = false) async throws {
             draft = Draft()
             draft.referenceResolver = resolver
-            window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
+            window = (isKey ? KeyWindow.self : NSWindow.self).init(contentRect: NSRect(x: 0, y: 0, width: 400, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             content = NSHostingView(rootView: Host(draft: draft))
             window.contentView = content

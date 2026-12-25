@@ -53,6 +53,11 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
     /// that doesn't show all of it.
     var wholeTextHeight: () -> CGFloat? = { nil }
 
+    /// Calls back when the animations added in the current transaction end.
+    var onAnimationsEnd: (@escaping () -> Void) -> Void = { CATransaction.setCompletionBlock($0) }
+    /// Ends a transition whose completion never comes. Fires on the main queue.
+    var fallbackScheduler: any TimeoutScheduler = DispatchTimeoutScheduler(queue: .main)
+
     #if DEBUG
     /// Replaces the duration, for tests that act mid-transition.
     var durationOverride: CFTimeInterval?
@@ -432,7 +437,7 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         let token = nextToken
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        CATransaction.setCompletionBlock { [weak self] in self?.finish(token: token) }
+        onAnimationsEnd { [weak self] in self?.finish(token: token) }
         overlay.clear()
         let animator = PieceAnimator(
             duration: duration,
@@ -461,10 +466,16 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         )
         // The completion block may never run if the window stops drawing, and
         // a text view left hidden would hide the draft.
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.25) { [weak self] in
-            self?.finish(token: token)
+        scheduleFallback(after: duration, token: token)
+    }
+
+    private func scheduleFallback(after duration: CFTimeInterval, token: Int) {
+        _ = fallbackScheduler.schedule(after: .seconds(duration) + Self.fallbackDelay) { [weak self] in
+            MainActor.assumeIsolated { self?.finish(token: token) }
         }
     }
+
+    static let fallbackDelay: Duration = .milliseconds(250)
 
     private func crossfade(from before: Before, in textView: MarkdownTextView, visible: CGRect, startTime: CFTimeInterval) {
         guard let fieldEdge, fieldEdge.eases, let edge = fieldEdge.view,
@@ -519,7 +530,7 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         let token = nextToken
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        CATransaction.setCompletionBlock { [weak self] in self?.finishAtRest(token: token) }
+        onAnimationsEnd { [weak self] in self?.finishAtRest(token: token) }
         overlay.clear()
         overlay.content.position = textView.convert(NSPoint.zero, to: overlay)
         let animator = PieceAnimator(
@@ -549,6 +560,9 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
             let offset = textView.convert(NSPoint.zero, to: edge).y
             piece.frame = textView.convert(piece.frame, to: edge)
             edge.pin(piece, aboveBottom: aboveBottom(moved, from: heights.old))
+            if let caret = caret(in: textView, below: moved.newTop) {
+                edge.pinCaret(caret, belowTop: caret.frame.minY - moved.newTop)
+            }
             tail = Tail(settledHeight: heights.new, top: piece.frame.minY - offset)
             holes.append(snapped(CGRect(x: everything.minX, y: moved.newTop, width: everything.width, height: everything.maxY - moved.newTop)))
             edge.onMove = { [weak self] top in self?.tailDidMove(to: top - offset, token: token) }
@@ -573,9 +587,28 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         clipAboveTail()
         CATransaction.commit()
         overlay.superview?.needsLayout = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.25) { [weak self] in
-            self?.finish(token: token)
+        scheduleFallback(after: duration, token: token)
+    }
+
+    /// A stand-in for the text view's own caret, which the mask hides along
+    /// with the live last lines. Nil unless the caret shows at or below `top`.
+    /// Its frame is in the text view's coordinates.
+    private func caret(in textView: NSTextView, below top: CGFloat) -> NSTextInsertionIndicator? {
+        let selection = textView.selectedRange()
+        guard selection.length == 0, let layoutManager = textView.textLayoutManager,
+              let live = textView.subviews.lazy.compactMap({ $0 as? NSTextInsertionIndicator }).first, !live.isHidden,
+              let location = layoutManager.location(layoutManager.documentRange.location, offsetBy: selection.location)
+        else { return nil }
+        var frame: CGRect?
+        layoutManager.enumerateTextSegments(in: NSTextRange(location: location), type: .selection) { _, segment, _, _ in
+            frame = segment.offsetBy(dx: textView.textContainerOrigin.x, dy: textView.textContainerOrigin.y)
+            return false
         }
+        guard let frame, frame.minY >= top - 1 else { return nil }
+        let caret = NSTextInsertionIndicator(frame: CGRect(origin: frame.origin, size: CGSize(width: live.frame.width, height: frame.height)))
+        caret.color = live.color
+        caret.displayMode = .visible
+        return caret
     }
 
     /// Bottom to top.
