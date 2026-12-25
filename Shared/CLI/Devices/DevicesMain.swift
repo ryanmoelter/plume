@@ -514,7 +514,7 @@ nonisolated enum Devices {
                         remoteFailures.append("\(key): \(describe(error))")
                     }
                 }
-                let vms = releaseVMs(ownedBy: claimant.owner, environment: environment, app: app, console: console)
+                let vms = releaseVMs(ownedBy: claimant.owner, environment: environment, app: app)
                 var failures = remoteFailures + vms.failures
                 var releasedSimulators: [String] = []
                 do {

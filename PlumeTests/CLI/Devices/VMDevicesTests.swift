@@ -410,6 +410,24 @@ struct VMDevicesTests {
         #expect(run.requests.count == 3)
     }
 
+    @Test func releaseMineFailsWhenASandboxHidesTheVMs() throws {
+        let run = try Run()
+        run.app.reply = { _ in throw CLISocket.ClientError.notPermitted("Operation not permitted") }
+        let (code, console) = run(["release", "--mine"])
+        #expect(code == 1)
+        #expect(console.stdout.isEmpty)
+        #expect(console.stderr.contains("couldn't release VMs: the system blocked the connection to Plume"))
+        #expect(console.stderr.components(separatedBy: "the system blocked").count == 2)
+    }
+
+    @Test func releaseMineSucceedsWhenNoAppAnswers() throws {
+        let run = try Run()
+        run.app.reply = { _ in throw CLIFailure("connection refused") }
+        let (code, console) = run(["release", "--mine"])
+        #expect(code == 0)
+        #expect(console.stdout == "no leases held\n")
+    }
+
     @Test func releaseMineKindVMReleasesOnlyMyVMsAndNeverTouchesTheRegistry() throws {
         let run = try Run()
         run.env.adbFailure = "adb not found"

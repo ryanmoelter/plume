@@ -193,13 +193,19 @@ nonisolated extension Devices {
     }
 
     /// Releases every VM `owner` holds, trying each even after one fails. None when no app
-    /// answers, so `release --mine` still releases the devices.
+    /// answers, so `release --mine` still releases the devices. A blocked socket is a failure,
+    /// because the app behind it may still lease a VM to `owner`.
     static func releaseVMs(
-        ownedBy owner: DeviceLeaseOwner, environment: [String: String], app: any DeviceAppClient, console: any CLIConsole
+        ownedBy owner: DeviceLeaseOwner, environment: [String: String], app: any DeviceAppClient
     ) -> (released: [String], failures: [String]) {
         guard let socket = CLISocket.resolvedPath(environment: environment) else { return ([], []) }
-        let held = vmRowsIfAnswering(environment: environment, app: app, console: console).filter { $0.owner == owner }
-        return releaseVMs(held, owner: owner, socket: socket, app: app)
+        let rows: [VMLeaseInfo]
+        do {
+            rows = try listedVMs(socket: socket, app: app)
+        } catch {
+            return ([], CLISocket.blockedMessage(for: error).map { ["VMs: \($0)"] } ?? [])
+        }
+        return releaseVMs(rows.filter { $0.owner == owner }, owner: owner, socket: socket, app: app)
     }
 
     static func releaseVMs(
@@ -224,12 +230,17 @@ nonisolated extension Devices {
     ) -> [VMLeaseInfo] {
         guard let socket = CLISocket.resolvedPath(environment: environment) else { return [] }
         do {
-            let response = try app.send(.listVMs, to: socket)
-            return response.ok ? response.vms ?? [] : []
+            return try listedVMs(socket: socket, app: app)
         } catch {
             if let blocked = CLISocket.blockedMessage(for: error) { console.printError("\(programName): \(blocked)") }
             return []
         }
+    }
+
+    /// None when the app refuses, as it does with VMs turned off.
+    private static func listedVMs(socket: String, app: any DeviceAppClient) throws -> [VMLeaseInfo] {
+        let response = try app.send(.listVMs, to: socket)
+        return response.ok ? response.vms ?? [] : []
     }
 
     static func vmListLine(_ slot: VMLeaseInfo, now: Date, color: Bool) -> String {
