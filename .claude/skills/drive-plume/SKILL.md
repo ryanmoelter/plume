@@ -40,7 +40,7 @@ kill "$PID"
 
 A scratch instance is never active, so menu commands and chords read disabled, activation and focus behavior can't be tested, and a screenshot needs a visible window. For those checks, run the build in a macOS VM instead. The guest has its own window server, so the host's focus never moves. `docs/vm-testing.md` is the reference. VMs are a Labs feature: the Plume that owns them needs Settings ▸ Labs ▸ macOS VMs for testing turned on, or `claim` fails saying so. Ask the user before turning it on in an app they are running.
 
-Also try a VM when `plume presence` prints `locked` or `asleep` and you need a screenshot or recording, rather than waiting for the user to come back. Nobody has confirmed a guest capture while the host is locked, so open the file and check it before you rely on it.
+Also use a VM when `plume presence` prints `locked` or `asleep` and you need a screenshot or recording, rather than waiting for the user to come back. Guest screenshots and recordings work while the host is locked.
 
 ```
 scripts/vm/plume-vm claim
