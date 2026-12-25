@@ -193,6 +193,25 @@ struct ComposerHeightTests {
 
     // MARK: - Motion settings
 
+    /// AppKit rounds the text view's height up while the field is between
+    /// pixels, as it is through an ease. A text view taller than its text
+    /// scrolls by the difference and shows a scroller.
+    @Test(arguments: [0.1, 0.25, 0.6, 0.9])
+    func layingOutBetweenPixelsNeverMakesTheTextScroll(offset: CGFloat) async throws {
+        let harness = try await Harness("one\ntwo\nthree")
+        defer { harness.close() }
+        let origin = harness.host.frame.origin
+        harness.host.setFrameOrigin(NSPoint(x: origin.x, y: origin.y + offset))
+
+        harness.type(" more")
+        #expect(harness.view.frame.height == harness.clip.bounds.height)
+        #expect(harness.view.enclosingScrollView?.verticalScroller?.isHidden != false)
+
+        // The text grows before the field does.
+        harness.type("\nfour")
+        #expect(harness.view.frame.height == harness.settledHeight)
+    }
+
     @Test func motionSettingsTurnTheEaseOff() {
         #expect(ComposerHeightMotion.animation(reducesMotion: false, animatesChatMotion: true) != nil)
         #expect(ComposerHeightMotion.animation(reducesMotion: true, animatesChatMotion: true) == nil)

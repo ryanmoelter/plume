@@ -422,6 +422,18 @@ final class ComposerNSTextView: MarkdownTextView {
 
     var onPageScroll: ((_ up: Bool) -> Void)?
 
+    /// AppKit rounds the height up to a whole point past the text while the
+    /// composer is between pixels, as it is while its height eases. The text
+    /// would then scroll by the difference and flash its scroller.
+    override func setFrameSize(_ newSize: NSSize) {
+        var size = newSize
+        if let textHeight = textLayoutManager?.usageBoundsForTextContainer.height, let clipView = enclosingScrollView?.contentView {
+            let needed = max(textHeight + textContainerInset.height * 2, clipView.bounds.height)
+            if size.height > needed, size.height - needed <= 1 { size.height = needed }
+        }
+        super.setFrameSize(size)
+    }
+
     override func scrollPageUp(_ sender: Any?) {
         if let onPageScroll { onPageScroll(true) } else { super.scrollPageUp(sender) }
     }
