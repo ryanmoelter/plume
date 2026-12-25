@@ -48,7 +48,7 @@ struct TaskRowChildLinesTests {
                 TaskRowDetails.AgentGroup(header: parentHeader, workspace: workspace),
                 TaskRowDetails.AgentGroup(header: childHeader, workspace: workspace),
             ],
-            taskLines: [.linearOverflow(1)]
+            taskLines: [.linkOverflow(1)]
         )
         parentHeader.standsForTask = true
         childHeader.parentLabel = "Parent"
@@ -57,7 +57,7 @@ struct TaskRowChildLinesTests {
             .project("Plume"),
             .branch("main"),
             .pullRequest(directory: "/Users/me/Plume", state: open),
-            .linearOverflow(1),
+            .linkOverflow(1),
             .agentHeader(childHeader),
         ])
         #expect(TaskRowDetails.agentGroupNesting(lines) == [[0], [0], [0], [0], [0], [0, 5]])
@@ -187,18 +187,18 @@ struct TaskRowChildLinesTests {
         let parent = UUID()
         let lines = TaskRowDetails.lines(
             agents: [agent("Parent", nil, id: parent), agent("Child", nil, depth: 1)],
-            taskLines: [.linearOverflow(2)],
+            taskLines: [.linkOverflow(2)],
             activity: [parent]
         )
-        #expect(Array(lines[1...2]) == [.linearOverflow(2), .activity(tabID: parent)])
+        #expect(Array(lines[1...2]) == [.linkOverflow(2), .activity(tabID: parent)])
     }
 
     @Test func severalTopLevelAgentsKeepTheTasksLinesAboveTheHeaders() {
         let lines = TaskRowDetails.lines(
             agents: [agent("One", nil), agent("Child", nil, depth: 1), agent("Two", nil)],
-            taskLines: [.linearOverflow(1)]
+            taskLines: [.linkOverflow(1)]
         )
-        #expect(lines.first == .linearOverflow(1))
+        #expect(lines.first == .linkOverflow(1))
         #expect(TaskRowDetails.agentGroupNesting(lines).first == [])
     }
 

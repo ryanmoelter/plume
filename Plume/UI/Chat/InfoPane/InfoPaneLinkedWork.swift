@@ -24,12 +24,12 @@ struct InfoPaneLinkedWork: Equatable {
 
         /// Which issues keep their place when the cap folds the rest: lowest
         /// first, and `alwaysShown` whatever the limit.
-        fileprivate var capRank: Int {
+        var capRank: Int {
             if issue.sources.contains(.branch) || pullRequests.contains(where: { $0.role != .mentioned }) { return Self.alwaysShown }
             return issue.sources.isDisjoint(with: [.manual, .promoted]) ? 2 : 1
         }
 
-        fileprivate static let alwaysShown = 0
+        static let alwaysShown = 0
     }
 
     /// A pull request shown above the issues it names.
@@ -56,7 +56,7 @@ struct InfoPaneLinkedWork: Equatable {
             }
         }
 
-        fileprivate var capRank: Int {
+        var capRank: Int {
             switch self {
             case .issue(let issue): return issue.capRank
             case .flipped(let requests):

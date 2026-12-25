@@ -41,9 +41,9 @@ import SwiftData
 ///   its own: PLUME-196 and PLUME-197. Each of its tabs shows a one-exchange
 ///   chat from a transcript written under Application Support, so selecting
 ///   one mounts the info pane.
-/// - `linked-work`: how the info pane pairs issues with pull requests, one
-///   task each. "Queue edits offline" has every pairing: PLUME-210 with its
-///   branch's #2101 and pinned draft #2102, PLUME-212 with merged #2103,
+/// - `linked-work`: how the info pane and the sidebar pair issues with pull
+///   requests, one task each. "Queue edits offline" has every pairing:
+///   PLUME-210 with its branch's #2101 and pinned draft #2102, PLUME-212 with merged #2103,
 ///   PLUME-211 with none, #2104 whose branch names PLUME-214, #2107 for none,
 ///   and mentions of PLUME-213 with #2105, and of #2106. "Plan the beta" has
 ///   eight issues, past the cap. "Split the parser" has a stack: three
@@ -56,10 +56,44 @@ import SwiftData
 ///   PLUME-260 and PLUME-261, #2602 for PLUME-261 and PLUME-262, and draft
 ///   #2603 for PLUME-262. "Sync settings" flips without a stack: its branch's
 ///   #2701 for PLUME-270 and PLUME-271, and #2702 for PLUME-271, beside
-///   PLUME-272 with #2703, which stays put, and #2704 for none.
+///   PLUME-272 with #2703, which stays put, and #2704 for none. The rest are
+///   for the sidebar's stack lines. "Rebuild the editor" has seven branches,
+///   four of them unpushed and for no issue: one on top, one between its
+///   lines and two at the bottom. Its checked-out #2802, for no issue, is a
+///   line of its own. "Add shared folders" forks above PLUME-290's #2902:
+///   PLUME-291 and PLUME-293 go one way, and #2904 for PLUME-292 the other,
+///   through an unpushed branch. "Tidy the toolbar" has PLUME-300's unpushed
+///   branch checked out on #3001. "Clean up the backlog" is past the sidebar's
+///   four-line limit: five linked branches and two unlinked in a stack,
+///   beside PLUME-315.
+///
+/// `PLUME_FIXTURE_LINK_DELAY=<seconds>` holds back every pull request: the
+/// folders', the stacks' and the pinned ones load that long after launch, so
+/// a recording catches them arriving.
 @MainActor
 enum ChildSessionFixtures {
     private static let root = "/tmp/plume-fixtures/child-sessions"
+
+    private static let linkDelay = ProcessInfo.processInfo.environment["PLUME_FIXTURE_LINK_DELAY"]
+        .flatMap(TimeInterval.init).flatMap { $0 > 0 ? $0 : nil }
+
+    private static var delayedSeeds: [@MainActor () -> Void] = []
+
+    /// Runs `seed` now, or after `PLUME_FIXTURE_LINK_DELAY` with `loading`
+    /// standing in until then. Delayed ones all run in one go.
+    private static func seedPullRequests(_ seed: @escaping @MainActor () -> Void, loading: () -> Void) {
+        guard let linkDelay else { return seed() }
+        loading()
+        delayedSeeds.append(seed)
+        guard delayedSeeds.count == 1 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + linkDelay) {
+            MainActor.assumeIsolated {
+                for seed in delayedSeeds { seed() }
+                delayedSeeds = []
+            }
+        }
+    }
+
     private static let project = "\(root)/Plume"
 
     private struct Folder {
@@ -111,18 +145,19 @@ enum ChildSessionFixtures {
                 branch.pullRequest.map { (branch.name, $0) }
             })
             let folder = worktree(name, branch: current, pullRequest: pulls[current].map { .pullRequest($0) } ?? .noPR)
-            StackStore.shared.seedFixture(
-                directory: folder.path,
-                snapshot: StackSnapshot(
-                    trunk: "main",
-                    current: current,
-                    branches: Dictionary(uniqueKeysWithValues: branches.map {
-                        ($0.name, StackEntry(parent: $0.parent, base: "\($0.parent)-base"))
-                    }),
-                    pushed: Set(pulls.keys)
-                ),
-                pullRequests: pulls
+            let snapshot = StackSnapshot(
+                trunk: "main",
+                current: current,
+                branches: Dictionary(uniqueKeysWithValues: branches.map {
+                    ($0.name, StackEntry(parent: $0.parent, base: "\($0.parent)-base"))
+                }),
+                pushed: Set(pulls.keys)
             )
+            seedPullRequests {
+                StackStore.shared.seedFixture(directory: folder.path, snapshot: snapshot, pullRequests: pulls)
+            } loading: {
+                StackStore.shared.seedFixture(directory: folder.path, snapshot: snapshot, pullRequests: [:])
+            }
             let tab = newTask(title, in: folder).1
             seedTranscript(for: tab, reply: reply)
             return tab
@@ -267,6 +302,38 @@ enum ChildSessionFixtures {
                 pin(2703, "Add Reset to Defaults", headBranch: "ryanm/plume-272-reset", to: settings)
                 pin(2704, "Redraw the settings icons", headBranch: "ryanm/settings-icons", to: settings)
                 seedTranscript(for: settings)
+
+                _ = stackedTask("Rebuild the editor", folder: "editor-tidy", current: "ryanm/editor-tidy", [
+                    ("ryanm/editor-spike", "main", nil),
+                    ("ryanm/editor-base", "ryanm/editor-spike", nil),
+                    ("ryanm/editor-tidy", "ryanm/editor-base", openPullRequest(2802, "Tidy the editor's text storage")),
+                    ("ryanm/plume-280-undo", "ryanm/editor-tidy", openPullRequest(2803, "Group undo by word")),
+                    ("ryanm/editor-logs", "ryanm/plume-280-undo", nil),
+                    ("ryanm/plume-281-tables", "ryanm/editor-logs", openPullRequest(2805, "Edit tables in place", isDraft: true)),
+                    ("ryanm/editor-notes", "ryanm/plume-281-tables", nil),
+                ])
+                _ = stackedTask("Add shared folders", folder: "plume-291-invites", current: "ryanm/plume-291-invites", [
+                    ("ryanm/plume-290-folders", "main", openPullRequest(2901, "Store shared folders")),
+                    ("ryanm/plume-290-members", "ryanm/plume-290-folders", openPullRequest(2902, "List a folder's members")),
+                    ("ryanm/plume-291-invites", "ryanm/plume-290-members", openPullRequest(2903, "Invite people by email")),
+                    ("ryanm/folder-badges", "ryanm/plume-290-members", nil),
+                    ("ryanm/plume-292-icons", "ryanm/folder-badges", openPullRequest(2904, "Badge shared folders", isDraft: true)),
+                    ("ryanm/plume-293-leave", "ryanm/plume-291-invites", openPullRequest(2905, "Leave a shared folder")),
+                ])
+                _ = stackedTask("Tidy the toolbar", folder: "plume-300-toolbar", current: "ryanm/plume-300-toolbar", [
+                    ("ryanm/toolbar-icons", "main", openPullRequest(3001, "Redraw the toolbar icons")),
+                    ("ryanm/plume-300-toolbar", "ryanm/toolbar-icons", nil),
+                ])
+                let backlog = stackedTask("Clean up the backlog", folder: "plume-311-search", current: "ryanm/plume-311-search", [
+                    ("ryanm/plume-310-index", "main", openPullRequest(3101, "Index notes in the background")),
+                    ("ryanm/plume-311-search", "ryanm/plume-310-index", openPullRequest(3102, "Search every note")),
+                    ("ryanm/search-names", "ryanm/plume-311-search", openPullRequest(3103, "Rename the search types")),
+                    ("ryanm/plume-312-filters", "ryanm/search-names", openPullRequest(3104, "Filter by folder")),
+                    ("ryanm/plume-313-recent", "ryanm/plume-312-filters", openPullRequest(3105, "Show recent searches")),
+                    ("ryanm/search-spacing", "ryanm/plume-313-recent", openPullRequest(3106, "Fix the search field's spacing")),
+                    ("ryanm/plume-314-keys", "ryanm/search-spacing", openPullRequest(3107, "Search from the keyboard", isDraft: true)),
+                ])
+                _ = TaskStore.linkLinearIssue("PLUME-315", to: backlog)
             default:
                 Log.app.error("Unknown PLUME_SEED_CHILD_SESSIONS case \(seedCase, privacy: .public)")
             }
@@ -320,7 +387,11 @@ enum ChildSessionFixtures {
             directory: folder.path,
             facts: CheckoutFacts(projectRoot: folder.projectRoot, checkoutRoot: folder.path)
         )
-        PullRequestStore.shared.seedFixture(directory: folder.path, state: folder.pullRequest, branch: folder.branch)
+        seedPullRequests {
+            PullRequestStore.shared.seedFixture(directory: folder.path, state: folder.pullRequest, branch: folder.branch)
+        } loading: {
+            PullRequestStore.shared.seedFixture(directory: folder.path, state: .loading)
+        }
         return folder
     }
 
@@ -371,7 +442,12 @@ enum ChildSessionFixtures {
         )
         entry.checkContexts = [CheckContext(name: "build", conclusion: "SUCCESS")]
         entry.headBranch = headBranch
-        LinkedPullRequestStore.shared.seedFixture(reference, detail: .pullRequest(entry), owner: UUID())
+        let owner = UUID()
+        seedPullRequests {
+            LinkedPullRequestStore.shared.seedFixture(reference, detail: .pullRequest(entry), owner: owner)
+        } loading: {
+            LinkedPullRequestStore.shared.seedFixture(reference, detail: nil, owner: owner)
+        }
         return reference
     }
 
@@ -426,6 +502,19 @@ enum ChildSessionFixtures {
         issue("PLUME-270", "Sync settings across Macs", "In Progress", .started, "#f2c94c")
         issue("PLUME-271", "Settle a setting changed on two Macs", "Todo", .unstarted, "#e2e2e2")
         issue("PLUME-272", "Reset settings to defaults", "In Review", .started, "#0f783c")
+        issue("PLUME-280", "Undo a whole word at a time", "In Progress", .started, "#f2c94c")
+        issue("PLUME-281", "Edit tables in place", "Todo", .unstarted, "#e2e2e2")
+        issue("PLUME-290", "Share a folder", "In Review", .started, "#0f783c")
+        issue("PLUME-291", "Invite people to a folder", "In Progress", .started, "#f2c94c")
+        issue("PLUME-292", "Badge shared folders", "Todo", .unstarted, "#e2e2e2")
+        issue("PLUME-293", "Leave a shared folder", "Todo", .unstarted, "#e2e2e2")
+        issue("PLUME-300", "Fit the toolbar in a narrow window", "In Progress", .started, "#f2c94c")
+        issue("PLUME-310", "Index notes in the background", "Done", .completed, "#5e6ad2")
+        issue("PLUME-311", "Search every note", "In Progress", .started, "#f2c94c")
+        issue("PLUME-312", "Filter a search by folder", "Todo", .unstarted, "#e2e2e2")
+        issue("PLUME-313", "Show recent searches", "Todo", .unstarted, "#e2e2e2")
+        issue("PLUME-314", "Search from the keyboard", "Todo", .unstarted, "#e2e2e2")
+        issue("PLUME-315", "Write the search help page", "Todo", .unstarted, "#e2e2e2")
     }
 }
 #endif

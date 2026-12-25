@@ -13,9 +13,6 @@ enum AgentGroupBar {
     /// Stronger than the info pane's divider tone, which vanishes over the
     /// selected row's wash.
     static let emphasis: Emphasis = .disabled
-    /// How far past the row's own frame its bars may draw. The row clips to
-    /// its frame, which would cut off a bar widening into the gutter.
-    static let drawingOutset: CGFloat = hoveredWidth
 
     static let focusedWidth: CGFloat = 2
     static let pressedWidth: CGFloat = 2.5
@@ -148,7 +145,10 @@ extension AgentGroupBar {
 
     private static func frame(of group: AgentGroupBarFrames.Group, in proxy: GeometryProxy) -> CGRect? {
         guard let first = group.lines.first else { return nil }
-        return group.lines.dropFirst().reduce(proxy[first]) { $0.union(proxy[$1]) }
+        let bounds = group.lines.dropFirst().reduce(proxy[first]) { $0.union(proxy[$1]) }
+        // Lines are in place before the row has grown around them.
+        let height = min(bounds.maxY, proxy.size.height) - bounds.minY
+        return height > 0 ? CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: height) : nil
     }
 }
 

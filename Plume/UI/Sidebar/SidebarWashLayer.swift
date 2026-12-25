@@ -23,7 +23,8 @@ struct SidebarWashSource: Equatable {
         guard let rowRect = rowRect(in: proxy), !lines.isEmpty else { return nil }
         let bounds = lines.map { proxy[$0] }.reduce(CGRect.null) { $0.union($1) }
             .insetBy(dx: 0, dy: -SidebarSelectionFill.partialVerticalOutset)
-        return CGRect(x: rowRect.minX, y: bounds.minY, width: rowRect.width, height: bounds.height)
+        // Lines are in place before their row has grown around them.
+        return CGRect(x: rowRect.minX, y: bounds.minY, width: rowRect.width, height: bounds.height).intersection(rowRect)
     }
 }
 

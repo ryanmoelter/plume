@@ -13,6 +13,13 @@ nonisolated enum LinearStateType: Sendable, Equatable, Hashable, Codable {
     case duplicate
     case other(String)
 
+    var isFinished: Bool {
+        switch self {
+        case .completed, .canceled, .duplicate: true
+        case .triage, .backlog, .unstarted, .started, .other: false
+        }
+    }
+
     init(rawValue: String) {
         switch rawValue.lowercased() {
         case "triage": self = .triage

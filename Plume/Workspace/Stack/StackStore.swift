@@ -10,7 +10,8 @@ import Observation
 /// Local state refreshes when the checkout's `GitState` changes, when the
 /// state directory changes, and on a slow poll for refs moved elsewhere. Pull
 /// requests come from one forge lookup for the whole stack, after the local
-/// state, so the branches show without waiting on the network.
+/// state, so the branches show without waiting on the network. Checkouts of
+/// one repository that want the same branches share that lookup.
 @MainActor
 @Observable
 final class StackStore {
@@ -31,6 +32,21 @@ final class StackStore {
         var forge: ForgeKind = .none
         /// The branches the last successful forge lookup asked about.
         var fetchedMembers: [String]?
+    }
+
+    /// One forge question, whichever checkout asks it.
+    private struct Lookup: Hashable {
+        var repository: ForgeIdentity
+        /// The checkout's common directory. `gh` picks the repository from
+        /// all of a clone's remotes, so two clones of one origin may differ.
+        var clone: String
+        var members: [String]
+    }
+
+    private struct Answer {
+        /// Nil when the lookup failed.
+        var pullRequests: [String: PullRequest]?
+        var date: Date
     }
 
     /// Bookkeeping, kept apart from what views read: `@Observable` tracks a
@@ -61,10 +77,16 @@ final class StackStore {
     /// Queued reloads that came from a poll, which retries a failed lookup.
     @ObservationIgnored private var retryRequested: Set<String> = []
     @ObservationIgnored private var fetching: Set<String> = []
+    /// The checkouts waiting on each lookup in flight.
+    @ObservationIgnored private var waiting: [Lookup: Set<String>] = [:]
+    /// Kept until the poll that asks again, so a watch taken in between
+    /// reuses them.
+    @ObservationIgnored private var answers: [Lookup: Answer] = [:]
     @ObservationIgnored private var pending: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var work: [Int: Task<Void, Never>] = [:]
     @ObservationIgnored private var nextWorkID = 0
     @ObservationIgnored private let pollScheduler: any TimeoutScheduler
+    @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private var stackPoll: Poll?
     @ObservationIgnored private var forgePoll: Poll?
 
@@ -80,11 +102,13 @@ final class StackStore {
     init(
         load: @escaping @Sendable (String, ProjectsConfiguration) async -> StackLoad = StackStore.loadWithGit,
         client: @escaping @MainActor (ForgeKind, String?) -> (any ForgeClient)? = StackStore.forgeClient,
-        pollScheduler: any TimeoutScheduler = DispatchTimeoutScheduler(clock: .wall)
+        pollScheduler: any TimeoutScheduler = DispatchTimeoutScheduler(clock: .wall),
+        now: @escaping () -> Date = Date.init
     ) {
         self.load = load
         self.client = client
         self.pollScheduler = pollScheduler
+        self.now = now
     }
 
     nonisolated static let loadWithGit: @Sendable (String, ProjectsConfiguration) async -> StackLoad = { directory, configuration in
@@ -120,6 +144,15 @@ final class StackStore {
     /// Nil until a lookup has answered.
     func pullRequests(for directory: String?) -> [String: PullRequest]? {
         directory.flatMap { pullRequestMaps[$0] }
+    }
+
+    /// A lookup will answer for a branch of a stack, and has not yet.
+    func awaitsStackPullRequests(for directory: String?) -> Bool {
+        guard let directory, let watch = watches[directory], watch.fetchesPullRequests,
+              let snapshot = snapshots[directory], snapshot.branches.count >= 2, !snapshot.pushed.isEmpty,
+              pullRequestMaps[directory] == nil, lookupFailures[directory] == nil
+        else { return false }
+        return client(watch.forge, watch.originURL) != nil
     }
 
     func pullRequestLookupFailed(for directory: String?) -> Bool {
@@ -333,29 +366,52 @@ final class StackStore {
             clearLookupFailure(for: directory)
             return
         }
+        let lookup = Lookup(
+            repository: ForgeIdentity(originURL: watch.originURL, forge: watch.forge),
+            clone: commonDirectories[directory] ?? directory,
+            members: members
+        )
+        if let answer = answers[lookup], isCurrent(answer) {
+            publish(answer, to: lookup, for: directory)
+            return
+        }
         fetching.insert(directory)
-        let (forge, originURL) = (watch.forge, watch.originURL)
+        waiting[lookup, default: []].insert(directory)
+        guard waiting[lookup]?.count == 1 else { return }
         track { [self] in
             let result = try? await client.fetchPullRequests(forBranches: members, in: directory)
-            fetching.remove(directory)
-            guard let current = watches[directory] else { return }
-            guard current.forge == forge, current.originURL == originURL else {
-                fetchPullRequests(directory)
-                return
-            }
-            if let result {
-                lookupIdentities[directory] = ForgeIdentity(originURL: originURL, forge: forge)
-                watches[directory]?.fetchedMembers = members
-                clearLookupFailure(for: directory)
-                let map = result.compactMapValues(\.self)
-                if pullRequestMaps[directory] != map { pullRequestMaps[directory] = map }
-                if let latest = snapshots[directory], Self.lookedUp(in: latest) != members { fetchPullRequests(directory) }
-            } else {
-                // Keeps the last answer on screen, and unfetched so the next poll retries.
-                watches[directory]?.fetchedMembers = nil
-                lookupFailures[directory] = ForgeIdentity(originURL: originURL, forge: forge)
+            guard !Task.isCancelled else { return }
+            let answer = Answer(pullRequests: result?.compactMapValues(\.self), date: now())
+            answers[lookup] = answer
+            for directory in waiting.removeValue(forKey: lookup) ?? [] {
+                fetching.remove(directory)
+                publish(answer, to: lookup, for: directory)
             }
         }
+    }
+
+    private func isCurrent(_ answer: Answer) -> Bool {
+        let interval = answer.pullRequests == nil ? Self.pollInterval : Self.forgePollInterval
+        return now().timeIntervalSince(answer.date) < interval
+    }
+
+    private func publish(_ answer: Answer, to lookup: Lookup, for directory: String) {
+        guard let watch = watches[directory] else { return }
+        guard ForgeIdentity(originURL: watch.originURL, forge: watch.forge) == lookup.repository else {
+            fetchPullRequests(directory)
+            return
+        }
+        guard let map = answer.pullRequests else {
+            // Keeps the last answer on screen, and unfetched so the next poll retries.
+            watches[directory]?.fetchedMembers = nil
+            if lookupFailures[directory] != lookup.repository { lookupFailures[directory] = lookup.repository }
+            return
+        }
+        lookupIdentities[directory] = lookup.repository
+        watches[directory]?.fetchedMembers = lookup.members
+        clearLookupFailure(for: directory)
+        if pullRequestMaps[directory] != map { pullRequestMaps[directory] = map }
+        if let latest = snapshots[directory], Self.lookedUp(in: latest) != lookup.members { fetchPullRequests(directory) }
     }
 
     private func clearLookupFailure(for directory: String) {
@@ -394,10 +450,12 @@ final class StackStore {
     }
 
     func pollStacks() {
+        answers = answers.filter { $0.value.pullRequests != nil }
         for directory in watches.keys { refreshIfStackMayExist(directory, retriesFailedLookup: true) }
     }
 
     func pollForges() {
+        answers.removeAll()
         for directory in watches.keys { fetchPullRequests(directory) }
     }
 
@@ -449,6 +507,8 @@ final class StackStore {
         loading.removeAll()
         reloadRequested.removeAll()
         fetching.removeAll()
+        waiting.removeAll()
+        answers.removeAll()
         stopPolling()
     }
 }

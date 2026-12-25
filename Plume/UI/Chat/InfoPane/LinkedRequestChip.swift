@@ -25,27 +25,12 @@ struct LinkedRequestChip: View, ThemedView {
 
     var body: some View {
         Button(action: expand) {
-            HStack(spacing: 3) {
-                leading
-                Text(verbatim: model.label)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .fontWeight(model.isCurrent ? .semibold : nil)
-                    .emphasis(model.isCurrent ? .primary : .secondary)
-                if let summary = model.summary {
-                    ForEach(PullRequestRowContent.trailing(summary), id: \.role) { PullRequestGlyphImage(glyph: $0) }
-                }
-                if model.needsRestack {
-                    Image(systemName: StackGraphLayout.restackSymbol)
-                        .emphasis(.subtle)
-                        .help(StackGraphLayout.restackRowHelp)
-                }
-            }
-            .imageScale(.small)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(isHovering ? colors.selection.opacity(0.2) : colors.surfaceTint, in: .capsule)
-            .contentShape(.capsule)
+            RequestChipContent(model: model)
+                .imageScale(.small)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(isHovering ? colors.selection.opacity(0.2) : colors.surfaceTint, in: .capsule)
+                .contentShape(.capsule)
         }
         .buttonStyle(.plain)
         .contextMenu { RowMenuItems(entries: model.menuEntries) }
@@ -61,10 +46,40 @@ struct LinkedRequestChip: View, ThemedView {
         )
     }
 
+}
+
+/// A pull request chip's marks, wherever it is drawn: its status, its
+/// number, then the checks and review glyphs the status did not take.
+struct RequestChipContent: View {
+    let model: LinkedRequestChip.Model
+    /// The sidebar marks its current chip with a tint instead.
+    var boldsCurrent = true
+    /// The strength of the glyphs that carry no verdict.
+    var glyphEmphasis: Emphasis = .primary
+
+    var body: some View {
+        HStack(spacing: 3) {
+            leading
+            Text(verbatim: model.label)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .fontWeight(model.isCurrent && boldsCurrent ? .semibold : nil)
+                .emphasis(model.isCurrent ? .primary : .secondary)
+            if let summary = model.summary {
+                ForEach(PullRequestRowContent.trailing(summary), id: \.role) { PullRequestGlyphImage(glyph: $0, emphasis: glyphEmphasis) }
+            }
+            if model.needsRestack {
+                Image(systemName: StackGraphLayout.restackSymbol)
+                    .emphasis(.subtle)
+                    .help(StackGraphLayout.restackRowHelp)
+            }
+        }
+    }
+
     @ViewBuilder
     private var leading: some View {
         if let summary = model.summary {
-            PullRequestGlyphImage(glyph: PullRequestRowContent.leading(summary))
+            PullRequestGlyphImage(glyph: PullRequestRowContent.leading(summary), emphasis: glyphEmphasis)
         } else if model.hasPullRequest {
             Image(systemName: "arrow.triangle.pull").emphasis(.subtle)
         } else {
@@ -76,14 +91,17 @@ struct LinkedRequestChip: View, ThemedView {
 }
 
 extension LinkedRequestChip.Model {
-    init(_ item: InfoPanePullRequestItem, menuEntries: [RowMenu.Entry]) {
+    /// `expands` says a click shows the issue's pull requests, which the
+    /// tooltip then says too.
+    init(_ item: InfoPanePullRequestItem, menuEntries: [RowMenu.Entry], expands: Bool = true) {
+        let tooltip = PullRequestRowContent.tooltip(
+            item.summary, number: item.number, forgeName: PullRequestMenuEntries.forgeName(item.forge)
+        )
         self.init(
             id: item.id,
             label: item.numberLabel,
             summary: item.summary,
-            help: PullRequestRowContent.tooltip(
-                item.summary, number: item.number, forgeName: PullRequestMenuEntries.forgeName(item.forge)
-            ) + "\n" + Self.expandHint(item.forge ?? .github),
+            help: expands ? tooltip + "\n" + Self.expandHint(item.forge ?? .github) : tooltip,
             menuEntries: menuEntries
         )
     }
@@ -213,17 +231,12 @@ struct LinkedIssueChip: View, ThemedView {
 
     var body: some View {
         Button(action: expand) {
-            HStack(spacing: 3) {
-                glyph
-                Text(verbatim: issue.identifier)
-                    .lineLimit(1)
-                    .emphasis(.secondary)
-            }
-            .imageScale(.small)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(isHovering ? colors.selection.opacity(0.2) : colors.surfaceTint, in: .capsule)
-            .contentShape(.capsule)
+            IssueChipContent(issue: issue)
+                .imageScale(.small)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(isHovering ? colors.selection.opacity(0.2) : colors.surfaceTint, in: .capsule)
+                .contentShape(.capsule)
         }
         .buttonStyle(.plain)
         .contextMenu { RowMenuItems(entries: IssueRow.menuEntries(issue: issue, showsBubble: showsBubble, actions: actions, openIssueTab: openIssueTab)) }
@@ -239,6 +252,22 @@ struct LinkedIssueChip: View, ThemedView {
 
     static func label(_ identifier: String, under requestLabel: String) -> String {
         "\(identifier) on \(requestLabel)"
+    }
+
+}
+
+/// An issue chip's marks, wherever it is drawn: its status, then its
+/// identifier.
+struct IssueChipContent: View {
+    let issue: InfoPaneFacts.LinearIssueFacts
+
+    var body: some View {
+        HStack(spacing: 3) {
+            glyph
+            Text(verbatim: issue.identifier)
+                .lineLimit(1)
+                .emphasis(.secondary)
+        }
     }
 
     @ViewBuilder
@@ -273,15 +302,29 @@ struct LinkedIssueChips: View {
     }
 }
 
-/// The forge's mark under an issue's status glyph, tucked a little behind it
-/// with a gap cut around the glyph. It marks an issue that has a pull request.
+/// The forge's mark under an issue's status glyph. It marks an issue that
+/// has a pull request.
 struct ForgeMarkBelow: ViewModifier {
     let forge: ForgeKind?
 
-    private static let markSize: CGFloat = 12
-    /// How far the mark reaches past the glyph's bottom.
-    private static let drop: CGFloat = 12
-    private static let gap: CGFloat = 1
+    private static let reach: CGFloat = 12
+
+    func body(content: Content) -> some View {
+        content
+            .modifier(ForgeMarkTucked(forge: forge, edge: .bottom, reach: Self.reach, gap: 1))
+            .padding(.bottom, forge?.markImageName == nil ? 0 : Self.reach)
+    }
+}
+
+/// The forge's mark tucked behind a status glyph, with a gap cut around the
+/// glyph, reaching past it at one edge. It takes no room there.
+struct ForgeMarkTucked: ViewModifier {
+    let forge: ForgeKind?
+    let edge: Edge
+    /// How far the mark reaches past the glyph's `edge`.
+    let reach: CGFloat
+    let gap: CGFloat
+    var animation = InfoPaneLayout.sectionAnimation
 
     func body(content: Content) -> some View {
         content
@@ -289,18 +332,14 @@ struct ForgeMarkBelow: ViewModifier {
                 ZStack {
                     if let markImageName = forge?.markImageName {
                         Color.clear
-                            .overlay(alignment: .bottom) {
-                                Image(markImageName)
-                                    .renderingMode(.template)
-                                    .resizable()
-                                    .scaledToFit()
-                                    .frame(width: Self.markSize, height: Self.markSize)
-                                    .offset(y: Self.drop)
+                            .overlay(alignment: alignment) {
+                                CircleSizedMark(imageName: markImageName)
+                                    .offset(offset)
                             }
                             .overlay {
                                 Circle()
                                     .fill(.black)
-                                    .padding(-Self.gap)
+                                    .padding(-gap)
                                     .blendMode(.destinationOut)
                             }
                             .compositingGroup()
@@ -309,8 +348,25 @@ struct ForgeMarkBelow: ViewModifier {
                             .transition(.opacity)
                     }
                 }
-                .animation(InfoPaneLayout.sectionAnimation, value: forge)
+                .animation(animation, value: forge)
             }
-            .padding(.bottom, forge?.markImageName == nil ? 0 : Self.drop)
+    }
+
+    private var alignment: Alignment {
+        switch edge {
+        case .top: .top
+        case .bottom: .bottom
+        case .leading: .leading
+        case .trailing: .trailing
+        }
+    }
+
+    private var offset: CGSize {
+        switch edge {
+        case .top: CGSize(width: 0, height: -reach)
+        case .bottom: CGSize(width: 0, height: reach)
+        case .leading: CGSize(width: -reach, height: 0)
+        case .trailing: CGSize(width: reach, height: 0)
+        }
     }
 }

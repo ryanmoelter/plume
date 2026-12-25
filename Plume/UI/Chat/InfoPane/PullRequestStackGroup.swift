@@ -65,7 +65,7 @@ enum StackGraphLayout {
     }
 
     /// The cubic of a fork's S-curve, which exists only when the two lanes differ.
-    struct Bend {
+    nonisolated struct Bend {
         let start: CGPoint
         let control1: CGPoint
         let control2: CGPoint

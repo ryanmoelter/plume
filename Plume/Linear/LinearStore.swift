@@ -322,6 +322,17 @@ final class LinearStore: LinearActivitySink {
         return order.compactMap { merged[$0] }
     }
 
+    /// The team keys of the workspaces that `repositories`' projects allow,
+    /// the scope `links(for:in:)` applies to a tab's `scopeRepositories`.
+    func teamKeys(
+        forRepositories repositories: [String],
+        configuration: ProjectsConfiguration = AppSettings.shared.projectsConfiguration
+    ) -> Set<String> {
+        guard let scope = LinearAccountScope.allowedOrgIDs(repositories: repositories, configuration: configuration)
+        else { return teamKeys }
+        return scope.reduce(into: []) { $0.formUnion(catalogs[$1]?.teamKeys ?? []) }
+    }
+
     private func scoped(_ links: [LinkedLinearIssue], to scope: [String]?) -> [LinkedLinearIssue] {
         guard let scope else { return links }
         let catalogs = orderedCatalogs.filter { scope.contains($0.orgID) }

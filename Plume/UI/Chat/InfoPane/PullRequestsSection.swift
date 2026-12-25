@@ -33,6 +33,8 @@ struct InfoPanePullRequestItem: Equatable, Identifiable {
     /// What the title reads before the forge has answered.
     let placeholderTitle: String
     var headBranch: String?
+    /// The checkout's own, which a chip draws stronger.
+    var isCurrent = false
 
     var title: String { summary?.title ?? placeholderTitle }
     var numberLabel: String { (forge ?? .github).requestNumberLabel(number) }
@@ -42,20 +44,15 @@ struct InfoPanePullRequestItem: Equatable, Identifiable {
         branch: InfoPaneFacts.PullRequestFacts?,
         linked: [InfoPaneFacts.LinkedPullRequestFacts]
     ) -> [InfoPanePullRequestItem] {
-        var items: [InfoPanePullRequestItem] = []
-        if let branch, let summary = branch.summary {
-            items.append(InfoPanePullRequestItem(
-                id: "branch",
-                role: .branch,
-                number: summary.number,
-                summary: summary,
-                url: branch.url,
-                reference: nil,
-                forge: branch.forge,
-                placeholderTitle: (branch.forge ?? summary.forge).requestNumberLabel(summary.number),
-                headBranch: branch.headBranch
-            ))
-        }
+        items(branches: branch.map { [(id: "branch", facts: $0)] } ?? [], linked: linked)
+    }
+
+    /// `branches` are each checkout's own, by an id unique among them.
+    static func items(
+        branches: [(id: String, facts: InfoPaneFacts.PullRequestFacts)],
+        linked: [InfoPaneFacts.LinkedPullRequestFacts]
+    ) -> [InfoPanePullRequestItem] {
+        var items = branches.compactMap { InfoPanePullRequestItem(branch: $0.facts, id: $0.id) }
         for role in [Role.pinned, .mentioned] {
             let inRole = linked.filter { Role($0.role) == role }
             let summaries = inRole.map { $0.pullRequest.map(PullRequestSummary.init) }
@@ -75,6 +72,40 @@ struct InfoPanePullRequestItem: Equatable, Identifiable {
             }
         }
         return items
+    }
+}
+
+extension InfoPanePullRequestItem {
+    /// Nil while the branch has no pull request.
+    init?(branch: InfoPaneFacts.PullRequestFacts, id: String) {
+        guard let summary = branch.summary else { return nil }
+        self.init(
+            id: id,
+            role: .branch,
+            number: summary.number,
+            summary: summary,
+            url: branch.url,
+            reference: nil,
+            forge: branch.forge,
+            placeholderTitle: (branch.forge ?? summary.forge).requestNumberLabel(summary.number),
+            headBranch: branch.headBranch
+        )
+    }
+
+    /// A stack branch's pull request; nil for a branch with none.
+    init?(stackRow row: InfoPaneFacts.StackFacts.Row, stack: InfoPaneFacts.StackFacts) {
+        guard let pullRequest = row.pullRequest else { return nil }
+        self.init(
+            id: "branch:\(row.name)",
+            role: .branch,
+            number: pullRequest.number,
+            summary: PullRequestSummary(pullRequest, ignoredChecks: stack.ignoredChecks),
+            url: row.url,
+            reference: nil,
+            forge: stack.forge,
+            placeholderTitle: stack.forge.requestNumberLabel(pullRequest.number),
+            headBranch: row.name
+        )
     }
 }
 
@@ -383,7 +414,7 @@ struct PullRequestItemRows: View {
 
 /// The open and copy actions every pull request row's menu offers.
 enum PullRequestMenuEntries {
-    static func forgeName(_ forge: ForgeKind?) -> String {
+    nonisolated static func forgeName(_ forge: ForgeKind?) -> String {
         forge == .gitlab ? "GitLab" : "GitHub"
     }
 
