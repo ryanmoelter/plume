@@ -64,6 +64,10 @@ protocol AgentSession: AnyObject, Observable {
     /// dock outright — a CLI without the concept never produces one, and an
     /// approval control that cannot fire reads as broken.
     var supportsPlanApproval: Bool { get }
+    /// Whether user-facing Send Now controls are available for this session.
+    /// False hides the queued-message Send now button and disables the menu
+    /// command and shortcut.
+    var supportsSendNow: Bool { get }
     var supportsSteering: Bool { get }
     var canSteer: Bool { get }
     var isSteering: Bool { get }
@@ -101,6 +105,7 @@ extension AgentSession {
         guard !hasExited, let session = self as? HeadlessSession else { return false }
         return session.remoteControl.isOnOrConnecting
     }
+    var supportsSendNow: Bool { true }
     var supportsSteering: Bool { false }
     var canSteer: Bool { false }
     var isSteering: Bool { false }

@@ -1930,6 +1930,123 @@ struct AntigravitySessionTests {
         #expect(transport.receivedPrompts[1] == "Revise the proposed plan with this feedback:\n\nUse smaller steps")
     }
 
+    @Test func supportsSendNowIsDisabledForAntigravityAndEnabledForOtherProviders() {
+        #expect(!AgentProviderKind.antigravity.supportsSendNow)
+        #expect(AgentProviderKind.claudeCode.supportsSendNow)
+        #expect(AgentProviderKind.codex.supportsSendNow)
+
+        let (antigravitySession, _) = makeSession()
+        defer { cleanup(antigravitySession) }
+        #expect(!antigravitySession.supportsSendNow)
+
+        let headlessSession = HeadlessSession(
+            tabID: UUID(),
+            taskID: UUID(),
+            statusEngine: StatusEngine(backgroundTasks: BackgroundTaskTracker())
+        )
+        #expect(headlessSession.supportsSendNow)
+
+        let codexSession = CodexSession(
+            tabID: UUID(),
+            taskID: UUID(),
+            client: CodexAppServerClient { _ in true }
+        )
+        #expect(codexSession.supportsSendNow)
+    }
+
+    @Test func composerSendNowGatingDisablesCommandForAntigravity() {
+        #expect(!ChatComposer.supportsSendNow(provider: .antigravity, sessionSupportsSendNow: nil))
+        #expect(!ChatComposer.supportsSendNow(provider: .antigravity, sessionSupportsSendNow: false))
+        #expect(!ChatComposer.supportsSendNow(provider: .antigravity, sessionSupportsSendNow: true))
+        #expect(!ChatComposer.supportsSendNow(provider: .claudeCode, sessionSupportsSendNow: false))
+        #expect(ChatComposer.supportsSendNow(provider: .claudeCode, sessionSupportsSendNow: nil))
+        #expect(ChatComposer.supportsSendNow(provider: .claudeCode, sessionSupportsSendNow: true))
+        #expect(ChatComposer.supportsSendNow(provider: .codex, sessionSupportsSendNow: nil))
+        #expect(ChatComposer.supportsSendNow(provider: .codex, sessionSupportsSendNow: true))
+
+        #expect(!ChatComposer.canRunSendNowCommand(
+            isVisible: true,
+            isFocused: true,
+            transport: .headless,
+            provider: .antigravity,
+            sessionSupportsSendNow: false,
+            canSend: true,
+            hasQueuedMessages: true
+        ))
+        #expect(!ChatComposer.canRunSendNowCommand(
+            isVisible: true,
+            isFocused: true,
+            transport: .headless,
+            provider: .antigravity,
+            sessionSupportsSendNow: nil,
+            canSend: true,
+            hasQueuedMessages: false
+        ))
+        #expect(!ChatComposer.canRunSendNowCommand(
+            isVisible: true,
+            isFocused: true,
+            transport: .headless,
+            provider: .claudeCode,
+            sessionSupportsSendNow: false,
+            canSend: true,
+            hasQueuedMessages: true
+        ))
+        #expect(ChatComposer.canRunSendNowCommand(
+            isVisible: true,
+            isFocused: true,
+            transport: .headless,
+            provider: .claudeCode,
+            sessionSupportsSendNow: true,
+            canSend: true,
+            hasQueuedMessages: false
+        ))
+        #expect(ChatComposer.canRunSendNowCommand(
+            isVisible: true,
+            isFocused: true,
+            transport: .headless,
+            provider: .codex,
+            sessionSupportsSendNow: true,
+            canSend: false,
+            hasQueuedMessages: true
+        ))
+        #expect(!ChatComposer.canRunSendNowCommand(
+            isVisible: true,
+            isFocused: true,
+            transport: .headless,
+            provider: .claudeCode,
+            sessionSupportsSendNow: true,
+            canSend: false,
+            hasQueuedMessages: false
+        ))
+        #expect(!ChatComposer.canRunSendNowCommand(
+            isVisible: false,
+            isFocused: true,
+            transport: .headless,
+            provider: .claudeCode,
+            sessionSupportsSendNow: true,
+            canSend: true,
+            hasQueuedMessages: true
+        ))
+        #expect(!ChatComposer.canRunSendNowCommand(
+            isVisible: true,
+            isFocused: false,
+            transport: .headless,
+            provider: .claudeCode,
+            sessionSupportsSendNow: true,
+            canSend: true,
+            hasQueuedMessages: true
+        ))
+        #expect(!ChatComposer.canRunSendNowCommand(
+            isVisible: true,
+            isFocused: true,
+            transport: .terminal,
+            provider: .claudeCode,
+            sessionSupportsSendNow: true,
+            canSend: true,
+            hasQueuedMessages: true
+        ))
+    }
+
     /// Polls with no deadline: several conditions read plain test state that
     /// observation cannot see, and a loaded run can starve any fixed budget.
     private func waitUntil(_ condition: () -> Bool) async throws {

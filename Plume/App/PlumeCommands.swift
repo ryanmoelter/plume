@@ -70,7 +70,7 @@ struct TaskCommandsKey: FocusedValueKey {
 }
 
 /// Send-now in the focused chat tab's composer. Nil unless that tab is a
-/// headless one with something to send.
+/// headless one that supports Send Now and has something to send.
 struct SendNowActionKey: FocusedValueKey {
     typealias Value = () -> Void
 }

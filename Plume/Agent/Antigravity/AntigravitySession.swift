@@ -73,6 +73,7 @@ final class AntigravitySession: AgentSession {
     func settleSentMessages(against transcript: [ChatMessage]) {}
 
     let supportsPlanApproval = true
+    let supportsSendNow = false
 
     private(set) var latestPlanMarkdown: String?
     private(set) var latestPlanFilePath: String?

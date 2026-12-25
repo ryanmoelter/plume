@@ -946,7 +946,7 @@ struct ChatTabView: View, ThemedView {
                 QueuedMessageChip(
                     text: message.plainText,
                     imageCount: message.count { if case .image = $0 { true } else { false } },
-                    onSendNow: { sendNowRequested = true },
+                    onSendNow: session.supportsSendNow ? { sendNowRequested = true } : nil,
                     onEdit: session.canEditQueuedMessage(at: index) ? { editQueuedMessageIndex = index } : nil,
                     onRemove: { session.removeQueuedMessage(at: index) }
                 )
@@ -2054,7 +2054,7 @@ private struct QueuedMessageChip: View, ThemedView {
     let text: String
     var imageCount = 0
     var state = State.queued
-    var onSendNow: () -> Void = {}
+    var onSendNow: (() -> Void)?
     /// Nil for a message Plume wrote, which only the user's own text can replace.
     var onEdit: (() -> Void)?
     var onRemove: () -> Void = {}
@@ -2114,14 +2114,16 @@ private struct QueuedMessageChip: View, ThemedView {
 
     private var controls: some View {
         HStack(spacing: 4) {
-            Button(action: onSendNow) {
-                Image(systemName: "arrow.up.circle.fill")
-                    .emphasis(.secondary)
+            if let onSendNow {
+                Button(action: onSendNow) {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .emphasis(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(sendNowHelp)
+                .accessibilityLabel("Send now")
+                .plumeID(AccessibilityID.queuedMessageSendNowButton, invoke: onSendNow)
             }
-            .buttonStyle(.plain)
-            .help(sendNowHelp)
-            .accessibilityLabel("Send now")
-            .plumeID(AccessibilityID.queuedMessageSendNowButton, invoke: onSendNow)
             editAndRemove(removeHelp: "Remove from queue")
         }
     }
