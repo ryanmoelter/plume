@@ -63,10 +63,12 @@ When a tool requires approval, the server sends a `session/request_permission` r
 - Answering sends `{outcome: {outcome: "selected", optionId}}`.
 - Cancelling (or interrupting/stopping the session) sends `{outcome: {outcome: "cancelled"}}`.
 
-### Plan Approval
+### Plan Approval & Plan Artifacts
 
 - `ExitPlanMode` / `exit_plan_mode` (or `kind: "switch_mode"` with inline plan markdown in `rawInput` or `content`) is surfaced as a `PendingPermission` with `toolName: "ExitPlanMode"`, `interactive: .plan(markdown:filePath:)`, and `decisions: []`.
-- `AntigravitySession` records `latestPlanMarkdown` and `latestPlanFilePath`, sets `supportsPlanApproval = true`, and `ChatTabView` displays the plan in `PlanDocumentView` even without a file on disk.
+- Antigravity `/plan` also writes plan markdown artifacts directly via `write_file` / `edit_file` (or `kind: "edit"`) into `<appDataDir>/brain/<conversation-id>/<plan_name>.md` (typically `~/.gemini/antigravity-cli/brain/<sessionID>/*.md`). `AntigravityItemStore` detects these tool calls and records `Transcript.planFilePath` (and `AntigravitySession` mirrors it to `latestPlanFilePath`) when the path is a `.md` file directly under `.../brain/<conversation-id>/` (excluding `scratch/`, `.system_generated/`, hidden files, and `walkthrough.md`) and either `ArtifactMetadata` has `RequestFeedback == true` or `UserFacing == true`, or (when metadata is absent, as on `edit_file` or stripped updates) the filename contains `plan` (case-insensitive) or matches the already-tracked `planFilePath`.
+- When `AntigravitySession` opens or resumes a session and no `planFilePath` has been detected from tool calls, it runs an off-main-actor fallback scan of `<brainBaseDirectory>/<sessionID>/` (defaulting to `~/.gemini/antigravity-cli/brain`), ignoring directories, hidden files, non-`.md` files, and `walkthrough.md`, preferring filenames containing `plan` (case-insensitive) and breaking ties by most recent modification date, and publishes the result into `AntigravityItemStore` and `latestPlanFilePath` without overwriting any tool-detected path.
+- `AntigravitySession` records `latestPlanMarkdown` and `latestPlanFilePath`, sets `supportsPlanApproval = true`, and `ChatTabView` displays the plan in the info pane, plan dock bar, and `PlanDocumentView` (even without a file on disk for inline proposals).
 - `approvePlan(_:)` resolves with the first allowing option and transitions out of `plan` mode to the previous non-plan mode (defaulting to the first available non-plan mode). `approvePlan(_:feedback:)` also submits trimmed feedback as a follow-up user turn.
 - Denying a plan resolves with the first rejecting option; if a non-empty rejection reason is supplied via `PlanResolution.denialMessage(reason:)`, the feedback is queued as a follow-up user turn (`"Revise the proposed plan with this feedback:\n\n<reason>"`).
 
