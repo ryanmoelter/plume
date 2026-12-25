@@ -53,7 +53,8 @@ Merge to `main` first — see the note above the steps. The Release build and ev
 ```
 git checkout main && git merge --no-ff ryanm/release-<version>
 xcodebuild -scheme Plume -configuration Release -destination 'platform=macOS' clean build
-xcodebuild -scheme Plume -destination 'platform=macOS' test -only-testing:PlumeTests
+xcodebuild -scheme Plume -destination 'platform=macOS' test -only-testing:PlumeTests \
+  -test-timeouts-enabled YES -default-test-execution-time-allowance 300
 scripts/install-release.sh
 ```
 

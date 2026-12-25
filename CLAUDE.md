@@ -14,10 +14,11 @@ Builds need Xcode 27. Check `xcodebuild -version` if a build fails on a missing 
 
 ```
 xcodebuild -scheme Plume -destination 'platform=macOS' build
-xcodebuild -scheme Plume -destination 'platform=macOS' test -only-testing:PlumeTests
+xcodebuild -scheme Plume -destination 'platform=macOS' test -only-testing:PlumeTests \
+  -test-timeouts-enabled YES -default-test-execution-time-allowance 300
 ```
 
-Every change ends with a clean build and a manual run. `PlumeUITests` launches the app, so a full `test` run is slow — prefer `-only-testing:PlumeTests` while iterating.
+Every change ends with a clean build and a manual run. The `Plume` scheme's `test` runs only `PlumeTests`; `PlumeUITests` launches the app and asks for UI automation, so it runs only through the `PlumeAllTests` scheme, in a VM (`scripts/vm/plume-vm test`), never on a Mac someone is using.
 
 `docs/testing.md` covers writing, running and reading tests.
 
