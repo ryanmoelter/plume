@@ -47,15 +47,65 @@ struct ComposerReferenceChipTests {
         #expect(chips(text).map(\.range) == [NSRange(location: 4, length: 8)])
     }
 
-    @Test func anUnresolvedReferenceIsMissed() {
+    @Test func aFailedReferenceIsMissedAndStaysText() {
         let found = ComposerReferenceChip.chips(
             in: "See @PLUME-2 now",
             caret: NSRange(location: 0, length: 0),
             palette: palette,
-            resolution: { _ in nil }
+            resolution: { _ in nil },
+            hasFailed: { _ in true }
         )
         #expect(found.chips.isEmpty)
         #expect(found.misses == [.linear(identifier: "PLUME-2")])
+    }
+
+    @Test func aPendingReferenceShowsAnUntitledPlaceholderChip() {
+        let text = "@PLUME-2 #7 !8 @notes.md"
+        let found = ComposerReferenceChip.chips(
+            in: text,
+            caret: NSRange(location: 0, length: 0),
+            palette: palette,
+            resolution: { _ in nil }
+        )
+        #expect(found.chips.map(\.glyph) == [
+            .symbol("circle.dashed"), .symbol("arrow.triangle.pull"), .symbol("arrow.triangle.pull"), .symbol("doc"),
+        ])
+        #expect(found.chips.allSatisfy { $0.title == nil })
+        #expect(found.misses.count == 4)
+    }
+
+    @Test func aReferenceThatFailsToResolveReturnsToText() async {
+        let gate = Gate()
+        let resolver = MentionResolver(dependencies: .init(
+            linearIssue: { _ in nil },
+            lookUpLinear: { _ in },
+            pullRequest: { _, _ in
+                await gate.wait()
+                return nil
+            },
+            fileIsDirectory: { _ in nil },
+            homeDirectory: "/home"
+        ))
+        let coordinator = MarkdownComposerTextView.Coordinator(
+            text: .constant(""),
+            isFocused: .constant(false),
+            onSend: {},
+            placeholder: "",
+            onTextChange: { _ in }
+        )
+        coordinator.referenceResolver = ComposerReferenceResolver(tabID: UUID(), directory: "/repo", resolver: resolver)
+        coordinator.referencePalette = palette
+        coordinator.referenceLookupDelay = .zero
+        let view = ComposerNSTextView()
+        view.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+        coordinator.textView = view
+
+        coordinator.apply(text: "See #12 now", fontSize: 13, to: view)
+        #expect(view.referenceChips.count == 1)
+        await gate.open()
+        await coordinator.referenceLookupsSettled()
+
+        #expect(view.referenceChips.isEmpty)
     }
 
     @Test(arguments: [8, 12])

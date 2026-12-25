@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import os
 
 /// A WYSIWYM-styled multiline text editor for the chat composer.
 ///
@@ -82,6 +83,8 @@ struct MarkdownComposerTextView: NSViewRepresentable {
     /// Where references in the draft are looked up. Nil draws no chips.
     var referenceResolver: ComposerReferenceResolver?
     var referencePalette: ReferenceChipPalette?
+    /// Read in the caller's body, like `accentTint`.
+    var bareIssueTeamKeys: Set<String> = AppSettings.shared.bareIssueTeamKeys(LinearStore.shared.teamKeys)
     /// The mention token being searched, drawn in the accent color. Nil
     /// while no mention menu is open.
     var activeMention: NSRange?
@@ -109,6 +112,7 @@ struct MarkdownComposerTextView: NSViewRepresentable {
         context.coordinator.isActive = context.environment.appearsActive
         context.coordinator.referenceResolver = referenceResolver
         context.coordinator.referencePalette = referencePalette
+        context.coordinator.bareIssueTeamKeys = bareIssueTeamKeys
         context.coordinator.activeMention = activeMention
         context.coordinator.apply(text: text, fontSize: fontSize, to: textView)
         view.setVerticalInset(verticalInset)
@@ -149,6 +153,8 @@ struct MarkdownComposerTextView: NSViewRepresentable {
         context.coordinator.isActive = context.environment.appearsActive
         let referencesChanged = context.coordinator.referenceResolver != referenceResolver
             || context.coordinator.referencePalette != referencePalette
+            || context.coordinator.bareIssueTeamKeys != bareIssueTeamKeys
+        context.coordinator.bareIssueTeamKeys = bareIssueTeamKeys
         context.coordinator.referenceResolver = referenceResolver
         context.coordinator.referencePalette = referencePalette
         let mentionChanged = context.coordinator.activeMention != activeMention
@@ -176,6 +182,10 @@ struct MarkdownComposerTextView: NSViewRepresentable {
                 window.makeFirstResponder(textView)
             }
         }
+    }
+
+    static func dismantleNSView(_ view: ScrollableComposerTextView, coordinator: Coordinator) {
+        coordinator.linkSource.release()
     }
 
     func makeCoordinator() -> Coordinator {
@@ -212,14 +222,23 @@ struct MarkdownComposerTextView: NSViewRepresentable {
                 referenceLookup?.cancel()
                 pendingReferences = []
                 attemptedReferences = []
+                parsedReferences = nil
+                linkSource.release()
+                linkSource.tabID = referenceResolver?.tabID
             }
         }
         var referencePalette: ReferenceChipPalette?
+        var bareIssueTeamKeys: Set<String> = [] {
+            didSet {
+                if oldValue != bareIssueTeamKeys { parsedReferences = nil }
+            }
+        }
         var referenceLookupDelay: Duration = .milliseconds(150)
         private var attemptedReferences: Set<MentionReference.Kind> = []
         /// What the running lookup was started for.
         private var pendingReferences: [MentionReference.Kind] = []
-        private var parsedReferences: (text: String, references: [MentionReference])?
+        private var parsedReferences: (text: String, references: [MentionReference], links: [ComposerLink])?
+        let linkSource = ComposerLinkSource()
         private var referenceLookup: Task<Void, Never>?
         /// True inside `makeNSView`/`updateNSView`. Selection and focus
         /// changes made there reach the caller on the next main-queue turn,
@@ -242,6 +261,7 @@ struct MarkdownComposerTextView: NSViewRepresentable {
             self.onCaretChange = onCaretChange
             super.init()
             self.placeholder = placeholder
+            linkSource.onTitlesChange = { [weak self] in self?.restyle() }
         }
 
         override func contentDidReflow() {
@@ -250,24 +270,47 @@ struct MarkdownComposerTextView: NSViewRepresentable {
 
         override func referenceChips(in text: String, caret: NSRange) -> [ComposerReferenceChip] {
             guard !isCommandMode, let referenceResolver, let referencePalette else { return [] }
+            let parsed = parsedChipSources(in: text, directory: referenceResolver.directory)
+            let textTint = ThemeChrome.accentNSColor(isActive: isActive)
             let found = ComposerReferenceChip.chips(
-                for: references(in: text),
+                for: parsed.references,
                 caret: caret,
                 palette: referencePalette,
-                textTint: ThemeChrome.accentNSColor(isActive: isActive),
+                textTint: textTint,
                 directory: referenceResolver.directory,
-                resolution: referenceResolver.cached
+                resolution: referenceResolver.cached,
+                hasFailed: attemptedReferences.contains
             )
             lookUp(found.misses.filter { !attemptedReferences.contains($0) }, with: referenceResolver)
-            return found.chips
+            let finished = parsed.links.filter { !ComposerReferenceChip.isBeingEdited($0.range, selection: caret) }
+            linkSource.want(Set(finished.map(\.target)), after: referenceLookupDelay)
+            let linked = ComposerReferenceChip.chips(
+                for: parsed.links,
+                excluding: parsed.references,
+                caret: caret,
+                palette: referencePalette,
+                textTint: textTint,
+                directory: referenceResolver.directory,
+                artifactTitle: ChatPieceCache.artifactTitles(forTab: referenceResolver.tabID).titles.title,
+                title: linkSource.store.title,
+                hasNoResult: linkSource.store.hasNoResult,
+                icon: linkSource.store.icon
+            )
+            return (found.chips + linked).sorted { $0.range.location < $1.range.location }
         }
 
         /// Parsed once per text, since every caret move asks again.
-        private func references(in text: String) -> [MentionReference] {
-            if let parsedReferences, parsedReferences.text == text { return parsedReferences.references }
-            let references = MentionReference.references(in: text)
-            parsedReferences = (text, references)
-            return references
+        private func parsedChipSources(in text: String, directory: String?) -> (references: [MentionReference], links: [ComposerLink]) {
+            if let parsedReferences, parsedReferences.text == text {
+                return (parsedReferences.references, parsedReferences.links)
+            }
+            var links = linkSource.links(in: text, directory: directory, teamKeys: bareIssueTeamKeys)
+            let mayReference = text.contains { $0 == "@" || $0 == "#" || $0 == "!" }
+            let markup = mayReference || !links.isEmpty ? MentionMarkup.whole(text) : .none
+            links = ComposerLink.outsideCode(links, markup: markup)
+            let references = mayReference ? MentionReference.references(in: text, markup: markup) : []
+            parsedReferences = (text, references, links)
+            return (references, links)
         }
 
         /// Each reference is looked up once per composer, after typing
@@ -281,18 +324,18 @@ struct MarkdownComposerTextView: NSViewRepresentable {
             referenceLookup = Task { [weak self] in
                 try? await Task.sleep(for: delay)
                 guard let self else { return }
-                var found = false
+                var answered = false
                 for kind in kinds where !attemptedReferences.contains(kind) {
                     guard !Task.isCancelled else { break }
-                    let resolution = await resolver.resolve(kind)
+                    _ = await resolver.resolve(kind)
                     // A cancelled lookup can answer nil for want of an answer,
                     // so only a live one marks the reference as tried.
                     guard !Task.isCancelled else { break }
                     attemptedReferences.insert(kind)
-                    if resolution != nil { found = true }
+                    answered = true
                 }
                 if !Task.isCancelled { pendingReferences = [] }
-                if found { restyle() }
+                if answered { restyle() }
             }
         }
 
@@ -417,6 +460,8 @@ final class ComposerNSTextView: MarkdownTextView {
         return true
     }
 
+    override var nestsPastedLinks: Bool { false }
+
     /// Images are intercepted before `NSTextView` turns them into an
     /// attachment inside the text storage — the composer's `String` binding
     /// has no way to carry one.
@@ -439,6 +484,43 @@ final class ComposerNSTextView: MarkdownTextView {
     /// Called on Delete with nothing left to delete, so command mode can be
     /// backspaced out of the way the `!` that started it was typed.
     var onDeleteBackwardWhenEmpty: (() -> Void)?
+
+    override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?) -> Bool {
+        chipTransition?.finish()
+        guard super.shouldChangeText(in: affectedCharRange, replacementString: replacementString) else { return false }
+        if let replacementString {
+            chipTransition?.prepare(
+                edit: .init(range: affectedCharRange, replacementLength: (replacementString as NSString).length),
+                replacement: replacementString,
+                in: self
+            )
+        }
+        return true
+    }
+
+    // MARK: - Spelling under titled chips
+
+    override var referenceChips: [ComposerReferenceChip] {
+        didSet {
+            guard referenceChips != oldValue else { return }
+            clearSpellingUnderTitledChips(in: NSRange(location: 0, length: (string as NSString).length))
+        }
+    }
+
+    /// A marker on a titled chip's hidden characters draws as a dot under
+    /// its title.
+    override func setSpellingState(_ value: Int, range: NSRange) {
+        super.setSpellingState(value, range: range)
+        if value != 0 { clearSpellingUnderTitledChips(in: range) }
+    }
+
+    private func clearSpellingUnderTitledChips(in range: NSRange) {
+        let length = (string as NSString).length
+        for chip in referenceChips where chip.title != nil && NSMaxRange(chip.range) <= length {
+            let hidden = NSIntersectionRange(chip.range, range)
+            if hidden.length > 0 { super.setSpellingState(0, range: hidden) }
+        }
+    }
 
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
@@ -580,6 +662,8 @@ extension ComposerAutocompleteHandler {
 final class ScrollableComposerTextView: NSView {
     let composerTextView = ComposerNSTextView()
     private let scrollView = NSScrollView()
+    private let chipTransitionOverlay = ComposerChipTransitionOverlay()
+    private(set) lazy var chipTransition = ComposerChipTransitionController(textView: composerTextView, overlay: chipTransitionOverlay)
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -643,10 +727,35 @@ final class ScrollableComposerTextView: NSView {
             scrollView.topAnchor.constraint(equalTo: topAnchor),
             scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+        addSubview(chipTransitionOverlay)
+        composerTextView.chipTransition = chipTransition
     }
 
+    override func layout() {
+        super.layout()
+        chipTransitionOverlay.frame = convert(scrollView.contentView.frame, from: scrollView)
+        chipTransition.finishIfScrolledOrResized()
+    }
+
+    private var backingScale: CGFloat?
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        let scale = window?.backingScaleFactor
+        defer { backingScale = scale }
+        guard scale != backingScale else { return }
+        chipTransition.finish()
+    }
+
+    private weak var shownWindow: NSWindow?
+
+    /// SwiftUI can re-add the composer to a container in the same window,
+    /// which reaches here and `viewDidChangeBackingProperties` with nothing
+    /// changed, so only a new window or scale ends a chip transition.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if window !== shownWindow { chipTransition.finish() }
+        shownWindow = window
         NotificationCenter.default.removeObserver(self, name: NSWindow.didResizeNotification, object: nil)
         guard let window else { return }
         NotificationCenter.default.addObserver(
@@ -662,6 +771,7 @@ final class ScrollableComposerTextView: NSView {
     }
 
     @objc private func clipViewDidScroll(_ notification: Notification) {
+        chipTransition.finishIfScrolledOrResized()
         guard composerTextView.markdownMetrics != nil else { return }
         composerTextView.setNeedsDisplay(composerTextView.visibleRect)
     }
@@ -740,6 +850,7 @@ final class ScrollableComposerTextView: NSView {
         if measuringLayoutManager.textContainers.isEmpty {
             measuringLayoutManager.addTextContainer(measuringContainer)
             measuringStorage.addLayoutManager(measuringLayoutManager)
+            measuringLayoutManager.delegate = self
             measuringContainer.lineFragmentPadding =
                 composerTextView.textContainer?.lineFragmentPadding ?? 0
         }
@@ -759,5 +870,11 @@ final class ScrollableComposerTextView: NSView {
         cachedKey = key
         cachedHeight = height
         return height
+    }
+}
+
+extension ScrollableComposerTextView: NSLayoutManagerDelegate {
+    func layoutManager(_ layoutManager: NSLayoutManager, shouldBreakLineByWordBeforeCharacterAt charIndex: Int) -> Bool {
+        composerTextView.mayBreakLine(before: charIndex)
     }
 }

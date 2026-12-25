@@ -11,6 +11,9 @@ class MarkdownTextView: NSTextView {
 
     weak var markdownCoordinator: MarkdownTextCoordinator?
 
+    /// Animates chips changing. Nil draws every change at once.
+    weak var chipTransition: ComposerChipTransitioning?
+
     /// The metrics markdown is presented with, or nil in command mode, which
     /// draws no decorations and edits as plain text.
     var markdownMetrics: ComposerMarkdownMetrics? {
@@ -22,8 +25,18 @@ class MarkdownTextView: NSTextView {
     var bodyFont: NSFont?
 
     var referenceChips: [ComposerReferenceChip] = [] {
-        didSet { if referenceChips != oldValue { needsDisplay = true } }
+        didSet {
+            guard referenceChips != oldValue else { return }
+            needsDisplay = true
+            if textLayoutManager?.delegate == nil { textLayoutManager?.delegate = self }
+        }
     }
+
+    /// Off only while a chip transition captures what a chip draws over its wash.
+    var drawsChipWashes = true
+
+    /// Whether a drag is still changing the selection.
+    private(set) var isDragSelecting = false
 
     private let referenceToolTips = ComposerReferenceToolTips()
 
@@ -48,6 +61,7 @@ class MarkdownTextView: NSTextView {
     override func setFrameSize(_ newSize: NSSize) {
         let widthChanged = newSize.width != frame.width
         super.setFrameSize(newSize)
+        if widthChanged { chipTransition?.finish() }
         guard widthChanged, laysOutWholeText else { return }
         needsFullLayout = true
         guard !inLiveResize else { return }
@@ -159,7 +173,7 @@ class MarkdownTextView: NSTextView {
             decorations = markdownMetrics.map { self.decorations(metrics: $0, in: rect.union(visibleRect)) }
         }
         if let decorations, let markdownMetrics {
-            ComposerDecorations.draw(decorations, in: rect, metrics: markdownMetrics)
+            ComposerDecorations.draw(decorations, in: rect, metrics: markdownMetrics, drawsChipWashes: drawsChipWashes)
         }
         referenceToolTips.update(decorations?.referenceChips ?? [], in: self)
         guard let placeholderText, let font = self.font else { return }
@@ -257,12 +271,15 @@ class MarkdownTextView: NSTextView {
     /// links it rather than replacing it.
     override func readSelection(from pasteboard: NSPasteboard) -> Bool {
         if editsMarkdown, let pasted = pasteboard.string(forType: .string),
-           let result = ComposerInlineFormatting.pasteLink(pasted, in: string, selection: selectedRange()) {
+           let result = ComposerInlineFormatting.pasteLink(pasted, in: string, selection: selectedRange(), nestsInLinks: nestsPastedLinks) {
             apply(result)
             return true
         }
         return readSelectionWithoutLinkPaste(from: pasteboard)
     }
+
+    /// Whether a URL pasted over part of a link makes a link inside it.
+    var nestsPastedLinks: Bool { true }
 
     /// What ⌘V does when it isn't linking selected text.
     func readSelectionWithoutLinkPaste(from pasteboard: NSPasteboard) -> Bool {
@@ -306,6 +323,11 @@ class MarkdownTextView: NSTextView {
     }
 
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting stillSelectingFlag: Bool) {
+        isDragSelecting = stillSelectingFlag
+        defer {
+            chipTransition?.selectionDidChange(selectedRanges)
+            if !stillSelectingFlag { markdownCoordinator?.dragSelectionDidEnd() }
+        }
         guard editsMarkdown, !stillSelectingFlag, ranges.count == 1, let proposed = ranges.first?.rangeValue else {
             super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelectingFlag)
             return
@@ -349,6 +371,25 @@ class MarkdownTextView: NSTextView {
             scrollRangeToVisible(result.selection)
         }
         breakUndoCoalescing()
+    }
+}
+
+/// A titled chip's token is hidden, and still has characters a line can break
+/// at. The end of a chip that almost fits would wrap alone.
+extension MarkdownTextView: NSTextLayoutManagerDelegate {
+    func textLayoutManager(
+        _ textLayoutManager: NSTextLayoutManager,
+        shouldBreakLineBefore location: any NSTextLocation,
+        hyphenating: Bool
+    ) -> Bool {
+        guard !referenceChips.isEmpty, let contentManager = textLayoutManager.textContentManager else { return true }
+        return mayBreakLine(before: contentManager.offset(from: textLayoutManager.documentRange.location, to: location))
+    }
+
+    func mayBreakLine(before location: Int) -> Bool {
+        !referenceChips.contains {
+            $0.title != nil && location > $0.range.location && location < NSMaxRange($0.range)
+        }
     }
 }
 

@@ -117,6 +117,7 @@ enum AccessibilityID {
     static let pullRequestDestinationPicker = "pull-request-destination-picker"
     static let settingsAboutReleaseNotesLink = "settings-about-release-notes-link"
     static let linearShowIssuesToggle = "linear-show-issues-toggle"
+    static let linearBareIssueChipsToggle = "linear-bare-issue-chips-toggle"
     static let linearStateColorsPicker = "linear-state-colors-picker"
     static let linearShowAddFormButton = "linear-show-add-form-button"
     static let linearCancelAddButton = "linear-cancel-add-button"

@@ -412,7 +412,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     /// no team keys, so a bare mention stays plain text until something else
     /// rebuilds. Read here so SwiftUI tracks it and rebuilds once it changes.
     private var linearTeamKeys: Set<String> {
-        LinearStore.shared.teamKeys
+        AppSettings.shared.bareIssueTeamKeys(LinearStore.shared.teamKeys)
     }
 
     private func rebuildPieces() {
@@ -465,7 +465,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
                 dimensions: dimensions,
                 referenceRevision: revision,
                 linkBase: linkDirectory,
-                teamKeys: LinearStore.shared.teamKeys,
+                teamKeys: linearTeamKeys,
                 referenceTitle: { store.title(for: $0) },
                 linearIssueURL: linearIssueURL
             )
@@ -481,7 +481,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
                 dimensions: dimensions,
                 referenceRevision: revision,
                 linkBase: linkDirectory,
-                teamKeys: LinearStore.shared.teamKeys,
+                teamKeys: linearTeamKeys,
                 referenceTitle: { store.title(for: $0) },
                 linearIssueURL: linearIssueURL
             ), from: commands)

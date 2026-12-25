@@ -48,6 +48,7 @@ final class AppSettings {
         static let usesExtendedPalette = "usesExtendedPalette"
         static let showsPullRequestStatus = "showsPullRequestStatus"
         static let showsLinearIssues = "showsLinearIssues"
+        static let showsBareIssueIDsAsChips = "showsBareIssueIDsAsChips"
         static let linearStateColorsRaw = "linearStateColorsRaw"
         static let didMigrateToExtendedPalette = "didMigrateToExtendedPalette"
         static let sidebarShowsTaskColorBar = "sidebarShowsTaskColorBar"
@@ -251,6 +252,7 @@ final class AppSettings {
         self.showsLinearIssues = defaults.object(forKey: Key.showsLinearIssues) == nil
             ? true
             : defaults.bool(forKey: Key.showsLinearIssues)
+        self.showsBareIssueIDsAsChips = defaults.object(forKey: Key.showsBareIssueIDsAsChips) as? Bool ?? true
 
         self.sidebarShowsTaskColorBar = defaults.object(forKey: Key.sidebarShowsTaskColorBar) == nil
             ? true
@@ -791,6 +793,17 @@ final class AppSettings {
         didSet {
             defaults.set(showsLinearIssues, forKey: Key.showsLinearIssues)
         }
+    }
+
+    var showsBareIssueIDsAsChips: Bool {
+        didSet {
+            defaults.set(showsBareIssueIDsAsChips, forKey: Key.showsBareIssueIDsAsChips)
+        }
+    }
+
+    /// The team keys whose bare `PLUME-123` becomes a chip.
+    func bareIssueTeamKeys(_ teamKeys: Set<String>) -> Set<String> {
+        showsBareIssueIDsAsChips ? teamKeys : []
     }
 
     /// Runs once. The theme palette holds twice as many colors with the

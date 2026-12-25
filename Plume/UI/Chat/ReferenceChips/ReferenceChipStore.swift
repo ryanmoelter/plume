@@ -33,6 +33,8 @@ final class ReferenceChipStore {
         var fileKinds: @Sendable ([String]) async -> [String: Bool]
         var sleep: @Sendable (Duration) async -> Void
         var now: @Sendable () -> Date
+        /// Whether `LinearStore` has answered without an issue.
+        var linearFailed: @MainActor (String) -> Bool = { _ in false }
 
         static let live = Dependencies(
             linearIssue: { LinearStore.shared.state(for: $0)?.issue },
@@ -42,7 +44,13 @@ final class ReferenceChipStore {
                 await Task.detached(priority: .utility) { ReferenceChipStore.fileKinds(paths) }.value
             },
             sleep: { try? await Task.sleep(for: $0) },
-            now: { Date() }
+            now: { Date() },
+            linearFailed: {
+                switch LinearStore.shared.state(for: $0) {
+                case .notFound, .noWorkspace, .failed, .unauthorized, .rateLimited: true
+                case .issue, .stale, .loading, nil: false
+                }
+            }
         )
     }
 
@@ -55,6 +63,8 @@ final class ReferenceChipStore {
     @Observable
     final class Box {
         var resolution: Resolution?
+        /// The last lookup of a file or pull request found nothing.
+        var failed = false
     }
 
     @Observable
@@ -91,6 +101,16 @@ final class ReferenceChipStore {
     /// rebuild that sees a new title always sees a new revision too.
     func title(for target: ReferenceTarget) -> String? {
         titles[target]
+    }
+
+    /// Whether the last lookup finished without a title. False before the
+    /// first lookup answers.
+    func hasNoResult(for target: ReferenceTarget) -> Bool {
+        switch target {
+        case .linear(let identifier): dependencies.linearFailed(identifier)
+        case .pullRequest, .file: box(for: target).failed
+        case .artifact: false
+        }
     }
 
     /// Nil for a target nothing has vouched for yet.
@@ -200,6 +220,7 @@ final class ReferenceChipStore {
             for path in paths {
                 let target = ReferenceTarget.file(path: path)
                 inFlight.remove(target)
+                box(for: target).failed = kinds[path] == nil
                 if let isDirectory = kinds[path] {
                     nextLookups[target] = .distantFuture
                     publish(Resolution(title: (path as NSString).lastPathComponent, icon: .file(isDirectory: isDirectory)), for: target)
@@ -233,6 +254,7 @@ final class ReferenceChipStore {
                 case .found(let entry):
                     let lifetime = entry.state == .open ? PullRequestLinkSource.openLifetime : PullRequestLinkSource.settledLifetime
                     nextLookups[target] = now.addingTimeInterval(lifetime)
+                    box(for: target).failed = false
                     publish(Resolution(
                         title: entry.title,
                         icon: .pullRequest(number: entry.number, state: entry.state, isDraft: entry.isDraft, reviewDecision: entry.reviewDecision),
@@ -240,8 +262,10 @@ final class ReferenceChipStore {
                     ), for: target)
                 case .missing:
                     nextLookups[target] = now.addingTimeInterval(PullRequestLinkSource.missLifetime)
+                    box(for: target).failed = true
                     publish(nil, for: target)
                 case nil:
+                    box(for: target).failed = true
                     nextLookups[target] = now.addingTimeInterval(Self.retryInterval)
                 }
             }

@@ -69,12 +69,23 @@ nonisolated struct ReferenceChipIcon: Hashable, Sendable {
     /// lookup, so this is its icon for good.
     static func placeholder(for target: ReferenceTarget) -> ReferenceChipIcon {
         switch target {
-        case .linear: ReferenceChipIcon(symbol: "circle.dashed", tint: .neutral)
-        case .pullRequest: ReferenceChipIcon(symbol: "arrow.triangle.pull", tint: .neutral)
+        case .linear: unresolvedIssue
+        case .pullRequest: unresolvedPullRequest
         case .artifact: .artifact
         case .file: .file(isDirectory: false)
         }
     }
+
+    static func placeholder(for kind: MentionReference.Kind) -> ReferenceChipIcon {
+        switch kind {
+        case .linear: unresolvedIssue
+        case .pullRequest, .mergeRequest: unresolvedPullRequest
+        case .file(_, let isDirectory): .file(isDirectory: isDirectory)
+        }
+    }
+
+    private static let unresolvedIssue = ReferenceChipIcon(symbol: "circle.dashed", tint: .neutral)
+    private static let unresolvedPullRequest = ReferenceChipIcon(symbol: "arrow.triangle.pull", tint: .neutral)
 }
 
 nonisolated extension ResolvedMention.State {

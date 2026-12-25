@@ -28,6 +28,7 @@ struct ComposerReferenceChip: Equatable {
         var fallback: ReferenceChipDetail?
         var title: String?
         var directory: String?
+        var url: URL?
         /// The title the chip draws whole, which the tooltip needn't repeat.
         var shownTitle: String?
 
@@ -55,7 +56,7 @@ struct ComposerReferenceChip: Equatable {
             case .artifact, .file:
                 break
             }
-            return ReferenceChipTooltip.text(for: target, detail: detail, title: title, directory: directory, shownTitle: shownTitle)
+            return ReferenceChipTooltip.text(for: target, detail: detail, title: title, directory: directory, url: url, shownTitle: shownTitle)
         }
     }
 }
@@ -82,23 +83,26 @@ struct ComposerReferenceResolver: Equatable {
 }
 
 extension ComposerReferenceChip {
-    /// The draft's references as chips, for those `resolution` knows. A
-    /// reference the caret sits inside or just after is still being typed,
-    /// so it stays plain text.
+    /// The draft's references as chips. One `resolution` doesn't know yet
+    /// shows its own text, unless its lookup has failed. A reference the
+    /// caret sits inside or just after is still being typed, so it stays
+    /// plain text.
     @MainActor
     static func chips(
         in text: String,
         caret: NSRange,
         palette: ReferenceChipPalette,
         textTint: NSColor = ThemeChrome.accentNSColor(),
-        resolution: (MentionReference.Kind) -> ResolvedMention?
+        resolution: (MentionReference.Kind) -> ResolvedMention?,
+        hasFailed: (MentionReference.Kind) -> Bool = { _ in false }
     ) -> (chips: [ComposerReferenceChip], misses: [MentionReference.Kind]) {
         chips(
             for: MentionReference.references(in: text),
             caret: caret,
             palette: palette,
             textTint: textTint,
-            resolution: resolution
+            resolution: resolution,
+            hasFailed: hasFailed
         )
     }
 
@@ -111,23 +115,25 @@ extension ComposerReferenceChip {
         palette: ReferenceChipPalette,
         textTint: NSColor = ThemeChrome.accentNSColor(),
         directory: String? = nil,
-        resolution: (MentionReference.Kind) -> ResolvedMention?
+        resolution: (MentionReference.Kind) -> ResolvedMention?,
+        hasFailed: (MentionReference.Kind) -> Bool = { _ in false }
     ) -> (chips: [ComposerReferenceChip], misses: [MentionReference.Kind]) {
         var chips: [ComposerReferenceChip] = []
         var misses: [MentionReference.Kind] = []
         let wash = NSColor(palette.accentWash)
         for reference in references {
             let range = reference.range
-            if caret.length == 0, caret.location > range.location, caret.location <= NSMaxRange(range) { continue }
-            guard let resolved = resolution(reference.kind) else {
+            if isBeingTyped(range, caret: caret) { continue }
+            let resolved = resolution(reference.kind)
+            if resolved == nil {
                 misses.append(reference.kind)
-                continue
+                if hasFailed(reference.kind) { continue }
             }
             let number: Int? = switch reference.kind {
             case .pullRequest(let number), .mergeRequest(let number): number
             default: nil
             }
-            let icon = resolved.state.chipIcon(number: number)
+            let icon = resolved?.state.chipIcon(number: number) ?? .placeholder(for: reference.kind)
             chips.append(ComposerReferenceChip(
                 range: range,
                 glyph: icon.glyph,
@@ -135,8 +141,8 @@ extension ComposerReferenceChip {
                 wash: wash,
                 brand: reference.kind.brand,
                 textTint: textTint,
-                title: title(of: reference.kind, resolved),
-                toolTip: toolTip(of: reference.kind, resolved, directory: directory)
+                title: resolved.flatMap { title(of: reference.kind, $0) },
+                toolTip: resolved.flatMap { toolTip(of: reference.kind, $0, directory: directory) }
             ))
         }
         return (chips, misses)
@@ -170,6 +176,19 @@ extension ComposerReferenceChip {
             let absolute = path.hasPrefix("/") || directory == nil ? path : (directory! as NSString).appendingPathComponent(path)
             return ToolTip(target: .file(path: absolute), directory: directory)
         }
+    }
+
+    /// Whether a collapsed caret sits inside or just after `range`.
+    nonisolated static func isBeingTyped(_ range: NSRange, caret: NSRange) -> Bool {
+        caret.length == 0 && caret.location > range.location && caret.location <= NSMaxRange(range)
+    }
+
+    /// Whether `selection` holds a link's text open for editing: its caret
+    /// types the link, or one of its ends is inside. The far end may lie past
+    /// the link's edge, where a chip would move the near one.
+    nonisolated static func isBeingEdited(_ link: NSRange, selection: NSRange) -> Bool {
+        guard selection.length > 0 else { return isBeingTyped(link, caret: selection) }
+        return [selection.location, NSMaxRange(selection)].contains { $0 > link.location && $0 < NSMaxRange(link) }
     }
 
     /// The parts of `proposed` that land among a titled chip's hidden
