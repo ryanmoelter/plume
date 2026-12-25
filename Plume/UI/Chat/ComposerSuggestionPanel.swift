@@ -25,7 +25,7 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
     var maxListHeight: CGFloat = 200
     /// Scrolls back to the top whenever this changes. Nil never does.
     var scrollResetKey: String?
-    /// A row's side padding, or nil for the panel's content inset.
+    /// A row's side padding, or nil for the panel's content inset. Captions keep that inset.
     var rowPadding: CGFloat?
     @ViewBuilder let row: (Int, Item) -> Row
 

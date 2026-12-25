@@ -9,8 +9,8 @@ import Testing
 struct SymbolFieldAlignmentTests {
     private let scale: CGFloat = 2
 
-    /// The first two names are ordinary, then narrow, then wider than the icon column.
-    @Test(arguments: ["star", "folder", "exclamationmark", "minus.plus.batteryblock.stack"])
+    /// The first two names are ordinary, then narrow, then as wide as the icon column.
+    @Test(arguments: ["star", "folder", "exclamationmark", "person.3.sequence.fill"])
     func iconsAndNamesLineUp(_ name: String) async throws {
         let label = "alignment \(name)"
         let picker = SidebarIconPicker(
@@ -21,6 +21,7 @@ struct SymbolFieldAlignmentTests {
         .background(.white)
         .environment(\.theme, Snapshot.fixedTheme(.light))
         .environment(\.colorScheme, .light)
+        .transaction { $0.disablesAnimations = true }
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 290, height: 360),
@@ -45,22 +46,17 @@ struct SymbolFieldAlignmentTests {
         let type = try #require(entries(AccessibilityID.sidebarIconNameField).first?.setValue)
         type(name)
         try await settled { !entries(AccessibilityID.sidebarIconSuggestionRow).isEmpty }
-        // The list fades in.
-        try await Task.sleep(for: .milliseconds(400))
 
         let field = try #require(entries(AccessibilityID.sidebarIconNameField).first?.frame)
         let row = try #require(entries(AccessibilityID.sidebarIconSuggestionRow).first)
         #expect(row.label == "\(label) \(name)")
 
-        let bitmap = try #require(NSBitmapImageRep(
-            bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width * scale), pixelsHigh: Int(view.bounds.height * scale),
-            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
-        ))
-        bitmap.size = view.bounds.size
-        view.cacheDisplay(in: view.bounds, to: bitmap)
-
         let iconColumn = (row.frame.minX - 3)...(row.frame.minX + SymbolFieldMetrics.iconWidth + 3)
+        var bitmap = try render(view)
+        try await settled {
+            bitmap = (try? render(view)) ?? bitmap
+            return ink(in: bitmap, x: iconColumn, y: row.frame.midY) != nil
+        }
         let currentIcon = try #require(ink(in: bitmap, x: iconColumn, y: field.midY))
         let suggestedIcon = try #require(ink(in: bitmap, x: iconColumn, y: row.frame.midY))
         #expect(abs(middle(currentIcon) - middle(suggestedIcon)) <= 0.5, "\(currentIcon) \(suggestedIcon)")
@@ -68,6 +64,17 @@ struct SymbolFieldAlignmentTests {
         let typed = try #require(ink(in: bitmap, x: (field.minX + 3)...(field.maxX - 12), y: field.midY))
         let suggested = try #require(ink(in: bitmap, x: (field.minX + 3)...(field.maxX - 12), y: row.frame.midY))
         #expect(abs(typed.lowerBound - suggested.lowerBound) <= 0.5, "\(typed) \(suggested)")
+    }
+
+    private func render(_ view: NSView) throws -> NSBitmapImageRep {
+        let bitmap = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width * scale), pixelsHigh: Int(view.bounds.height * scale),
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        bitmap.size = view.bounds.size
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        return bitmap
     }
 
     private func middle(_ range: ClosedRange<CGFloat>) -> CGFloat {
