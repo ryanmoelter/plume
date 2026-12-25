@@ -91,11 +91,16 @@ import Testing
             window.orderFrontRegardless()
         }
 
-        /// Returns once the command has written its output, or the time limit
-        /// cancels the test. A surface spawns when it is first laid out, so
-        /// this lays the window out itself rather than wait for a display.
+        /// Returns once the command has written its output, or after 600 polls.
+        /// That is about 30 seconds of a responsive main actor, and a stall
+        /// uses up only one poll. Leaving this to the hang guard would take
+        /// longer than CI's watchdog allows when no surface runs its command.
+        ///
+        /// A surface spawns when it is first laid out, so this lays the window
+        /// out itself rather than wait for a display.
         func waitForOutput() async {
-            while !FileManager.default.fileExists(atPath: outputFile.path), !Task.isCancelled {
+            for _ in 0..<600 {
+                if FileManager.default.fileExists(atPath: outputFile.path) || Task.isCancelled { return }
                 window.contentView?.layoutSubtreeIfNeeded()
                 try? await Task.sleep(for: .milliseconds(50))
             }
