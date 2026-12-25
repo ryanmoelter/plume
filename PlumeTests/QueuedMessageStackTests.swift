@@ -129,7 +129,10 @@ struct QueuedMessageStackTests {
     /// scroll view never took, and keeps a chip's old frame when a window
     /// resize moves it without moving it in its superview.
     private func expectScrolledToBottom(sourceLocation: SourceLocation = #_sourceLocation) throws {
-        let scrollView = try #require(stackScrollView)
+        try expectAtBottom(#require(stackScrollView), sourceLocation: sourceLocation)
+    }
+
+    private func expectAtBottom(_ scrollView: NSScrollView, sourceLocation: SourceLocation = #_sourceLocation) throws {
         let document = try #require(scrollView.documentView)
         #expect(abs(scrollView.documentVisibleRect.maxY - document.frame.height) < 1, sourceLocation: sourceLocation)
     }
@@ -211,14 +214,45 @@ struct QueuedMessageStackTests {
         try await settle()
         try expectNewestInView()
 
+        let scrollView = try #require(stackScrollView)
         for step in 1...steps {
             let progress = CGFloat(step) / CGFloat(steps)
             window.setContentSize(CGSize(width: 900 - 600 * progress, height: 700 - 380 * progress))
             window.contentView?.layoutSubtreeIfNeeded()
+            try expectAtBottom(scrollView)
             try await Task.sleep(for: .milliseconds(16))
+            try expectAtBottom(scrollView)
         }
         try await settle()
         try expectScrolledToBottom()
+    }
+
+    /// No run loop turn passes before the check, so a correction that comes
+    /// after the resize fails it.
+    @Test func theNewestIsInViewInTheFrameOfAResize() async throws {
+        defer { window.contentView = nil }
+        model.items = (1...8).map { item("Message \($0)") }
+        try await settle()
+        let scrollView = try #require(stackScrollView)
+
+        for height in stride(from: CGFloat(190), through: 100, by: -10) {
+            model.maxHeight = height
+            window.contentView?.layoutSubtreeIfNeeded()
+            #expect(scrollView.frame.height == height)
+            try expectAtBottom(scrollView)
+        }
+    }
+
+    @Test func aScrollRightAfterAResizeStays() async throws {
+        defer { window.contentView = nil }
+        model.items = (1...8).map { item("Message \($0)") }
+        try await settle()
+
+        model.maxHeight = 150
+        window.contentView?.layoutSubtreeIfNeeded()
+        try scroll(to: 20)
+        try await settle()
+        #expect(try #require(stackScrollView).documentVisibleRect.minY == 20)
     }
 
     @Test func aResizeLeavesAStackTheUserScrolledUp() async throws {

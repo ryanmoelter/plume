@@ -158,8 +158,6 @@ struct QueuedMessageStack: View, ThemedView {
     @State private var toggle: Toggle?
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var isAtBottom = true
-    /// Changes of size whose frame is not out yet.
-    @State private var unsettledResizes = 0
 
     var body: some View {
         Color.clear
@@ -192,6 +190,7 @@ struct QueuedMessageStack: View, ThemedView {
             // Masks the chips and not the scroll view, or the scroll bar
             // would fade too.
             .mask { ScrollEdgeMask() }
+            .background { ShrinkingViewportPin() }
         }
         .scrollPosition($position)
         // The newest stays in view until the user scrolls away from it. A
@@ -268,31 +267,15 @@ struct QueuedMessageStack: View, ThemedView {
         }
     }
 
-    /// Follows each step of a chip's opening or closing, and each resize.
+    /// Follows each step of a chip's opening or closing.
     private func keepPlace(from old: ScrollState, to new: ScrollState) {
-        let isResize = !new.hasSizes(of: old)
-        if isResize {
-            unsettledResizes += 1
-            AfterCommit.perform {
-                unsettledResizes -= 1
-                // The scroll view can stay at its old offset through a resize
-                // while SwiftUI already reports the new one.
-                if isAtBottom, toggle == nil { position.scrollTo(edge: .bottom) }
-            }
-        }
-        // In the frame of a resize the scroll view can also go back to its
-        // old offset, which is not the user scrolling up.
-        let staysAtBottom = isAtBottom && toggle == nil && unsettledResizes > 0
-        isAtBottom = new.isAtBottom || staysAtBottom
-
-        if isResize, let toggle {
+        isAtBottom = new.isAtBottom
+        if !new.hasSizes(of: old), let toggle {
             // As near the top as the fade there and the chips below it allow,
             // so an opened message reads from its start and a closed one
             // stays in view.
             let start = contentHeight(above: toggle.chipID)
             position.scrollTo(y: max(0, start - ScrollEdgeFade.height(inViewportOf: viewportHeight)))
-        } else if staysAtBottom, !new.isAtBottom {
-            position.scrollTo(edge: .bottom)
         }
     }
 
@@ -365,6 +348,48 @@ struct QueuedMessageStack: View, ThemedView {
                 bottom -= height
             }
             return path
+        }
+    }
+}
+
+/// Keeps the scroll view it is in at its bottom while the viewport shrinks.
+///
+/// SwiftUI moves the clip view to the new bottom before it makes the clip
+/// view shorter, and AppKit limits that move to the bottom of the old height.
+/// This moves it the rest of the way in the same layout pass.
+private struct ShrinkingViewportPin: NSViewRepresentable {
+    func makeNSView(context: Context) -> PinView { PinView() }
+
+    func updateNSView(_ view: PinView, context: Context) {}
+
+    final class PinView: NSView {
+        private weak var clipView: NSClipView?
+        private var viewportHeight: CGFloat = 0
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let clipView = enclosingScrollView?.contentView, clipView !== self.clipView else { return }
+            if let old = self.clipView {
+                NotificationCenter.default.removeObserver(self, name: NSView.frameDidChangeNotification, object: old)
+            }
+            self.clipView = clipView
+            viewportHeight = clipView.frame.height
+            clipView.postsFrameChangedNotifications = true
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(viewportDidChange), name: NSView.frameDidChangeNotification, object: clipView
+            )
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        @objc private func viewportDidChange() {
+            guard let clipView, let document = clipView.documentView else { return }
+            let old = viewportHeight
+            viewportHeight = clipView.frame.height
+            let wasAtBottom = clipView.bounds.minY >= document.frame.height - old - 1
+            guard viewportHeight < old, wasAtBottom else { return }
+            clipView.scroll(to: CGPoint(x: clipView.bounds.minX, y: max(0, document.frame.height - viewportHeight)))
+            clipView.enclosingScrollView?.reflectScrolledClipView(clipView)
         }
     }
 }
