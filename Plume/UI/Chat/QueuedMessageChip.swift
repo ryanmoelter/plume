@@ -94,11 +94,16 @@ struct QueuedMessageItem: Identifiable {
 }
 
 extension QueuedMessageItem {
-    init(_ message: WaitingAgentMessage, awaitingPlanAnswer: Bool, onRemove: @escaping () -> Void) {
+    static let removeAndTellHelp = "Remove message and tell the sender"
+
+    init(
+        _ message: WaitingAgentMessage, awaitingPlanAnswer: Bool, removalTellsSender: Bool = false,
+        onRemove: @escaping () -> Void
+    ) {
         let state = State.waiting(message.timing(awaitingPlanAnswer: awaitingPlanAnswer))
         let (sender, voice, icon): (WaitingAgentMessage.Sender?, Voice, Icon?) = switch message.kind {
         case .message(let sender): (sender, .agent, nil)
-        case .event(let sender): (sender, .plume, .init(event: .other, label: "Update"))
+        case .event(let kind, let sender): (sender, .plume, .init(event: kind, label: "Update"))
         case .quotaAlert: (nil, .plume, .init(event: .quotaAlert, label: "Quota alert"))
         }
         self.init(
@@ -109,7 +114,7 @@ extension QueuedMessageItem {
             icon: icon,
             state: state,
             control: .init(id: AccessibilityID.waitingAgentMessage, label: message.text, value: state.controlValue),
-            removeHelp: message.kind == .quotaAlert ? "Remove alert" : "Remove message",
+            removeHelp: message.kind == .quotaAlert ? "Remove alert" : removalTellsSender ? Self.removeAndTellHelp : "Remove message",
             onRemove: message.isRemovable ? onRemove : nil
         )
     }

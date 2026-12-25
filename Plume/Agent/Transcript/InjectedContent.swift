@@ -144,6 +144,7 @@ nonisolated enum InjectedContent: Equatable {
         case .systemNote: return "info.circle"
         case .compactSummary: return "arrow.down.right.and.arrow.up.left"
         case .sideSessionEvent(let event) where event.kind == .quotaAlert: return "chart.pie"
+        case .sideSessionEvent(let event) where event.kind == .messageRemoved: return "bubble.left.and.bubble.right"
         case .sideSessionEvent(let event): return event.fromParent ? "arrow.turn.left.up" : "arrow.turn.down.right"
         case .limitContinue: return "arrow.clockwise"
         }

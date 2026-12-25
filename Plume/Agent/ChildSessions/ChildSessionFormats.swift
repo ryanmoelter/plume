@@ -304,12 +304,12 @@ nonisolated enum ChildSessionFormats {
         case .closed: "The user closed \(session) before it read your message, so it never will: \"\(neutralized(clipped))\""
         }
         let name = recipient.name ?? recipient.title
-        let summary = switch removal {
-        case .removed: "Your message to \(name) was removed before it was read: \(clipped)"
-        case .closed: "\(name) was closed before it read your message: \(clipped)"
+        let (kind, summary): (SideSessionEvent.Kind, String) = switch removal {
+        case .removed: (.messageRemoved, clipped)
+        case .closed: (.other, "\(name) was closed before it read your message: \(clipped)")
         }
         let event = SideSessionEvent(
-            kind: .other, sessionID: recipient.sessionID, name: recipient.name, title: recipient.title, text: summary
+            kind: kind, sessionID: recipient.sessionID, name: recipient.name, title: recipient.title, text: summary
         )
         return wrap(reminder, event)
     }

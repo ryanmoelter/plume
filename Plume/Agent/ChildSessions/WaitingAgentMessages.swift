@@ -8,8 +8,8 @@ nonisolated struct WaitingAgentMessage: Identifiable, Equatable {
         /// What another agent wrote, a child session's turn report included.
         /// `sender` is nil when the message names none.
         case message(sender: Sender?)
-        /// What happened to another session, in Plume's words.
-        case event(sender: Sender?)
+        /// What happened to another session, or to a message, in Plume's words.
+        case event(SideSessionEvent.Kind, sender: Sender?)
         case quotaAlert
     }
 
@@ -62,10 +62,10 @@ nonisolated struct WaitingAgentMessage: Identifiable, Equatable {
 
         var caption: String {
             switch self {
-            case .whenAgentIsFree: "Sent when the agent is free"
-            case .whenChildSessionsAreFree: "Sent when the agent and its child sessions are free"
-            case .withNextMessage: "Sent with your next message"
-            case .withPlanAnswer: "Sent with your answer to the plan"
+            case .whenAgentIsFree: "Sends when the agent is free"
+            case .whenChildSessionsAreFree: "Sends when the agent and its child sessions are free"
+            case .withNextMessage: "Sends with your next message"
+            case .withPlanAnswer: "Sends with your answer to the plan"
             }
         }
     }
@@ -123,13 +123,16 @@ nonisolated extension WaitingAgentMessage {
             return
         }
         let text = AgentPeerLink.messageText(of: event)
-        self.text = text.isEmpty ? AgentPeerLink.eventText(event.kind) : text
+        self.text = switch event.kind {
+        case .messageRemoved: event.sentence
+        default: text.isEmpty ? AgentPeerLink.eventText(event.kind) : text
+        }
         kind = switch event.kind {
         case .quotaAlert: .quotaAlert
-        case .turnFinished, .message: text.isEmpty ? .event(sender: Self.sender(of: event)) : .message(sender: Self.sender(of: event))
-        case .proposalStarted, .offerStarted: .event(sender: Self.sender(of: event))
+        case .turnFinished, .message: text.isEmpty ? .event(event.kind, sender: Self.sender(of: event)) : .message(sender: Self.sender(of: event))
+        case .proposalStarted, .offerStarted: .event(event.kind, sender: Self.sender(of: event))
         // The line names the session itself.
-        case .other: .event(sender: nil)
+        case .messageRemoved, .other: .event(event.kind, sender: nil)
         }
     }
 

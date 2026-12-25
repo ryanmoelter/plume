@@ -173,7 +173,11 @@ struct ControlChildSessionCommandsTests {
         while session.isWorking { await Task.yield() }
 
         let transcript = try String(contentsOfFile: path, encoding: .utf8)
-        #expect(transcript.contains("removed before it was read: Schema is final"))
+        #expect(transcript.contains("The user removed your message to the session"))
+        let texts = transcript.split(separator: "\n").compactMap { try? JSONDecoder().decode(JSONValue.self, from: Data($0.utf8)) }
+            .flatMap { $0["message"]?["content"]?.arrayValue ?? [] }.compactMap { $0["text"]?.stringValue }
+        let notice = try #require(texts.flatMap(ChildSessionFormats.events(inNotes:)).first)
+        #expect(notice.sentence == "You removed this agent's message to Chat before it was read: Schema is final")
         #expect(transcript.contains("What next?"))
         #expect(transcript.split(separator: "\n").count == 3)
     }

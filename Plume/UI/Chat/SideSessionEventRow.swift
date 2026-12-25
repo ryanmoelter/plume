@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// One line for a `.other` note, such as Plume's wake footer or Desktop's
+/// One line for a note no session sent, such as Plume's wake footer or Desktop's
 /// prose: its first line, which selects the session it names. The rest stays
 /// out of the chat, since it is written for the model. A note that names no
 /// session, such as a quota alert, is plain text: a disabled button would dim it.

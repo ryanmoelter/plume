@@ -1148,13 +1148,46 @@ final class ChildSessionCoordinator {
     /// Tells each agent that sent one of `notes` that `tab`'s agent never read
     /// it. A turn report, an alert or Plume's own text has no one to tell.
     private func tellSenders(of notes: [ChildSessionWakePolicy.Note], removedFrom tab: TaskTab) {
-        let context = tab.modelContext ?? parent(of: tab)?.modelContext
         for note in notes {
-            guard let senderID = note.childID,
-                  let event = ChildSessionFormats.events(inNotes: note.text).first, event.kind == .message,
-                  let sender = PlumeSubagentStore.shared.child(id: senderID) ?? TaskStore.openTab(senderID, in: context)
-            else { continue }
-            tell(sender, of: event.text, removedFrom: tab, isQuiet: note.isQuiet)
+            guard let (sender, text) = senderToTell(of: note, in: tab) else { continue }
+            tell(sender, of: text, removedFrom: tab, isQuiet: note.isQuiet)
+        }
+    }
+
+    private func senderToTell(of note: ChildSessionWakePolicy.Note, in tab: TaskTab) -> (sender: TaskTab, text: String)? {
+        let context = tab.modelContext ?? parent(of: tab)?.modelContext
+        guard note.isRemovable, let senderID = note.childID,
+              let event = ChildSessionFormats.events(inNotes: note.text).first, event.kind == .message,
+              let sender = PlumeSubagentStore.shared.child(id: senderID) ?? TaskStore.openTab(senderID, in: context),
+              AgentMessaging.Obstacle(of: sender) == nil
+        else { return nil }
+        return (sender, event.text)
+    }
+
+    /// Whether removing a message that waits in Plume tells the agent that sent it.
+    func removalTellsSender(ofWaiting id: UUID, in tab: TaskTab) -> Bool {
+        guard let policy = policies[tab.id],
+              let note = (policy.held + policy.waking).first(where: { $0.waitingID == id })
+        else { return false }
+        return senderToTell(of: note, in: tab) != nil
+    }
+
+    /// Whether removing a message from the session's queue tells an agent
+    /// that sent part of it.
+    func removalTellsSender(ofQueuedAt index: Int, in tab: TaskTab) -> Bool {
+        let queue = switch AgentSessionManager.shared.existingSession(for: tab.id) {
+        case let session as HeadlessSession: session.queue
+        case let session as CodexSession: session.queue
+        case let session as AntigravitySession: session.queue
+        default: [QueuedMessage]()
+        }
+        guard queue.indices.contains(index) else { return false }
+        return queue[index].parts.hosts.contains { message in
+            switch message.origin {
+            case .notes(let notes), .outsideNotes(let notes, _): notes.contains { senderToTell(of: $0, in: tab) != nil }
+            case .fromParent: parent(of: tab).map { AgentMessaging.Obstacle(of: $0) == nil } ?? false
+            case .preamble, nil: false
+            }
         }
     }
 

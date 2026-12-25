@@ -131,7 +131,7 @@ nonisolated struct AgentPeerLink: Equatable {
         case .message: "Message"
         case .proposalStarted: "Started from its proposal"
         case .offerStarted: "Started from its offer"
-        case .quotaAlert, .other: "Update"
+        case .quotaAlert, .messageRemoved, .other: "Update"
         }
     }
 }

@@ -980,6 +980,8 @@ struct ChatTabView: View, ThemedView {
                 imageCount: message.count { if case .image = $0 { true } else { false } },
                 state: .queued,
                 control: .init(id: AccessibilityID.queuedMessage, label: text, value: "queued"),
+                removeHelp: ChildSessionCoordinator.shared.removalTellsSender(ofQueuedAt: index, in: tab)
+                    ? QueuedMessageItem.removeAndTellHelp : "Remove from queue",
                 onSendNow: { sendNowRequested = true },
                 onEdit: isEditable ? { editQueuedMessageIndex = currentIndex() } : nil,
                 onRemove: {
@@ -996,7 +998,10 @@ struct ChatTabView: View, ThemedView {
         guard !messages.isEmpty else { return [] }
         let awaitsPlanAnswer = (headlessSession as? CodexSession).map { $0.planProposal != nil && !$0.isWorking } ?? false
         return messages.map { message in
-            QueuedMessageItem(message, awaitingPlanAnswer: awaitsPlanAnswer) {
+            QueuedMessageItem(
+                message, awaitingPlanAnswer: awaitsPlanAnswer,
+                removalTellsSender: ChildSessionCoordinator.shared.removalTellsSender(ofWaiting: message.id, in: tab)
+            ) {
                 ChildSessionCoordinator.shared.removeWaitingMessages([message.id], from: tab)
             }
         }

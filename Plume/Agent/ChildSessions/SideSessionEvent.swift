@@ -16,6 +16,9 @@ nonisolated struct SideSessionEvent: Equatable, Codable {
         case offerStarted = "offer_started"
         /// Plume's own: the tab's quota watch passed a threshold.
         case quotaAlert = "quota_alert"
+        /// Plume's own: the user removed this agent's message to the session
+        /// before it was read. `text` quotes the message.
+        case messageRemoved = "message_removed"
         case other
     }
 
@@ -33,7 +36,12 @@ nonisolated struct SideSessionEvent: Equatable, Codable {
     var fromUnrelated: Bool = false
 
     /// Whether another session wrote it, rather than Plume.
-    var isFromSession: Bool { kind != .other && kind != .quotaAlert }
+    var isFromSession: Bool {
+        switch kind {
+        case .turnFinished, .message, .proposalStarted, .offerStarted: true
+        case .quotaAlert, .messageRemoved, .other: false
+        }
+    }
 
     private enum CodingKeys: String, CodingKey {
         case kind = "event"
@@ -100,7 +108,7 @@ nonisolated struct SideSessionEvent: Equatable, Codable {
     var summary: String {
         switch kind {
         case .turnFinished, .message, .proposalStarted, .offerStarted: "\(fromParent ? "↑" : "↳") \(sentence)"
-        case .quotaAlert, .other: sentence
+        case .quotaAlert, .messageRemoved, .other: sentence
         }
     }
 
@@ -121,6 +129,8 @@ nonisolated struct SideSessionEvent: Equatable, Codable {
             return "\(who) started from its offer"
         case .quotaAlert:
             return firstLine.isEmpty ? "Quota alert" : firstLine
+        case .messageRemoved:
+            return "You removed this agent's message to \(who) before it was read: \(firstLine)"
         case .other:
             return firstLine.isEmpty ? "Sessions update" : firstLine
         }

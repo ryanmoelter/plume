@@ -338,7 +338,7 @@ struct AgentMessagingTests {
         let report = try #require(waiting(for: ben).first)
         #expect(report.kind == .message(sender: .init(name: "One", relation: .childSession)))
         #expect(report.text == "**Done**\n- tests pass")
-        #expect(report.timing.caption == "Sent when the agent and its child sessions are free")
+        #expect(report.timing.caption == "Sends when the agent and its child sessions are free")
 
         coordinator.simulateTurnFinished(in: one.tab, text: "Also linted", wakes: true)
         #expect(waiting(for: ben).map(\.text) == ["Also linted"])
@@ -518,7 +518,7 @@ struct AgentMessagingTests {
         coordinator.removeWaitingMessages(Set(waiting(for: agent).map(\.id)), from: agent.tab)
     }
 
-    private let removed = "removed before it was read"
+    private let removed = "The user removed your message to"
 
     enum Relation: CaseIterable { case unrelated, parent, child }
 
@@ -634,7 +634,7 @@ struct AgentMessagingTests {
         clock.passDebounce()
         #expect(ana.lines.all.count == 1)
         let turn = try #require(ana.lines.all.first)
-        #expect(["One", "Two", "Three"].allSatisfy { turn.contains("before it was read: \($0)") })
+        #expect(["One", "Two", "Three"].allSatisfy { turn.contains(#"before its agent read it: \"\#($0)\""#) })
     }
 
     /// A real message has no reason to wait for a notice.
@@ -739,10 +739,53 @@ struct AgentMessagingTests {
         let long = String(repeating: "a", count: 300)
         let note = ChildSessionFormats.messageRemovedNote(recipient: recipient, text: long)
         let event = try #require(ChildSessionFormats.events(inNotes: note).first)
-        #expect(event.kind == .other && !event.isFromSession)
+        #expect(event.kind == .messageRemoved && !event.isFromSession)
         #expect(event.sessionID == "6F1C")
-        #expect(event.sentence == "Your message to Fix login was removed before it was read: \(String(repeating: "a", count: 119))…")
+        #expect(event.sentence == "You removed this agent's message to Fix login before it was read: \(String(repeating: "a", count: 119))…")
         #expect(!note.contains(long))
+        #expect(InjectedContent.sideSessionEvent(event).markerSymbol == "bubble.left.and.bubble.right")
+    }
+
+    private func tellsSender(_ recipient: Agent) -> [Bool] {
+        waiting(for: recipient).map { coordinator.removalTellsSender(ofWaiting: $0.id, in: recipient.tab) }
+    }
+
+    @Test(arguments: Relation.allCases)
+    func theRemoveButtonKnowsWhetherTheSenderIsTold(relation: Relation) throws {
+        let first = try agent("First")
+        let second = try agent("Second", childOf: relation == .unrelated ? nil : first.tab)
+        defer { forget(second, first) }
+        let (sender, recipient) = relation == .child ? (second, first) : (first, second)
+        recipient.session.submit(text: "busy")
+        _ = try send("Schema is final", from: sender, to: recipient.tab.id.uuidString).get()
+        #expect(tellsSender(recipient) == [true])
+
+        sender.tab.transport = .terminal
+        #expect(tellsSender(recipient) == [false])
+    }
+
+    @Test func theRemoveButtonOfAReportOrANoticeTellsNoOne() throws {
+        let ben = try agent("Ben")
+        let child = try agent("Child", childOf: ben.tab)
+        defer { forget(child, ben) }
+        ben.session.submit(text: "busy")
+        coordinator.simulateTurnFinished(in: child.tab, text: "Done", wakes: true)
+        child.session.submit(text: "busy")
+        _ = try send("Carry on", from: ben, to: "Child").get()
+        removeAll(from: child)
+        #expect(tellsSender(ben) == [false, false])
+    }
+
+    @Test func theRemoveButtonOfAQueuedMessageKnowsToo() throws {
+        let ben = try agent("Ben")
+        let child = try agent("Child", childOf: ben.tab)
+        defer { forget(child, ben) }
+        child.session.submit(text: "busy")
+        child.session.submit(.init(parts: [.host(HostMessage(
+            display: [.text("Carry on")], wire: [.text("Carry on")], origin: .fromParent(text: "Carry on")
+        ))]))
+        child.session.submit(text: "Mine")
+        #expect((0...2).map { coordinator.removalTellsSender(ofQueuedAt: $0, in: child.tab) } == [true, false, false])
     }
 
     /// A caller with no agent behind it needs no sender.

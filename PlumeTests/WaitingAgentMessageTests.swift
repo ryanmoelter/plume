@@ -73,10 +73,10 @@ struct WaitingAgentMessageTests {
 
     @Test func eachTimingHasItsCaption() {
         let captions: [(Timing, String)] = [
-            (.whenAgentIsFree, "Sent when the agent is free"),
-            (.whenChildSessionsAreFree, "Sent when the agent and its child sessions are free"),
-            (.withNextMessage, "Sent with your next message"),
-            (.withPlanAnswer, "Sent with your answer to the plan")
+            (.whenAgentIsFree, "Sends when the agent is free"),
+            (.whenChildSessionsAreFree, "Sends when the agent and its child sessions are free"),
+            (.withNextMessage, "Sends with your next message"),
+            (.withPlanAnswer, "Sends with your answer to the plan")
         ]
         for (timing, caption) in captions { #expect(timing.caption == caption) }
     }
@@ -103,7 +103,7 @@ struct WaitingAgentMessageTests {
         #expect(chip.sender == nil)
         #expect(chip.symbol == "chart.pie")
         #expect(chip.symbolLabel == "Quota alert")
-        #expect(chip.state.caption == "Sent with your next message")
+        #expect(chip.state.caption == "Sends with your next message")
     }
 
     private let child = ChildSessionFormats.Participant(sessionID: "6F1C", title: "Fix login", name: nil)
@@ -131,9 +131,30 @@ struct WaitingAgentMessageTests {
         let text = ChildSessionFormats.messageRemovedNote(recipient: child, text: "Run the tests", .closed)
         let chip = try chip(.init(childID: UUID(), text: text, kind: .message, waitingID: UUID()))
         #expect(chip.text == "Fix login was closed before it read your message: Run the tests")
+        #expect(chip.symbol == "arrow.turn.down.right")
         #expect(chip.sender == nil)
         #expect(chip.voice == .plume)
         #expect(chip.onRemove != nil)
+    }
+
+    @MainActor
+    @Test func aRemovalNoticeShowsItsChatLineWithTheMessageIcon() throws {
+        let text = ChildSessionFormats.messageRemovedNote(recipient: child, text: "Run the tests")
+        let chip = try chip(.init(childID: nil, text: text, kind: .fromOutside, waitingID: UUID()))
+        #expect(chip.text == "You removed this agent's message to Fix login before it was read: Run the tests")
+        #expect(chip.symbol == "bubble.left.and.bubble.right")
+        #expect(chip.sender == nil)
+        #expect(chip.voice == .plume)
+    }
+
+    @MainActor
+    @Test func theRemoveButtonSaysWhenTheSenderIsTold() throws {
+        let waiting = try #require(policy(held: [message("h")]).waitingMessages.first)
+        func help(tellsSender: Bool) -> String {
+            QueuedMessageItem(waiting, awaitingPlanAnswer: false, removalTellsSender: tellsSender) {}.removeHelp
+        }
+        #expect(help(tellsSender: true) == "Remove message and tell the sender")
+        #expect(help(tellsSender: false) == "Remove message")
     }
 
     @MainActor
@@ -141,7 +162,7 @@ struct WaitingAgentMessageTests {
         #expect(try chip(message("h")).symbol == "envelope")
         #expect(try chip(message("h")).control.value == "held")
         #expect(try chip(message("h"), awaitingPlanAnswer: true).control.value == "held for plan")
-        #expect(try chip(message("h"), awaitingPlanAnswer: true).state.caption == "Sent with your answer to the plan")
+        #expect(try chip(message("h"), awaitingPlanAnswer: true).state.caption == "Sends with your answer to the plan")
         let waiting = try #require(policy(waking: [message("w")]).waitingMessages.first)
         let chip = QueuedMessageItem(waiting, awaitingPlanAnswer: false) {}
         #expect(chip.symbol == "clock")
