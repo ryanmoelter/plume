@@ -51,7 +51,7 @@ enum ComposerField {
                 ComposerFieldStack(animation: draft.animation, growsUp: true) {
                     FieldTopMarker().frame(height: 1)
                 } field: {
-                    composer
+                    composer.padding(.horizontal, -5)
                 } controls: {
                     Color.clear.frame(height: Self.controlsHeight)
                 }
@@ -69,8 +69,9 @@ enum ComposerField {
         var firstLineTop: CGFloat
     }
 
-    private final class KeyWindow: NSWindow {
-        override var isKeyWindow: Bool { true }
+    final class KeyWindow: NSWindow {
+        var isKey = true
+        override var isKeyWindow: Bool { isKey }
     }
 
     @MainActor final class Harness {
@@ -95,10 +96,23 @@ enum ComposerField {
             marker = try #require(ViewFinder.first(FieldTopMarker.MarkerView.self, in: content))
             host.resizeCheckScheduler = checks
             host.chipTransition.durationOverride = 0
-            if let store { view.composerCoordinator?.linkSource.store = store }
+            view.composerCoordinator?.linkSource.store = store ?? Self.offlineStore()
             window.makeFirstResponder(view)
             view.insertText(text, replacementRange: NSRange(location: 0, length: 0))
             _ = try await settle()
+        }
+
+        /// Never looks anything up. The shared store would ask GitHub, and a
+        /// bare link whose lookup fails loses its chip.
+        private static func offlineStore() -> ReferenceChipStore {
+            ReferenceChipStore(dependencies: .init(
+                linearIssue: { _ in nil },
+                wantLinear: { _, _ in },
+                pullRequests: { _ in [:] },
+                fileKinds: { _ in [:] },
+                sleep: { _ in try? await Task.sleep(for: .seconds(86_400)) },
+                now: { Date() }
+            ))
         }
 
         var view: ComposerNSTextView { host.composerTextView }

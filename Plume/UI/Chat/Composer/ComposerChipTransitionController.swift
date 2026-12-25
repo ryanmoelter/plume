@@ -560,8 +560,11 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
             let offset = textView.convert(NSPoint.zero, to: edge).y
             piece.frame = textView.convert(piece.frame, to: edge)
             edge.pin(piece, aboveBottom: aboveBottom(moved, from: heights.old))
-            if let caret = caret(in: textView, below: moved.newTop) {
-                edge.pinCaret(caret, belowTop: caret.frame.minY - moved.newTop)
+            // The mask hides the caret along with the live last lines.
+            textView.updateInsertionPointStateAndRestartTimer(true)
+            if let caret = textView.subviews.lazy.compactMap({ $0 as? NSTextInsertionIndicator }).first,
+               !caret.isHidden, caret.frame.minY >= moved.newTop - 1 {
+                edge.pinCopy(of: caret, belowTop: caret.frame.minY - moved.newTop)
             }
             tail = Tail(settledHeight: heights.new, top: piece.frame.minY - offset)
             holes.append(snapped(CGRect(x: everything.minX, y: moved.newTop, width: everything.width, height: everything.maxY - moved.newTop)))
@@ -588,27 +591,6 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         CATransaction.commit()
         overlay.superview?.needsLayout = true
         scheduleFallback(after: duration, token: token)
-    }
-
-    /// A stand-in for the text view's own caret, which the mask hides along
-    /// with the live last lines. Nil unless the caret shows at or below `top`.
-    /// Its frame is in the text view's coordinates.
-    private func caret(in textView: NSTextView, below top: CGFloat) -> NSTextInsertionIndicator? {
-        let selection = textView.selectedRange()
-        guard selection.length == 0, let layoutManager = textView.textLayoutManager,
-              let live = textView.subviews.lazy.compactMap({ $0 as? NSTextInsertionIndicator }).first, !live.isHidden,
-              let location = layoutManager.location(layoutManager.documentRange.location, offsetBy: selection.location)
-        else { return nil }
-        var frame: CGRect?
-        layoutManager.enumerateTextSegments(in: NSTextRange(location: location), type: .selection) { _, segment, _, _ in
-            frame = segment.offsetBy(dx: textView.textContainerOrigin.x, dy: textView.textContainerOrigin.y)
-            return false
-        }
-        guard let frame, frame.minY >= top - 1 else { return nil }
-        let caret = NSTextInsertionIndicator(frame: CGRect(origin: frame.origin, size: CGSize(width: live.frame.width, height: frame.height)))
-        caret.color = live.color
-        caret.displayMode = .visible
-        return caret
     }
 
     /// Bottom to top.

@@ -211,6 +211,7 @@ struct ComposerChipCrossfadeTests {
     @Test func theLastLinesStayOnOnePixelOfTheWindow() async throws {
         let harness = try await harness()
         defer { harness.close() }
+        harness.draft.animation = .linear(duration: 1)
         try await start(harness, growing: true)
         let edge = try edge(harness)
         var tops: Set<CGFloat> = []
@@ -227,30 +228,127 @@ struct ComposerChipCrossfadeTests {
         #expect(tops.count == 1)
     }
 
-    /// The mask hides the text view's own caret with the live last lines.
-    @Test func aCaretInTheLastLinesShowsWithThem() async throws {
-        let harness = try await Harness(Self.middle, resolver: ComposerReferenceResolver(tabID: UUID(), directory: nil), isKey: true)
-        defer { harness.close() }
-        harness.view.updateInsertionPointStateAndRestartTimer(true)
-        let live = try #require(harness.view.subviews.compactMap { $0 as? NSTextInsertionIndicator }.first)
+    // MARK: The caret
+
+    /// A draft with a chip whose change moves the last lines, fading with the
+    /// caret in them.
+    private func fadeWithCaret(_ text: String = Self.middle, caretAt location: Int? = nil, affinity: NSSelectionAffinity = .downstream) async throws -> Harness {
+        let harness = try await Harness(text, resolver: ComposerReferenceResolver(tabID: UUID(), directory: nil), isKey: true)
         enterChip(harness)
         _ = try await harness.settle()
         harness.host.chipTransition.finish()
         harness.host.chipTransition.durationOverride = 600
-        leaveChip(harness)
+        let caret = NSRange(location: location ?? (harness.view.string as NSString).length, length: 0)
+        harness.view.setSelectedRanges([NSValue(range: caret)], affinity: affinity, stillSelecting: false)
         try #require(harness.host.chipTransition.isRunning)
-        let edge = try edge(harness)
+        return harness
+    }
 
+    private func setKey(_ harness: Harness, _ isKey: Bool) throws {
+        try #require(harness.window as? ComposerField.KeyWindow).isKey = isKey
+        harness.view.updateInsertionPointStateAndRestartTimer(true)
+    }
+
+    private func caretCopies(_ harness: Harness) throws -> [NSTextInsertionIndicator] {
+        try edge(harness).subviews.compactMap { $0 as? NSTextInsertionIndicator }
+    }
+
+    private func liveCaret(_ harness: Harness) throws -> NSTextInsertionIndicator {
+        try #require(harness.view.subviews.compactMap { $0 as? NSTextInsertionIndicator }.first)
+    }
+
+    /// The mask hides the text view's own caret with the live last lines.
+    @Test func aCaretInTheLastLinesShowsWithThem() async throws {
+        let harness = try await fadeWithCaret()
+        defer { harness.close() }
         _ = try await harness.settle()
 
-        let caret = try #require(edge.subviews.compactMap { $0 as? NSTextInsertionIndicator }.first)
+        let caret = try #require(try caretCopies(harness).first)
         #expect(caret.displayMode == .visible)
-        harness.view.updateInsertionPointStateAndRestartTimer(true)
-        let expected = harness.view.convert(live.frame, to: edge)
-        #expect(abs(caret.frame.minX - expected.minX) <= 0.5)
+        let live = try liveCaret(harness)
+        let expected = live.convert(live.bounds, to: try edge(harness))
+        #expect(abs(caret.frame.minX - expected.minX) < 0.01)
         #expect(abs(caret.frame.minY - expected.minY) <= 0.5)
         harness.host.chipTransition.finish()
-        #expect(edge.subviews.isEmpty)
+        #expect(try edge(harness).subviews.isEmpty)
+    }
+
+    /// The place where a line wraps is both its end and the next line's start.
+    @Test func aCaretAtASoftWrapShowsOnItsOwnLine() async throws {
+        let words = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen"
+        let text = Self.middle + "\n" + words
+        let probe = try await harness(text)
+        probe.view.setSelectedRange(NSRange(location: (text as NSString).length - (words as NSString).length, length: 0))
+        probe.view.moveToEndOfLine(nil)
+        let wrap = probe.view.selectedRange().location
+        probe.close()
+        try #require(wrap < (text as NSString).length)
+
+        let harness = try await fadeWithCaret(text, caretAt: wrap, affinity: .upstream)
+        defer { harness.close() }
+        _ = try await harness.settle()
+
+        let copies = try caretCopies(harness)
+        #expect(copies.count == 1)
+        let caret = try #require(copies.first)
+        let live = try liveCaret(harness)
+        try #require(live.frame.minX > 200)
+        #expect(caret.frame.minX > 200)
+        #expect(abs(caret.frame.minY - live.convert(live.bounds, to: try edge(harness)).minY) <= 0.5)
+    }
+
+    enum FocusLoss: CaseIterable { case firstResponder, keyWindow }
+
+    @Test(arguments: FocusLoss.allCases)
+    func theCaretGoesWithTheComposersFocus(_ loss: FocusLoss) async throws {
+        let harness = try await fadeWithCaret()
+        defer { harness.close() }
+        try #require(try caretCopies(harness).count == 1)
+        switch loss {
+        case .firstResponder:
+            harness.window.makeFirstResponder(nil)
+        case .keyWindow:
+            try setKey(harness, false)
+        }
+        #expect(harness.host.chipTransition.isRunning)
+        #expect(try caretCopies(harness).isEmpty)
+    }
+
+    /// The selection doesn't change, so AppKit has no reason to touch the
+    /// caret during the fade.
+    @Test(arguments: [true, false])
+    func aTitleLandingShowsACaretOnlyInAFocusedComposer(isFocused: Bool) async throws {
+        let (landing, land) = AsyncStream<Void>.makeStream()
+        let store = ReferenceChipStore(dependencies: .init(
+            linearIssue: { _ in nil },
+            wantLinear: { _, _ in },
+            pullRequests: { keys in
+                for await _ in landing { break }
+                return Dictionary(uniqueKeysWithValues: keys.map {
+                    ($0, .found(.init(number: $0.number, title: "Fix it", state: .open, isDraft: false)))
+                })
+            },
+            fileKinds: { _ in [:] },
+            sleep: { _ in },
+            now: { Date() }
+        ))
+        let harness = try await Harness("", resolver: ComposerReferenceResolver(tabID: UUID(), directory: nil), store: store, isKey: true)
+        defer { harness.close() }
+        let coordinator = try #require(harness.view.composerCoordinator)
+        coordinator.referenceLookupDelay = .zero
+        harness.type("Please read all of the notes [some very long link text that wraps](https://github.com/o/r/pull/7) before the end.\nLast line.")
+        _ = try await harness.settle()
+        harness.host.chipTransition.finish()
+        harness.host.chipTransition.durationOverride = 600
+        try setKey(harness, isFocused)
+
+        land.finish()
+        await coordinator.linkSource.settled()
+        for _ in 0..<20 where !harness.host.chipTransition.isRunning { try await harness.layOut(turns: 1) }
+
+        #expect(try edge(harness).pinnedAboveBottom != nil)
+        #expect(try liveCaret(harness).isHidden == !isFocused)
+        #expect(try caretCopies(harness).count == (isFocused ? 1 : 0))
     }
 
     /// A shrunk composer is shorter than the text fading out.
@@ -295,7 +393,7 @@ struct ComposerChipCrossfadeTests {
         case .resizing:
             harness.draft.width = 360
             try await harness.layOut()
-            try #require(harness.host.bounds.width == 360)
+            try #require(harness.host.bounds.width == 370)
         case .switchingTabs:
             let transition = harness.host.chipTransition
             harness.window.contentView = nil
@@ -340,8 +438,12 @@ struct ComposerChipCrossfadeTests {
         try await start(harness, growing: growing)
         let edge = try edge(harness)
         let tail = try #require(transition.lastReflow?.tail)
-        var lastTop: CGFloat?
-        func note() { lastTop = edge.layer?.sublayers?.first?.frame.minY ?? lastTop }
+        var lastTop = try #require(edge.layer?.sublayers?.first).frame.minY
+        let move = edge.onMove
+        edge.onMove = {
+            lastTop = $0
+            move?($0)
+        }
         let endFades = try #require(fadesDidEnd)
 
         if end == .edgeArrivesLast {
@@ -349,20 +451,18 @@ struct ComposerChipCrossfadeTests {
             #expect(transition.isRunning)
             while transition.isRunning {
                 harness.content.layoutSubtreeIfNeeded()
-                note()
                 try await Task.sleep(for: .milliseconds(1))
             }
         } else {
             _ = try await harness.settle()
             #expect(transition.isRunning)
-            note()
             if end == .fadesEndLast { endFades() } else { fallback.advance(by: .seconds(600) + ComposerChipTransitionController.fallbackDelay) }
         }
 
         try expectNothingLeft(harness)
         _ = try await harness.settle()
         let live = harness.view.convert(NSPoint(x: 0, y: tail.newTop), to: edge).y
-        #expect(abs(try #require(lastTop) - live) <= 0.5)
+        #expect(abs(lastTop - live) <= 0.5)
     }
 
     // MARK: When it doesn't run

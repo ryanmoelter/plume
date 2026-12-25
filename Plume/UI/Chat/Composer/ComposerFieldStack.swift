@@ -89,7 +89,7 @@ private struct ComposerFieldEdgeOverlay: NSViewRepresentable {
 /// distance above its bottom edge.
 final class ComposerFieldEdgeView: NSView {
     private var pinned: (layer: CALayer, aboveBottom: CGFloat)?
-    private var pinnedCaret: (view: NSView, belowTop: CGFloat)?
+    private var pinnedCaret: (view: NSView, belowTop: CGFloat, hiding: NSKeyValueObservation)?
     /// Called as the edge moves, with the pinned layer's new top.
     var onMove: ((_ top: CGFloat) -> Void)?
 
@@ -128,11 +128,25 @@ final class ComposerFieldEdgeView: NSView {
         return aboveBottom + (y * scale).rounded() / scale - y
     }
 
-    /// Shows `caret`, `belowTop` under the pinned layer's top.
-    func pinCaret(_ caret: NSView, belowTop: CGFloat) {
-        addSubview(caret)
-        pinnedCaret = (caret, belowTop)
+    /// Shows a copy of `caret`, `belowTop` under the pinned layer's top, until
+    /// AppKit hides `caret`, as it does when the text view loses focus.
+    func pinCopy(of caret: NSTextInsertionIndicator, belowTop: CGFloat) {
+        let copy = NSTextInsertionIndicator(frame: convert(caret.bounds, from: caret))
+        copy.color = caret.color
+        copy.displayMode = .visible
+        addSubview(copy)
+        let hiding = caret.observe(\.isHidden) { [weak self] caret, _ in
+            MainActor.assumeIsolated {
+                if caret.isHidden { self?.clearCaret() }
+            }
+        }
+        pinnedCaret = (copy, belowTop, hiding)
         moveCaret()
+    }
+
+    private func clearCaret() {
+        pinnedCaret?.view.removeFromSuperview()
+        pinnedCaret = nil
     }
 
     private func moveCaret() {
@@ -141,8 +155,7 @@ final class ComposerFieldEdgeView: NSView {
     }
 
     func clear() {
-        pinnedCaret?.view.removeFromSuperview()
-        pinnedCaret = nil
+        clearCaret()
         pinned?.layer.removeFromSuperlayer()
         pinned = nil
         onMove = nil
