@@ -186,6 +186,7 @@ struct QueuedMessageStack: View, ThemedView {
             .padding(.bottom, items.isEmpty ? 0 : bottomSpacing)
             .frame(maxWidth: .infinity, minHeight: viewportHeight, alignment: .bottom)
             .animation(animation, value: items.map(\.id))
+            .coordinateSpace(.named(ScrollEdgeFade.contentSpace))
             // Masks the chips and not the scroll view, or the scroll bar
             // would fade too.
             .mask { ScrollEdgeMask() }
@@ -395,6 +396,8 @@ private struct ShrinkingViewportPin: NSViewRepresentable {
 /// How far the chips fade at each edge of their viewport. An edge fades only
 /// by what it hides, so a fade grows from nothing as the user scrolls away.
 nonisolated struct ScrollEdgeFade: Equatable {
+    static let contentSpace = "waiting-messages"
+
     let top: CGFloat
     let bottom: CGFloat
 
@@ -443,6 +446,27 @@ private struct ScrollEdgeMask: View {
     }
 }
 
+/// Fades a chip's text out in the lower half of the top fade, before its
+/// glass, where the chat's text shows through.
+private struct ChipTextFade: View {
+    var body: some View {
+        GeometryReader { proxy in
+            let viewport = proxy.bounds(of: .scrollView) ?? CGRect(origin: .zero, size: proxy.size)
+            let fade = ScrollEdgeFade(
+                hiddenAbove: viewport.minY + proxy.frame(in: .named(ScrollEdgeFade.contentSpace)).minY, hiddenBelow: 0,
+                viewportHeight: viewport.height
+            )
+            let start = viewport.minY + fade.top / 2
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: fade.top / 2)
+                Color.black
+            }
+            .frame(height: proxy.size.height + max(0, -start))
+            .offset(y: start)
+        }
+    }
+}
+
 /// One queued message, styled like the bubble it's about to become. Its
 /// buttons are always visible rather than hover-revealed: reserving their
 /// width while they're invisible most of the time reads as a layout bug.
@@ -474,6 +498,7 @@ private struct QueuedMessageChip: View, ThemedView {
             }
         }
         .padding(10)
+        .mask { ChipTextFade() }
         .glassEffect(Glass.regular.tint(colors.surfaceTint), in: .rect(cornerRadius: 10))
         .plumeID(
             item.control.id, label: item.control.label, value: item.control.value,
