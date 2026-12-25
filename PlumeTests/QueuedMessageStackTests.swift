@@ -6,7 +6,8 @@ import Testing
 /// The chips above the composer take only the height they need, up to a cap.
 /// A long message is cut off until its chip is invoked. The stack's height,
 /// which sets the chat's bottom inset, changes once per change of the chips.
-/// The newest chip stays in view until the user scrolls away from it.
+/// The last chip stays in view until the user scrolls away from it or queues
+/// a prompt, which then stays in view instead.
 @MainActor
 struct QueuedMessageStackTests {
     @Observable
@@ -427,6 +428,136 @@ struct QueuedMessageStackTests {
         model.items += (1...12).map { item("Message \($0)") }
         try await settle()
         try expectNewestInView()
+    }
+
+    // MARK: - Showing the prompt the user just queued
+
+    /// Clear of the fades, or from its start when the viewport is too short.
+    private func expectInView(_ label: String, sourceLocation: SourceLocation = #_sourceLocation) throws {
+        let height = try #require(chips.first { $0.label == label }).frame.height
+        let index = try #require(model.items.firstIndex { $0.control.label == label })
+        let above = chips.prefix(index).map { $0.frame.height + 6 }.reduce(0, +)
+        let visible = try #require(stackScrollView).documentVisibleRect
+        let content = try #require(stackScrollView?.documentView).frame.height
+        let fade = ScrollEdgeFade(
+            hiddenAbove: visible.minY, hiddenBelow: content - visible.maxY, viewportHeight: visible.height
+        )
+        #expect(above >= visible.minY + fade.top - 1, sourceLocation: sourceLocation)
+        if height <= visible.height - 2 * ScrollEdgeFade.height(inViewportOf: visible.height) {
+            #expect(above + height <= visible.maxY - fade.bottom + 1, sourceLocation: sourceLocation)
+        }
+    }
+
+    /// The user's prompts go first, so agents' messages end up below them.
+    private func queue(_ text: String) {
+        let index = model.items.firstIndex { $0.voice != .user } ?? model.items.endIndex
+        model.items.insert(ownItem(text), at: index)
+    }
+
+    @Test(arguments: [false, true], [0, 2])
+    func aQueuedPromptShowsAboveOverflowingMessages(reduceMotion: Bool, earlierPrompts: Int) async throws {
+        defer { window.contentView = nil }
+        model.reduceMotion = reduceMotion
+        model.items = (0..<earlierPrompts).map { ownItem("Earlier \($0)") } + (1...8).map { item("Message \($0)") }
+        try await settle()
+        try expectScrolledToBottom()
+
+        queue("Mine")
+        try await settle()
+        try expectInView("Mine")
+        queue("Mine too")
+        try await settle()
+        try expectInView("Mine too")
+    }
+
+    @Test(arguments: [false, true], [1, 8])
+    func anArrivingMessageLeavesTheQueuedPromptInView(reduceMotion: Bool, messages: Int) async throws {
+        defer { window.contentView = nil }
+        model.reduceMotion = reduceMotion
+        model.items = (1...messages).map { item("Message \($0)") }
+        try await settle()
+        queue("Mine")
+        try await settle()
+        for number in 1...4 {
+            model.items.append(item("Later \(number)"))
+            try await settle()
+            try expectInView("Mine")
+        }
+    }
+
+    @Test func aResizeKeepsTheQueuedPromptInView() async throws {
+        defer { window.contentView = nil }
+        model.items = [ownItem("Earlier"), ownItem("Earlier too")] + (1...8).map { item("Message \($0)") }
+        try await settle()
+        queue("Mine")
+        try await settle()
+        for height in [150, 100, 260, 80, 200] as [CGFloat] {
+            model.maxHeight = height
+            try await settle()
+            try expectInView("Mine")
+        }
+        window.setContentSize(CGSize(width: 260, height: 500))
+        try await settle()
+        try expectInView("Mine")
+    }
+
+    @Test func theListStaysWhereThePromptLeftIt() async throws {
+        defer { window.contentView = nil }
+        model.items = (1...8).map { item("Message \($0)") }
+        try await settle()
+        queue("Mine")
+        try await settle()
+        model.items.removeFirst()
+        try await settle()
+        #expect(try #require(stackScrollView).documentVisibleRect.minY < 1)
+        model.items.append(item("Later"))
+        try await settle()
+        #expect(try #require(stackScrollView).documentVisibleRect.minY < 1)
+    }
+
+    @Test func scrollingAwayLetsGoOfTheQueuedPrompt() async throws {
+        defer { window.contentView = nil }
+        model.items = (1...8).map { item("Message \($0)") }
+        try await settle()
+        queue("Mine")
+        try await settle()
+        try scroll(to: 200)
+        try await settle()
+        model.items.append(item("Later"))
+        try await settle()
+        #expect(try #require(stackScrollView).documentVisibleRect.minY == 200)
+
+        let document = try #require(stackScrollView?.documentView)
+        try scroll(to: document.frame.height - maxHeight)
+        try await settle()
+        model.items.append(item("Last"))
+        try await settle()
+        try expectNewestInView()
+    }
+
+    /// Its ID changes as it goes from the queue into the running turn.
+    @Test func aSentPromptStaysInView() async throws {
+        defer { window.contentView = nil }
+        model.items = [ownItem("Earlier"), ownItem("Earlier too")] + (1...8).map { item("Message \($0)") }
+        try await settle()
+        queue("Mine")
+        try await settle()
+        model.items[2] = ownItem("Mine")
+        try await settle()
+        model.items.append(item("Later"))
+        try await settle()
+        try expectInView("Mine")
+    }
+
+    @Test func aSentPromptLeavesTheListTheUserScrolled() async throws {
+        defer { window.contentView = nil }
+        model.items = [ownItem("Mine")] + (1...8).map { item("Message \($0)") }
+        try await settle()
+        try scroll(to: 100)
+        try await settle()
+        model.items[0] = ownItem("Mine")
+        try await settle()
+        #expect(try #require(stackScrollView).documentVisibleRect.minY == 100)
     }
 
     // MARK: - Fading at the edges

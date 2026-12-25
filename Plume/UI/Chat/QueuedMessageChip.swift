@@ -161,6 +161,8 @@ struct QueuedMessageStack: View, ThemedView {
     @State private var expandedIDs: Set<String> = []
     @State private var chipSizes: [String: CGSize] = [:]
     @State private var toggle: Toggle?
+    /// The prompt the user queued last, until they scroll away from it.
+    @State private var promptInViewID: String?
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var isAtBottom = true
 
@@ -195,15 +197,23 @@ struct QueuedMessageStack: View, ThemedView {
             // Masks the chips and not the scroll view, or the scroll bar
             // would fade too.
             .mask { ScrollEdgeMask() }
-            .background { ShrinkingViewportPin() }
+            .background { ShrinkingViewportPin(isEnabled: chipInViewID == nil) }
         }
         .scrollPosition($position)
-        // The newest stays in view until the user scrolls away from it. A
-        // chip that is opening keeps its start in view instead.
-        .defaultScrollAnchor(isAtBottom && toggle == nil ? .bottom : .top)
+        // The last chip stays in view until the user scrolls away from it. A
+        // chip that is opening, or a prompt the user just queued, which goes
+        // above the agents' messages, stays in view instead.
+        .defaultScrollAnchor(isAtBottom && chipInViewID == nil ? .bottom : .top)
         .onScrollGeometryChange(for: ScrollState.self) { ScrollState($0) } action: { old, new in
             keepPlace(from: old, to: new)
         }
+        .onScrollPhaseChange { _, phase in
+            if phase == .tracking || phase == .interacting { promptInViewID = nil }
+        }
+        .onChange(of: items.filter { $0.voice == .user }.map(\.id)) { old, new in
+            keepNewPromptInView(from: old, to: new)
+        }
+        .onChange(of: chipInViewOffset) { scrollToChipInView() }
         .scrollBounceBehavior(.basedOnSize)
         .scrollIndicators(isOverflowing ? .automatic : .never)
         .scrollIndicatorsFlash(trigger: isOverflowing)
@@ -264,6 +274,7 @@ struct QueuedMessageStack: View, ThemedView {
             chipID: id, restingHeight: height + (expandedIDs.contains(id) ? -hiddenHeight : hiddenHeight)
         )
         self.toggle = toggle
+        if promptInViewID != id { promptInViewID = nil }
         withAnimation(animation) {
             expandedIDs.formSymmetricDifference([id])
         } completion: {
@@ -271,15 +282,40 @@ struct QueuedMessageStack: View, ThemedView {
         }
     }
 
-    /// Follows each step of a chip's opening or closing.
+    // MARK: - Keeping a chip in view
+
+    private var chipInViewID: String? { toggle?.chipID ?? promptInViewID }
+
+    /// As near the top as the fade there and the chips below it allow, so an
+    /// opened message reads from its start and a closed one stays in view.
+    private var chipInViewOffset: CGFloat? {
+        guard let id = chipInViewID, items.contains(where: { $0.id == id }) else { return nil }
+        return max(0, contentHeight(above: id) - ScrollEdgeFade.height(inViewportOf: viewportHeight))
+    }
+
+    private func scrollToChipInView() {
+        if let chipInViewOffset { position.scrollTo(y: chipInViewOffset) }
+    }
+
+    /// A prompt gets a new ID when it moves between the queue and the running
+    /// turn, so only one more prompt than before is a new one.
+    private func keepNewPromptInView(from old: [String], to new: [String]) {
+        let added = new.filter { !old.contains($0) }
+        let removed = old.filter { !new.contains($0) }
+        let isPromptInViewGone = promptInViewID.map(removed.contains) ?? false
+        if added.count > removed.count || isPromptInViewGone { promptInViewID = added.last }
+    }
+
+    /// Follows each step of a chip's opening or closing, and each change of
+    /// the chips or the viewport.
     private func keepPlace(from old: ScrollState, to new: ScrollState) {
         isAtBottom = new.isAtBottom
-        if !new.hasSizes(of: old), let toggle {
-            // As near the top as the fade there and the chips below it allow,
-            // so an opened message reads from its start and a closed one
-            // stays in view.
-            let start = contentHeight(above: toggle.chipID)
-            position.scrollTo(y: max(0, start - ScrollEdgeFade.height(inViewportOf: viewportHeight)))
+        if !new.hasSizes(of: old) {
+            scrollToChipInView()
+        } else if toggle == nil, let chipInViewOffset {
+            let place = min(chipInViewOffset, max(0, new.contentHeight - new.viewportSize.height))
+            let wasInPlace = abs(old.offset - place) < 1
+            if wasInPlace, abs(new.offset - place) >= 1 { promptInViewID = nil }
         }
     }
 
@@ -362,11 +398,14 @@ struct QueuedMessageStack: View, ThemedView {
 /// view shorter, and AppKit limits that move to the bottom of the old height.
 /// This moves it the rest of the way in the same layout pass.
 private struct ShrinkingViewportPin: NSViewRepresentable {
+    let isEnabled: Bool
+
     func makeNSView(context: Context) -> PinView { PinView() }
 
-    func updateNSView(_ view: PinView, context: Context) {}
+    func updateNSView(_ view: PinView, context: Context) { view.isEnabled = isEnabled }
 
     final class PinView: NSView {
+        var isEnabled = true
         private weak var clipView: NSClipView?
         private var viewportHeight: CGFloat = 0
 
@@ -391,7 +430,7 @@ private struct ShrinkingViewportPin: NSViewRepresentable {
             let old = viewportHeight
             viewportHeight = clipView.frame.height
             let wasAtBottom = clipView.bounds.minY >= document.frame.height - old - 1
-            guard viewportHeight < old, wasAtBottom else { return }
+            guard isEnabled, viewportHeight < old, wasAtBottom else { return }
             clipView.scroll(to: CGPoint(x: clipView.bounds.minX, y: max(0, document.frame.height - viewportHeight)))
             clipView.enclosingScrollView?.reflectScrolledClipView(clipView)
         }
