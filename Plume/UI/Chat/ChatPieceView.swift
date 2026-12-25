@@ -48,10 +48,16 @@ struct ChatPieceView: View, ThemedView {
     // disclosure inside would collapse the moment the status changed.
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            content
-                .environment(\.chatReveal, piece.revealLength > 0 ? reveal : nil)
-                .revealGate(piece.revealLength == 0 ? reveal : nil)
-                .collapsedTail(piece.collapsedTail, isAgentVoice: piece.isAgentVoice)
+            if case .imageGroup = piece.content {
+                // The fade's mask is as tall as the row ends up, which would
+                // cut off images still shrinking to that height.
+                content
+            } else {
+                content
+                    .environment(\.chatReveal, piece.revealLength > 0 ? reveal : nil)
+                    .revealGate(piece.revealLength == 0 ? reveal : nil)
+                    .collapsedTail(piece.collapsedTail, isAgentVoice: piece.isAgentVoice)
+            }
             footer
         }
             .environment(\.chatHugsContent, piece.wash.isBubble)
@@ -218,6 +224,13 @@ struct ChatPieceView: View, ThemedView {
             ChatNoticeRow(notice: notice)
         case let .image(image):
             ChatImageView(image: image)
+        case let .imageGroup(group):
+            ChatImageGroupView(
+                group: group,
+                containerState: containerState,
+                verticalInset: verticalInset,
+                onShowAll: userMessageToggle
+            )
         case .working:
             ChatWorkingIndicator()
         case .waitingOnSubagents:
@@ -268,6 +281,11 @@ struct ChatPieceView: View, ThemedView {
     /// the joined shape has no break in it. The list pays the rest outside.
     private var insideInset: CGFloat {
         piece.paysInsetOutside ? 0 : piece.topInset
+    }
+
+    /// What the piece's height holds besides its content.
+    private var verticalInset: CGFloat {
+        insideInset + (piece.segment.isFirst ? washPadding : 0) + (piece.segment.isLast ? washPadding : 0)
     }
 
     private var washShape: UnevenRoundedRectangle {

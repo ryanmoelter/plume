@@ -49,7 +49,7 @@ struct ChatImageView: View, ThemedView {
                     RoundedRectangle(cornerRadius: 8)
                         .strokeBorder(colors.divider, lineWidth: 1)
                 }
-                .onTapGesture { open(decoded) }
+                .onTapGesture { Self.open(decoded) }
                 .help("Open at full size")
                 .listItemPadding(vertical: false)
         } else {
@@ -73,7 +73,7 @@ struct ChatImageView: View, ThemedView {
     /// Encoding, writing and opening all block their caller, and the last of
     /// them for as long as Launch Services takes to start the viewer — so a
     /// full-size screenshot would otherwise stall the click it came from.
-    private func open(_ decoded: NSImage) {
+    static func open(_ decoded: NSImage) {
         guard let representation = decoded.tiffRepresentation else { return }
         Task.detached(priority: .userInitiated) {
             guard let bitmap = NSBitmapImageRep(data: representation),

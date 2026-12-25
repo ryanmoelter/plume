@@ -793,6 +793,10 @@ enum AccessibilityID {
     /// A long user message's fold toggle, labelled with the message id.
     static let userMessageShowMore = "user-message-show-more"
     static let userMessageHide = "user-message-hide"
+    /// An image in a long user message, labelled with its place among them.
+    static let userMessageImage = "user-message-image"
+    /// The count of images a folded message has no room for. Opens it.
+    static let userMessageMoreImages = "user-message-more-images"
     /// A turn's row, labelled with its turn key: the id of the message that
     /// opened it, which the user sent or, after the agent paused, any other
     /// user-role input such as a task notification. A finished turn's

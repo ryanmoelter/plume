@@ -126,6 +126,7 @@ struct ChatPiece: Identifiable, Equatable {
         case turnSummary([String])
         case notice(ChatNotice)
         case image(ChatImage)
+        case imageGroup(ChatImageGroup)
         case working
         case waitingOnSubagents
 
@@ -148,6 +149,13 @@ struct ChatPiece: Identifiable, Equatable {
             switch self {
             case .agentMessageToggle(let isExpanded), .userMessageToggle(let isExpanded): isExpanded
             default: nil
+            }
+        }
+
+        var isImage: Bool {
+            switch self {
+            case .image, .imageGroup: true
+            default: false
             }
         }
 
@@ -209,6 +217,7 @@ struct ChatPiece: Identifiable, Equatable {
         case .turnSummary: "turnSummary"
         case .notice: "notice"
         case .image: "image"
+        case .imageGroup: "imageGroup"
         case .working: "working"
         case .waitingOnSubagents: "waitingOnSubagents"
         }

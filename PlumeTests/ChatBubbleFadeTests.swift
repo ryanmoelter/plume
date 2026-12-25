@@ -260,7 +260,7 @@ struct ChatBubbleFadeTests {
         }
         let folded = pieces(expanded: false)
         let open = pieces(expanded: true)
-        let image = try #require(folded.first { $0.kindName == "image" }).id
+        let image = try #require(folded.first { $0.kindName == "imageGroup" }).id
         let added = open.map(\.id).filter { id in !folded.contains { $0.id == id } }
         controller.update(ChatListInputs(pieces: folded))
         settle(controller)

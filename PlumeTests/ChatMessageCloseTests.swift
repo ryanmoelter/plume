@@ -564,6 +564,55 @@ struct ChatMessageCloseTests {
         #expect(abs(list.distanceFromBottom) < 1)
     }
 
+    /// Three tall images shrink to a row of thumbnails as the message closes,
+    /// which takes far more height away than its text does.
+    @Test(arguments: Motion.allCases)
+    func closingAMessageWithImagesAtTheBottomStaysThere(motion: Motion) async throws {
+        let list = List(motion)
+        defer { list.tearDown() }
+        let images = try Array(repeating: ChatImage.blank(CGSize(width: 1, height: 2)), count: 3)
+        let earlier = filler("e", 40), reply = filler("r", 2)
+        let row = ChatPieceSplitter.userMessageToggleID("u")
+        list.show(earlier + userMessage(open: false, images: images) + reply)
+        let folded = try #require(list.controller.displayHeight(of: "u/1"))
+        list.show(earlier + userMessage(open: true, images: images) + reply)
+        #expect(list.controller.readingPosition == .bottom)
+        // Two more images at 320 points and two gaps of 8, plus what the
+        // first one grows by.
+        #expect(try #require(list.controller.displayHeight(of: "u/1")) - folded == 976 - 52)
+        let top = try list.top(of: row)
+
+        list.controller.toggle(rowID: row, turnKey: nil, isExpanding: false)
+        var tops: [CGFloat] = []
+        try await list.play(earlier + userMessage(open: false, images: images) + reply) { tops.append(try list.top(of: row)) }
+        list.settle()
+        tops.append(try list.top(of: row))
+        #expect(tops.allSatisfy { abs($0 - top) < 1 }, "\(tops)")
+        #expect(list.controller.readingPosition == .bottom)
+        #expect(list.controller.displayHeight(of: "u/1") == folded)
+    }
+
+    @Test(arguments: Motion.allCases)
+    func closingAMessageWithImagesHoldsTheToggleRowForAReaderWhoScrolled(motion: Motion) async throws {
+        let list = List(motion)
+        defer { list.tearDown() }
+        let images = try Array(repeating: ChatImage.blank(CGSize(width: 1, height: 2)), count: 3)
+        let earlier = filler("e", 40), below = filler("r", 60)
+        let row = ChatPieceSplitter.userMessageToggleID("u")
+        list.show(earlier + userMessage(open: true, images: images) + below)
+        list.controller.scroll(to: .itemOffset(row, distance: -800), animated: false)
+        list.settle()
+        let top = try list.top(of: row)
+
+        list.controller.toggle(rowID: row, turnKey: nil, isExpanding: false)
+        var tops: [CGFloat] = []
+        try await list.play(earlier + userMessage(open: false, images: images) + below) { tops.append(try list.top(of: row)) }
+        list.settle()
+        tops.append(try list.top(of: row))
+        #expect(tops.allSatisfy { abs($0 - top) < 1 }, "\(tops)")
+        #expect(list.controller.readingPosition != .bottom)
+    }
+
     /// A chat restored mid-list has never measured its last rows. The faded
     /// piece holds still, or moves down as the text above the toggle row goes.
     /// It climbs only if the list changes which row it holds.
@@ -638,11 +687,11 @@ struct ChatMessageCloseTests {
             + (open ? filler("step", 6) : [])
     }
 
-    private func userMessage(open: Bool, body: String? = nil) -> [ChatPiece] {
+    private func userMessage(open: Bool, body: String? = nil, images: [ChatImage] = []) -> [ChatPiece] {
         ChatPieceSplitter.pieces(
             for: [ChatMessage(
                 id: "u", role: .user,
-                blocks: [.markdown(body ?? (1...14).map { "Line \($0)." }.joined(separator: "\n\n"))],
+                blocks: [.markdown(body ?? (1...14).map { "Line \($0)." }.joined(separator: "\n\n"))] + images.map(ChatBlock.image),
                 timestamp: nil
             )],
             status: .awaitingReply,

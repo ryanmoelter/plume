@@ -364,7 +364,7 @@ struct ChatPieceSplitterTests {
     }
 
     /// Nine lines, a screenshot, then a five-line paragraph: the fold ends on
-    /// the image, which shows whole while the text above it takes the fade.
+    /// the image, which stays while the text above it takes the fade.
     @Test func anImageEndingTheFoldLeavesTheFadeToTheText() {
         let paragraph = (1...5).map { "Line \($0)." }.joined(separator: "\n")
         let result = userPieces([.markdown(lines(9)), .image(image), .markdown(paragraph)])
@@ -374,13 +374,13 @@ struct ChatPieceSplitterTests {
 
     @Test func aFoldKeepsTheImagesBelowItsText() {
         let folded = userPieces([.markdown(lines(20)), .image(image), .image(image)])
-        #expect(folded.map(\.id) == (0..<10).map { "u/0/\($0)" } + ["u/1", "u/2", "u/toggle"])
+        #expect(folded.map(\.id) == (0..<10).map { "u/0/\($0)" } + ["u/1", "u/toggle"])
         #expect(folded.filter { $0.collapsedTail != nil }.map(\.id) == ["u/0/8", "u/0/9"])
         #expect(folded.allSatisfy { $0.wash == .bubble })
-        #expect(folded.map(\.segment) == [.first] + Array(repeating: .middle, count: 11) + [.last])
+        #expect(folded.map(\.segment) == [.first] + Array(repeating: .middle, count: 10) + [.last])
 
         let open = userPieces([.markdown(lines(20)), .image(image), .image(image)], expanded: true)
-        #expect(open.map(\.id) == (0..<20).map { "u/0/\($0)" } + ["u/1", "u/2", "u/toggle"])
+        #expect(open.map(\.id) == (0..<20).map { "u/0/\($0)" } + ["u/1", "u/toggle"])
     }
 
     @Test func aFoldKeepsImagesBetweenHiddenTextAndAboveIt() {
@@ -394,7 +394,7 @@ struct ChatPieceSplitterTests {
     @Test func aHeadingEndingTheFoldGoesUnlessItIsTheOnlyText() {
         let heading = "# " + String(repeating: "word ", count: 400)
         let alone = userPieces([.image(image), .markdown(heading)])
-        #expect(alone.map(\.kindName) == ["image", "markdown.heading", "userMessageToggle"])
+        #expect(alone.map(\.kindName) == ["imageGroup", "markdown.heading", "userMessageToggle"])
         #expect(alone[1].collapsedTail?.lineLimit == UserMessageCollapse.lineLimit)
 
         let last = userPieces([.markdown(lines(9)), .markdown("# Next"), .image(image), .markdown(lines(9))])
