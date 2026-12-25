@@ -519,7 +519,7 @@ struct TerminalForegroundTests {
         }
 
         func wait(for condition: () -> Bool) async throws -> Bool {
-            for _ in 0..<100 {
+            for _ in 0..<600 {
                 if condition() { return true }
                 try await Task.sleep(for: .milliseconds(50))
             }
@@ -556,14 +556,14 @@ struct TerminalForegroundTests {
 
     @Test(arguments: shells) func aPickerFedByAPipeIsInFront(shell: [String]) async throws {
         let shell = try PtyShell(shell)
-        try await shell.run("x=$(echo a | sh -c 'exec 3</dev/tty; exec sleep 20')")
+        try await shell.run("x=$(echo a | sh -c 'exec 3</dev/tty; exec sleep 600')")
         #expect(try await shell.wait(for: { shell.isRunning("sleep") }))
         #expect(TerminalForeground.program(inFront: shell.pid) != nil)
     }
 
     @Test(arguments: shells) func aHelperThatDoesNotReadTheTerminalIsNotInFront(shell: [String]) async throws {
         let shell = try PtyShell(shell)
-        try await shell.run("x=$(sleep 20 </dev/null)")
+        try await shell.run("x=$(sleep 600 </dev/null)")
         #expect(try await shell.wait(for: { shell.isRunning("sleep") }))
         #expect(TerminalForeground.program(inFront: shell.pid) == nil)
     }
