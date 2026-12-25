@@ -164,6 +164,107 @@ struct ChatBubbleFadeTests {
         #expect(arriving.allSatisfy { controller.hostOpacity(of: $0) == 0 })
     }
 
+    /// Opening the message holds its text, so the list stops following.
+    /// Closing it puts the reader back at the bottom, where new rows must
+    /// show, even in a chat short enough to fit the window.
+    @Test(arguments: AgentMessageCase.allCases, [false, true])
+    func closingAnAgentMessageAtTheBottomFollowsAgain(message: AgentMessageCase, arrivesMidway: Bool) throws {
+        let (controller, window) = makeList()
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+        let earlier = filler("e", message == .inShortChat ? 3 : 40)
+        let reply = filler("r", message == .inShortChat ? 2 : 16)
+        let folded = agentPieces(expanded: false, oneParagraph: message == .oneParagraph)
+        let open = agentPieces(expanded: true, oneParagraph: message == .oneParagraph)
+        let tail = try #require(folded.last { $0.collapsedTail != nil }).id
+        let toggle = ChatPieceSplitter.agentMessageToggleID("m/0")
+        controller.update(ChatListInputs(pieces: earlier + folded + reply))
+        settle(controller)
+        #expect(controller.readingPosition == .bottom)
+        func tailTop() throws -> CGFloat {
+            (try #require(controller.layoutFrame(of: tail))).minY - controller.scrollView.contentView.bounds.minY
+        }
+        let restingTop = try tailTop()
+
+        controller.hold(pieceID: tail, overridingFollow: true)
+        controller.update(ChatListInputs(pieces: earlier + open + reply, arrivals: Set(open.map(\.id)).subtracting(folded.map(\.id))))
+        settle(controller)
+        guard case .anchor = controller.readingPosition else {
+            Issue.record("Opening the message should hold its text")
+            return
+        }
+        let toggleFrame = try #require(controller.layoutFrame(of: toggle))
+        try #require(controller.scrollView.contentView.bounds.contains(toggleFrame))
+
+        controller.toggle(rowID: toggle, turnKey: nil, isExpanding: false)
+        controller.update(ChatListInputs(pieces: earlier + folded + reply))
+        layOut(controller)
+        if !arrivesMidway {
+            settle(controller)
+            #expect(controller.readingPosition == .bottom)
+            #expect(abs(try tailTop() - restingTop) < 1)
+        }
+        controller.update(ChatListInputs(pieces: earlier + folded + reply + filler("n", 40)))
+        settle(controller)
+        #expect(controller.readingPosition == .bottom)
+        #expect(abs(controller.documentView.frame.height - controller.scrollView.contentView.bounds.maxY) < 1)
+    }
+
+    /// Closing a message with more of the chat below it leaves the reader on
+    /// its toggle row.
+    @Test func closingAnAgentMessageHighInTheChatKeepsTheReader() throws {
+        let (controller, window) = makeList()
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+        let earlier = filler("e", 10)
+        let after = filler("b", 60)
+        let toggle = ChatPieceSplitter.agentMessageToggleID("m/0")
+        controller.update(ChatListInputs(pieces: earlier + agentPieces(expanded: true) + after))
+        layOut(controller)
+        controller.scroll(to: .itemOffset(toggle, distance: -500), animated: false)
+        settle(controller)
+
+        controller.toggle(rowID: toggle, turnKey: nil, isExpanding: false)
+        controller.update(ChatListInputs(pieces: earlier + agentPieces(expanded: false) + after))
+        settle(controller)
+        guard case let .anchor(id, distance) = controller.readingPosition else {
+            Issue.record("The reader should not follow the bottom")
+            return
+        }
+        #expect(id == toggle)
+        #expect(abs(distance + 500) < 1)
+    }
+
+    /// Twice, since a finished fold can start a scroll.
+    private func settle(_ controller: ChatListController) {
+        for _ in 0..<2 {
+            layOut(controller)
+            controller.finishAnimations()
+            layOut(controller)
+        }
+    }
+
+    enum AgentMessageCase: CaseIterable { case paragraphs, oneParagraph, inShortChat }
+
+    private func agentPieces(expanded: Bool, oneParagraph: Bool = false) -> [ChatPiece] {
+        let lines = (1...20).map { "Line \($0)." }.joined(separator: oneParagraph ? " A sentence to wrap it. " : "\n\n")
+        let text = "<agent-message from=\"a1\">\n\(lines)\n</agent-message>"
+        return ChatPieceSplitter.pieces(
+            for: [ChatMessage(
+                id: "m", role: .user,
+                blocks: [.injected(.agentMessage(name: "Explore: look", subagentID: "a1"), text: text)], timestamp: nil
+            )],
+            status: .awaitingReply,
+            hiddenToolUseIDs: [],
+            expandedAgentMessages: expanded ? ["m/0"] : [],
+            dimensions: dimensions
+        )
+    }
+
     private func userPieces(expanded: Bool, clipsFirstParagraph: Bool = false) -> [ChatPiece] {
         var paragraphs = (1...20).map { "Line \($0)." }
         if clipsFirstParagraph {
