@@ -298,6 +298,9 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         // cover all of what it shows.
         let rect = captureRect(of: textView)
         guard rect.width > 0, rect.height > 0 else { return nil }
+        // A selection change can reach here before the text view shows the
+        // chips it covers.
+        textView.showSelectedChips()
         let geometry = readGeometry(in: textView, rect: rect, ranges: spans.map(\.old))
         guard geometry.spans.contains(where: { $0.startLine != nil || $0.endLine != nil }),
               let capture = capture(textView, rect)

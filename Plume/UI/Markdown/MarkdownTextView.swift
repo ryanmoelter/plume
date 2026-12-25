@@ -199,21 +199,24 @@ class MarkdownTextView: NSTextView {
 
     /// Moves the chips the selection covers between this view's background
     /// and `selectedChips`.
-    private func showSelectedChips() {
+    func showSelectedChips() {
         let ranges = referenceChips.map(\.range).filter(isSelected)
         guard ranges != selectedChipRanges else { return }
-        selectedChipRanges = ranges
         needsDisplay = true
-        guard !ranges.isEmpty else { return selectedChips.removeFromSuperview() }
+        guard !ranges.isEmpty else {
+            selectedChipRanges = []
+            return selectedChips.removeFromSuperview()
+        }
         // TextKit 2's lowest view paints the selection, and the ones above it the text.
         guard let selection = subviews.first(where: { $0 !== selectedChips }) else { return }
+        selectedChipRanges = ranges
         selectedChips.frame = bounds
         addSubview(selectedChips, positioned: .above, relativeTo: selection)
     }
 
     fileprivate func drawSelectedChips(in rect: NSRect) {
         guard let markdownMetrics else { return }
-        let chips = decorations(metrics: markdownMetrics, in: visibleRect).referenceChips.filter { isSelected($0.range) }
+        let chips = decorations(metrics: markdownMetrics, in: rect.union(visibleRect)).referenceChips.filter { isSelected($0.range) }
         ComposerDecorations.draw(.init(referenceChips: chips), in: rect, metrics: markdownMetrics, drawsChipWashes: drawsChipWashes)
     }
 

@@ -226,6 +226,33 @@ struct ComposerChipCrossfadeTests {
         #expect(tops.count == 1)
     }
 
+    /// Selecting everything collapses the link and covers the last line's
+    /// chip in one step, so the fade starts as the chip becomes selected.
+    @Test func aChipSelectedAsTheFadeStartsShowsInTheLastLines() async throws {
+        let harness = try await Harness(Self.middle + "\nhttps://github.com/o/r/pull/7 ", resolver: ComposerReferenceResolver(tabID: UUID(), directory: nil))
+        defer { harness.close() }
+        enterChip(harness)
+        _ = try await harness.settle()
+        harness.host.chipTransition.finish()
+        harness.host.chipTransition.durationOverride = 600
+
+        harness.view.selectAll(nil)
+
+        let tail = try #require(harness.host.chipTransition.lastReflow?.tail)
+        let icon = try #require(harness.view.visibleReferenceChips.last).iconRect
+        try #require(icon.minY > tail.newTop)
+        let contents = try #require(try edge(harness).layer?.sublayers?.first?.contents)
+        let image = NSBitmapImageRep(cgImage: contents as! CGImage)
+        let scale = harness.window.backingScaleFactor
+        var brightness: [CGFloat] = []
+        for x in Int(icon.minX * scale)..<Int(icon.maxX * scale) {
+            for y in Int((icon.minY - tail.newTop) * scale)..<Int((icon.maxY - tail.newTop) * scale) {
+                brightness.append(try #require(image.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB)).brightnessComponent)
+            }
+        }
+        #expect(try #require(brightness.max()) - #require(brightness.min()) > 0.15)
+    }
+
     // MARK: The caret
 
     /// A draft with a chip whose change moves the last lines, fading with the
