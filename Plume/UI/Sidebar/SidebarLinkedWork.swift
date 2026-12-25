@@ -204,6 +204,24 @@ enum SidebarLinkedWork {
             }
         }
 
+        /// Work with nothing left to do. Whatever has not loaded counts as open.
+        var isFinished: Bool {
+            func isOpen(_ state: PullRequestState?) -> Bool { state == nil || state == .open }
+            switch line {
+            case .linearIssue(_, let state, let requests, _):
+                return state?.issue?.stateType.isFinished == true && !requests.contains { isOpen($0.summary?.state) }
+            case .linkedPullRequest(let item, _, _): return !isOpen(item.summary?.state)
+            case .pinnedPullRequest(_, .pullRequest(let pull)): return !isOpen(pull.state)
+            default: return false
+            }
+        }
+
+        /// Lower keeps its place first: the checkout's own work, then open
+        /// work, then finished work.
+        var keepOrder: (tier: Int, rank: Int) {
+            (rank == Self.ownRank ? 0 : isFinished ? 2 : 1, rank)
+        }
+
         mutating func add(_ row: InfoPaneFacts.StackFacts.Row) {
             branches.insert(row.name)
             if row.isCurrent { isCurrent = true }
@@ -283,12 +301,15 @@ enum SidebarLinkedWork {
         return entries
     }
 
-    /// Keeps `cap` lines by rank, in their own order, and counts the rest on
-    /// one line. The stack's graph dots its own hidden lines, so they count
-    /// only when none of the stack shows, or when every branch they stand
-    /// for is on a line that does and leaves nothing to dot.
+    /// Keeps `cap` lines by `keepOrder`, in their own order, and counts the
+    /// rest on one line. The stack's graph dots its own hidden lines, so they
+    /// count only when none of the stack shows, or when every branch they
+    /// stand for is on a line that does and leaves nothing to dot.
     private static func capped(_ entries: [Entry], stack: InfoPaneFacts.StackFacts?, cap: Int) -> [TaskRowDetails.Line] {
-        let ranked = entries.indices.sorted { (entries[$0].rank, $0) < (entries[$1].rank, $1) }
+        let keepOrders = entries.map(\.keepOrder)
+        let ranked = entries.indices.sorted {
+            (keepOrders[$0].tier, keepOrders[$0].rank, $0) < (keepOrders[$1].tier, keepOrders[$1].rank, $1)
+        }
         let hidden = Set(ranked.dropFirst(cap))
         let shown = entries.indices.filter { !hidden.contains($0) }.map { entries[$0] }
         let inStack = shown.filter(\.line.isInStack)

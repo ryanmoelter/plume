@@ -47,12 +47,7 @@ nonisolated enum MentionCandidate: Identifiable, Hashable, Sendable {
             identifier.split(separator: "-", maxSplits: 1).first.map(String.init) ?? identifier
         }
 
-        var isOpen: Bool {
-            switch stateType {
-            case .completed, .canceled, .duplicate: false
-            default: true
-            }
-        }
+        var isOpen: Bool { !stateType.isFinished }
     }
 
     struct PullRequestEntry: Hashable, Sendable {

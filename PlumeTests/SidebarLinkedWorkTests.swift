@@ -16,14 +16,16 @@ struct SidebarLinkedWorkTests {
         PullRequestReference(owner: "a", repo: "b", number: number)
     }
 
-    private func entry(_ number: Int, title: String = "T", branch: String? = nil) -> MentionCandidate.PullRequestEntry {
+    private func entry(
+        _ number: Int, title: String = "T", branch: String? = nil, state: PullRequestState = .open
+    ) -> MentionCandidate.PullRequestEntry {
         MentionCandidate.PullRequestEntry(
-            number: number, title: title, url: ref(number).url, state: .open, isDraft: false, updatedAt: nil, headBranch: branch
+            number: number, title: title, url: ref(number).url, state: state, isDraft: false, updatedAt: nil, headBranch: branch
         )
     }
 
-    private func pull(_ number: Int, title: String = "T") -> PullRequest {
-        PullRequest(number: number, state: .open, isDraft: false, url: ref(number).url, title: title)
+    private func pull(_ number: Int, title: String = "T", state: PullRequestState = .open) -> PullRequest {
+        PullRequest(number: number, state: state, isDraft: false, url: ref(number).url, title: title)
     }
 
     private func checkout(
@@ -41,13 +43,20 @@ struct SidebarLinkedWorkTests {
         )
     }
 
-    private func stack(_ branches: [(name: String, number: Int?)]) throws -> InfoPaneFacts.StackFacts {
+    private func issue(_ id: String, _ type: LinearStateType) -> LinearIssueFetchState {
+        .issue(LinearIssue(
+            identifier: id, title: id, url: "https://linear.app/x/issue/\(id)", stateName: "\(type)", stateType: type,
+            stateColor: "#e2e2e2", assigneeName: nil, teamKey: LinearIdentifier.teamKey(of: id)
+        ))
+    }
+
+    private func stack(_ branches: [(name: String, number: Int?)], merged: Set<Int> = []) throws -> InfoPaneFacts.StackFacts {
         var entries: StackBranches = [:]
         var pulls: [String: PullRequest] = [:]
         var parent = "main"
         for (name, number) in branches {
             entries[name] = StackEntry(parent: parent, base: "1")
-            if let number { pulls[name] = pull(number) }
+            if let number { pulls[name] = pull(number, state: merged.contains(number) ? .merged : .open) }
             parent = name
         }
         let snapshot = StackSnapshot(trunk: "main", current: branches[0].name, branches: entries, pushed: Set(pulls.keys))
@@ -56,20 +65,23 @@ struct SidebarLinkedWorkTests {
 
     private func work(
         _ issues: [LinkedLinearIssue],
+        states: [String: LinearIssueFetchState] = [:],
         pinned: [PullRequestReference] = [],
         details: [Int: MentionCandidate.PullRequestEntry] = [:],
         checkouts: [SidebarLinkedWork.Checkout] = [],
         otherCheckouts: [SidebarLinkedWork.Checkout] = [],
-        teamKeys: Set<String> = []
+        teamKeys: Set<String> = [],
+        cap: Int = SidebarLinkedWork.cap
     ) -> SidebarLinkedWork.Result {
         SidebarLinkedWork.lines(
             issues: issues,
-            states: { _ in nil },
+            states: { states[$0] },
             pinned: pinned,
             details: { details[$0.number].map { .pullRequest($0) } },
             checkouts: checkouts,
             otherCheckouts: otherCheckouts,
-            teamKeys: teamKeys
+            teamKeys: teamKeys,
+            cap: cap
         )
     }
 
@@ -173,6 +185,101 @@ struct SidebarLinkedWorkTests {
             checkouts: [checkout(number: 1, branch: "p-3-x")]
         )
         #expect(outline(result.lines) == ["P-1", "P-3(#1)", "P-4(#3)", "pin#20", "+1"])
+    }
+
+    @Test func finishedIssuesFoldBeforeOpenOnes() {
+        let done = Dictionary(uniqueKeysWithValues: (1...4).map { ("P-\($0)", issue("P-\($0)", .completed)) })
+        let result = work(
+            (1...4).map { linked("P-\($0)") } + [linked("P-5", sources: [.agent])],
+            states: done.merging(["P-5": issue("P-5", .started)]) { $1 },
+            pinned: (1...4).map(ref),
+            details: Dictionary(uniqueKeysWithValues: (1...4).map { ($0, entry($0, branch: "p-\($0)-x", state: .merged)) })
+        )
+        #expect(outline(result.lines) == ["P-5", "P-1(#1)", "P-2(#2)", "P-3(#3)", "+1"])
+    }
+
+    @Test func aFinishedIssueWithAnOpenPullRequestIsOpenWork() {
+        func kept(_ request: PullRequestState) -> [String] {
+            outline(work(
+                [linked("P-1"), linked("P-2", sources: [.agent])],
+                states: ["P-1": issue("P-1", .canceled), "P-2": issue("P-2", .started)],
+                pinned: [ref(1)],
+                details: [1: entry(1, branch: "p-1-x", state: request)],
+                cap: 1
+            ).lines)
+        }
+        #expect(kept(.open) == ["P-1(#1)", "+1"])
+        #expect(kept(.merged) == ["P-2", "+1"])
+    }
+
+    @Test func anIssueThatHasNotLoadedCountsAsOpen() {
+        let result = work([linked("P-1"), linked("P-2")], states: ["P-1": issue("P-1", .duplicate)], cap: 1)
+        #expect(outline(result.lines) == ["P-2", "+1"])
+    }
+
+    @Test func aPullRequestDecidesForItsOwnLine() {
+        let result = work(
+            [linked("P-1"), linked("P-2")],
+            states: ["P-1": issue("P-1", .started), "P-2": issue("P-2", .started)],
+            pinned: [ref(1), ref(2), ref(3), ref(4)],
+            details: [
+                1: entry(1, branch: "p-1-p-2-both", state: .merged),
+                2: entry(2, branch: "other", state: .closed),
+                3: entry(3, branch: "another"),
+            ],
+            cap: 2
+        )
+        #expect(outline(result.lines) == ["pin#3", "pin#4", "+2"], "#4 has not loaded, so it counts as open")
+    }
+
+    @Test func theCheckoutsOwnFinishedWorkKeepsItsPlace() throws {
+        let stack = try stack([("p-1-a", 1), ("p-2-b", 2), ("p-3-c", 3), ("p-4-d", 4)], merged: [1, 2, 3])
+        let result = work(
+            (1...4).map { linked("P-\($0)") },
+            states: Dictionary(uniqueKeysWithValues: (1...4).map { ("P-\($0)", issue("P-\($0)", $0 == 4 ? .started : .completed)) }),
+            checkouts: [checkout(number: 1, branch: "p-1-a", stack: stack)],
+            cap: 2
+        )
+        #expect(outline(result.lines) == ["| P-4(#4)", "| P-1(#1)"])
+        #expect(result.lines[0].stackPlace?.edge?.isDotted == true)
+    }
+
+    @Test func linesFollowTheInfoPanesOrder() {
+        let issues = (1...8).map { linked("P-\($0)") }
+        let types: [LinearStateType] = [.completed, .started, .canceled, .unstarted, .completed, .started, .backlog]
+        let states = Dictionary(uniqueKeysWithValues: types.enumerated().map { ("P-\($0 + 1)", issue("P-\($0 + 1)", $1)) })
+        let details = [
+            1: entry(1, branch: "p-1-x", state: .merged),
+            2: entry(2, branch: "p-4-p-5-both"),
+            3: entry(3, branch: "p-3-x"),
+            4: entry(4, branch: "other", state: .merged),
+            5: entry(5, branch: "another"),
+        ]
+        let pinned = (1...6).map(ref)
+        let pane = InfoPaneLinkedWork(
+            linear: InfoPaneFacts.LinearFacts(main: InfoPaneFacts.linearIssues(links: issues) { states[$0] }, mentioned: []),
+            items: InfoPanePullRequestItem.items(branch: nil, linked: pinned.map {
+                InfoPaneFacts.LinkedPullRequestFacts(reference: $0, role: .pinned, pullRequest: details[$0.number])
+            })
+        )
+        let paneOrder = pane.rows(showsAll: true, expanded: []).compactMap { row -> String? in
+            switch row {
+            case .issue(let issue, _, _): issue.id
+            case .flipped(let request, _): request.item.numberLabel
+            case .pullRequest(let item, _, _): item.numberLabel
+            default: nil
+            }
+        }
+        let sidebarOrder = work(issues, states: states, pinned: pinned, details: details, cap: .max).lines.compactMap { line -> String? in
+            switch line {
+            case .linearIssue(let id, _, _, _): id
+            case .linkedPullRequest(let item, _, _): item.numberLabel
+            case .pinnedPullRequest(let reference, _): reference.numberLabel
+            default: nil
+            }
+        }
+        #expect(sidebarOrder == paneOrder)
+        #expect(sidebarOrder == ["P-2", "P-6", "#2", "P-7", "P-1", "P-3", "P-8", "#5", "#6", "#4"])
     }
 
     @Test func anUnlinkedStackBranchFoldsBeforeALinkedOne() throws {
