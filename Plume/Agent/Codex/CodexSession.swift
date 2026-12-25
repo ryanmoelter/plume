@@ -151,6 +151,9 @@ final class CodexSession: AgentSession, SideQuestionSession {
     private var openToolItemIDs: Set<String> = []
     /// Host messages for the running turn, until Codex takes them.
     @ObservationIgnored private(set) var hostMessagesAwaitingToolCall: [HostMessage] = []
+    /// The one of them Codex is deciding on. A turn that ends meanwhile leaves
+    /// it to the reply, which alone says whether Codex took it.
+    @ObservationIgnored private var hostMessageBeingSteered: HostMessage?
     /// The user interrupted the running turn, which has yet to end.
     private var isStopping = false
 
@@ -853,11 +856,12 @@ final class CodexSession: AgentSession, SideQuestionSession {
     /// then counts toward the running turn's outcome like one it started with.
     func steer(_ message: HostMessage) async -> Bool {
         let wire = message.wire.normalized
+        let turnID = currentTurnID
         // A failure here falls back to the queue, so it is no error to show.
         guard wire.hasContent, canSteer,
               await steerTurn(with: wire, reportsFailure: false, answersPlan: QueuedMessage.Part.host(message).isAskedFor)
         else { return false }
-        activeHosts.append(message)
+        if currentTurnID == turnID { activeHosts.append(message) }
         onHostMessagesWritten?([message])
         return true
     }
@@ -877,13 +881,28 @@ final class CodexSession: AgentSession, SideQuestionSession {
     private func steerMessagesAwaitingToolCall() {
         guard !hostMessagesAwaitingToolCall.isEmpty else { return }
         Task {
-            // One Codex refuses stays listed, for the next call or the turn's end.
-            while !isStopping, !openToolItemIDs.isEmpty, let message = hostMessagesAwaitingToolCall.first,
-                  await steer(message) {
-                if let index = hostMessagesAwaitingToolCall.firstIndex(of: message) {
-                    hostMessagesAwaitingToolCall.remove(at: index)
-                }
+            while canSteer, !isStopping, !openToolItemIDs.isEmpty, !hostMessagesAwaitingToolCall.isEmpty {
+                let message = hostMessagesAwaitingToolCall.removeFirst()
+                hostMessageBeingSteered = message
+                let isTaken = await steer(message)
+                let unread = isTaken ? nil : hostMessageBeingSteered
+                hostMessageBeingSteered = nil
+                guard !isTaken else { continue }
+                if let unread { keepRefused(unread) }
+                break
             }
+        }
+    }
+
+    /// The message waits for the next tool call or the turn's end. With no
+    /// turn left to wait on, it goes back to the host.
+    private func keepRefused(_ message: HostMessage) {
+        if isWorking {
+            hostMessagesAwaitingToolCall.insert(message, at: 0)
+        } else if hasExited, exitStatus == nil {
+            returnToHost([message])
+        } else {
+            onHostMessagesMissedTurn?([message])
         }
     }
 
@@ -899,6 +918,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
     /// the host.
     func rewriteUnreadHostMessages(_ rewrite: (HostMessage) -> HostMessage?) {
         hostMessagesAwaitingToolCall = hostMessagesAwaitingToolCall.compactMap(rewrite)
+        hostMessageBeingSteered = hostMessageBeingSteered.flatMap(rewrite)
         returnToHost(queue.rewriteHostMessages(rewrite))
     }
 

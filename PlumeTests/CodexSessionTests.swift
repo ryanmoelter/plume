@@ -1024,6 +1024,13 @@ struct CodexSessionTests {
         agent.client.receive(String(decoding: try JSONEncoder().encode(answer), as: UTF8.self))
     }
 
+    private func steeredAlert(_ agent: NotedAgent) async throws {
+        _ = try await startedTurn(agent.session, client: agent.client, sent: agent.sent)
+        try agent.command("item/started")
+        await agent.coordinator.deliverQuotaAlert(Self.alertNote, to: agent.tab, isQuiet: false).value
+        try await waitUntil { !requests("turn/steer", agent).isEmpty }
+    }
+
     // MARK: - A turn that fails
 
     /// Codex sends the error first and completes the turn after it.
@@ -1131,6 +1138,44 @@ struct CodexSessionTests {
         #expect(agent.session.lastError == "out of quota")
     }
 
+    // MARK: - An alert whose steer is still in flight
+
+    @Test(arguments: [false, true])
+    func anAlertInFlightWhenTheTurnEndsArrivesOnce(refused: Bool) async throws {
+        let agent = try NotedAgent()
+        defer { agent.forget() }
+        try await steeredAlert(agent)
+
+        try answerSteer(agent, refused: refused)
+        agent.finishTurn()
+        #expect(requests("turn/start", agent).count == 1)
+        try await waitUntil { !agent.session.isSteering }
+        try await Task.sleep(for: .milliseconds(50))
+
+        #expect(requests("turn/steer", agent).count == 1)
+        #expect(requests("turn/start", agent).filter { $0.contains("quota_alert") }.count == (refused ? 1 : 0))
+        #expect(agent.session.isWorking == refused)
+        #expect(agent.session.userMessagePreamble?() == nil)
+    }
+
+    /// A rate limit update quiets the alert while Codex decides whether to take it.
+    @Test(arguments: [false, true])
+    func anAlertQuietedInFlightArrivesOnce(refused: Bool) async throws {
+        let agent = try NotedAgent()
+        defer { agent.forget() }
+        try await steeredAlert(agent)
+
+        agent.coordinator.holdQuotaAlerts(for: agent.tab.id, on: ["5h"])
+        try answerSteer(agent, refused: refused)
+        try await waitUntil { !agent.session.isSteering || requests("turn/steer", agent).count > 1 }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(requests("turn/steer", agent).count == 1)
+        agent.finishTurn()
+
+        #expect(!agent.session.isWorking)
+        #expect(agent.session.userMessagePreamble?()?.wire.plainText.contains("quota_alert") == (refused ? true : nil))
+    }
+
     /// The watch ends while Codex decides whether to take the alert.
     @Test(arguments: [false, true])
     func anAlertCodexRefusesIsDroppedOnceItsWatchEnds(ended: Bool) async throws {
@@ -1164,7 +1209,7 @@ struct CodexSessionTests {
         try agent.command("item/started", id: "c2")
         try await waitUntil { requests("turn/steer", agent).count == 1 }
         try answerSteer(agent)
-        try await waitUntil { agent.session.hostMessagesAwaitingToolCall.isEmpty }
+        try await waitUntil { !agent.session.isSteering && agent.session.hostMessagesAwaitingToolCall.isEmpty }
     }
 
     @Test(arguments: [false, true])
@@ -1194,7 +1239,7 @@ struct CodexSessionTests {
         try await waitUntil { !requests("turn/steer", agent).isEmpty }
         try agent.command("item/completed")
         try answerSteer(agent)
-        try await waitUntil { agent.session.hostMessagesAwaitingToolCall.isEmpty }
+        try await waitUntil { !agent.session.isSteering && agent.session.hostMessagesAwaitingToolCall.isEmpty }
 
         try agent.reply("First")
         if !isLate {
@@ -1255,7 +1300,7 @@ struct CodexSessionTests {
         await agent.coordinator.deliverQuotaAlert(Self.alertNote, to: agent.tab, isQuiet: false).value
         try await waitUntil { !requests("turn/steer", agent).isEmpty }
         try answerSteer(agent)
-        try await waitUntil { agent.session.hostMessagesAwaitingToolCall.isEmpty }
+        try await waitUntil { !agent.session.isSteering && agent.session.hostMessagesAwaitingToolCall.isEmpty }
 
         #expect(agent.session.planProposal?.markdown == "Build it")
     }
