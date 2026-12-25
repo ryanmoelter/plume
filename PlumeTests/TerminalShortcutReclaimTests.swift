@@ -57,14 +57,13 @@ import Testing
 
         /// Focuses the terminal's view once the surface has put one in the
         /// window, which a loaded machine can take seconds to do. Nil if none
-        /// appears by the deadline.
+        /// appears in 200 polls, about 20 seconds without a stall.
         func waitForFocus() async throws -> NSView? {
-            let deadline = ContinuousClock.now + .seconds(20)
-            while true {
+            for _ in 0..<200 {
                 if let view = focusTerminalView(), window.firstResponder === view { return view }
-                if ContinuousClock.now >= deadline { return focusTerminalView() }
                 try await Task.sleep(for: .milliseconds(100))
             }
+            return focusTerminalView()
         }
 
         /// The deepest view that accepts first responder — the terminal's own
@@ -187,12 +186,11 @@ import Testing
         let focused = try await terminal.waitForFocus()
         #expect(focused != nil, "no view in the terminal hierarchy accepted first responder")
 
-        // Offered until the surface takes it or the deadline passes, since a
-        // surface that has not finished coming up declines every chord.
+        // Offered up to 50 times, since a surface that has not finished coming
+        // up declines every chord.
         let optionJ = keyDown("j", flags: [.option], in: terminal.window)
         var consumedBySurface = false
-        let deadline = ContinuousClock.now + .seconds(10)
-        while !consumedBySurface, ContinuousClock.now < deadline {
+        for _ in 0..<50 where !consumedBySurface {
             consumedBySurface = terminal.window.contentView?.performKeyEquivalent(with: optionJ) ?? false
             if !consumedBySurface { try await Task.sleep(for: .milliseconds(200)) }
         }
