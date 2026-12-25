@@ -106,13 +106,50 @@ struct ChatComposer: View, ThemedView {
         (hasSendableText || !attachedImages.isEmpty) && handOff?.isReady != false
     }
 
+    private var supportsSendNow: Bool {
+        Self.supportsSendNow(
+            provider: tab.provider,
+            sessionSupportsSendNow: headlessSession?.supportsSendNow
+        )
+    }
+
+    static func supportsSendNow(
+        provider: AgentProviderKind,
+        sessionSupportsSendNow: Bool?
+    ) -> Bool {
+        provider.supportsSendNow && sessionSupportsSendNow != false
+    }
+
+    static func canRunSendNowCommand(
+        isVisible: Bool,
+        isFocused: Bool,
+        transport: AgentTransport,
+        provider: AgentProviderKind,
+        sessionSupportsSendNow: Bool?,
+        canSend: Bool,
+        hasQueuedMessages: Bool
+    ) -> Bool {
+        guard isVisible, isFocused, transport == .headless else { return false }
+        guard supportsSendNow(provider: provider, sessionSupportsSendNow: sessionSupportsSendNow) else {
+            return false
+        }
+        return canSend || hasQueuedMessages
+    }
+
     /// What the Send Now menu command runs. Only the visible composer of the
     /// focused pane publishes one, so the command never acts on a hidden tab.
     /// Home's composer publishes it too, and sends through its hand-off.
     private var sendNowCommand: (() -> Void)? {
-        guard isVisible, isFocused, tab.transport == .headless else { return nil }
         let hasQueue = !(headlessSession?.queuedMessages.isEmpty ?? true)
-        guard canSend || hasQueue else { return nil }
+        guard Self.canRunSendNowCommand(
+            isVisible: isVisible,
+            isFocused: isFocused,
+            transport: tab.transport,
+            provider: tab.provider,
+            sessionSupportsSendNow: headlessSession?.supportsSendNow,
+            canSend: canSend,
+            hasQueuedMessages: hasQueue
+        ) else { return nil }
         return sendNow
     }
 
@@ -591,8 +628,9 @@ struct ChatComposer: View, ThemedView {
         }
         .onChange(of: sendNowRequested.wrappedValue) { _, requested in
             guard requested else { return }
-            sendNow()
             sendNowRequested.wrappedValue = false
+            guard supportsSendNow else { return }
+            sendNow()
         }
         .focusedSceneValue(\.sendNowAction, sendNowCommand)
         .focusedSceneValue(\.modelCycleCommands, modelCycleCommands)
@@ -901,6 +939,7 @@ struct ChatComposer: View, ThemedView {
     /// command in the draft stays put: each runs on its own, so neither can
     /// ride along as prose.
     private func sendNow() {
+        guard supportsSendNow else { return }
         guard let headlessSession, headlessSession.isSteering != true,
               headlessSession.isWorking || !headlessSession.queuedMessages.isEmpty
         else {

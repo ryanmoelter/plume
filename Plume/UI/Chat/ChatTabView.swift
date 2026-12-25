@@ -965,7 +965,7 @@ struct ChatTabView: View, ThemedView {
                 control: .init(id: AccessibilityID.queuedMessage, label: text, value: "queued"),
                 removeHelp: ChildSessionCoordinator.shared.removalTellsSender(ofQueuedAt: index, in: tab)
                     ? QueuedMessageItem.removeAndTellHelp : "Remove from queue",
-                onSendNow: { sendNowRequested = true },
+                onSendNow: session.supportsSendNow ? { sendNowRequested = true } : nil,
                 onEdit: isEditable ? { editQueuedMessageIndex = currentIndex() } : nil,
                 onRemove: {
                     guard let index = currentIndex() else { return }
