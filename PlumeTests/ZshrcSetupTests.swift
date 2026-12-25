@@ -169,34 +169,23 @@ struct ZshrcSetupTests {
 
     private static let timeout: TimeInterval = 5
 
-    /// Reads the PATH with a timeout that fires only when `scheduler` does.
-    private func directories(
-        shell: String = "/bin/zsh",
-        environment: [String: String] = ProcessInfo.processInfo.environment,
-        scheduler: ManualTimeoutScheduler
-    ) async throws -> [String] {
-        try await BlockingWork.run {
-            LoginShellPath.directories(
-                shell: shell, environment: environment, timeout: Self.timeout, fallback: ["/fallback"], scheduler: scheduler
-            )
-        }
-    }
-
-    /// Reads the PATH from a shell that must end the read by exiting. A read
-    /// that waits for anything else fails here after 600 polls, about 30
-    /// seconds, because the hang guard would outlast CI's watchdog.
+    /// Reads the PATH from a shell that must end the read by exiting. Several
+    /// tests here would hang on the same regression, and their hang guards
+    /// would expire one after another, past CI's watchdog, so this gives up
+    /// sooner.
     private func directoriesWithoutTimingOut(
         shell: String = "/bin/zsh",
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) async throws -> [String] {
         let scheduler = ManualTimeoutScheduler()
-        let giveUp = Task {
-            for _ in 0..<600 { try await Task.sleep(for: .milliseconds(50)) }
-            Issue.record("the read did not end when the shell exited")
-            scheduler.advance(by: .seconds(Self.timeout))
+        return try await blockingRun(
+            failure: "the read did not end when the shell exited",
+            end: { scheduler.advance(by: .seconds(Self.timeout)) }
+        ) {
+            LoginShellPath.directories(
+                shell: shell, environment: environment, timeout: Self.timeout, fallback: ["/fallback"], scheduler: scheduler
+            )
         }
-        defer { giveUp.cancel() }
-        return try await directories(shell: shell, environment: environment, scheduler: scheduler)
     }
 
     @Test func aShellsPathIsSplitIntoDirectories() async throws {
@@ -212,42 +201,22 @@ struct ZshrcSetupTests {
     /// The only test on the real timer. Its shell outlasts the hang guard, so
     /// only the timeout can end the read.
     @Test func aHungShellFallsBackAfterTheTimeout() async throws {
-        let shell = try fakeShell("exec sleep 600")
-        let path = try await BlockingWork.run {
+        let shellPID = directory.appending(path: "shell.pid")
+        let shell = try fakeShell("echo $$ > '\(shellPID.path)'\nexec sleep 600")
+        let path = try await blockingRun(
+            failure: "the timeout did not end the read",
+            end: { if let pid = processID(in: shellPID) { kill(pid, SIGKILL) } }
+        ) {
             LoginShellPath.directories(shell: shell, timeout: 0.5, fallback: ["/fallback"])
         }
         #expect(path == ["/fallback"])
-    }
-
-    private func pid(in file: URL) throws -> pid_t {
-        try #require(pid_t(contents(file).trimmingCharacters(in: .whitespacesAndNewlines)))
-    }
-
-    /// Returns once a shell's `echo` has written its whole line to `file`.
-    private func waitForLine(in file: URL) async {
-        while (try? contents(file))?.hasSuffix("\n") != true, !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(20))
-        }
-    }
-
-    private func isRunning(_ pid: pid_t) -> Bool { kill(pid, 0) == 0 }
-
-    /// A killed process lingers as a zombie until launchd reaps it, so this
-    /// polls. The processes here outlast the hang guard, so one that is gone
-    /// was killed.
-    private func isGone(_ pid: pid_t) async -> Bool {
-        for _ in 0..<600 {
-            if kill(pid, 0) == -1, errno == ESRCH { return true }
-            try? await Task.sleep(for: .milliseconds(50))
-        }
-        return false
     }
 
     @Test func aBackgroundedChildHoldingStdoutNeitherBlocksNorSurvives() async throws {
         let child = directory.appending(path: "child.pid")
         let shell = try fakeShell("sleep 600 &\necho $! > '\(child.path)'\nprintf '\\n__PLUME_PATH__/x/bin\\n'")
         #expect(try await directoriesWithoutTimingOut(shell: shell) == ["/x/bin"])
-        #expect(await isGone(try pid(in: child)))
+        #expect(await isGone(try #require(processID(in: child))))
     }
 
     @Test func aShellIgnoringSIGTERMIsKilledWithItsChildrenAtTheTimeout() async throws {
@@ -255,15 +224,19 @@ struct ZshrcSetupTests {
         let child = directory.appending(path: "child.pid")
         let shell = try fakeShell("trap '' TERM\necho $$ > '\(shellPID.path)'\nsleep 600 &\necho $! > '\(child.path)'\nwait")
         let scheduler = ManualTimeoutScheduler()
-        async let path = directories(shell: shell, scheduler: scheduler)
-        await waitForLine(in: shellPID)
-        await waitForLine(in: child)
-        let pids = try? [pid(in: shellPID), pid(in: child)]
-        #expect(pids?.allSatisfy(isRunning) == true, "the shell or its child ended before the timeout")
+        async let path = BlockingWork.run {
+            LoginShellPath.directories(shell: shell, timeout: Self.timeout, fallback: ["/fallback"], scheduler: scheduler)
+        }
+        while processID(in: shellPID) == nil || processID(in: child) == nil, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        let pids = [processID(in: shellPID), processID(in: child)].compactMap(\.self)
+        #expect(pids.count == 2 && pids.allSatisfy { kill($0, 0) == 0 }, "the shell or its child ended before the timeout")
 
         try await scheduler.advanceOnceScheduled(by: .seconds(Self.timeout))
+        // Before the path, because a surviving shell keeps the read from returning.
+        for pid in pids { #expect(await isGone(pid)) }
         #expect(try await path == ["/fallback"])
-        for pid in try #require(pids) { #expect(await isGone(pid)) }
     }
 
     @Test func aZshrcBackgroundingAJobStillYieldsThePath() async throws {
@@ -274,7 +247,7 @@ struct ZshrcSetupTests {
         environment["ZDOTDIR"] = directory.path
         let path = try await directoriesWithoutTimingOut(environment: environment)
         #expect(path.first == "/from/zshrc")
-        #expect(await isGone(try pid(in: child)))
+        #expect(await isGone(try #require(processID(in: child))))
     }
 
     @Test func theFallbackIncludesLocalBin() {

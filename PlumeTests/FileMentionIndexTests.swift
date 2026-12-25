@@ -203,7 +203,7 @@ struct FileMentionIndexTests {
     @Test(.hangGuard) func aGitTimeoutKillsWhatGitStarted() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(atPath: directory) }
-        let pidFile = directory + "/sleep.pid"
+        let pidFile = URL(fileURLWithPath: directory).appending(path: "sleep.pid")
         let scheduler = ManualTimeoutScheduler()
 
         // A shell alias leaves `sleep` a grandchild of the run, the way
@@ -211,24 +211,17 @@ struct FileMentionIndexTests {
         let run = Task.detached {
             Result {
                 try GitRunner.run(
-                    ["-c", "alias.hang=!sleep 600 & echo $! > '\(pidFile)'; wait", "hang"],
+                    ["-c", "alias.hang=!sleep 600 & echo $! > '\(pidFile.path)'; wait", "hang"],
                     in: directory, timeout: .seconds(10), scheduler: scheduler
                 )
             }
         }
-        var written: String?
-        while written?.hasSuffix("\n") != true, !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(20))
-            written = try? String(contentsOfFile: pidFile, encoding: .utf8)
-        }
+        while processID(in: pidFile) == nil, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
         try await scheduler.advanceOnceScheduled(by: .seconds(10))
 
-        let grandchild = try #require(pid_t((written ?? "").trimmingCharacters(in: .whitespacesAndNewlines)))
-        // Orphaned, the grandchild is reaped by launchd once it dies.
-        for _ in 0..<600 where kill(grandchild, 0) == 0 { try? await Task.sleep(for: .milliseconds(50)) }
-        #expect(kill(grandchild, 0) == -1)
-        // It holds git's output open, so a survivor would keep the run from ending.
-        kill(grandchild, SIGKILL)
+        // Before the result, because a survivor holds git's output open and
+        // keeps the run from ending.
+        #expect(await isGone(try #require(processID(in: pidFile))))
         let result = await run.value
         #expect { try result.get() } throws: { ($0 as? GitError)?.timedOut == true }
     }
