@@ -3,6 +3,491 @@
   <channel>
     <title>Plume</title>
     <item>
+      <title>Plume 0.23.0-beta.1</title>
+      <pubDate>Sat, 26 Dec 2026 06:31:49 +0000</pubDate>
+      <sparkle:channel>beta</sparkle:channel>
+      <sparkle:version>55</sparkle:version>
+      <sparkle:shortVersionString>0.23.0-beta.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.2</sparkle:minimumSystemVersion>
+      <sparkle:fullReleaseNotesLink>https://github.com/ryanmoelter/plume/releases/tag/v0.23.0-beta.1</sparkle:fullReleaseNotesLink>
+      <description><![CDATA[
+<meta charset="utf-8">
+<style>
+:root { color-scheme: light dark; }
+body { font: 13px -apple-system, system-ui, sans-serif; }
+code, pre { font: 12px ui-monospace, Menlo, monospace; }
+a { color: #2a7de1; }
+.sparkle-installed-version, .sparkle-installed-version ~ div { display: none; }
+</style>
+<div data-sparkle-version="55" class="beta">
+<h2>0.23.0-beta.1</h2>
+<ul>
+<li>Save terminal tab output across restarts</li>
+<li>Combine PRs, issues, and stacks, both in the sidebar and info pane<ul>
+<li>And show stacks visually</li>
+</ul>
+</li>
+<li>Let agents message each other, even across providers<ul>
+<li>Agents can list the other agents open in Plume and message one, with <code>plume agent</code> or built-in tools in Codex</li>
+<li>Show queued messages in a conversation</li>
+</ul>
+</li>
+<li>Alert agents when your usage limits run low<ul>
+<li>Turn on alerts for a chat from its quota popover, or let an agent watch with <code>plume quota watch</code></li>
+</ul>
+</li>
+<li>View images and videos in their own tab<ul>
+<li>Find and open them with ⌘O, or click an image in the chat</li>
+<li>Zoom, drag, and pan</li>
+<li>Let agents open one with <code>plume open &lt;file&gt;</code></li>
+</ul>
+</li>
+<li>Show plain links as chips in the composer<ul>
+<li>Works for Linear issues, pull requests, artifacts, and files</li>
+<li>Fade smoothly between a chip and its link when the text rewraps</li>
+</ul>
+</li>
+<li>Show bare issue IDs, like PLUME-123, as chips in messages and drafts</li>
+<li>Snap split panes to halves and thirds when you drag the divider</li>
+<li>Rotate an iOS Simulator from its tab, or with <code>plume devices rotate</code></li>
+<li>Search SF Symbols by name when you pick a task or group icon</li>
+<li>Labs: Browse and edit Linear issues in Plume<ul>
+<li>Turn on in Settings &gt; Labs</li>
+<li>See your current cycle and issues assigned to you</li>
+<li>Open issues in tabs, update properties, and post comments</li>
+<li>Start a session from an issue</li>
+</ul>
+</li>
+<li>Labs: Show images side by side in Review when they change</li>
+<li>Better Antigravity support (beta)<ul>
+<li>Fix account quota sometimes not showing, or showing late</li>
+<li>Hide Send Now, since Antigravity can't take a message mid-turn without interrupting</li>
+<li>Fix scrolling hiccups, and jumps when resuming a chat</li>
+<li>Link plan files automatically in the info pane and plan viewer</li>
+</ul>
+</li>
+<li>Misc fixes<ul>
+<li>Resume a chat whose folder was moved or deleted</li>
+<li>Show a folded message's images as thumbnails</li>
+<li>Update the terminal to Ghostty 2.2</li>
+<li>Fix refreshing a terminal agent tab not restarting its agent</li>
+<li>Show notes from child sessions while they wait to be read</li>
+<li>Keep a prompt you just queued in view</li>
+<li>Keep following the chat after you close a folded section</li>
+<li>Tell a parent agent when its message couldn't be delivered</li>
+</ul>
+</li>
+</ul>
+</div>
+<div data-sparkle-version="54">
+<h2>0.22.0</h2>
+<ul>
+<li>Collapse agents' work between turns<ul>
+<li>Summarize a finished turn using Apple Intelligence on your Mac (Settings &gt; Visuals &gt; Collapsed turn summaries)</li>
+</ul>
+</li>
+<li>Search your conversations<ul>
+<li>Search a single conversation with ⌘F</li>
+<li>Search all conversations from the sidebar with ⌘⇧F</li>
+</ul>
+</li>
+<li>Switch tasks and tabs faster, with smoother transitions</li>
+<li>View and edit markdown files in their own tab<ul>
+<li>Find, open, and create markdown files with ⌘O</li>
+<li>Let agents open a file with <code>plume open &lt;file.md&gt;</code></li>
+</ul>
+</li>
+<li>Offer to continue automatically<ul>
+<li>When a Claude usage limit resets</li>
+<li>When a reply gets stopped early</li>
+</ul>
+</li>
+<li>Support Opus 5.6 and Sonnet 5.6</li>
+<li>Start subagents on any supported provider from any other provider<ul>
+<li>Similar to child sessions</li>
+</ul>
+</li>
+<li>Antigravity support (Beta)<ul>
+<li>Chat with Antigravity in Plume, with its quota in the sidebar and statusline</li>
+</ul>
+</li>
+<li>Better Codex support<ul>
+<li>Bring Codex chats roughly up to parity with Claude chats</li>
+</ul>
+</li>
+<li>Show iOS Simulators in a device tab, similar to Android devices</li>
+<li>Show branch/PR stacks in the info pane<ul>
+<li>Show the stacked PRs related to the current branch</li>
+<li>Show which branches need a restack</li>
+</ul>
+</li>
+<li>Nest child sessions under their parent</li>
+<li>Better show what's running in the background<ul>
+<li>Show when an agent is waiting on background work, like a build or test run</li>
+<li>Show tabs that only have monitors running as Monitoring</li>
+<li>Show what a running subagent is doing in its row</li>
+<li>Show a background task's output</li>
+</ul>
+</li>
+<li>Better Remote Control controls<ul>
+<li>Turn it on for every new session in Settings &gt; Agents</li>
+<li>Turn it on or off for an agent and all its children at once</li>
+<li>Reconnect when resuming a conversation</li>
+</ul>
+</li>
+<li>Clean up the chat's spacing</li>
+<li>Move a chat to another folder with <code>/cd</code></li>
+<li>Labs: Open Claude artifacts and other web pages in a tab beside the chat<ul>
+<li>Turn on in Settings &gt; Labs</li>
+<li>Import your Claude sign-in from Firefox, since Google sign-in doesn't work in Plume</li>
+<li>Let agents open a page with <code>plume open &lt;url&gt;</code></li>
+</ul>
+</li>
+<li>Show images, videos and collapsible sections in pull requests</li>
+<li>Show when auto mode blocked an action, and offer Manual mode when it blocks too many</li>
+<li>Trust a folder for Claude Code right from the error screen</li>
+<li>Let agents check your Claude usage with <code>plume quota</code></li>
+<li>Misc fixes<ul>
+<li>Put new tasks at the top of their group</li>
+<li>Fix "approve with feedback" not sending the feedback immediately</li>
+<li>Show sent messages optimistically, immediately</li>
+<li>Fix Claude child sessions starting on older Opus or Sonnet model versions</li>
+<li>Fold long messages you send after 10 lines</li>
+<li>Keep quota bars untinted when usage is behind pace</li>
+<li>Highlight the selected agent in a task's sidebar row instead of the whole task</li>
+<li>Show artifact links as chips with their titles, and list them in the info pane</li>
+<li>Better size reference chips (e.g. PR or issue chip) in the composer and chat</li>
+<li>Turn an accepted mention into a chip right away, without another keystroke</li>
+<li>Match <code>@</code> file mentions fuzzily, so <code>@frst</code> finds <code>first.md</code></li>
+<li>Keep a draft's group, project and folder when you leave Home and come back</li>
+<li>Open Home from a group's + button, instead of creating an empty task</li>
+<li>Reset Home's model, effort and permission mode to the provider's defaults after starting a chat</li>
+<li>Open the model menu more quickly</li>
+<li>Keep the plan panel open and its feedback text when you switch tabs</li>
+<li>Keep subagents working through a compaction</li>
+<li>Show every tool call when an agent runs several at once</li>
+<li>Find conversations in folders whose path has a space or accent</li>
+<li>Close a device tab when its lease is released</li>
+<li>Keep one <code>plume devices</code> lease per Android phone, whether it's on USB or Wi-Fi</li>
+<li>Support bare repositories under any name in <code>plume wt</code></li>
+<li>Fix "No Folder" in the Review tab (Labs)</li>
+<li>Use more consistent language and title case in menus</li>
+</ul>
+</li>
+</ul>
+</div>
+<div data-sparkle-version="53" class="beta">
+<h2>0.22.0-beta.5</h2>
+<ul>
+<li>Tweak turn folding to show more info while an agent works<ul>
+<li>Show the agent's messages, with tool calls grouped into rows between them</li>
+</ul>
+</li>
+<li>Offer to continue automatically<ul>
+<li>When a Claude usage limit resets</li>
+<li>When a reply gets stopped early</li>
+</ul>
+</li>
+<li>Antigravity support (Beta)<ul>
+<li>Chat with Antigravity in Plume, with its quota in the sidebar and statusline</li>
+<li>Show a dash you can click for details when Antigravity only reports credits</li>
+</ul>
+</li>
+<li>Better Codex support<ul>
+<li>Bring Codex chats up to par with Claude chats</li>
+<li>Start subagents in either provider from either provider, and nest child sessions under their parent</li>
+</ul>
+</li>
+<li>Labs: Open Claude artifacts and other web pages in a tab beside the chat<ul>
+<li>Turn on in Settings &gt; Labs</li>
+<li>Import your Claude sign-in from Firefox, since Google sign-in doesn't work in Plume</li>
+<li>Let agents open a page with <code>plume open &lt;url&gt;</code></li>
+</ul>
+</li>
+<li>Show when auto mode blocked an action, and offer Manual mode when it blocks too many</li>
+<li>Misc fixes<ul>
+<li>Reset Home's model, effort and permission mode to the provider's defaults after starting a chat</li>
+<li>Open the model menu more quickly</li>
+<li>Keep quota bars untinted when usage is behind pace</li>
+<li>Show background work in blue, and roll a child session's status up to its parent</li>
+<li>Keep the plan panel open when switching tabs</li>
+<li>Stay pinned to the bottom when expanding a running turn</li>
+<li>Keep a child session's draft off its task's row</li>
+<li>Fix ⌥⇥ and ⌥⇧⇥ model and provider cycling</li>
+<li>Format currency in <code>plume quota</code> for your locale</li>
+<li>Drop stale credit and Fable readings</li>
+</ul>
+</li>
+</ul>
+</div>
+<div data-sparkle-version="52" class="beta">
+<h2>0.22.0-beta.4</h2>
+<ul>
+<li>Search all your conversations from the sidebar</li>
+<li>Move a chat to another folder with <code>/cd</code></li>
+<li>Show a background task's output</li>
+<li>Make switching tabs and tasks faster</li>
+<li>Cycle models with ⌥⇥ and providers with ⌥⇧⇥ before a chat starts (WIP, rough)</li>
+<li>Let agents check your Claude usage with <code>plume quota</code></li>
+<li>Misc fixes<ul>
+<li>Keep Home's draft project selection across relaunches</li>
+<li>Keep images and videos visible in a collapsed turn</li>
+<li>Close a device tab when its lease is released</li>
+<li>Name skill subagents after their skill (e.g. "Review"), instead of a string of digits</li>
+<li>Use more consistent language and title case in menus</li>
+</ul>
+</li>
+</ul>
+</div>
+<div data-sparkle-version="51" class="beta">
+<h2>0.22.0-beta.3</h2>
+<ul>
+<li>Faster, smoother transitions between tasks and tabs</li>
+<li>Highlight the selected agent in a task's sidebar row instead of the whole task</li>
+<li>Better show subagent and monitor status<ul>
+<li>Show tabs that only have monitors running as Monitoring</li>
+<li>Show what a running subagent is doing in its row</li>
+<li>Nest a subagent's background work under it in the info pane</li>
+</ul>
+</li>
+<li>Improve collapsed turns<ul>
+<li>Close a turn when it ends, even while subagents or background work keep running</li>
+<li>Fold skills and messages between agents into the turn, but keep subagent rows visible</li>
+<li>Keep a slash command's skill text with the message that ran it</li>
+</ul>
+</li>
+<li>Undo in the markdown editor one word at a time, like the composer</li>
+</ul>
+</div>
+<div data-sparkle-version="50" class="beta">
+<h2>0.22.0-beta.2</h2>
+<ul>
+<li>Collapse turns into one row<ul>
+<li>Show what the agent is doing in that row while it works</li>
+<li>Summarize a finished turn's work in one line or a few bullets, using Apple Intelligence on your Mac (Settings &gt; Visuals &gt; Collapsed turn summaries)</li>
+<li>Describe each tool call in plain words, like "Read ChatList.swift", with the command dimmed below</li>
+</ul>
+</li>
+<li>Open markdown files in their own tab, with the composer's live formatting<ul>
+<li>Find, open, and create markdown files with the file palette with ⌘O</li>
+<li>Let agents open a file from CLI with <code>plume open &lt;file.md&gt;</code></li>
+<li>Reload a file that changed on disk, or keep your edits</li>
+</ul>
+</li>
+<li>Find text in a chat with ⌘F</li>
+<li>Show iOS Simulators in a device tab, similar to Android devices</li>
+<li>Better child sessions<ul>
+<li>Keep a child's Linear issues and PRs on the child, not its parent</li>
+<li>Turn Remote Control on or off for an agent and all its children at once</li>
+</ul>
+</li>
+<li>Better Remote Control<ul>
+<li>Turn it on for new sessions in Settings &gt; Agents</li>
+<li>Reconnect Remote Control when a chat that had it on resumes</li>
+</ul>
+</li>
+<li>Trust a folder for Claude Code right from the error screen</li>
+<li>Show when an agent is waiting on background work, like a build or test run</li>
+<li>Send plan feedback right away, instead of waiting for the next turn</li>
+<li>Misc fixes<ul>
+<li>Keep a draft's group, project and folder when you leave Home and come back</li>
+<li>Open Home from a group's + button, instead of creating an empty task</li>
+<li>Show artifact links as chips with their titles, and list them in the info pane</li>
+<li>Find conversations in folders whose path has a space or accent</li>
+<li>Ignore a blank worktree folder setting</li>
+<li>Match <code>@</code> file mentions fuzzily, so <code>@frst</code> finds <code>first.md</code></li>
+</ul>
+</li>
+</ul>
+</div>
+<div data-sparkle-version="49" class="beta">
+<h2>0.22.0-beta.1</h2>
+<ul>
+<li>Show branch/PR stacks in the info pane<ul>
+<li>Show the stacked PRs related to the current branch</li>
+<li>Show which branches need a restack</li>
+</ul>
+</li>
+<li>Collapse finished turns behind a "Worked for" row, so a long conversation reads as its prompts and replies</li>
+<li>Show images, videos and collapsible sections in pull requests<ul>
+<li>GitHub images load on their own; ask before playing a large video</li>
+<li>Collapsible sections work in chat markdown too</li>
+</ul>
+</li>
+<li>Better size reference chips (e.g. PR or issue chip) in the composer and chat</li>
+<li>Keep subagents working through a compaction</li>
+<li>Support bare repositories under any name in <code>plume wt</code></li>
+<li>Misc fixes<ul>
+<li>Show sent messages immediately</li>
+<li>Turn an accepted mention into a chip right away, without another keystroke</li>
+<li>Let a tool call's command fill its row, with "…" only where it runs out of room</li>
+<li>Show every tool call when an agent runs several at once</li>
+<li>Keep one <code>plume devices</code> lease per Android phone, whether it's on USB or Wi-Fi</li>
+<li>Show a count on every info pane section, the same way</li>
+<li>Put a nested child's bar above its parent's in the tab bar</li>
+<li>Keep a child's unread mark off its parent's row</li>
+<li>Match the dark background tint to light</li>
+<li>Keep plan feedback text when you switch tabs</li>
+</ul>
+</li>
+</ul>
+</div>
+<div data-sparkle-version="48">
+<h2>0.21.0</h2>
+<ul>
+<li>Better child sessions<ul>
+<li>Collapse a parent's child tabs behind a chevron</li>
+<li>Hear from a child when it sends a note, instead of waiting for all children to finish</li>
+<li>Let a parent message a child mid-turn</li>
+<li>Let a parent close a child it started</li>
+<li>Start child sessions from Codex chats, and Codex child sessions from Claude chats</li>
+</ul>
+</li>
+<li>Show messages between agents as bubbles<ul>
+<li>Name the other agent beside each message, with its live status, and open it from there</li>
+<li>Place a parent above the message, and a child or subagent below it</li>
+</ul>
+</li>
+<li>⌘N now opens Home, ready to start a new task in the project you're on<ul>
+<li>New Terminal Task is on ⌘⌥N, and in the sidebar's + menu</li>
+<li>New Task is now New Agent Task</li>
+<li>You can rebind both shortcuts in Settings &gt; Shortcuts</li>
+</ul>
+</li>
+<li>Devices<ul>
+<li>Let agents lease iOS Simulators with <code>plume devices claim --kind=simulator</code></li>
+<li>Cap how many simulators, emulators, and VMs run at once in Settings &gt; Integrations &gt; Devices</li>
+<li>Shut down an idle device Plume booted at the cap or after 5 idle minutes (devices you started yourself are never stopped)</li>
+</ul>
+</li>
+<li>Summarize a task's multiple chats into a single task title using local Apple Intelligence<ul>
+<li>Turn off in Settings &gt; General</li>
+</ul>
+</li>
+<li>Drafts<ul>
+<li>Show an unsent draft in the sidebar</li>
+<li>Keep drafts across restarts, including images</li>
+</ul>
+</li>
+<li>Show Workflow runs in the chat and in their own info pane section</li>
+<li>Sort the info pane's pull requests and Linear issues by how the agent referenced them</li>
+<li>Show a pull request's review state on its link chip</li>
+<li>Animate status and title changes in the sidebar and info pane</li>
+<li>Show every release's changelog since the current version in the update window, not just the newest</li>
+<li><code>plume stack undo</code>, <code>plume stack absorb</code> and <code>plume stack split --hunks</code></li>
+<li>Better Codex support<ul>
+<li>Ask Codex a side question with <code>/btw</code></li>
+<li>Answer MCP requests in Codex chats</li>
+<li>Switch between Code and Plan in the Codex composer</li>
+<li>Fill the model menu from the models the CLI offers, and honor the CLI's default model</li>
+<li>Show each chat's Claude or Codex icon when a task mixes the two</li>
+</ul>
+</li>
+<li>Support GitLab merge requests, through <code>glab</code> (like GitHub pull requests)<ul>
+<li>See a merge request's status in the sidebar, Home, pins and chat links</li>
+<li>Mention your merge requests with <code>!</code> (alongside the usual <code>@</code>) in the composer</li>
+<li>Set up <code>glab</code> in Settings &gt; Integrations &gt; Code Hosting</li>
+</ul>
+</li>
+<li>Labs (turn on in Settings &gt; Labs)<ul>
+<li>Review GitHub pull requests in a Plume tab, a little rough for now</li>
+<li>Reviews in the sidebar: open GitHub pull requests from your projects that need your attention</li>
+<li>Run macOS VMs from a device tab</li>
+</ul>
+</li>
+<li>Misc fixes<ul>
+<li>Turn bare Linear issue IDs like PLUME-123 into chips in the chat</li>
+<li>Fix the Working indicator sometimes staying after a turn ends</li>
+<li>Fix a crash when clicking a prompt in the minimap of a long chat</li>
+<li>Resize the window more smoothly with a long chat open</li>
+<li>Name the MCP tool in a permission prompt, not just "an MCP tool" (thanks Martin!)</li>
+<li>Keep Home and Reviews visible at the top of the sidebar while scrolling</li>
+<li>Show an I-beam over chat text</li>
+<li>Stop showing a subagent as working forever after its session was interrupted</li>
+<li>Show why an agent failed to start</li>
+<li>Open files an agent generates from links in the chat</li>
+<li>Keep a tab's chosen model alias, and give Haiku 5.5 its 1M context</li>
+<li>Keep the Mac awake for Codex background work started from a shell</li>
+<li>Collapse long messages between agents to about 3 lines</li>
+</ul>
+</li>
+</ul>
+</div>
+<div data-sparkle-version="47" class="beta">
+<h2>0.21.0-beta.4</h2>
+<ul>
+<li>Labs: Reviews in the sidebar<ul>
+<li>Turn on the Reviews lab in Settings &gt; Labs</li>
+<li>See open GitHub pull requests from your projects that need your attention</li>
+<li>Drag a review into any task to keep it with your work</li>
+</ul>
+</li>
+<li>⌘N now opens Home, ready to start a new task in the project you're on<ul>
+<li>New Terminal Task is on ⌘⌥N, and in the sidebar's + menu</li>
+<li>New Task is now New Agent Task</li>
+<li>You can rebind both shortcuts in Settings &gt; Shortcuts</li>
+</ul>
+</li>
+<li>Home and Reviews stay visible at the top of the sidebar even when scrolling</li>
+<li>Misc fixes<ul>
+<li>Name the MCP tool in a permission prompt, not just "an MCP tool" (thanks Martin!)</li>
+<li>Tag a child's reply when it reached the parent</li>
+<li>Show a child session's title more clearly on Home rows</li>
+</ul>
+</li>
+</ul>
+</div>
+<div data-sparkle-version="46" class="beta">
+<h2>0.21.0-beta.3</h2>
+<ul>
+<li>Support GitLab merge requests, through <code>glab</code> (like GitHub pull requests)<ul>
+<li>See a merge request's status in the sidebar, Home, pins and chat links</li>
+<li>Mention your merge requests with <code>!</code> (alongside the usual <code>@</code>) in the composer</li>
+<li>Set up <code>glab</code> in Settings &gt; Integrations &gt; Code Hosting</li>
+</ul>
+</li>
+<li>Labs: Review GitHub pull requests in a Plume tab<ul>
+<li>Be warned, this is a little rough right now</li>
+<li>Turn on in Settings &gt; Labs</li>
+<li>Read the description, reviews, and checks in Overview</li>
+<li>Comment on lines, reply to and resolve threads, and submit a review</li>
+<li>Show a diff side by side, and expand the hidden lines around a change</li>
+<li>Edit labels, reviewers and assignees, and merge, close or reopen the PR</li>
+</ul>
+</li>
+<li>Better child sessions<ul>
+<li>Collapse a parent's child tabs behind a chevron</li>
+<li>Hear from a child when it sends a note, instead of waiting for all children to finish</li>
+<li>Let a parent message a child mid-turn</li>
+<li>Let a parent close a child it started</li>
+</ul>
+</li>
+<li>Show Workflow runs in their own info pane section</li>
+<li>Let agents lease iOS Simulators with <code>plume devices claim --kind=simulator</code></li>
+<li>Cap number of device instances for agents<ul>
+<li>Cap how many simulators, emulators, and VMs run at once, and how many in total, in Settings &gt; Integrations &gt; Devices</li>
+<li>Shut down an idle device Plume booted at the number cap or after 5 idle minutes<ul>
+<li>Devices you started yourself are never stopped</li>
+</ul>
+</li>
+</ul>
+</li>
+<li>Show each chat's Claude or Codex icon when a task mixes the two</li>
+<li>Misc fixes<ul>
+<li>Stop listing a Codex chat's own thread as a working subagent</li>
+<li>Collapse long messages between agents even more (~3 lines showing)</li>
+<li>Don't show "Searching..." over autocomplete suggestions with <code>@</code>, <code>#</code>, <code>!</code>, etc.</li>
+<li>Show a message Plume sends an agent mid-turn as an event, not as your text</li>
+<li>Highlight every <code>$skill</code> in the Codex composer</li>
+</ul>
+</li>
+</ul>
+</div>
+
+]]></description>
+      <enclosure url="https://github.com/ryanmoelter/plume/releases/download/v0.23.0-beta.1/Plume-0.23.0-beta.1.dmg" sparkle:edSignature="AFjvUYJrPldrti8e4gXPKcIg6+kOxcmwtZLLCwLsB4TmMD4B8YygVlKOt/XymNY1azKuE4CbjFLS4D2M9Ul1Dw==" length="51099641" type="application/octet-stream" />
+    </item>
+    <item>
       <title>Plume 0.22.0</title>
       <pubDate>Thu, 24 Dec 2026 05:05:41 +0000</pubDate>
       <sparkle:version>54</sparkle:version>
