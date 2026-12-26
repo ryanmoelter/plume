@@ -58,9 +58,10 @@ private nonisolated final class FoldableConnection: DeviceConnecting, @unchecked
         AsyncThrowingStream { continuation in lock.withLock { _frames = continuation } }
     }
 
-    func show(_ posture: DevicePosture?, rotation: DeviceRotation = .portrait) throws {
+    func show(_ posture: DevicePosture?, rotation: DeviceRotation = .portrait, mounting: DeviceRotation = .portrait) throws {
         var frame = try Self.blankFrame(rotation: rotation)
         frame.posture = posture
+        frame.mounting = mounting
         _ = lock.withLock { _frames }?.yield(frame)
     }
 
@@ -287,6 +288,24 @@ struct SimulatorFoldTests {
         await waitUntil { session.pendingTurn == nil }
         #expect(session.pendingTurn == nil)
         #expect(session.rotation == .landscape)
+    }
+
+    @Test func twoTurnsAroundAFoldTurnTheDeviceTwice() async throws {
+        let connection = FoldableConnection(postures: [.closed, .open], posture: .closed)
+        let session = await connectedSimulator(to: connection, sink: sink)
+        try connection.show(.closed)
+        await waitUntil { sink.presented.count == 1 }
+        let (answered, answer) = AsyncStream.makeStream(of: Void.self)
+        connection.whileRotating = { for await _ in answered {} }
+
+        session.rotate(clockwise: true)
+        await waitUntil { connection.rotations.count == 1 }
+        try connection.show(.open, rotation: .landscape, mounting: .landscape)
+        await waitUntil { sink.presented.count == 2 }
+        session.rotate(clockwise: true)
+        await waitUntil { connection.rotations.count == 2 }
+        #expect(connection.rotations == [.reverseLandscape, .reversePortrait])
+        answer.finish()
     }
 
     @Test func aLatePostureReadDoesntUndoAClick() async {

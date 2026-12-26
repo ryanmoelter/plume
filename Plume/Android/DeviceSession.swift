@@ -848,19 +848,17 @@ final class DeviceSession {
 
     func rotate(clockwise: Bool) {
         guard isConnected, let connection else { return }
-        // A foldable's two screens are mounted differently, so a target counts only while its screen shows.
-        let pending = pendingTurn.flatMap { $0.framePosture == framePosture ? $0.target : nil }
-        let turn = PendingTurn(target: (pending ?? rotation).rotated(clockwise: clockwise), framePosture: framePosture)
+        let held = pendingTurn?.held ?? rotation.turned(by: frameMounting.inverse)
+        let turn = PendingTurn(held: held.rotated(clockwise: clockwise), framePosture: framePosture)
         let isFolding = pendingPosture != nil
         let postureChanges = postureChanges
-        let held = turn.target.turned(by: frameMounting.inverse)
         pendingTurn = turn
         dismissTurnFailure()
         adjust(.rotation) { [weak self] in
             // A later click replaces this turn, and then answers for the rotation itself.
             defer { if self?.pendingTurn?.id == turn.id { self?.pendingTurn = nil } }
             do {
-                try await connection.rotate(to: held)
+                try await connection.rotate(to: turn.held)
             } catch {
                 guard let self, self.connection === connection, self.pendingTurn?.id == turn.id, !Task.isCancelled else { return }
                 EmulatorLog.error("rotating the device failed: \(error.localizedDescription)")
@@ -870,7 +868,9 @@ final class DeviceSession {
             guard let self, self.connection === connection else { return }
             // Frames carry it too, but may arrive later, or not at all without a surface.
             let screenStayed = !isFolding && postureChanges == self.postureChanges && turn.framePosture == self.framePosture
-            if self.rotatesBothWays, self.pendingTurn?.id == turn.id, screenStayed { self.rotation = turn.target }
+            if self.rotatesBothWays, self.pendingTurn?.id == turn.id, screenStayed {
+                self.rotation = turn.held.turned(by: self.frameMounting)
+            }
             if self.isRemote { await self.refreshAutoRotate(from: connection) }
         }
     }
@@ -1247,8 +1247,9 @@ final class DeviceSession {
 /// A turn the device hasn't confirmed, which the next click turns on from.
 struct PendingTurn {
     let id = UUID()
-    let target: DeviceRotation
-    /// The posture of the screen `target` was counted on.
+    /// The way the device will be held, whichever way the screen it shows is mounted.
+    let held: DeviceRotation
+    /// The posture of the screen shown when it was asked for.
     var framePosture: DevicePosture?
 }
 
