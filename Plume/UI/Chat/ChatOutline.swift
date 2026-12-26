@@ -245,7 +245,7 @@ enum ChatOutlineBuilder {
                 return .shellCommand(firstLine(of: command))
             }
             return .prompt(firstLine(of: text))
-        case .markdown, .codeSegment, .listSegment, .image:
+        case .markdown, .codeSegment, .listSegment, .image, .imageGroup:
             return .prompt(firstLine(of: promptText(of: piece).replacingOccurrences(of: String(ReferenceChipText.placeholder), with: "")))
         case .userMessageToggle:
             // Always follows its prompt's pieces, so it joins that entry.
@@ -299,6 +299,8 @@ enum ChatOutlineBuilder {
             proseWeight(of: notice.title, block: nil)
         case .image:
             imageWeight
+        case let .imageGroup(group):
+            imageWeight * CGFloat(group.images.count)
         case .working, .waitingOnSubagents:
             0
         }

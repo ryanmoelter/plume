@@ -1215,13 +1215,20 @@ final class ChatListController: NSObject {
         return true
     }
 
-    /// The clip that shortens a closing message's faded piece, which the row
-    /// itself reports too late to place the rows below it in the same pass.
+    /// The clip that shortens a closing message's faded piece, and its images
+    /// shrinking, which the rows themselves report too late to place the rows
+    /// below them in the same pass.
     private func measureFoldedTail() {
         guard let closing = closingRow, !closing.hasMeasuredTail, let tail = closing.foldedTail?.id,
               let host = hosts[tail], let item = items[tail], host.width == model.measurementWidth else { return }
         closingRow?.hasMeasuredTail = true
         report(id: tail, height: naturalHeight(of: item, id: tail, in: host), width: host.width, generation: host.generation)
+        guard case .piece(let piece) = item else { return }
+        for images in inputs.pieces where images.messageID == piece.messageID {
+            guard case .imageGroup = images.content, let host = hosts[images.id], let item = items[images.id],
+                  host.width == model.measurementWidth else { continue }
+            report(id: images.id, height: naturalHeight(of: item, id: images.id, in: host), width: host.width, generation: host.generation)
+        }
     }
 
     /// What to hold still so that the shorter list ends on screen, or nil if
@@ -1692,6 +1699,9 @@ final class ChatListController: NSObject {
         var run: [ChatPiece] = []
         var opens: ((ChatPiece) -> Bool)?
         var opensOneRun = false
+        // A folded message keeps its images, which split what it hides into
+        // several runs.
+        var openingMessage: String?
         func flush() {
             if !run.isEmpty { runs.append(run) }
             run = []
@@ -1703,16 +1713,18 @@ final class ChatListController: NSObject {
                 continue
             }
             flush()
-            if opensOneRun { opens = nil }
+            if opensOneRun, openingMessage == nil || Self.messageFoldKey(of: piece) != openingMessage { opens = nil }
             if piece.id == toggled, piece.content.isExpandedFoldSummary, let was = before[piece.id],
                !was.content.isExpandedFoldSummary {
                 let turnKey = piece.turnKey
                 opens = { $0.turnKey == turnKey }
                 if case .turnGroup = piece.content { opensOneRun = true } else { opensOneRun = false }
+                openingMessage = nil
             } else if !isJumping, let key = Self.messageFoldKey(of: piece), piece.collapsedTail == nil,
                       let tail = before[piece.id]?.collapsedTail, tail.part != .upper {
                 opens = { Self.messageFoldKey(of: $0) == key }
                 opensOneRun = true
+                openingMessage = key
                 if let host = hosts[piece.id] {
                     openers[piece.id] = .init(
                         height: model.displayHeight(of: piece.id), contentTop: host.state.foldContentTop ?? 0,
@@ -2310,13 +2322,17 @@ final class ChatListController: NSObject {
     private func animateHeight(of id: String, from: CGFloat, to: CGFloat) {
         guard from != to else { return }
         let eases = animator.eases[id] != nil || ChatListMotion.easesHeightChange(from: from, to: to)
-        if eases, inputs.animate, model.viewportHeight > 0, documentView.window != nil {
+        // An image group's images travel with its height.
+        let movesImages = if case .piece(let piece)? = items[id], case .imageGroup = piece.content { true } else { false }
+        if eases, !(movesImages && reducesMotion), inputs.animate, model.viewportHeight > 0, documentView.window != nil {
             let live: Bool = if case let .piece(piece)? = items[id] { piece.isLive } else { false }
             #if DEBUG
             SwitchLatencyProbe.note("heightEase")
             #endif
             animator.ease(id, from: from, to: to, duration: live ? 0.12 : 0.2)
         } else {
+            animator.cancelEase(id)
+            finishArrival(id)
             model.setDisplayHeight(to, for: id)
             hosts[id]?.state.containerHeight = inputs.animate ? to : nil
         }
