@@ -62,6 +62,28 @@ struct AgentCLIAvailabilityTests {
         #expect(await second.value == [.claudeCode])
         #expect(await probe.callCount == 1)
     }
+
+    @Test func everyWaiterSeesTheSnapshotOnceItsLoadReturns() async {
+        let probe = ProbeGate(result: [.antigravity])
+        let availability = AgentCLIAvailability { await probe.read() }
+        await probe.blockNextRead()
+
+        let first = Task { await availability.refresh() }
+        await probe.waitUntilReadStarts()
+        let waiters = (0..<20).map { _ in
+            Task(priority: .high) {
+                _ = await availability.load()
+                return availability.providers
+            }
+        }
+        for _ in 0..<100 { await Task.yield() }
+        await probe.releaseRead()
+
+        for waiter in waiters {
+            #expect(await waiter.value == [.antigravity])
+        }
+        #expect(await first.value == [.antigravity])
+    }
 }
 
 private actor ProbeGate {
