@@ -75,6 +75,8 @@ enum AccessibilityID {
     static let keepAwakeLidReinstallButton = "keep-awake-lid-reinstall-button"
     static let keepAwakeThermalPicker = "keep-awake-thermal-picker"
     static let sidebarUpdateButton = "sidebar-update-button"
+    static let sidebarAgentUpdatesButton = "sidebar-agent-updates-button"
+    static let sidebarAgentUpdatesPanel = "sidebar-agent-updates-panel"
     static let sidebarSkillsOutdatedButton = "sidebar-skills-outdated-button"
 
     // MARK: Home
