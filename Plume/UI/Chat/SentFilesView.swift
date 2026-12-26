@@ -80,7 +80,8 @@ private struct SentFileImage: View, ThemedView {
                     .frame(maxWidth: .infinity, maxHeight: maxHeight, alignment: .topLeading)
                     .onTapGesture { SentFileActions.open(file, besideTab: linkTabID) }
                     .help("\(file.lastPathComponent)\nOpen in a tab, or ⌘-click to open in the image viewer")
-                    .contextMenu { SentFileActions.menu(for: file, besideTab: linkTabID) }
+                    .contextMenu { RowMenuItems(entries: menuEntries) }
+                    .background { RowMenuItemRegistrations(entries: menuEntries, label: file.lastPathComponent) }
                     .plumeID(
                         AccessibilityID.sentFileImage,
                         label: file.lastPathComponent,
@@ -100,6 +101,10 @@ private struct SentFileImage: View, ThemedView {
             guard SentFileImageCache.cached(file) == nil else { return }
             loaded = await SentFileImageCache.load(file)
         }
+    }
+
+    private var menuEntries: [RowMenu.Entry] {
+        SentFileActions.menuEntries(for: file, isMissing: false, besideTab: linkTabID)
     }
 }
 
@@ -155,7 +160,7 @@ private struct SentFileCard: View, ThemedView {
                     .foregroundStyle(colors.selection)
             }
             .buttonStyle(.plain)
-            .help("Show in Finder")
+            .help("Reveal in Finder")
             .plumeID(
                 AccessibilityID.sentFileReveal,
                 label: file.lastPathComponent,
@@ -173,10 +178,15 @@ private struct SentFileCard: View, ThemedView {
         }
         .plumeHover { isHovering = $0 }
         .help(file.path)
-        .contextMenu { SentFileActions.menu(for: file, besideTab: linkTabID) }
+        .contextMenu { RowMenuItems(entries: menuEntries) }
+        .background { RowMenuItemRegistrations(entries: menuEntries, label: file.lastPathComponent) }
         .task(id: file) {
             facts = await SentFileFacts.read(file)
         }
+    }
+
+    private var menuEntries: [RowMenu.Entry] {
+        SentFileActions.menuEntries(for: file, isMissing: isMissing, besideTab: linkTabID)
     }
 
     private var subtitle: String {
@@ -218,14 +228,19 @@ private enum SentFileActions {
         NSWorkspace.shared.icon(for: UTType(filenameExtension: file.pathExtension) ?? .data)
     }
 
-    @ViewBuilder
-    static func menu(for file: URL, besideTab: UUID?) -> some View {
-        Button("Open") { open(file, besideTab: besideTab) }
-        Button("Show in Finder") { reveal(file) }
-        Button("Copy Path") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(file.path, forType: .string)
-        }
+    static func menuEntries(for file: URL, isMissing: Bool, besideTab: UUID?) -> [RowMenu.Entry] {
+        [
+            .action("Open", AccessibilityID.sentFileOpenItem, isEnabled: !isMissing) {
+                open(file, besideTab: besideTab)
+            },
+            .action("Reveal in Finder", AccessibilityID.sentFileRevealItem, isEnabled: !isMissing) {
+                reveal(file)
+            },
+            .action("Copy Path", AccessibilityID.sentFileCopyPathItem, isEnabled: true) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(file.path, forType: .string)
+            },
+        ]
     }
 }
 

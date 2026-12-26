@@ -299,6 +299,7 @@ struct InlineMarkdownText: View, ThemedView {
             let attributed = flat(MarkdownCache.styledInline(source, fontSize: size, tint: colors.surfaceTint))
             Text(attributed)
                 .revealFade(attributed)
+                .fileLinkContextMenu(attributed)
         }
     }
 

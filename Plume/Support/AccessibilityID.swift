@@ -632,6 +632,14 @@ enum AccessibilityID {
     static let sentFileImage = "sent-file-image"
     static let sentFileCard = "sent-file-card"
     static let sentFileReveal = "sent-file-reveal"
+    static let sentFileOpenItem = "sent-file-open-menu-item"
+    static let sentFileRevealItem = "sent-file-reveal-menu-item"
+    static let sentFileCopyPathItem = "sent-file-copy-path-menu-item"
+    static let fileLinkOpenItem = "file-link-open-menu-item"
+    static let fileLinkRevealItem = "file-link-reveal-menu-item"
+    static let fileLinkCopyItem = "file-link-copy-menu-item"
+    static let markdownMediaOpenItem = "markdown-media-open-menu-item"
+    static let markdownMediaRevealItem = "markdown-media-reveal-menu-item"
 
     // MARK: Subagents
 
