@@ -89,6 +89,12 @@ final class TerminalSession {
         state.onClose = { [weak self] processAlive in
             self?.markExited(processAlive: processAlive)
         }
+        // Ghostty refuses every link found in the terminal while this is nil.
+        state.onOpenURL = { [weak self] link, kind in
+            guard let self else { return false }
+            let directory = workingDirectory ?? TabDirectoryStore.shared.directory(forTab: id)
+            return TerminalLink.open(link, kind: kind, directory: directory)
+        }
         // Read once, when the surface view is first made, so it must be set
         // before anything mounts this session.
         state.makePlatformView = { [weak self] in

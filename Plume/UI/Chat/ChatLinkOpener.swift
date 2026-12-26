@@ -150,16 +150,20 @@ enum ChatLinkOpener {
             }
         case .file(let url):
             let routesToPlume = allowsPlume && !NSEvent.modifierFlags.contains(.command)
-            Task.detached(priority: .userInitiated) {
-                if opensInFileTab(url, routesToPlume: routesToPlume),
-                   await MainActor.run(body: { FileTabOpening.shared.open(path: url.path) }) {
-                    return
-                }
-                NSWorkspace.shared.activateFileViewerSelecting([url])
-            }
+            Task.detached(priority: .userInitiated) { await show(url, asTab: routesToPlume) }
         case .unopenable:
             break
         }
+    }
+
+    /// Shows a file as a tab when `asTab` and one can show it, else selects it
+    /// in Finder. Never opens it with another app, so nothing in it can run.
+    nonisolated static func show(_ file: URL, asTab: Bool) async {
+        if opensInFileTab(file, routesToPlume: asTab),
+           await MainActor.run(body: { FileTabOpening.shared.open(path: file.path) }) {
+            return
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([file])
     }
 
     /// Opens an image the chat shows as a tab of the task on screen, or in the
