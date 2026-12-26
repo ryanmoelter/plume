@@ -116,6 +116,11 @@ nonisolated extension SimulatorDevice {
         }
     }
 
+    /// Folds a booted simulator that no tab need be showing. Blocks.
+    static func setFolded(_ folded: Bool, udid: String, developerDirectory: String) throws {
+        try find(udid: udid, developerDirectory: developerDirectory).setFolded(folded)
+    }
+
     /// Calls `onTaken` on a private queue with each angle the guest has read.
     private func swingHinge(through angles: [Double], onTaken: @escaping @Sendable (Double) -> Void) throws {
         let isLost = Mutex(false)
