@@ -34,6 +34,22 @@ struct TerminalHistoryDiskTests {
         #expect(permissions(directory) == 0o700)
     }
 
+    @Test func backupsSkipTheFolder() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let disk = disk()
+        func isExcluded() throws -> Bool? {
+            try URL(filePath: directory.path).resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+        }
+        disk.write(screen: "a", tabID: tab)
+        disk.waitForWrites(timeout: 5)
+        #expect(try isExcluded() == true)
+
+        disk.deleteAll()
+        disk.write(screen: "a", tabID: tab)
+        disk.waitForWrites(timeout: 5)
+        #expect(try isExcluded() == true)
+    }
+
     @Test func theSameTextOnlyMovesTheDate() throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let now = Date(timeIntervalSince1970: 2_000)

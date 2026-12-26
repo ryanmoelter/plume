@@ -66,7 +66,7 @@ nonisolated final class TerminalHistoryDisk: @unchecked Sendable {
                 return
             }
             do {
-                try createPrivateDirectory(directory)
+                try createHistoryDirectory()
                 try Data(text.utf8).write(to: url, options: .atomic)
                 try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
                 writtenHashes[tabID] = hash
@@ -116,7 +116,7 @@ nonisolated final class TerminalHistoryDisk: @unchecked Sendable {
             // The shell prints this as is, so a file changed on disk must not reach it.
             let output = TerminalHistorySanitizer.sanitize(String(decoding: data, as: UTF8.self))
             let marker = Self.replayMarker(capturedAt: captured ?? now())
-            try createPrivateDirectory(directory)
+            try createHistoryDirectory()
             try createPrivateDirectory(replayDirectory)
             guard FileManager.default.createFile(
                 atPath: copy.path,
@@ -186,6 +186,16 @@ nonisolated final class TerminalHistoryDisk: @unchecked Sendable {
                 try? FileManager.default.removeItem(at: file)
             }
         }
+    }
+
+    /// Settings says the output is saved only on this Mac, so Time Machine
+    /// must skip the folder and everything in it.
+    private func createHistoryDirectory() throws {
+        try createPrivateDirectory(directory)
+        var url = directory
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try url.setResourceValues(values)
     }
 
     private func createPrivateDirectory(_ url: URL) throws {

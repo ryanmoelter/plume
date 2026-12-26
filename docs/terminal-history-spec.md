@@ -213,7 +213,7 @@ Dropping palette and default-color sequences means restored text follows the cur
 
 | Item | Value |
 |---|---|
-| `AppPaths.terminalHistoryDirectory` | `applicationSupport/terminal-history`, mode 0700 (history can hold secrets) |
+| `AppPaths.terminalHistoryDirectory` | `applicationSupport/terminal-history`, mode 0700 (history can hold secrets), excluded from backups |
 | `AppPaths.terminalHistoryFile(tabID:)` | `<dir>/<tabID>.txt`, written atomically, mode 0600, sanitized text only; its modification time is the capture time |
 | `AppPaths.terminalHistoryReplayDirectory` | `<dir>/replay`, mode 0700, for the replay copies |
 
