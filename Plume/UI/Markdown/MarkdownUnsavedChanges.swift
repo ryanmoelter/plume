@@ -358,9 +358,14 @@ final class FileTabOpening {
     @discardableResult
     func open(path: String) -> Bool {
         let windows = entries.filter { $0.value.handler != nil }.mapValues { $0.window?.windowNumber }
-        guard let owner = PullRequestOpening.owner(
+        var found = PullRequestOpening.owner(
             among: windows, keyWindow: NSApp.keyWindow?.windowNumber, mainWindow: NSApp.mainWindow?.windowNumber
-        ), let handler = entries[owner]?.handler else { return false }
+        )
+        #if DEBUG
+        // A driven scratch instance is never active, so it has no key window.
+        if found == nil, !NSApp.isActive, windows.count == 1 { found = windows.keys.first }
+        #endif
+        guard let owner = found, let handler = entries[owner]?.handler else { return false }
         handler(path)
         return true
     }
