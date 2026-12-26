@@ -990,6 +990,7 @@ enum TaskStore {
         AntigravityItemStore.shared.forget(tabID: tab.id)
         AntigravitySubagentStore.shared.forget(tabID: tab.id)
         AntigravityCatalogStore.shared.forget(tabID: tab.id)
+        AntigravityBackgroundTaskTracker.shared.forget(tabID: tab.id)
         TitleStore.shared.beginNewConversation(forTab: tab.id)
     }
 
@@ -1238,6 +1239,7 @@ enum TaskStore {
         AntigravityItemStore.shared.forget(tabID: tabID, removeCachedHistory: !capturingHistory)
         AntigravitySubagentStore.shared.forget(tabID: tabID)
         AntigravityCatalogStore.shared.forget(tabID: tabID)
+        AntigravityBackgroundTaskTracker.shared.forget(tabID: tabID)
         UntrustedDirectoryStore.shared.clear(tabID: tabID)
         LinearMentionTracker.shared.forget(tabID: tabID)
         LinkedPullRequestStore.shared.release(owner: tabID)

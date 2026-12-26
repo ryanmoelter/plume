@@ -12,13 +12,15 @@ struct AntigravitySessionTests {
     ) -> (AntigravitySession, AntigravityItemStore) {
         let store = AntigravityItemStore()
         let catalogStore = AntigravityCatalogStore()
+        let backgroundTaskTracker = AntigravityBackgroundTaskTracker(tracker: BackgroundTaskTracker())
         let client = FakeACPBackend.makeClient(knobs: knobs, seededSessions: seededSessions)
         let session = AntigravitySession(
             tabID: UUID(),
             taskID: UUID(),
             client: client,
             itemStore: store,
-            catalogStore: catalogStore
+            catalogStore: catalogStore,
+            backgroundTaskTracker: backgroundTaskTracker
         )
         return (session, store)
     }
@@ -27,6 +29,7 @@ struct AntigravitySessionTests {
         session.stop()
         session.itemStore.forget(tabID: session.tabID)
         session.catalogStore.forget(tabID: session.tabID)
+        session.backgroundTaskTracker.forget(tabID: session.tabID)
         StatusEngine.shared.forget(tabID: session.tabID, taskID: session.taskID)
         TabDirectoryStore.shared.forget(tabID: session.tabID)
         TitleStore.shared.beginNewConversation(forTab: session.tabID)
@@ -3243,6 +3246,140 @@ struct AntigravitySessionTests {
             DraftStore.shared.setDraft("", forTab: tab.id)
             try? FileManager.default.removeItem(at: folder)
         }
+    }
+
+    @Test func sessionTracksBackgroundWorkAcrossTurnAndClearsOnNotificationAndStop() async throws {
+        @MainActor final class BackgroundWorkTransport {
+            weak var client: ACPClient?
+
+            func write(_ line: String) -> Bool {
+                guard case .serverRequest(let id, let method, _)? = ACPRPC.decode(line: line) else {
+                    return true
+                }
+                switch method {
+                case "initialize":
+                    let reply = ACPRPC.encodeResponse(id: id, result: .object([
+                        "protocolVersion": .number(1),
+                        "agentCapabilities": .object(["loadSession": .bool(true)]),
+                    ]))!
+                    Task { @MainActor [weak self] in self?.client?.receive(line: reply) }
+                case "session/new":
+                    let reply = ACPRPC.encodeResponse(id: id, result: .object([
+                        "sessionId": .string("sess_bg_1"),
+                    ]))!
+                    Task { @MainActor [weak self] in self?.client?.receive(line: reply) }
+                case "session/prompt":
+                    let cmdStart = ACPRPC.encodeNotification(method: "session/update", params: .object([
+                        "sessionId": .string("sess_bg_1"),
+                        "update": .object([
+                            "sessionUpdate": .string("tool_call"),
+                            "toolCallId": .string("call_bg_cmd"),
+                            "name": .string("run_command"),
+                            "kind": .string("execute"),
+                            "status": .string("in_progress"),
+                            "rawInput": .object([
+                                "CommandLine": .string("npm run dev"),
+                                "toolSummary": .string("Dev server startup"),
+                                "IsDaemon": .bool(true),
+                            ]),
+                        ]),
+                    ]))!
+                    let cmdBackgrounded = ACPRPC.encodeNotification(method: "session/update", params: .object([
+                        "sessionId": .string("sess_bg_1"),
+                        "update": .object([
+                            "sessionUpdate": .string("tool_call_update"),
+                            "toolCallId": .string("call_bg_cmd"),
+                            "status": .string("completed"),
+                            "rawOutput": .string(
+                                "Tool is running as a background task with task id: bg-cmd-1\n"
+                                    + "Task logs are available at: file:///tmp/bg-cmd-1.log"
+                            ),
+                        ]),
+                    ]))!
+                    let scheduleDone = ACPRPC.encodeNotification(method: "session/update", params: .object([
+                        "sessionId": .string("sess_bg_1"),
+                        "update": .object([
+                            "sessionUpdate": .string("tool_call"),
+                            "toolCallId": .string("call_sched"),
+                            "name": .string("schedule"),
+                            "status": .string("completed"),
+                            "rawInput": .object([
+                                "DurationSeconds": .number(300),
+                                "Prompt": .string("Check deploy status"),
+                            ]),
+                            "rawOutput": .string("Scheduled timer with task id: sched-1"),
+                        ]),
+                    ]))!
+                    let reply = ACPRPC.encodeResponse(id: id, result: .object([
+                        "stopReason": .string("end_turn"),
+                    ]))!
+                    Task { @MainActor [weak self] in
+                        self?.client?.receive(line: cmdStart)
+                        self?.client?.receive(line: cmdBackgrounded)
+                        self?.client?.receive(line: scheduleDone)
+                        self?.client?.receive(line: reply)
+                    }
+                default:
+                    let err = ACPRPC.encodeError(id: id, code: -32601, message: "Unexpected \(method)")!
+                    Task { @MainActor [weak self] in self?.client?.receive(line: err) }
+                }
+                return true
+            }
+        }
+
+        let transport = BackgroundWorkTransport()
+        let client = ACPClient { transport.write($0) }
+        transport.client = client
+
+        let sharedTracker = BackgroundTaskTracker()
+        let agTracker = AntigravityBackgroundTaskTracker(tracker: sharedTracker)
+        let session = AntigravitySession(
+            tabID: UUID(),
+            taskID: UUID(),
+            client: client,
+            itemStore: AntigravityItemStore(),
+            catalogStore: AntigravityCatalogStore(),
+            backgroundTaskTracker: agTracker
+        )
+        defer { cleanup(session) }
+
+        session.start(workingDirectory: "/tmp/bg-work")
+        try await waitUntil { session.isReady }
+
+        session.submit(text: "Start dev server and timer")
+        try await waitUntil { !session.isWorking && !sharedTracker.inFlight(tabID: session.tabID).isEmpty }
+
+        // After the turn ends, both background items hold Stay Awake.
+        let active = sharedTracker.inFlight(tabID: session.tabID)
+        #expect(active.count == 2)
+        let byID = Dictionary(uniqueKeysWithValues: active.map { ($0.id, $0) })
+        #expect(byID["bg-cmd-1"]?.kind == .backgroundCommand)
+        #expect(byID["bg-cmd-1"]?.description == "Dev server startup")
+        #expect(byID["bg-cmd-1"]?.outputPath == "/tmp/bg-cmd-1.log")
+        #expect(byID["sched-1"]?.kind == .monitor)
+        #expect(byID["sched-1"]?.description == "Check deploy status")
+        #expect(sharedTracker.tabsWithBackgroundTasks.contains { $0.tabID == session.tabID && $0.count == 2 && $0.monitors == 1 })
+
+        // Incoming user_message_chunk completion notice retires bg-cmd-1 while sched-1 stays active.
+        let finishedNotice = ACPRPC.encodeNotification(method: "session/update", params: .object([
+            "sessionId": .string("sess_bg_1"),
+            "update": .object([
+                "sessionUpdate": .string("user_message_chunk"),
+                "content": .object([
+                    "type": .string("text"),
+                    "text": .string("<SYSTEM_MESSAGE>\nTask id \"bg-cmd-1\" finished with exit code 0.\n</SYSTEM_MESSAGE>"),
+                ]),
+            ]),
+        ]))!
+        client.receive(line: finishedNotice)
+        try await waitUntil { sharedTracker.inFlight(tabID: session.tabID).count == 1 }
+        #expect(sharedTracker.inFlight(tabID: session.tabID).map(\.id) == ["sched-1"])
+        #expect(sharedTracker.tabsWithBackgroundTasks.contains { $0.tabID == session.tabID && $0.kind == .monitor })
+
+        // Stopping the session releases Stay Awake immediately.
+        session.stop()
+        #expect(sharedTracker.inFlight(tabID: session.tabID).isEmpty)
+        #expect(!sharedTracker.tabsWithBackgroundTasks.contains { $0.tabID == session.tabID })
     }
 
     /// Polls with no deadline: several conditions read plain test state that
