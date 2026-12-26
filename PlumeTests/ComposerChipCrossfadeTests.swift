@@ -431,6 +431,39 @@ struct ComposerChipCrossfadeTests {
         }
     }
 
+    /// Only lines out of view move, and the chip's own line still changes.
+    @Test(arguments: [true, false])
+    func aChipOnTheLastShownLineFadesWhenOnlyLinesBelowRewrap(opening: Bool) async throws {
+        func lines(_ range: ClosedRange<Int>) -> String { range.map { "Line \($0)" }.joined(separator: "\n") }
+        let harness = try await harness("\(lines(1...20))\nSee \(Self.link) today\n\(lines(22...40))")
+        defer { harness.close() }
+        let view = harness.view
+        harness.host.chipTransition.durationOverride = 0
+        view.setSelectedRange(NSRange(location: 0, length: 0))
+        if !opening { enterChip(harness) }
+        _ = try await harness.settle()
+        let layout = try #require(view.textLayoutManager)
+        layout.ensureLayout(for: layout.documentRange)
+        let start = (view.string as NSString).range(of: "See ").location
+        let location = try #require(layout.location(layout.documentRange.location, offsetBy: start))
+        let fragment = try #require(layout.textLayoutFragment(for: location))
+        let line = try #require(fragment.textLineFragments.first).typographicBounds
+            .offsetBy(dx: 0, dy: fragment.layoutFragmentFrame.minY + view.textContainerOrigin.y)
+        harness.clip.scroll(to: NSPoint(x: 0, y: line.maxY - 2 - harness.clip.bounds.height))
+        harness.host.chipTransition.finish()
+        harness.host.chipTransition.durationOverride = 600
+        try #require(abs(harness.clip.bounds.maxY - (line.maxY - 2)) < 1)
+
+        if opening { enterChip(harness) } else { view.setSelectedRange(NSRange(location: 0, length: 0)) }
+
+        let reflow = try #require(harness.host.chipTransition.lastReflow)
+        #expect(harness.host.chipTransition.isRunning)
+        for regions in [reflow.fadingOut, reflow.fadingIn] {
+            #expect(regions.count == 1)
+            #expect(regions.contains { $0.minY <= line.midY && $0.maxY >= line.midY })
+        }
+    }
+
     // MARK: What ends it
 
     enum Interruption: CaseIterable {

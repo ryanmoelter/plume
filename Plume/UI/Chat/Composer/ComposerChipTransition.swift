@@ -326,6 +326,7 @@ nonisolated enum ComposerChipTransition {
     }
 
     /// Nil when every line break and the height stay where they were.
+    /// `heightChanged` covers lines past the end of both geometries.
     /// `overhang` is as in `slides`. `movesTail` keeps the unchanged last
     /// lines out of the crossfade.
     static func reflow(
@@ -334,9 +335,10 @@ nonisolated enum ComposerChipTransition {
         edit: Edit?,
         visibleRect: CGRect,
         overhang: CGFloat = 0,
+        heightChanged: Bool = false,
         movesTail: Bool
     ) -> Reflow? {
-        guard !sameLineBreaks(old, new, edit: edit) else { return nil }
+        guard heightChanged || !sameLineBreaks(old, new, edit: edit) else { return nil }
 
         func isChanged(_ line: Int, in geometry: Geometry) -> Bool {
             geometry.spans.contains { span in
