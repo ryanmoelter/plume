@@ -1312,9 +1312,14 @@ final class ChildSessionCoordinator {
             case .antigravity:
                 let session = AgentSessionManager.shared.existingSession(for: tab.id) as? AntigravitySession
                 let running = session.flatMap { $0.hasExited ? nil : $0 }
+                let resolvedModeID = AgentLauncher.resolvedAntigravityModeID(
+                    tabModeRaw: tab.permissionModeRaw,
+                    resumeSessionID: tab.agentSessionID,
+                    isChildSession: tab.isChildSession,
+                    appDefault: AppSettings.shared.defaultAntigravityModePreset
+                )
                 permissionMode = running?.permissionMode
-                    ?? tab.permissionModeRaw.flatMap(AntigravitySession.permissionMode(forModeID:))
-                    ?? AntigravitySession.permissionMode(forModeID: AppSettings.shared.defaultAntigravityModePreset.id)
+                    ?? resolvedModeID.flatMap(AntigravitySession.permissionMode(forModeID:))
                     ?? .manual
                 model = running?.model ?? tab.model
                 effort = running?.effort ?? tab.effort
