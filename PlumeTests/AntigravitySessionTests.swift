@@ -2529,6 +2529,309 @@ struct AntigravitySessionTests {
         #expect(session.contextUsedTokens == 31_000)
     }
 
+    @Test func parsesACPPlanEntriesIntoTurnProgress() {
+        let progress = CodexTurnProgress(acpEntries: [
+            .object(["content": .string("  Read files  "), "status": .string("done")]),
+            .object(["content": .string("Inspect diffs"), "status": .string("completed")]),
+            .object(["content": .string("Skip optional lint"), "status": .string("skipped")]),
+            .object(["content": .string("Run old check"), "status": .string("failed")]),
+            .object(["content": .string("Implement fix"), "status": .string("in_progress")]),
+            .object(["content": .string("Run tests"), "status": .string("pending")]),
+            .object(["content": .string("Implicit pending")]),
+            .object(["content": .string("Null status pending"), "status": .null]),
+            .object(["content": .string("Camel inProgress"), "status": .string("inProgress")]),
+            .object(["content": .string("   "), "status": .string("pending")]),
+            .object(["content": .string("Unknown status"), "status": .string("mystery")]),
+            .object(["content": .string("Non-string status"), "status": .number(42)])
+        ])
+
+        #expect(progress.steps == [
+            .init(text: "Read files", status: .completed),
+            .init(text: "Inspect diffs", status: .completed),
+            .init(text: "Skip optional lint", status: .skipped),
+            .init(text: "Run old check", status: .failed),
+            .init(text: "Implement fix", status: .inProgress),
+            .init(text: "Run tests", status: .pending),
+            .init(text: "Implicit pending", status: .pending),
+            .init(text: "Null status pending", status: .pending),
+            .init(text: "Camel inProgress", status: .inProgress)
+        ])
+        #expect(progress.count == "2/9")
+        #expect(progress.sidebarStep == .init(text: "Implement fix", status: .inProgress))
+        #expect(CodexTurnProgress.Status.skipped.label == "Skipped")
+        #expect(CodexTurnProgress.Status.failed.label == "Failed")
+
+        // When no in-progress or pending step remains, sidebarStep is nil even with skipped/failed entries.
+        let finished = CodexTurnProgress(acpEntries: [
+            .object(["content": .string("Step 1"), "status": .string("completed")]),
+            .object(["content": .string("Step 2"), "status": .string("skipped")]),
+            .object(["content": .string("Step 3"), "status": .string("failed")])
+        ])
+        #expect(finished.count == "1/3")
+        #expect(finished.sidebarStep == nil)
+
+        // Codex wire initializer stays strict to Codex's three statuses.
+        let codexOnly = CodexTurnProgress(plan: [
+            .object(["step": .string("Codex step"), "status": .string("inProgress")]),
+            .object(["step": .string("Not codex"), "status": .string("skipped")]),
+            .object(["step": .string("Also not codex"), "status": .string("failed")])
+        ])
+        #expect(codexOnly.steps == [.init(text: "Codex step", status: .inProgress)])
+    }
+
+    @Test func turnProgressTracksFakeACPServerToolsAndDiffsAndClearsOnEndTurn() async throws {
+        @MainActor final class StepByStepToolsAndDiffsTransport {
+            var server = FakeACPServer(scenario: .toolsAndDiffs, streamsStepByStep: true)
+            weak var client: ACPClient?
+
+            func write(_ line: String) -> Bool {
+                let immediate = server.handle(line: line)
+                if !immediate.isEmpty {
+                    Task { @MainActor [weak self] in
+                        for out in immediate { self?.client?.receive(line: out) }
+                    }
+                }
+                return true
+            }
+
+            func deliverNextFrame() -> Bool {
+                guard let frame = server.nextStreamedLine() else { return false }
+                client?.receive(line: frame)
+                return true
+            }
+        }
+
+        let transport = StepByStepToolsAndDiffsTransport()
+        let client = ACPClient { transport.write($0) }
+        transport.client = client
+        let store = AntigravityItemStore()
+        let session = AntigravitySession(
+            tabID: UUID(),
+            taskID: UUID(),
+            client: client,
+            itemStore: store,
+            catalogStore: AntigravityCatalogStore()
+        )
+        defer { cleanup(session) }
+
+        session.start(workingDirectory: "/tmp/tools-and-diffs")
+        try await waitUntil { session.isReady }
+        #expect(session.turnProgress == nil)
+
+        session.submit(text: "Update config timeout")
+        try await waitUntil { transport.server.hasQueuedStreamFrames }
+        #expect(session.isWorking)
+        #expect(session.turnProgress == nil)
+
+        // Frame 1: initial plan update (1 in_progress, 2 pending).
+        #expect(transport.deliverNextFrame())
+        try await waitUntil { session.turnProgress != nil }
+        let initial = try #require(session.turnProgress)
+        let protocolSession: any AgentSession = session
+        #expect(protocolSession.turnProgress == initial)
+        #expect(initial.steps == [
+            .init(text: "Read Package.swift", status: .inProgress),
+            .init(text: "Check working tree status", status: .pending),
+            .init(text: "Update timeout default in Sources/Config.swift", status: .pending)
+        ])
+        #expect(initial.count == "0/3")
+        #expect(initial.sidebarStep == .init(text: "Read Package.swift", status: .inProgress))
+
+        // Deliver frames until the second plan update marks all 3 steps completed.
+        while session.turnProgress?.count != "3/3" {
+            #expect(transport.deliverNextFrame())
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(session.isWorking)
+        #expect(session.turnProgress?.count == "3/3")
+        #expect(session.turnProgress?.sidebarStep == nil)
+
+        // Drain the rest of the turn (final reply, usage, end_turn) and confirm turnProgress clears.
+        while transport.deliverNextFrame() {}
+        try await waitUntil { !session.isWorking }
+        #expect(session.turnProgress == nil)
+
+        // Inline ## Plan rendering in AntigravityItemStore remains intact.
+        let transcript = try #require(store.transcript(forTab: session.tabID))
+        #expect(transcript.messages.contains { message in
+            if case .markdown(let text)? = message.blocks.first {
+                return text.hasPrefix("## Plan\n\n") && text.contains("- [x] Read Package.swift")
+            }
+            return false
+        })
+    }
+
+    @Test func turnProgressIgnoresSessionLoadReplayIdleUpdatesAndForeignSession() async throws {
+        var outboundLines: [String] = []
+        let client = ACPClient { line in
+            outboundLines.append(line)
+            return true
+        }
+        let store = AntigravityItemStore()
+        let session = AntigravitySession(
+            tabID: UUID(),
+            taskID: UUID(),
+            client: client,
+            itemStore: store,
+            catalogStore: AntigravityCatalogStore()
+        )
+        defer { cleanup(session) }
+
+        session.start(workingDirectory: "/tmp/plan-replay", resumeSessionID: "sess_replay")
+        try await waitUntil { outboundLines.contains { $0.contains("initialize") } }
+        client.receive(line: ACPRPC.encodeResponse(id: .number(1), result: .object([
+            "protocolVersion": .number(1),
+            "agentCapabilities": .object(["loadSession": .bool(true)])
+        ]))!)
+
+        try await waitUntil { outboundLines.contains { $0.contains("session/load") } }
+        #expect(session.isLoadingHistory)
+
+        // Replayed plan update during session/load populates chat history but NOT live turnProgress.
+        client.receive(line: ACPRPC.encodeNotification(method: "session/update", params: .object([
+            "sessionId": .string("sess_replay"),
+            "update": .object([
+                "sessionUpdate": .string("plan"),
+                "entries": .array([
+                    .object(["content": .string("Historical step"), "status": .string("in_progress")])
+                ])
+            ])
+        ]))!)
+        try await waitUntil {
+            store.transcript(forTab: session.tabID)?.messages.isEmpty == false
+        }
+        #expect(session.turnProgress == nil)
+
+        client.receive(line: ACPRPC.encodeResponse(id: .number(2), result: .object([
+            "sessionId": .string("sess_replay")
+        ]))!)
+        try await waitUntil { session.isReady }
+        #expect(session.turnProgress == nil)
+
+        // Stray plan update while idle is ignored.
+        client.receive(line: ACPRPC.encodeNotification(method: "session/update", params: .object([
+            "sessionId": .string("sess_replay"),
+            "update": .object([
+                "sessionUpdate": .string("plan"),
+                "entries": .array([
+                    .object(["content": .string("Stray idle step"), "status": .string("in_progress")])
+                ])
+            ])
+        ]))!)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(session.turnProgress == nil)
+
+        // Start a live turn, verify foreign session plan is ignored, live plan applies, and empty plan clears.
+        session.submit(text: "Work now")
+        try await waitUntil { outboundLines.contains { $0.contains("session/prompt") } }
+
+        client.receive(line: ACPRPC.encodeNotification(method: "session/update", params: .object([
+            "sessionId": .string("sess_other"),
+            "update": .object([
+                "sessionUpdate": .string("plan"),
+                "entries": .array([
+                    .object(["content": .string("Foreign step"), "status": .string("in_progress")])
+                ])
+            ])
+        ]))!)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(session.turnProgress == nil)
+
+        client.receive(line: ACPRPC.encodeNotification(method: "session/update", params: .object([
+            "sessionId": .string("sess_replay"),
+            "update": .object([
+                "sessionUpdate": .string("plan"),
+                "entries": .array([
+                    .object(["content": .string("Live step"), "status": .string("in_progress")])
+                ])
+            ])
+        ]))!)
+        try await waitUntil { session.turnProgress?.steps.map(\.text) == ["Live step"] }
+
+        client.receive(line: ACPRPC.encodeNotification(method: "session/update", params: .object([
+            "sessionId": .string("sess_replay"),
+            "update": .object([
+                "sessionUpdate": .string("plan"),
+                "entries": .array([])
+            ])
+        ]))!)
+        try await waitUntil { session.turnProgress == nil }
+    }
+
+    @Test func turnProgressClearsOnCancelStopAndExit() async throws {
+        func startWithLivePlan() async throws -> (AntigravitySession, ACPClient, ACPRPC.RequestID) {
+            var promptRequestID: ACPRPC.RequestID?
+            var outbound: [String] = []
+            let client = ACPClient { line in
+                outbound.append(line)
+                if case .serverRequest(let id, let method, _)? = ACPRPC.decode(line: line),
+                   method == "session/prompt" {
+                    promptRequestID = id
+                }
+                return true
+            }
+            let session = AntigravitySession(
+                tabID: UUID(),
+                taskID: UUID(),
+                client: client,
+                itemStore: AntigravityItemStore(),
+                catalogStore: AntigravityCatalogStore()
+            )
+            session.start(workingDirectory: "/tmp/plan-clear")
+            try await waitUntil { outbound.contains { $0.contains("initialize") } }
+            client.receive(line: ACPRPC.encodeResponse(id: .number(1), result: .object([:]))!)
+            try await waitUntil { outbound.contains { $0.contains("session/new") } }
+            client.receive(line: ACPRPC.encodeResponse(id: .number(2), result: .object([
+                "sessionId": .string("sess_clear")
+            ]))!)
+            try await waitUntil { session.isReady }
+
+            session.submit(text: "Do work")
+            try await waitUntil { promptRequestID != nil }
+            client.receive(line: ACPRPC.encodeNotification(method: "session/update", params: .object([
+                "sessionId": .string("sess_clear"),
+                "update": .object([
+                    "sessionUpdate": .string("plan"),
+                    "entries": .array([
+                        .object(["content": .string("Active step"), "status": .string("in_progress")]),
+                        .object(["content": .string("Next step"), "status": .string("pending")])
+                    ])
+                ])
+            ]))!)
+            try await waitUntil { session.turnProgress?.steps.count == 2 }
+            return (session, client, try #require(promptRequestID))
+        }
+
+        // 1. Cancelled turn clears turnProgress.
+        do {
+            let (session, client, promptID) = try await startWithLivePlan()
+            defer { cleanup(session) }
+            session.interrupt()
+            client.receive(line: ACPRPC.encodeResponse(id: promptID, result: .object([
+                "stopReason": .string("cancelled")
+            ]))!)
+            try await waitUntil { !session.isWorking }
+            #expect(session.turnProgress == nil)
+        }
+
+        // 2. stop() clears turnProgress immediately.
+        do {
+            let (session, _, _) = try await startWithLivePlan()
+            defer { cleanup(session) }
+            session.stop()
+            #expect(session.turnProgress == nil)
+        }
+
+        // 3. Process exit clears turnProgress.
+        do {
+            let (session, client, _) = try await startWithLivePlan()
+            defer { cleanup(session) }
+            client.simulateExit(status: 1, stderr: "ACP exited")
+            try await waitUntil { session.hasExited }
+            #expect(session.turnProgress == nil)
+        }
+    }
+
     /// Polls with no deadline: several conditions read plain test state that
     /// observation cannot see, and a loaded run can starve any fixed budget.
     private func waitUntil(_ condition: () -> Bool) async throws {

@@ -24,9 +24,12 @@ final class AntigravitySession: AgentSession {
     var processIdentifier: Int32? { client.processIdentifier }
 
     private(set) var sessionID: String?
+    private(set) var turnProgress: CodexTurnProgress?
     private(set) var isReady = false
     private(set) var isLoadingHistory = false
-    private(set) var isWorking = false
+    private(set) var isWorking = false {
+        didSet { if !isWorking { turnProgress = nil } }
+    }
     private(set) var workingSince: Date?
     private(set) var hasExited = false
     private(set) var exitStatus: Int32?
@@ -476,6 +479,7 @@ final class AntigravitySession: AgentSession {
         stopMCPBridge()
 
         cancelPendingPermissions()
+        turnProgress = nil
         latestPlanMarkdown = nil
         latestPlanFilePath = nil
         itemStore.restoreReplay(tabID: tabID)
@@ -614,6 +618,7 @@ final class AntigravitySession: AgentSession {
         let writtenHosts = turn.preamble + turn.hosts
 
         lastError = nil
+        turnProgress = nil
         isWorking = true
         if workingSince == nil { workingSince = .now }
         StatusEngine.shared.setStatus(.working, taskID: taskID, tabID: tabID)
@@ -1264,9 +1269,15 @@ final class AntigravitySession: AgentSession {
         switch updateKind {
         case "agent_message_chunk",
              "agent_thought_chunk",
-             "user_message_chunk",
-             "plan":
+             "user_message_chunk":
             itemStore.applySessionUpdate(tabID: tabID, update: update)
+
+        case "plan":
+            itemStore.applySessionUpdate(tabID: tabID, update: update)
+            if isWorking && !isLoadingHistory {
+                let progress = CodexTurnProgress(acpEntries: update["entries"]?.arrayValue ?? [])
+                turnProgress = progress.steps.isEmpty ? nil : progress
+            }
 
         case "tool_call",
              "tool_call_update":
@@ -1512,6 +1523,7 @@ final class AntigravitySession: AgentSession {
 
         hasExited = true
         exitStatus = status
+        turnProgress = nil
         isWorking = false
         workingSince = nil
         isReady = false
