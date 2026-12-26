@@ -77,15 +77,18 @@ final class AntigravityBackgroundTaskTracker {
             return
         }
 
-        if rawName == "run_command" || title?.contains("run_command") == true {
+        if rawName == "run_command"
+            || (rawName == nil && (title == "run_command" || title?.hasPrefix("run_command:") == true)) {
             handleRunCommand(tabID: tabID, toolCallID: toolCallID, update: update)
             return
         }
-        if rawName == "schedule" || title?.contains("schedule") == true {
+        if rawName == "schedule"
+            || (rawName == nil && (title == "schedule" || title?.hasPrefix("schedule:") == true)) {
             handleSchedule(tabID: tabID, toolCallID: toolCallID, update: update)
             return
         }
-        if rawName == "manage_task" || title?.contains("manage_task") == true {
+        if rawName == "manage_task"
+            || (rawName == nil && (title == "manage_task" || title?.hasPrefix("manage_task:") == true)) {
             handleManageTask(tabID: tabID, toolCallID: toolCallID, update: update)
             return
         }
@@ -632,11 +635,11 @@ final class AntigravityBackgroundTaskTracker {
     ]
 
     private nonisolated static let runningStatusValues: Set<String> = [
-        "running", "active", "in_progress", "in-progress", "pending", "alive", "scheduled",
+        "running", "active", "in_progress", "in-progress", "in progress", "pending", "alive", "scheduled",
     ]
 
     private nonisolated static let statusFieldLineRegex = try! NSRegularExpression(
-        pattern: #"(?im)^\s*(?:status|state)\s*[:=]\s*([a-z_\- ]+?)\s*$"#
+        pattern: #"(?im)^\s*(?:status|state)\s*[:=]\s*([a-z]+(?:[_\- ][a-z]+)?)(?:\s*[\(\[,\-–—:].*|\s*)$"#
     )
 
     private nonisolated static let terminalPhraseRegex = try! NSRegularExpression(
@@ -644,7 +647,7 @@ final class AntigravityBackgroundTaskTracker {
     )
 
     private nonisolated static let runningPhraseRegex = try! NSRegularExpression(
-        pattern: #"(?i)\b(?:is\s+(?:still\s+|currently\s+)?running|still\s+running|currently\s+running|status\s*[:=]\s*running|state\s*[:=]\s*running)\b"#
+        pattern: #"(?i)\b(?:is\s+(?:still\s+|currently\s+)?(?:running|active|scheduled|pending|in[_\s-]progress)|still\s+running|currently\s+running|(?:status|state)\s*[:=]\s*(?:running|active|in[_\s-]progress|pending|alive|scheduled))\b"#
     )
 
     private nonisolated static func statusOutputIndicatesTerminal(update: JSONValue, text: String?) -> Bool {
@@ -726,7 +729,7 @@ final class AntigravityBackgroundTaskTracker {
     }
 
     private nonisolated static let emptyListRegex = try! NSRegularExpression(
-        pattern: #"(?i)\b(?:no\s+running\s+tasks?|no\s+active(?:\s+background)?\s+tasks?|no\s+background\s+tasks?|no\s+tasks?\s+running|0\s+running\s+tasks?|no\s+active\b)"#
+        pattern: #"(?i)\b(?:no\s+running\s+tasks?|no\s+active(?:\s+background)?\s+tasks?|no\s+background\s+tasks?|no\s+tasks?\s+running|0\s+running\s+tasks?)\b"#
     )
 
     private nonisolated static func parseListResult(update: JSONValue, text: String?) -> ListParseResult {
@@ -743,19 +746,20 @@ final class AntigravityBackgroundTaskTracker {
             return .empty
         }
 
-        let range = NSRange(trimmed.startIndex..., in: trimmed)
-        if emptyListRegex.firstMatch(in: trimmed, range: range) != nil {
-            return .empty
-        }
-
         if let data = trimmed.data(using: .utf8),
            let decoded = try? JSONDecoder().decode(JSONValue.self, from: data),
            let parsed = parseStructuredTaskList(from: decoded) {
             return parsed
         }
 
+        let range = NSRange(trimmed.startIndex..., in: trimmed)
+        if emptyListRegex.firstMatch(in: trimmed, range: range) != nil,
+           labeledTaskIDRegex.firstMatch(in: trimmed, range: range) == nil {
+            return .empty
+        }
+
         // Plain-text structured list: require every non-header line to declare
-        // an explicit `TaskId:` / `task id:` / `id:` field so freeform prose is
+        // an explicit `TaskId:` / `task id:` field so freeform prose is
         // never mistaken for an authoritative list.
         let lines = trimmed
             .split(whereSeparator: \.isNewline)

@@ -214,6 +214,34 @@ struct AntigravityBackgroundTaskTrackerTests {
         #expect(cron2.expiresAt == nil)
     }
 
+    @Test func unrelatedToolWithScheduleInTitleDoesNotRegisterMonitor() {
+        let (agTracker, bgTracker) = makeTracker()
+        let tabID = UUID()
+
+        agTracker.receiveToolCall(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("call_read_schedule"),
+            "name": .string("read_file"),
+            "kind": .string("read"),
+            "title": .string("Read schedule.swift"),
+            "status": .string("completed"),
+            "rawInput": .object(["Path": .string("/tmp/schedule.swift")]),
+            "rawOutput": .string("struct Schedule {}"),
+        ]))
+
+        agTracker.receiveToolCall(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("call_edit_manage"),
+            "name": .string("edit_file"),
+            "kind": .string("edit"),
+            "title": .string("Edit manage_task_notes.md"),
+            "status": .string("completed"),
+            "rawOutput": .string("Updated file"),
+        ]))
+
+        #expect(bgTracker.inFlight(tabID: tabID, now: start).isEmpty)
+    }
+
     // MARK: - manage_task retirement
 
     @Test func manageTaskKillRetiresMatchingEntry() {
@@ -269,6 +297,33 @@ struct AntigravityBackgroundTaskTrackerTests {
         ]))
         #expect(bgTracker.inFlight(tabID: tabID, now: start).count == 2)
 
+        // Active non-running states with trailing details (e.g. scheduled / active) + terminal log lines must NOT retire.
+        agTracker.receiveToolCall(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("status_scheduled"),
+            "name": .string("manage_task"),
+            "status": .string("completed"),
+            "rawInput": .object([
+                "Action": .string("status"),
+                "TaskId": .string("cmd-1"),
+            ]),
+            "rawOutput": .string("Status: scheduled (next run in 5m)\nLast log: previous build exited with code 0"),
+        ]))
+        #expect(bgTracker.inFlight(tabID: tabID, now: start).count == 2)
+
+        agTracker.receiveToolCall(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("status_active_pid"),
+            "name": .string("manage_task"),
+            "status": .string("completed"),
+            "rawInput": .object([
+                "Action": .string("status"),
+                "TaskId": .string("cmd-1"),
+            ]),
+            "rawOutput": .string("Status: active (pid 1234)\nRecent log: worker has finished setup"),
+        ]))
+        #expect(bgTracker.inFlight(tabID: tabID, now: start).count == 2)
+
         // Exited status retires cmd-1.
         agTracker.receiveToolCall(tabID: tabID, update: .object([
             "sessionUpdate": .string("tool_call"),
@@ -313,6 +368,28 @@ struct AntigravityBackgroundTaskTrackerTests {
             "status": .string("completed"),
             "rawInput": .object(["Action": .string("list")]),
             "rawOutput": .string("Unable to render task table at this moment."),
+        ]))
+        #expect(bgTracker.inFlight(tabID: tabID, now: start).count == 2)
+
+        // Bare "no active" alongside a live task must NOT wipe tracked entries.
+        agTracker.receiveToolCall(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("list_no_active_timers"),
+            "name": .string("manage_task"),
+            "status": .string("completed"),
+            "rawInput": .object(["Action": .string("list")]),
+            "rawOutput": .string("No active timers\nTask id: cmd-1"),
+        ]))
+        #expect(bgTracker.inFlight(tabID: tabID, now: start).count == 2)
+
+        // JSON string containing "no active" in a task description must decode as JSON before emptyListRegex.
+        agTracker.receiveToolCall(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("list_json_string_no_active"),
+            "name": .string("manage_task"),
+            "status": .string("completed"),
+            "rawInput": .object(["Action": .string("list")]),
+            "rawOutput": .string(#"{"tasks":[{"taskId":"cmd-1","status":"running","summary":"wait until no active alerts"},{"taskId":"cmd-2","status":"running"}]}"#),
         ]))
         #expect(bgTracker.inFlight(tabID: tabID, now: start).count == 2)
 
