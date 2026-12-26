@@ -26,7 +26,7 @@ Envelope handling lives in `ACPRPC` and `ACPClient` (`Plume/Agent/Antigravity/`)
 
 `AntigravitySession` runs the handshake sequentially on startup:
 
-1. `initialize` — sends `protocolVersion: 1`, `clientCapabilities: {elicitation: {form: {}}}`, and `clientInfo: {name: "plume", title, version}`. Parses `agentCapabilities` (`loadSession`, `sessionCapabilities.resume`, `promptCapabilities.image`).
+1. `initialize` — sends `protocolVersion: 1`, `clientCapabilities: {elicitation: {form: {}}}`, and `clientInfo: {name: "plume", title, version}`. Parses `agentCapabilities` (`loadSession`, `sessionCapabilities.list`, `sessionCapabilities.resume`, `promptCapabilities.image`, plus snake_case `session_capabilities` fallback).
 2. Session open or restore:
    - When resuming an existing `sessionID` and `loadSession` is advertised: snapshots and clears `AntigravityItemStore` (`beginReplay`), calls `session/load` (`{sessionId, cwd, mcpServers: []}`), replays streamed `user_message_chunk` / `agent_message_chunk` updates, then commits (`commitReplay`) and finishes the replayed turn. On any error or disconnect it drops the partial replay and keeps the previous history (`restoreReplay`).
    - Else when resuming and `sessionCapabilities.resume` is advertised: calls `session/resume`.
@@ -100,6 +100,17 @@ Model (`category: "model"`), mode (`category: "mode"`), and thought level (`cate
   - `AntigravityCatalogStore` deduplicates concurrent probes per working directory (`pending[directory]`), spawns an ephemeral probe client (`ACPClient.makeProbeClient()`) with a 3-second timeout, runs `initialize` + `session/new` (`{cwd, mcpServers: []}`), parses `AntigravityCatalog(configuration:)`, and caches the result per directory while preserving any prior valid catalog on transient failures.
   - Once a live `AntigravitySession` hydrates or receives `config_option_update` / `config_options_update`, `AntigravitySession.applyConfiguration` updates `AntigravityCatalogStore` for both the tab and its working directory; `TaskStore.forgetTab(_:)` clears per-tab entries on close.
 
+## Listing resumable sessions (`session/list`)
+
+`ResumeSessionSheet` loads past Antigravity conversations through `AntigravityResumableSessions` (`Plume/Agent/Antigravity/AntigravityResumableSessions.swift`):
+
+- Spawns a read-only `ACPClient` (`ACPClient.makeDefaultClient()`), runs `initialize`, and checks `capabilities.supportsList` (`agentCapabilities.sessionCapabilities.list` or `session_capabilities.list`). If unsupported, it returns `[]` cleanly.
+- Resolves search directories via `ResumableSessions.searchDirectories(workingDirectory:worktreePaths:)` (the tab's directory first, then sibling git worktrees).
+- Because ACP v1 `session/list` takes a single `cwd` string (`{cwd, cursor?}`), `AntigravityResumableSessions` issues `session/list` once per directory on the same initialized connection, following `nextCursor` (with repeated-cursor detection and a 50-page-per-directory cap).
+- Decodes `{sessions: [{sessionId, cwd, title?, updatedAt?}], nextCursor?}` (`ACPRPC.SessionListResponse` / `ACPRPC.ListedSession`), parsing standard and fractional ISO8601 `updatedAt` timestamps (falling back to `.distantPast`).
+- Deduplicates across directories/pages by `sessionId` (keeping the newest `updatedAt`), maps to `StoredSession` (`transcriptPath: ""`, `firstUserMessage: nil`), and sorts newest-first.
+- Terminates the read-only client in `defer`, on task cancellation, and via `stop()` when `ResumeSessionSheet` disappears.
+
 ## Cancellation
 
 Interrupting a running turn sends the `session/cancel` notification (`{sessionId}`), cancels any pending permission requests with `outcome: "cancelled"`, and waits for the in-flight `session/prompt` request to resolve with `stopReason: "cancelled"`.
@@ -154,8 +165,8 @@ Antigravity account quota is polled out-of-band via `agy usage --json` in `Antig
 Per `docs/fake-backends.md`, Debug builds and `PlumeTests` include a stateful, strict, deterministic fake ACP backend under `Plume/Agent/Antigravity/Fake/` (compiled out of Release):
 
 - `FakeACPScenario.swift` — scenario enum and `FakeACPKnobs` environment parser.
-- `FakeACPServer.swift` — pure value-type ACP v1 protocol engine (`mutating func handle(line:) -> [String]` plus `nextStreamedLine()` for paced streaming) with counter-based IDs (`sess_fake_1`, `call_fake_1`, `req_fake_1`), strict state checks, stateful config mutations (`gemini-4-neon`, `gemini-4-carbon`, `gemini-helium`, `gemini-4-hydrogen`; thought levels `low`, `medium`, `high`, `xhigh`), and `session/load` history replay.
-- `FakeACPBackend.swift` — bridges `ACPClient(writeLine:)` onto `FakeACPServer` with asynchronous `@MainActor` delivery so `ACPClient.request` always registers its continuation before any response arrives. Environment-driven Debug clients (`makeClient(environment:)`) share committed session history and config via `FakeACPDebugStore.shared` (keyed by knobs), so `Refresh Conversation` and `Reconnect` replay conversation history through `session/load`. Ephemeral pre-launch probes (`makeClient(environment:ephemeral: true)` via `ACPClient.makeProbeClient()`) and direct test clients (`makeClient(knobs:seededSessions:)`) stay isolated with no shared store.
+- `FakeACPServer.swift` — pure value-type ACP v1 protocol engine (`mutating func handle(line:) -> [String]` plus `nextStreamedLine()` for paced streaming) with counter-based IDs (`sess_fake_1`, `call_fake_1`, `req_fake_1`), deterministic `title` (from the first prompt when unset) and `updatedAt` timestamps, strict state checks, stateful config mutations (`gemini-4-neon`, `gemini-4-carbon`, `gemini-helium`, `gemini-4-hydrogen`; thought levels `low`, `medium`, `high`, `xhigh`), `session/list` (standardized `cwd` filtering, newest-first sorting, optional pagination), and `session/load` history replay.
+- `FakeACPBackend.swift` — bridges `ACPClient(writeLine:)` onto `FakeACPServer` with asynchronous `@MainActor` delivery so `ACPClient.request` always registers its continuation before any response arrives. Environment-driven Debug clients (`makeClient(environment:)`) share committed session history, titles, timestamps, and config via `FakeACPDebugStore.shared` (keyed by knobs), so `Resume…`, `Refresh Conversation`, and `Reconnect` list and replay conversations offline through `session/list` and `session/load`. Ephemeral pre-launch probes (`makeClient(environment:ephemeral: true)` via `ACPClient.makeProbeClient()`) and direct test clients (`makeClient(knobs:seededSessions:)`) stay isolated with no shared store.
 
 Two `#if DEBUG` hooks wire it in:
 - `ACPClient.makeDefaultClient()` checks `debugClientFactory?() ?? FakeACPBackend.makeClient() ?? ACPClient()`, and `ACPClient.makeProbeClient()` checks `debugClientFactory?() ?? FakeACPBackend.makeClient(ephemeral: true) ?? ACPClient()`.

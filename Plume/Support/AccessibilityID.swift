@@ -1034,4 +1034,12 @@ enum AccessibilityID {
     static let sidebarSearchMoreRow = "sidebar-search-more-row"
     /// Twin of Edit ▸ Find ▸ Search All Conversations….
     static let searchConversationsInvoke = "search-conversations-invoke"
+
+    // MARK: Resume session sheet
+
+    static let resumeSessionSearchField = "resume-session-search-field"
+    static let resumeSessionRow = "resume-session-row"
+    static let resumeSessionEmptyState = "resume-session-empty-state"
+    static let resumeSessionRetryButton = "resume-session-retry-button"
+    static let resumeSessionCancelButton = "resume-session-cancel-button"
 }
