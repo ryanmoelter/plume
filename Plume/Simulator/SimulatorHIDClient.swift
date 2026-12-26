@@ -289,8 +289,9 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
         }
     }
 
-    /// Calls already queued still run; later ones are dropped.
+    /// Calls already queued still run, except that none waits for the guest; later ones are dropped.
     func close() {
+        guest?.stopWaiting()
         queue.async { [self] in
             closed = true
             client = nil

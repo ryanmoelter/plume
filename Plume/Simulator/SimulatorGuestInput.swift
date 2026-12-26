@@ -3,31 +3,35 @@ import Foundation
 import Synchronization
 import XPC
 
-/// Sends touches and buttons to `dtuhidd`. Every call runs on `queue`.
+/// Sends touches and buttons to `dtuhidd`. Every call but `stopWaiting()` runs on `queue`.
 ///
 /// The guest gets the rest of a gesture only when it took the start, over the connection that took
 /// it: a lost connection's `dtuhidd` is gone, and let go of everything it held.
 ///
-/// `@unchecked Sendable`: all state lives on `queue`.
+/// `@unchecked Sendable`: all state but `wait`, which locks itself, lives on `queue`.
 nonisolated final class SimulatorGuestInput: @unchecked Sendable {
     typealias Connect = (SimulatorGuestService, _ onLost: @escaping @Sendable () -> Void) throws -> xpc_connection_t
 
     private let queue: DispatchQueue
     private let acceptTimeout: DispatchTimeInterval
+    private let drainTimeout: DispatchTimeInterval
     private let retryDelay: DispatchTimeInterval
     private let connect: Connect
     private let onFailure: (any Error) -> Void
+    private let wait = SimulatorGuestWait()
     private var connections: [SimulatorGuestService: (id: UUID, connection: xpc_connection_t)] = [:]
     private var retryTime: DispatchTime?
-    private var heldTouch: (display: UInt32, connection: UUID)?
+    private var heldTouch: (up: xpc_object_t, display: UInt32, connection: UUID)?
     private var heldButtons: [SimulatorButton: UUID] = [:]
 
     init(
         queue: DispatchQueue, acceptTimeout: DispatchTimeInterval = SimulatorGuestService.acceptTimeout,
-        retryDelay: DispatchTimeInterval = .seconds(2), connect: @escaping Connect, onFailure: @escaping (any Error) -> Void = { _ in }
+        drainTimeout: DispatchTimeInterval? = nil, retryDelay: DispatchTimeInterval = .seconds(2),
+        connect: @escaping Connect, onFailure: @escaping (any Error) -> Void = { _ in }
     ) {
         self.queue = queue
         self.acceptTimeout = acceptTimeout
+        self.drainTimeout = drainTimeout ?? acceptTimeout
         self.retryDelay = retryDelay
         self.connect = connect
         self.onFailure = onFailure
@@ -40,13 +44,19 @@ nonisolated final class SimulatorGuestInput: @unchecked Sendable {
         if phase == .down {
             // No frame has told which screen is shown yet.
             guard let display else { return false }
-            heldTouch = begin(SimulatorDigitizerMessage.make(.down, at: point, edge: edge, display: display), to: .digitizer)
-                .map { (display, $0) }
+            func message(_ phase: SimulatorTouchPhase) -> xpc_object_t {
+                SimulatorDigitizerMessage.make(phase, at: point, edge: edge, display: display)
+            }
+            let up = message(.up)
+            heldTouch = begin(message(.down), release: up, to: .digitizer).map { (up, display, $0) }
             return heldTouch != nil
         }
         guard let held = heldTouch else { return false }
-        if phase == .up { heldTouch = nil }
-        return follow(SimulatorDigitizerMessage.make(phase, at: point, edge: edge, display: held.display), to: .digitizer, on: held.connection)
+        func message(_ phase: SimulatorTouchPhase) -> xpc_object_t {
+            SimulatorDigitizerMessage.make(phase, at: point, edge: edge, display: held.display)
+        }
+        heldTouch = phase == .up ? nil : (message(.up), held.display, held.connection)
+        return follow(message(phase), to: .digitizer, on: held.connection)
     }
 
     /// Whether it was sent.
@@ -54,19 +64,30 @@ nonisolated final class SimulatorGuestInput: @unchecked Sendable {
     func button(_ button: SimulatorButton, _ phase: SimulatorKeyPhase) -> Bool {
         let message = SimulatorButtonMessage.make(button, phase)
         if phase == .down {
-            heldButtons[button] = begin(message, to: .button)
+            heldButtons[button] = begin(message, release: SimulatorButtonMessage.make(button, .up), to: .button)
             return heldButtons[button] != nil
         }
         guard let connection = heldButtons.removeValue(forKey: button) else { return false }
         return follow(message, to: .button, on: connection)
     }
 
+    /// Ends the wait for the guest that blocks `queue` now, if any, and lets none start. From any thread.
+    func stopWaiting() { wait.end() }
+
+    /// Lets go of everything still held first.
     func close() {
-        for (_, connection) in connections.values {
-            // Cancelling drops messages not yet sent.
-            xpc_connection_send_barrier(connection) { xpc_connection_cancel(connection) }
-        }
+        if let held = heldTouch { follow(held.up, to: .digitizer, on: held.connection) }
+        heldTouch = nil
+        for button in heldButtons.keys { self.button(button, .up) }
+        connections.values.forEach { cancelOnceSent($0.connection) }
         connections = [:]
+    }
+
+    /// Cancelling drops messages not yet sent, and a guest that never reads never lets them go.
+    private func cancelOnceSent(_ connection: xpc_connection_t) {
+        nonisolated(unsafe) let connection = connection
+        xpc_connection_send_barrier(connection) { xpc_connection_cancel(connection) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + drainTimeout) { xpc_connection_cancel(connection) }
     }
 
     /// The connection that took `message`, nil when the guest didn't.
@@ -74,8 +95,9 @@ nonisolated final class SimulatorGuestInput: @unchecked Sendable {
     /// Blocks on a new connection until the guest has read `message`, since anything sent before it
     /// accepts the connection arrives in one burst: a swipe with no speed, or a tap with no length.
     /// A guest that let one wait run out is left alone for `retryDelay`, so what queued behind that
-    /// wait is dropped at once.
-    private func begin(_ message: xpc_object_t, to service: SimulatorGuestService) -> UUID? {
+    /// wait is dropped at once. The guest may still read `message` after a wait that ran out or that
+    /// `stopWaiting()` cut short, so `release` follows it, which leaves nothing held down.
+    private func begin(_ message: xpc_object_t, release: @autoclosure () -> xpc_object_t, to service: SimulatorGuestService) -> UUID? {
         if let (id, connection) = connections[service] {
             xpc_connection_send_message(connection, message)
             return id
@@ -84,13 +106,18 @@ nonisolated final class SimulatorGuestInput: @unchecked Sendable {
         retryTime = nil
         do {
             let (id, connection) = try open(service)
-            switch wait(for: message, on: connection) {
+            switch wait.run(timeout: acceptTimeout, { simulatorSend(message, on: connection, onRead: $0) }) {
             case .taken: return id
+            case .ended:
+                xpc_connection_send_message(connection, release())
+                return nil
             case .lost: break
-            case .timedOut: retryTime = .now() + retryDelay
+            case .timedOut:
+                retryTime = .now() + retryDelay
+                xpc_connection_send_message(connection, release())
             }
             connections[service] = nil
-            xpc_connection_cancel(connection)
+            cancelOnceSent(connection)
             throw SimulatorNativeError("its input service didn't answer")
         } catch {
             onFailure(error)
@@ -98,6 +125,7 @@ nonisolated final class SimulatorGuestInput: @unchecked Sendable {
         }
     }
 
+    @discardableResult
     private func follow(_ message: xpc_object_t, to service: SimulatorGuestService, on id: UUID) -> Bool {
         guard let (current, connection) = connections[service], current == id else { return false }
         xpc_connection_send_message(connection, message)
@@ -116,17 +144,43 @@ nonisolated final class SimulatorGuestInput: @unchecked Sendable {
         connections[service] = (id, connection)
         return (id, connection)
     }
+}
 
-    private enum Answer { case taken, lost, timedOut }
+/// A wait for the guest to read a message, one at a time, which `end()` cuts short from any thread.
+nonisolated final class SimulatorGuestWait: Sendable {
+    enum Outcome: Sendable {
+        case taken
+        case lost
+        case timedOut
+        case ended
+    }
 
-    private func wait(for message: xpc_object_t, on connection: xpc_connection_t) -> Answer {
-        let answer = Mutex(Answer.timedOut)
-        let read = DispatchSemaphore(value: 0)
-        simulatorSend(message, on: connection) { isTaken in
-            answer.withLock { $0 = isTaken ? .taken : .lost }
-            read.signal()
+    private let state = Mutex<(isEnded: Bool, finish: (@Sendable (Outcome) -> Void)?)>((false, nil))
+
+    /// Blocks until `send` calls back. After `end()` it is `.lost` without sending.
+    func run(timeout: DispatchTimeInterval, _ send: (@escaping @Sendable (_ isTaken: Bool) -> Void) -> Void) -> Outcome {
+        let outcome = Mutex<Outcome?>(nil)
+        let done = DispatchSemaphore(value: 0)
+        let finish: @Sendable (Outcome) -> Void = { result in
+            outcome.withLock { $0 = $0 ?? result }
+            done.signal()
         }
-        guard read.wait(timeout: .now() + acceptTimeout) == .success else { return .timedOut }
-        return answer.withLock { $0 }
+        let starts = state.withLock { state in
+            if !state.isEnded { state.finish = finish }
+            return !state.isEnded
+        }
+        guard starts else { return .lost }
+        defer { state.withLock { $0.finish = nil } }
+        send { finish($0 ? .taken : .lost) }
+        _ = done.wait(timeout: .now() + timeout)
+        return outcome.withLock { $0 ?? .timedOut }
+    }
+
+    func end() {
+        let finish = state.withLock { state in
+            state.isEnded = true
+            return state.finish
+        }
+        finish?(.ended)
     }
 }

@@ -1,6 +1,6 @@
 import CoreGraphics
 import Foundation
-import Synchronization
+import os
 import Testing
 import XPC
 
@@ -14,15 +14,17 @@ private nonisolated final class FakeGuest: @unchecked Sendable {
     private var peers: [xpc_connection_t] = []
     private var messages: [[String: UInt64]] = []
     private(set) var connects = 0
-    let reads: Bool
+    private var reads: Bool
 
     init(reads: Bool = true) {
         self.reads = reads
         xpc_connection_set_event_handler(service) { [weak self] peer in
             guard let self, xpc_get_type(peer) == XPC_TYPE_CONNECTION else { return }
             xpc_connection_set_event_handler(peer) { [weak self] message in self?.take(message) }
-            lock.withLock { peers.append(peer) }
-            if reads { xpc_connection_activate(peer) }
+            lock.withLock {
+                peers.append(peer)
+                if self.reads { xpc_connection_activate(peer) }
+            }
         }
         xpc_connection_activate(service)
     }
@@ -40,13 +42,22 @@ private nonisolated final class FakeGuest: @unchecked Sendable {
         return connection
     }
 
+    var hasPeer: Bool { lock.withLock { !peers.isEmpty } }
+
+    func startReading() {
+        lock.withLock {
+            if !reads { peers.forEach(xpc_connection_activate) }
+            reads = true
+        }
+    }
+
     func dropConnections() {
         for peer in lock.withLock({ peers }) { xpc_connection_cancel(peer) }
     }
 
     func stop() {
         // libxpc traps on releasing a connection that was never activated.
-        if !reads { for peer in lock.withLock({ peers }) { xpc_connection_activate(peer) } }
+        startReading()
         dropConnections()
         xpc_connection_cancel(service)
     }
@@ -56,6 +67,9 @@ private nonisolated final class FakeGuest: @unchecked Sendable {
         var numbers: [String: UInt64] = [:]
         for key in ["eventType", "target", "usagePage", "usageCode", "state"] {
             if xpc_dictionary_get_value(payload, key) != nil { numbers[key] = xpc_dictionary_get_uint64(payload, key) }
+        }
+        if let location = xpc_dictionary_get_value(payload, "pointOne") {
+            numbers["x%"] = UInt64((xpc_dictionary_get_double(location, "x") * 100).rounded())
         }
         lock.withLock { messages.append(numbers) }
     }
@@ -68,7 +82,7 @@ struct SimulatorGuestInputTests {
 
     // A full test run can keep a test from resuming for a minute, and no wait may run out meanwhile.
     private func input(to guest: FakeGuest, acceptTimeout: DispatchTimeInterval = .seconds(250), retryDelay: DispatchTimeInterval = .seconds(60)) -> SimulatorGuestInput {
-        SimulatorGuestInput(queue: queue, acceptTimeout: acceptTimeout, retryDelay: retryDelay, connect: guest.connect(_:onLost:))
+        SimulatorGuestInput(queue: queue, acceptTimeout: acceptTimeout, drainTimeout: .seconds(250), retryDelay: retryDelay, connect: guest.connect(_:onLost:))
     }
 
     private func waitUntil(_ condition: () -> Bool) async {
@@ -115,6 +129,77 @@ struct SimulatorGuestInputTests {
             #expect(!input.button(.volumeUp, .up))
         }
         #expect(guest.connects == 1)
+    }
+
+    /// The guest reads the down it was sent whenever it gets to it, even once Plume gave up on it.
+    @Test func aGuestThatReadsTooLateIsLeftHoldingNothing() async {
+        let guest = FakeGuest(reads: false)
+        defer { guest.stop() }
+        let input = input(to: guest, acceptTimeout: .milliseconds(20))
+        queue.sync {
+            #expect(!input.button(.power, .down))
+            guest.startReading()
+        }
+        await waitUntil { guest.taken.count == 2 }
+        #expect(guest.taken.map { $0["state"] } == [1, 2])
+    }
+
+    @Test func closingLiftsEverythingHeld() async {
+        let guest = FakeGuest()
+        defer { guest.stop() }
+        let input = input(to: guest)
+        queue.sync {
+            input.touch(.down, at: point, edge: .none, display: 3)
+            input.touch(.move, at: CGPoint(x: 0.7, y: 0.5), edge: .none, display: 3)
+            input.button(.power, .down)
+            input.button(.volumeUp, .down)
+            input.button(.volumeUp, .up)
+            input.close()
+        }
+        await waitUntil { guest.taken.count == 7 }
+        #expect(guest.taken.filter { $0["eventType"] != nil } == [
+            ["eventType": 0, "target": 3, "x%": 50], ["eventType": 1, "target": 3, "x%": 70], ["eventType": 2, "target": 3, "x%": 70],
+        ])
+        #expect(guest.taken.filter { $0["usageCode"] == 0x30 }.map { $0["state"] } == [1, 2])
+        #expect(guest.taken.count == 7)
+    }
+
+    @Test func closingEndsAWaitAndLiftsTheTouch() async {
+        let guest = FakeGuest(reads: false)
+        let input = input(to: guest)
+        let sent = OSAllocatedUnfairLock<Bool?>(initialState: nil)
+        queue.async {
+            let isSent = input.touch(.down, at: point, edge: .none, display: 1)
+            sent.withLock { $0 = isSent }
+        }
+        await waitUntil { guest.hasPeer }
+        #expect(sent.withLock { $0 } == nil)
+        input.stopWaiting()
+        queue.sync {
+            #expect(sent.withLock { $0 } == false)
+            #expect(!input.touch(.move, at: point, edge: .none, display: 1))
+            input.close()
+        }
+        guest.startReading()
+        await waitUntil { guest.taken.count == 2 }
+        #expect(guest.taken.map { $0["eventType"] } == [0, 2])
+        guest.stop()
+    }
+
+    @Test func noWaitStartsAfterClosing() {
+        let guest = FakeGuest(reads: false)
+        defer { guest.stop() }
+        let input = input(to: guest)
+        input.stopWaiting()
+        queue.sync { #expect(!input.button(.power, .down)) }
+        #expect(guest.taken.isEmpty)
+    }
+
+    @Test(arguments: [(true, SimulatorGuestWait.Outcome.taken), (false, .lost)])
+    func aWaitReportsWhatTheGuestDid(isTaken: Bool, outcome: SimulatorGuestWait.Outcome) {
+        let wait = SimulatorGuestWait()
+        #expect(wait.run(timeout: .seconds(20)) { $0(isTaken) } == outcome)
+        #expect(wait.run(timeout: .milliseconds(1)) { _ in } == .timedOut)
     }
 
     @Test func aGuestIsTriedAgainAfterAWhile() {
