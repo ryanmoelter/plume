@@ -96,6 +96,7 @@ enum ComposerField {
             host = try #require(ViewFinder.first(ScrollableComposerTextView.self, in: content))
             marker = try #require(ViewFinder.first(FieldTopMarker.MarkerView.self, in: content))
             host.resizeCheckScheduler = checks
+            host.chipTransition.reducesMotionOverride = false
             host.chipTransition.durationOverride = 0
             view.composerCoordinator?.linkSource.store = store ?? Self.offlineStore()
             window.makeFirstResponder(view)

@@ -92,6 +92,7 @@ struct ComposerChipTransitionSwiftUITests {
         let host = try #require(ViewFinder.first(ScrollableComposerTextView.self, in: content))
         window.makeFirstResponder(host.composerTextView)
         host.composerTextView.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+        host.chipTransition.reducesMotionOverride = false
         host.chipTransition.durationOverride = 600
         try await Task.sleep(for: .milliseconds(50))
         return Harness(window: window, host: host, draft: draft)
