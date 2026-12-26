@@ -388,3 +388,17 @@ struct SimulatorDigitizerTests {
         #expect(touched.display(for: .up, shown: nil) == nil)
     }
 }
+
+struct SimulatorButtonTests {
+    @Test(arguments: [(SimulatorButton.power, UInt64(0x30)), (.volumeUp, 0xE9), (.volumeDown, 0xEA)])
+    func aFoldablesButtonNamesItsUsage(button: SimulatorButton, usage: UInt64) throws {
+        for (phase, state) in [(SimulatorKeyPhase.down, UInt64(1)), (.up, 2)] {
+            let message = SimulatorButtonMessage.make(button, phase)
+            #expect(xpc_dictionary_get_string(message, "messageType").map { String(cString: $0) } == "IndigoButtonEvent")
+            let payload = try #require(xpc_dictionary_get_value(message, "payload"))
+            #expect(xpc_dictionary_get_uint64(payload, "usagePage") == 0x0C)
+            #expect(xpc_dictionary_get_uint64(payload, "usageCode") == usage)
+            #expect(xpc_dictionary_get_uint64(payload, "state") == state)
+        }
+    }
+}

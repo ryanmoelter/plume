@@ -40,11 +40,33 @@ nonisolated enum SimulatorKeyPhase: Sendable, Hashable {
     fileprivate var indigoDirection: UInt32 { self == .down ? 1 : 2 }
 }
 
-nonisolated enum SimulatorButton: Sendable, Hashable {
+nonisolated enum SimulatorButton: Sendable, Hashable, CaseIterable {
     /// Sleep/wake, which a Face ID iPhone calls the side button.
     case power
     case volumeUp
     case volumeDown
+
+    static let usagePage: UInt32 = 0x0C
+
+    /// From DeviceKit's chrome.json.
+    var usage: UInt32 {
+        switch self {
+        case .power: 0x30
+        case .volumeUp: 0xE9
+        case .volumeDown: 0xEA
+        }
+    }
+}
+
+/// A foldable's hardware button. Its guest ignores the Indigo ones.
+nonisolated enum SimulatorButtonMessage {
+    static func make(_ button: SimulatorButton, _ phase: SimulatorKeyPhase) -> xpc_object_t {
+        let payload = xpc_dictionary_create(nil, nil, 0)
+        xpc_dictionary_set_uint64(payload, "usagePage", UInt64(SimulatorButton.usagePage))
+        xpc_dictionary_set_uint64(payload, "usageCode", UInt64(button.usage))
+        xpc_dictionary_set_uint64(payload, "state", phase == .down ? 1 : 2)
+        return SimulatorGuestService.button.message(payload)
+    }
 }
 
 /// A touch on one of a foldable's screens. Its cover takes no Indigo touch: the guest either drops one
@@ -111,7 +133,6 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
     /// The digitizer, which also takes arbitrary (page, usage) buttons.
     private static let digitizerTarget: UInt32 = 0x32
     private static let keyboardUsagePage: UInt32 = 0x07
-    private static let consumerUsagePage: UInt32 = 0x0C
     private static let pressDuration: useconds_t = 50_000
 
     private typealias MouseFunc = @convention(c) (
@@ -309,19 +330,11 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
     }
 
     /// An iOS 27 guest ignores `IndigoHIDMessageForButton` for power, and its Siri source crashes
-    /// the guest's backboardd, so buttons go as their consumer page usages (from DeviceKit's
-    /// chrome.json) sent to the digitizer.
+    /// the guest's backboardd, so buttons go as their consumer page usages sent to the digitizer.
     private func sendButton(_ button: SimulatorButton, _ phase: SimulatorKeyPhase) {
-        let message: UnsafeMutableRawPointer? = switch button {
-        case .power: consumerMessage(usage: 0x30, phase)
-        case .volumeUp: consumerMessage(usage: 0xE9, phase)
-        case .volumeDown: consumerMessage(usage: 0xEA, phase)
-        }
+        if isFoldable { return send(SimulatorButtonMessage.make(button, phase), to: .button) }
+        let message = functions.hidArbitrary?(Self.digitizerTarget, SimulatorButton.usagePage, button.usage, phase.indigoDirection)
         if let message { send(message) }
-    }
-
-    private func consumerMessage(usage: UInt32, _ phase: SimulatorKeyPhase) -> UnsafeMutableRawPointer? {
-        functions.hidArbitrary?(Self.digitizerTarget, Self.consumerUsagePage, usage, phase.indigoDirection)
     }
 
     /// Hands `message` to the client, which frees it; frees it here when there is no client.

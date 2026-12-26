@@ -6,6 +6,7 @@ import XPC
 /// has their layouts and how they were read.
 nonisolated enum SimulatorGuestService: String, Sendable {
     case digitizer = "com.apple.coredevice.feature.remote.hid.digitizer"
+    case button = "com.apple.coredevice.feature.remote.hid.button"
 
     /// The guest takes 0.2 s to accept a connection, or over 1 s just after another closed.
     static let acceptTimeout: DispatchTimeInterval = .seconds(5)
@@ -13,6 +14,7 @@ nonisolated enum SimulatorGuestService: String, Sendable {
     private var messageType: String {
         switch self {
         case .digitizer: "IndigoDigitizerEvent"
+        case .button: "IndigoButtonEvent"
         }
     }
 
