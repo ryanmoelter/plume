@@ -54,6 +54,8 @@ nonisolated struct ControlServerRequest: Decodable {
         case "tab.title": command = .setTabTitle(try TabTitleParams(from: decoder))
         case "task.rename": command = .renameTask(try TaskRenameParams(from: decoder))
         case "child-session.list": command = .listChildSessions(try ChildSessionProposalsParams(from: decoder))
+        case "terminal.read": command = .readTerminal(try TerminalParams(from: decoder))
+        case "terminal.paste": command = .pasteTerminal(try TerminalParams(from: decoder))
         case "child-session.start": command = .startChildSession(try ChildSessionStartParams(from: decoder))
         case "child-session.report": command = .reportChildSession(try ChildSessionReportParams(from: decoder))
         case "child-session.propose": command = .proposeChildSession(try ChildSessionProposeParams(from: decoder))
@@ -133,6 +135,8 @@ nonisolated enum ControlCommand {
     case setTabTitle(TabTitleParams)
     case renameTask(TaskRenameParams)
     case listChildSessions(ChildSessionProposalsParams)
+    case readTerminal(TerminalParams)
+    case pasteTerminal(TerminalParams)
     case startChildSession(ChildSessionStartParams)
     case reportChildSession(ChildSessionReportParams)
     case proposeChildSession(ChildSessionProposeParams)
@@ -752,13 +756,15 @@ nonisolated struct ClickParams: Decodable {
     var y: Double
     var windowNumber: Int?
     var clickCount: Int = 1
+    /// Keys held through the click, named as `key` names them.
+    var modifiers: [String] = []
     /// Milliseconds between the mouse-down and the mouse-up.
     var holdMs: Double?
     /// Times the click with `SwitchLatencyProbe`, from the mouse-down.
     var measure = false
     var timeout: Double = 5
 
-    private enum CodingKeys: String, CodingKey { case x, y, windowNumber, clickCount, holdMs, measure, timeout }
+    private enum CodingKeys: String, CodingKey { case x, y, windowNumber, clickCount, modifiers, holdMs, measure, timeout }
 
     init(x: Double, y: Double, windowNumber: Int? = nil, clickCount: Int = 1, holdMs: Double? = nil, measure: Bool = false, timeout: Double = 5) {
         self.x = x
@@ -776,6 +782,7 @@ nonisolated struct ClickParams: Decodable {
         y = try c.decode(Double.self, forKey: .y)
         windowNumber = try c.decodeIfPresent(Int.self, forKey: .windowNumber)
         clickCount = try c.decodeIfPresent(Int.self, forKey: .clickCount) ?? 1
+        modifiers = try c.decodeIfPresent([String].self, forKey: .modifiers) ?? []
         holdMs = try c.decodeIfPresent(Double.self, forKey: .holdMs).map { max($0, 0) }
         measure = try c.decodeIfPresent(Bool.self, forKey: .measure) ?? false
         timeout = max(try c.decodeIfPresent(Double.self, forKey: .timeout) ?? 5, 0.1)
@@ -1360,6 +1367,7 @@ nonisolated enum ControlResult: Encodable {
     case sidebarReveal(SidebarRevealResult)
     case tabStatus(TabStatusResult)
     case title(TitleResult)
+    case terminal(TerminalResult)
     case childSession(ChildSessionResult)
     case childSessionList(ChildSessionList)
     case childSessionProposals(ChildSessionProposalsResult)
@@ -1402,6 +1410,7 @@ nonisolated enum ControlResult: Encodable {
         case .sidebarReveal(let v): try v.encode(to: encoder)
         case .tabStatus(let v): try v.encode(to: encoder)
         case .title(let v): try v.encode(to: encoder)
+        case .terminal(let v): try v.encode(to: encoder)
         case .childSession(let v): try v.encode(to: encoder)
         case .childSessionList(let v): try v.encode(to: encoder)
         case .childSessionProposals(let v): try v.encode(to: encoder)

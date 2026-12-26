@@ -28,13 +28,17 @@ struct TerminalTabView: View {
             // Never in `body`: writing observable state during a render makes
             // the render invalidate itself.
             .onChange(of: isVisible, initial: true) { _, visible in
-                session.state.isSurfaceVisible = visible
+                session.isOnScreen = visible
                 guard visible else { return }
                 markBellSeen()
             }
             .claimsPaneFocus(isVisible: isVisible, isFocused: isFocused) {
                 session.state.requestFocus()
             }
+            // Refreshing an agent tab replaces its session. SwiftUI would keep
+            // the old session's platform view, and the new session, holding
+            // no view, would lose its process at the next unmount.
+            .id(ObjectIdentifier(session))
     }
 
     private func markBellSeen() {

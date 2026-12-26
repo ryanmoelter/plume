@@ -182,6 +182,8 @@ enum AccessibilityID {
     static let settingsProjectListRemoveButton = "settings-project-list-remove-button"
     static let settingsProjectListUseDefaultButton = "settings-project-list-use-default-button"
     static let settingsSummarizeTaskTitlesToggle = "settings-summarize-task-titles-toggle"
+    static let settingsRestoreTerminalOutputToggle = "settings-restore-terminal-output-toggle"
+    static let settingsRestoreTerminalOutputCaption = "settings-restore-terminal-output-caption"
     static let settingsTaskTitlesCaption = "settings-task-titles-caption"
     static let settingsImportCmuxButton = "settings-import-cmux-button"
     static let settingsImportOrcaButton = "settings-import-orca-button"

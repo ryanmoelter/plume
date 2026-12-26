@@ -58,9 +58,12 @@ struct TabContentView: View {
                 if let dropSide {
                     dropHighlight(side: dropSide, size: proxy.size)
                 }
-                if let draggedTab {
+                // A row dragged from the sidebar opens nothing here, but the
+                // catcher still has to keep it off the terminals.
+                if drag.item != nil {
                     SplitDropCatcher(
                         update: { x in
+                            guard let draggedTab else { return false }
                             let side = layout.side(forX: x)
                             let accepts = TaskStore.canOpenInSplit(draggedTab, side: side, in: task)
                             dropSide = accepts ? side : nil
@@ -478,19 +481,55 @@ private struct TerminalTabHost: View {
                 Color.clear
             }
         }
-        .onAppear {
+        .task {
             guard session == nil else { return }
             // Options are read once at creation, so this places a new tab and
             // never moves a live one.
             // A tab opened to run a command already has its surface.
-            session = SurfaceManager.shared.existingSession(for: tab.id) ?? SurfaceManager.shared.session(
-                for: tab.id,
-                options: TerminalSurfaceOptions(
-                    workingDirectory: TabDirectoryStore.shared.startingDirectory(for: tab, in: task),
-                    envVars: LoginShellCommand.plumeEnvironment(taskID: task.id, tabID: tab.id),
-                    command: LoginShellCommand.loginShell()
-                )
-            )
+            if let existing = SurfaceManager.shared.existingSession(for: tab.id) {
+                session = existing
+                return
+            }
+            guard TerminalHistoryStore.recordsHistory(kind: tab.kind) else {
+                session = SurfaceManager.shared.session(for: tab.id, options: shellOptions(replaying: nil))
+                return
+            }
+            let closeCount = SurfaceManager.shared.closeCount(for: tab.id)
+            var replay: TerminalReplay?
+            // Recording would replace saved output that never reached the screen.
+            var recordsHistory = true
+            do {
+                replay = try await TerminalHistoryStore.shared.makeReplay(for: tab.id)
+            } catch {
+                recordsHistory = false
+            }
+            // The wait lets another mount of this tab get here first, or the
+            // tab close or its task archive.
+            if let existing = SurfaceManager.shared.existingSession(for: tab.id) {
+                session = existing
+            } else if !Task.isCancelled, SurfaceManager.shared.closeCount(for: tab.id) == closeCount,
+                      TerminalHistoryStore.canStartShell(in: tab) {
+                let created = SurfaceManager.shared.session(for: tab.id, options: shellOptions(replaying: replay))
+                created.recordsHistory = recordsHistory
+                created.replay = replay
+                session = created
+                return
+            }
+            replay?.discard()
         }
+    }
+
+    private func shellOptions(replaying replay: TerminalReplay?) -> TerminalSurfaceOptions {
+        var environment = LoginShellCommand.plumeEnvironment(taskID: task.id, tabID: tab.id)
+        var command = LoginShellCommand.loginShell()
+        if let replay {
+            environment[LoginShellCommand.restoreHistoryEnvironmentKey] = replay.copy.path
+            command = LoginShellCommand.replayingLoginShell(integration: GhosttyRuntime.shared.shellIntegration)
+        }
+        return TerminalSurfaceOptions(
+            workingDirectory: TabDirectoryStore.shared.startingDirectory(for: tab, in: task),
+            envVars: environment,
+            command: command
+        )
     }
 }

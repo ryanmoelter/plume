@@ -78,6 +78,7 @@ Packages/
 - `TerminalSurfaceOptions` set surface identity. Re-requesting an existing session ignores new options by design — changing them would rebuild the surface and kill the process.
 - Surfaces spawn their PTY lazily, when first attached to a view with a usable size — not on selection. A hidden tab still spawns.
 - **The wrapper ticks ghostty only while some terminal view is in a window.** It drops every wakeup otherwise, so with a chat-only task selected, other tasks' bells, titles and exits would sit in ghostty's mailbox until their task is shown again. `DetachedSurfaceTicker` ticks for it in that state.
+- **A shell tab's output survives a relaunch, as plain text.** `TerminalHistoryStore` saves each recording session's screen, and on relaunch the tab starts through a `/bin/sh` prelude that prints a copy before `exec`ing the login shell. Ghostty injects shell integration only into a command it sees as zsh or bash, so the prelude sets the package's documented variables itself, and `GhosttyShellIntegrationContractTests` fails if a pin upgrade changes them. Only a shell the tab's own view started records; agent and command terminals don't. A blank screen or a full-screen program such as vim never replaces what is saved. `docs/terminal-history-spec.md` is the reference.
 
 ## Agent transports
 
@@ -184,7 +185,7 @@ The same device tab shows a booted iOS Simulator (`DevicePlatform.iosSimulator`,
 
 ## Ghostty
 
-Terminals come from the `GhosttyTerminal` product of `Lakr233/libghostty-spm`, pinned `.exact("1.5.2")`. **`docs/ghostty-pin.md` is the reference** — pin details, why the wrapper was adopted, config search order, upgrade steps, and the self-vendoring fallback. Read it before touching anything Ghostty-related or upgrading the package.
+Terminals come from the `GhosttyTerminal` product of `Lakr233/libghostty-spm`, pinned `.exact("2.2.2026120701")`. **`docs/ghostty-pin.md` is the reference** — pin details, why the wrapper was adopted, config search order, upgrade steps, and the self-vendoring fallback. Read it before touching anything Ghostty-related or upgrading the package.
 
 The wrapper does not call `ghostty_config_load_default_files`, so `GhosttyConfigLoader` finds the user's config itself. Its ordering (Application Support before XDG) is deliberate and test-locked — don't "fix" it to match ghostty's docs page, which is wrong.
 

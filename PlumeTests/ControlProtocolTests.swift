@@ -57,6 +57,11 @@ struct ControlProtocolTests {
         #expect(span.occurrence == 0)
         guard case .click(let click) = try decode(lines[3]).command else { Issue.record("not click"); return }
         #expect(click.clickCount == 1)
+        #expect(click.modifiers.isEmpty)
+        guard case .click(let held) = try decode(#"{"id":"c","command":"click","x":1,"y":2,"modifiers":["command"]}"#).command else {
+            Issue.record("not click"); return
+        }
+        #expect(held.modifiers == ["command"])
         guard case .hierarchy(let hierarchy) = try decode(lines[5]).command else { Issue.record("not hierarchy"); return }
         #expect(hierarchy.format == .json)
         #expect(hierarchy.textLimit == 0)

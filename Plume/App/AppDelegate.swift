@@ -200,6 +200,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DraftStore.shared.flush()
         HomeDestinationStore.shared.flush()
         CodexTerminalMonitor.shared.stopAll()
+        TerminalHistoryStore.shared.captureForTermination(SurfaceManager.shared.recordingSessions)
         AgentSessionManager.shared.closeAll()
         DeviceLeaseCoordinator.shared.dropRemoteLeasesForTermination()
         // The test host shares the installed app's ledger.

@@ -20,9 +20,11 @@ enum SyntheticClick {
 
     /// `point` is in the window's AppKit coordinates. The window is made key
     /// (not activated) first, so a first mouse-down is not swallowed.
-    static func perform(at point: NSPoint, in window: NSWindow, clickCount: Int = 1, hold: Duration = releaseDelay) async {
-        guard let down = event(.leftMouseDown, at: point, in: window, clickCount: clickCount),
-              let up = event(.leftMouseUp, at: point, in: window, clickCount: clickCount)
+    static func perform(
+        at point: NSPoint, in window: NSWindow, clickCount: Int = 1, modifiers: NSEvent.ModifierFlags = [], hold: Duration = releaseDelay
+    ) async {
+        guard let down = event(.leftMouseDown, at: point, in: window, clickCount: clickCount, modifiers: modifiers),
+              let up = event(.leftMouseUp, at: point, in: window, clickCount: clickCount, modifiers: modifiers)
         else { return }
         SyntheticHover.move(to: point, in: window)
         ControlOverlay.overlay(for: window).flashClick(at: point)
@@ -191,9 +193,11 @@ enum SyntheticClick {
         return nextEventNumber
     }
 
-    private static func event(_ type: NSEvent.EventType, at point: NSPoint, in window: NSWindow, clickCount: Int) -> NSEvent? {
+    private static func event(
+        _ type: NSEvent.EventType, at point: NSPoint, in window: NSWindow, clickCount: Int, modifiers: NSEvent.ModifierFlags = []
+    ) -> NSEvent? {
         NSEvent.mouseEvent(
-            with: type, location: point, modifierFlags: [],
+            with: type, location: point, modifierFlags: modifiers,
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
             context: nil, eventNumber: takeEventNumber(), clickCount: clickCount, pressure: type == .leftMouseUp ? 0 : 1
         )
