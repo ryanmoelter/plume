@@ -1006,6 +1006,97 @@ struct AntigravityItemStoreTests {
         #expect(store.transcript(forTab: hydratedTab)?.messages.map(\.blocks) == [[.markdown("Authoritative live")]])
     }
 
+    @Test func preRestoreLiveMessagesRemapCollidingGeneratedIDsAndStayAfterCachedHistory() throws {
+        let store = AntigravityItemStore()
+        let tabID = UUID()
+
+        // Pre-restore live entries start from nextSequence == 0, producing user-1 and assistant-2
+        // that collide with the cached history's generated IDs, plus a live tool call update
+        // for a server-owned toolCallId that also exists in the cached snapshot.
+        store.recordUserMessage(tabID: tabID, blocks: [.text("Live prompt")])
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("agent_message_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("Live reply ")])
+        ]))
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call_update"),
+            "toolCallId": .string("call_shared"),
+            "kind": .string("execute"),
+            "status": .string("completed"),
+            "rawOutput": .string("Live output")
+        ]))
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("agent_message_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("Streaming tail ")])
+        ]))
+
+        let cachedTool = AntigravityItemStore.ToolCallSnapshot(
+            id: "call_shared",
+            title: "Run command",
+            rawToolName: nil,
+            kind: "execute",
+            status: "in_progress",
+            content: [],
+            diffs: [],
+            locations: [],
+            rawInput: .object(["command": .string("echo hi")]),
+            rawOutput: nil,
+            workflowRunID: nil,
+            planMarkdown: nil,
+            planFilePath: nil
+        )
+        let snapshot = AntigravityHistoryCache.Snapshot(
+            sessionID: "sess_overlap",
+            entries: [
+                AntigravityItemStore.Entry(id: "user-1", kind: .user(blocks: [.markdown("Cached prompt")]), isLive: false),
+                AntigravityItemStore.Entry(id: "assistant-2", kind: .assistantText(text: "Cached reply", images: []), isLive: false),
+                AntigravityItemStore.Entry(id: "call_shared", kind: .toolCall(cachedTool), isLive: false),
+                AntigravityItemStore.Entry(id: "assistant-3", kind: .assistantText(text: "Cached follow-up", images: []), isLive: false)
+            ]
+        )
+
+        store.restoreSnapshot(tabID: tabID, snapshot: snapshot)
+
+        // Continuing to stream into the active live assistant message (originally assistant-3)
+        // must append to its remapped ID rather than mutating cached assistant-3.
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("agent_message_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("more")])
+        ]))
+        // A new user message after restore must receive a fresh ID strictly above all existing IDs.
+        store.recordUserMessage(tabID: tabID, blocks: [.text("Post-restore prompt")])
+
+        let transcript = try #require(store.transcript(forTab: tabID))
+        let messages = transcript.messages
+        #expect(messages.count == 8)
+        #expect(Set(messages.map(\.id)).count == 8)
+
+        // Cached history comes first, with the server tool call updated in place by the live entry.
+        #expect(messages[0].id == "user-1")
+        #expect(messages[0].blocks == [.markdown("Cached prompt")])
+        #expect(messages[1].id == "assistant-2")
+        #expect(messages[1].blocks == [.markdown("Cached reply")])
+        #expect(messages[2].id == "call_shared")
+        if case .toolCall(let call)? = messages[2].blocks.first {
+            #expect(call.result == "Live output")
+            #expect(!call.didFail)
+        } else {
+            Issue.record("expected live tool call in place for call_shared")
+        }
+        #expect(messages[3].id == "assistant-3")
+        #expect(messages[3].blocks == [.markdown("Cached follow-up")])
+        #expect(!messages[3].isLive)
+
+        // Pre-restore live messages follow chronologically with remapped generated IDs.
+        #expect(messages[4].id != "user-1")
+        #expect(messages[4].blocks == [.markdown("Live prompt")])
+        #expect(messages[5].id != "assistant-2")
+        #expect(messages[5].blocks == [.markdown("Live reply ")])
+        #expect(messages[6].id != "assistant-3")
+        #expect(messages[6].blocks == [.markdown("Streaming tail more")])
+        #expect(messages[7].blocks == [.markdown("Post-restore prompt")])
+    }
+
     @Test func restoringAnIDWithTheLargestSequenceNumberDoesNotOverflow() {
         let store = AntigravityItemStore()
         let tabID = UUID()

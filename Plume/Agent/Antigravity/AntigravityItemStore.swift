@@ -240,8 +240,11 @@ final class AntigravityItemStore {
         await restoreTask.value
     }
 
-    /// Restores a cached snapshot into the tab. Any live entry already present
-    /// for an ID wins over the cached copy.
+    /// Restores a cached snapshot into the tab. Cached entries are placed first
+    /// in `snapshot.order`, followed by any pre-restore live entries. Colliding
+    /// generated sequence IDs on pre-restore live entries are remapped above
+    /// the merged sequence high-water mark so no cached entry is dropped or
+    /// reordered, while server-owned IDs (such as tool calls) let live win.
     func restoreSnapshot(tabID: UUID, snapshot: AntigravityHistoryCache.Snapshot) {
         restoreSnapshot(tabID: tabID, snapshot: snapshot, persistAfter: true)
     }
@@ -252,33 +255,68 @@ final class AntigravityItemStore {
         persistAfter: Bool
     ) {
         guard !hydratedTabs.contains(tabID) else { return }
-        var current = tabs[tabID]?.state ?? TabState()
-        var restoredOrder: [String] = []
-        var restoredIDs = Set<String>()
-        var insertedFromCache = false
+        let existing = tabs[tabID]?.state ?? TabState()
+
+        var merged = TabState()
+        merged.planFilePath = existing.planFilePath ?? snapshot.planFilePath
+
+        var maxSequence = existing.nextSequence
         for id in snapshot.order {
-            guard restoredIDs.insert(id).inserted,
-                  let entry = snapshot.entries[id]
-            else { continue }
-            restoredOrder.append(id)
-            // Any live entry that arrived before this restore wins.
-            guard current.entries[id] == nil else { continue }
-            current.entries[id] = entry.normalizedForCache()
-            insertedFromCache = true
-        }
-        current.order = restoredOrder + current.order.filter { !restoredIDs.contains($0) }
-        for id in current.order {
             if let sequence = Self.sequenceNumber(in: id) {
-                current.nextSequence = max(current.nextSequence, sequence)
+                maxSequence = max(maxSequence, sequence)
             }
         }
-        current.nextSequence = max(current.nextSequence, current.order.count)
-        if current.planFilePath == nil {
-            current.planFilePath = snapshot.planFilePath
+        for id in existing.order {
+            if let sequence = Self.sequenceNumber(in: id) {
+                maxSequence = max(maxSequence, sequence)
+            }
         }
+        maxSequence = max(maxSequence, snapshot.order.count + existing.order.count)
+        merged.nextSequence = maxSequence
+
+        var snapshotIDs = Set<String>()
+        var keptLiveInPlace = Set<String>()
+        var insertedFromCache = false
+        for id in snapshot.order {
+            guard snapshotIDs.insert(id).inserted,
+                  let cachedEntry = snapshot.entries[id]
+            else { continue }
+            if let liveEntry = existing.entries[id], Self.generatedSequencePrefix(of: id) == nil {
+                merged.order.append(id)
+                merged.entries[id] = liveEntry
+                keptLiveInPlace.insert(id)
+            } else {
+                merged.order.append(id)
+                merged.entries[id] = cachedEntry.normalizedForCache()
+                insertedFromCache = true
+            }
+        }
+
+        var remappedIDs: [String: String] = [:]
+        for id in existing.order {
+            guard !keptLiveInPlace.contains(id),
+                  let liveEntry = existing.entries[id]
+            else { continue }
+            let targetID: String
+            if merged.entries[id] != nil, let prefix = Self.generatedSequencePrefix(of: id) {
+                targetID = merged.nextID(prefix: prefix)
+                remappedIDs[id] = targetID
+            } else {
+                targetID = id
+            }
+            merged.order.append(targetID)
+            merged.entries[targetID] = Entry(id: targetID, kind: liveEntry.kind, isLive: liveEntry.isLive)
+        }
+
+        merged.activeAssistantID = existing.activeAssistantID.map { remappedIDs[$0] ?? $0 }
+        merged.activeThoughtID = existing.activeThoughtID.map { remappedIDs[$0] ?? $0 }
+        merged.activeUserID = existing.activeUserID.map { remappedIDs[$0] ?? $0 }
+        merged.activePlanID = existing.activePlanID.map { remappedIDs[$0] ?? $0 }
+        merged.nextSequence = max(merged.nextSequence, merged.order.count)
+
         let tab = tab(for: tabID)
         tab.invalidateCache()
-        tab.state = current
+        tab.state = merged
         if insertedFromCache {
             tab.isSavedCopy = true
         }
@@ -353,6 +391,22 @@ final class AntigravityItemStore {
             entries: normalizedEntries,
             planFilePath: state.planFilePath
         )
+    }
+
+    private nonisolated static let generatedSequencePrefixes: Set<String> = [
+        "user",
+        "assistant",
+        "thought",
+        "plan"
+    ]
+
+    private nonisolated static func generatedSequencePrefix(of id: String) -> String? {
+        guard let dash = id.lastIndex(of: "-") else { return nil }
+        let prefix = String(id[..<dash])
+        guard generatedSequencePrefixes.contains(prefix) else { return nil }
+        let suffix = id[id.index(after: dash)...]
+        guard let value = Int(suffix), value > 0 else { return nil }
+        return prefix
     }
 
     /// Leaves out numbers so large that counting on from them could overflow.
