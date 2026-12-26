@@ -123,6 +123,8 @@ Because the theme may be declared in an included file, `themesDirectory(forConfi
 7. Run the full `PlumeTests`, not only a build: a test build links each package product as its own framework and catches missing linker settings a plain build hides.
 8. Re-verify per-surface `command` / `workingDirectory` / `envVars` still reach the child process — agent launching depends on all three.
 
+If a checkout built with the old pin fails with `cannot find 'ghostty_…' in scope` inside the package, or says `ghostty.h` has been modified since the module file was built, Xcode is reusing the module it compiled from the old headers. Run `xcodebuild -scheme Plume -destination 'platform=macOS' clean` and build again. Don't delete the `ExplicitPrecompiledModules` folders by hand; the next build then fails on the missing files.
+
 If resolution fails with `already exists in file system` for the binary target, a half-downloaded artifact is cached. Remove the matching entry under `~/Library/Caches/org.swift.swiftpm/artifacts/` and retry. Don't delete the whole directory; it is shared with other projects.
 
 ## Fallback: self-vendoring
