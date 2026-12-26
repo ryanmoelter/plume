@@ -6,6 +6,8 @@ struct FolderEditingTests {
     @Test func codexOnlyOffersFolderEditingForHeadlessChats() {
         #expect(FolderEditingPolicy.canEdit(provider: .codex, transport: .headless))
         #expect(!FolderEditingPolicy.canEdit(provider: .codex, transport: .terminal))
+        #expect(FolderEditingPolicy.canEdit(provider: .antigravity, transport: .headless))
+        #expect(!FolderEditingPolicy.canEdit(provider: .antigravity, transport: .terminal))
         #expect(FolderEditingPolicy.canEdit(provider: .claudeCode, transport: .headless))
         #expect(FolderEditingPolicy.canEdit(provider: .claudeCode, transport: .terminal))
     }

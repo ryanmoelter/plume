@@ -404,10 +404,12 @@ struct FakeACPServerTests {
         let custom = try #require(FakeACPKnobs.fromEnvironment([
             "PLUME_ACP_FAKE": "tools-and-diffs",
             "PLUME_ACP_FAKE_DELAY_MS": "25",
+            "PLUME_ACP_FAKE_CONNECT_DELAY_MS": "40",
             "PLUME_ACP_FAKE_FAIL": "session/set_config_option, session/prompt"
         ]))
         #expect(custom.scenario == .toolsAndDiffs)
         #expect(custom.delayMS == 25)
+        #expect(custom.connectDelayMS == 40)
         #expect(custom.failingMethods == ["session/set_config_option", "session/prompt"])
 
         let unknown = try #require(FakeACPKnobs.fromEnvironment(["PLUME_ACP_FAKE": "nonexistent"]))
@@ -948,6 +950,47 @@ struct FakeACPServerTests {
         ))[0])
         #expect(err.code == -32000)
         #expect(err.message.contains("session/list"))
+    }
+
+    @Test func advertisesAndRecordsAdditionalDirectoriesAcrossSessionOpenMethods() throws {
+        var server = FakeACPServer(scenario: .default)
+
+        let initLine = try #require(
+            server.handle(line: requestLine(id: 1, method: "initialize", params: ACPRPC.initializeParams())).first
+        )
+        let initResult = try decodeResult(initLine)
+        let caps = ACPRPC.AgentCapabilities(initializeResult: initResult)
+        #expect(caps.supportsAdditionalDirectories)
+
+        let newLines = server.handle(line: requestLine(
+            id: 2,
+            method: "session/new",
+            params: ACPRPC.sessionNewParams(cwd: "/tmp/proj", additionalDirectories: ["/tmp/extra1", "/tmp/extra2"])
+        ))
+        let newLine = try #require(newLines.first)
+        let sessionID = try #require(decodeResult(newLine)["sessionId"]?.stringValue)
+        #expect(server.sessions[sessionID]?.additionalDirectories == ["/tmp/extra1", "/tmp/extra2"])
+
+        _ = server.handle(line: requestLine(
+            id: 3,
+            method: "session/load",
+            params: ACPRPC.sessionLoadParams(sessionID: sessionID, cwd: "/tmp/proj", additionalDirectories: ["/tmp/loaded"])
+        ))
+        #expect(server.sessions[sessionID]?.additionalDirectories == ["/tmp/loaded"])
+
+        _ = server.handle(line: requestLine(
+            id: 4,
+            method: "session/resume",
+            params: ACPRPC.sessionResumeParams(sessionID: sessionID, cwd: "/tmp/proj", additionalDirectories: ["/tmp/resumed"])
+        ))
+        #expect(server.sessions[sessionID]?.additionalDirectories == ["/tmp/resumed"])
+
+        _ = server.handle(line: requestLine(
+            id: 5,
+            method: "session/load",
+            params: ACPRPC.sessionLoadParams(sessionID: sessionID, cwd: "/tmp/proj")
+        ))
+        #expect(server.sessions[sessionID]?.additionalDirectories == [])
     }
 
     // MARK: - Helpers

@@ -230,6 +230,7 @@ nonisolated enum ACPRPC {
     static func sessionNewParams(
         cwd: String,
         mcpServers: [JSONValue] = [],
+        additionalDirectories: [String] = [],
         systemPromptAppend: String? = nil,
         eagerMcpServers: [String] = []
     ) -> JSONValue {
@@ -237,6 +238,10 @@ nonisolated enum ACPRPC {
             "cwd": .string(cwd),
             "mcpServers": .array(mcpServers)
         ]
+        let directories = additionalDirectories.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if !directories.isEmpty {
+            params["additionalDirectories"] = .array(directories.map(JSONValue.string))
+        }
         if let meta = antigravityMeta(
             systemPromptAppend: systemPromptAppend,
             eagerMcpServers: eagerMcpServers
@@ -250,6 +255,7 @@ nonisolated enum ACPRPC {
         sessionID: String,
         cwd: String,
         mcpServers: [JSONValue] = [],
+        additionalDirectories: [String] = [],
         eagerMcpServers: [String] = []
     ) -> JSONValue {
         var params: [String: JSONValue] = [
@@ -257,6 +263,10 @@ nonisolated enum ACPRPC {
             "cwd": .string(cwd),
             "mcpServers": .array(mcpServers)
         ]
+        let directories = additionalDirectories.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if !directories.isEmpty {
+            params["additionalDirectories"] = .array(directories.map(JSONValue.string))
+        }
         if let meta = antigravityMeta(eagerMcpServers: eagerMcpServers) {
             params["_meta"] = meta
         }
@@ -267,6 +277,7 @@ nonisolated enum ACPRPC {
         sessionID: String,
         cwd: String,
         mcpServers: [JSONValue] = [],
+        additionalDirectories: [String] = [],
         eagerMcpServers: [String] = []
     ) -> JSONValue {
         var params: [String: JSONValue] = [
@@ -274,6 +285,10 @@ nonisolated enum ACPRPC {
             "cwd": .string(cwd),
             "mcpServers": .array(mcpServers)
         ]
+        let directories = additionalDirectories.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if !directories.isEmpty {
+            params["additionalDirectories"] = .array(directories.map(JSONValue.string))
+        }
         if let meta = antigravityMeta(eagerMcpServers: eagerMcpServers) {
             params["_meta"] = meta
         }
@@ -802,17 +817,20 @@ nonisolated enum ACPRPC {
         let loadSession: Bool
         let supportsList: Bool
         let supportsResume: Bool
+        let supportsAdditionalDirectories: Bool
         let promptCapabilities: PromptCapabilities
 
         init(
             loadSession: Bool = false,
             supportsList: Bool = false,
             supportsResume: Bool = false,
+            supportsAdditionalDirectories: Bool = false,
             promptCapabilities: PromptCapabilities = PromptCapabilities()
         ) {
             self.loadSession = loadSession
             self.supportsList = supportsList
             self.supportsResume = supportsResume
+            self.supportsAdditionalDirectories = supportsAdditionalDirectories
             self.promptCapabilities = promptCapabilities
         }
 
@@ -823,6 +841,12 @@ nonisolated enum ACPRPC {
             self.supportsList = (listValue?.objectValue != nil) || (listValue?.boolValue == true)
             let resumeValue = caps["sessionCapabilities"]?["resume"] ?? caps["session_capabilities"]?["resume"]
             self.supportsResume = (resumeValue?.objectValue != nil) || (resumeValue?.boolValue == true)
+            let additionalDirsValue = caps["sessionCapabilities"]?["additionalDirectories"]
+                ?? caps["session_capabilities"]?["additionalDirectories"]
+                ?? caps["sessionCapabilities"]?["additional_directories"]
+                ?? caps["session_capabilities"]?["additional_directories"]
+            self.supportsAdditionalDirectories = (additionalDirsValue?.objectValue != nil)
+                || (additionalDirsValue?.boolValue == true)
             self.promptCapabilities = PromptCapabilities(json: caps["promptCapabilities"])
         }
     }

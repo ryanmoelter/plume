@@ -154,7 +154,14 @@ enum AgentLauncher {
             case .nothingToResume: relaunchHeadless(task: task, tab: tab)
             case .refused(let refusal): running?.refuseRestart(refusal)
             }
-        case (.codex, .headless), (.antigravity, .headless):
+        case (.antigravity, .headless):
+            let running = AgentSessionManager.shared.existingSession(for: tab.id) as? AntigravitySession
+            switch restartHeadless(task: task, tab: tab) {
+            case .restarting: break
+            case .nothingToResume: relaunchHeadless(task: task, tab: tab)
+            case .refused(let refusal): running?.refuseRestart(refusal)
+            }
+        case (.codex, .headless):
             relaunchHeadless(task: task, tab: tab)
         case (_, .terminal):
             SurfaceManager.shared.closeSession(for: tab.id)
@@ -309,6 +316,10 @@ enum AgentLauncher {
         isTrusted: (String) -> Bool = { ClaudeTrustStore.isTrusted($0) },
         isCLIAvailable: () -> Bool = { ClaudeCLILocator.isAvailable() }
     ) -> HeadlessRestart {
+        if let previous = AgentSessionManager.shared.existingSession(for: tab.id) as? AntigravitySession,
+           !previous.hasExited {
+            return restartAntigravityHeadless(previous: previous, task: task, tab: tab)
+        }
         guard let previous = AgentSessionManager.shared.existingSession(for: tab.id) as? HeadlessSession,
               !previous.hasExited
         else { return .nothingToResume }
@@ -335,6 +346,36 @@ enum AgentLauncher {
             _ = AgentSessionManager.shared.detachSession(for: tab.id)
             previous.onRemoteControlIntentChanged = nil
             resume(task: tab.task ?? task, tab: tab, inheriting: previous, queued: previous.queue)
+            ChildSessionCoordinator.shared.childRestarted(tab)
+        }
+        return .restarting
+    }
+
+    private static func restartAntigravityHeadless(
+        previous: AntigravitySession,
+        task: WorkTask,
+        tab: TaskTab
+    ) -> HeadlessRestart {
+        guard !previous.isRestarting else { return .restarting }
+        persistLiveSettings(of: previous, to: tab)
+        if let workingDirectory = previous.launchDirectory
+            ?? TabDirectoryStore.shared.directory(for: tab)
+            ?? TabDirectoryStore.shared.startingDirectory(for: tab, in: task),
+           TabDirectoryStore.existingFolder(workingDirectory) == nil {
+            return .refused(.missingFolder(path: workingDirectory))
+        }
+        guard let sessionID = tab.agentSessionID, !sessionID.isEmpty else { return .nothingToResume }
+        let exiting = previous.stopForRestart()
+        Task { [weak tab] in
+            await exiting?.waitUntilExited()
+            // Closing the tab or its session meanwhile cancels the resume.
+            guard let tab,
+                  AgentSessionManager.shared.existingSession(for: tab.id) as? AntigravitySession === previous
+            else { return }
+            _ = AgentSessionManager.shared.detachSession(for: tab.id)
+            let task = tab.task ?? task
+            let resumed = resume(task: task, tab: tab, inheriting: previous, queued: previous.queue)
+            (resumed as? AntigravitySession)?.inheritQueueState(from: previous)
             ChildSessionCoordinator.shared.childRestarted(tab)
         }
         return .restarting
@@ -843,6 +884,10 @@ enum AgentLauncher {
             model: resumeSessionID == nil || tab.isModelUserChosen ? tab.model : nil,
             modeID: resolvedModeID,
             effort: resolvedEffort,
+            additionalDirectories: AdditionalDirectories.list(
+                tab.additionalDirectories,
+                excluding: workingDirectory
+            ),
             cliTabID: tab.cliTabID,
             keepsConversation: resumeSessionID != nil && resumeSessionID != tab.unusedAgentSessionID,
             onSessionID: { [weak tab, weak session] id in

@@ -136,16 +136,18 @@ private final class FakeACPTransport {
         inboundQueue.append(line)
         if !isProcessingInbound {
             isProcessingInbound = true
+            let delay = Self.method(of: line) == "initialize" ? knobs.connectDelayMS : 0
             Task { @MainActor [weak self] in
+                if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
                 self?.drainInbound()
             }
         }
         return true
     }
 
-    private static func isPrompt(_ line: String) -> Bool {
+    private static func method(of line: String) -> String? {
         let message = try? JSONDecoder().decode(JSONValue.self, from: Data(line.utf8))
-        return message?["method"]?.stringValue == "session/prompt"
+        return message?["method"]?.stringValue
     }
 
     private func cancelPump() {
@@ -166,7 +168,7 @@ private final class FakeACPTransport {
             syncFromStore()
             let immediate = server.handle(line: line)
             syncToStore()
-            if store != nil, Self.isPrompt(line), !knobs.failingMethods.contains("session/prompt") {
+            if store != nil, Self.method(of: line) == "session/prompt", !knobs.failingMethods.contains("session/prompt") {
                 FakeAntigravityUsage.shared.recordTurn()
             }
             if !server.hasQueuedStreamFrames {

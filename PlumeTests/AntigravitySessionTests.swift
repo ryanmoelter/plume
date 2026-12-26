@@ -5,6 +5,7 @@ import Testing
 @testable import Plume
 
 @MainActor
+@Suite(.serialized)
 struct AntigravitySessionTests {
     private func makeSession(
         knobs: FakeACPKnobs = FakeACPKnobs(scenario: .default),
@@ -3077,177 +3078,6 @@ struct AntigravitySessionTests {
         #expect(await cache.load(tabID: session.tabID, sessionID: "sess_saved")?.order.count == 1)
     }
 
-    @Test(arguments: ["session/load", "a crash, then session/load"])
-    func reopeningAUsedConversationNeverReplacesIt(failure: String) async throws {
-        let restart = try ReopenedTab(knobs: FakeACPKnobs(scenario: .slow), failingMethods: ["session/load"])
-        defer { restart.cleanUp() }
-        let previous = restart.session
-        try await waitUntil { previous.isReady }
-        let sessionID = try #require(previous.sessionID)
-        previous.submit(text: "Before the relaunch")
-
-        if failure == "session/load" {
-            restart.launchAgain()
-        } else {
-            previous.client.simulateExit(status: 1, stderr: "agy crashed")
-            AgentLauncher.relaunchHeadless(task: restart.task, tab: restart.tab)
-        }
-        restart.current?.submit(text: "Held message")
-        try await waitUntil { restart.current !== previous && restart.hasSettled }
-
-        let rejected = try #require(restart.current)
-        #expect(rejected.startFailure?.offersNewChat == true)
-        #expect(restart.tab.agentSessionID == sessionID)
-        #expect(restart.shows("Before the relaunch"))
-        #expect(rejected.queuedMessages == [[.text("Held message")]])
-
-        TaskStore.startNewChat(restart.tab)
-        #expect(restart.current == nil)
-        #expect(restart.tab.agentSessionID == nil)
-        #expect(DraftStore.shared.draft(forTab: restart.tab.id) == "Held message")
-    }
-
-    @Test func unusedConversationMayBeReplacedAfterARelaunch() async throws {
-        let restart = try ReopenedTab(knobs: FakeACPKnobs(scenario: .slow), failingMethods: ["session/load"])
-        defer { restart.cleanUp() }
-        try await waitUntil { restart.session.isReady }
-
-        restart.launchAgain()
-        restart.current?.submit(text: "First message")
-        try await waitUntil { restart.hasSettled }
-        #expect(restart.current?.startFailure == nil)
-        #expect(restart.shows("First message"))
-
-        let replacementID = restart.tab.agentSessionID
-        restart.launchAgain()
-        try await waitUntil { restart.hasSettled }
-        #expect(restart.current?.startFailure != nil)
-        #expect(restart.tab.agentSessionID == replacementID)
-        #expect(restart.shows("First message"))
-    }
-
-    @Test func stoppingAsTheReplacementOpensKeepsHistory() async throws {
-        @MainActor final class StoppingTransport {
-            weak var client: ACPClient?
-            var onNewSession: (() -> Void)?
-
-            func write(_ line: String) -> Bool {
-                guard case .serverRequest(let id, let method, _)? = ACPRPC.decode(line: line) else { return true }
-                Task { @MainActor [weak self] in
-                    switch method {
-                    case "initialize":
-                        self?.client?.receive(line: ACPRPC.encodeResponse(id: id, result: .object([
-                            "protocolVersion": .number(1),
-                            "agentCapabilities": .object(["loadSession": .bool(true)]),
-                        ]))!)
-                    case "session/new":
-                        self?.client?.receive(line: ACPRPC.encodeResponse(id: id, result: .object([
-                            "sessionId": .string("sess_replacement"),
-                        ]))!)
-                        self?.onNewSession?()
-                    default:
-                        self?.client?.receive(line: ACPRPC.encodeError(id: id, code: -32602, message: "Unknown session")!)
-                    }
-                }
-                return true
-            }
-        }
-
-        let transport = StoppingTransport()
-        let client = ACPClient { transport.write($0) }
-        transport.client = client
-        let store = AntigravityItemStore()
-        let session = AntigravitySession(
-            tabID: UUID(), taskID: UUID(), client: client, itemStore: store, catalogStore: AntigravityCatalogStore()
-        )
-        defer { cleanup(session) }
-        store.bind(tabID: session.tabID, sessionID: "sess_saved")
-        store.recordUserMessage(tabID: session.tabID, blocks: [.text("Saved question")])
-        var hasStopped = false
-        transport.onNewSession = {
-            session.stop()
-            hasStopped = true
-        }
-
-        session.start(workingDirectory: "/tmp/stop-on-replacement", resumeSessionID: "sess_saved")
-        try await waitUntil { hasStopped }
-        for _ in 0..<20 { await Task.yield() }
-
-        #expect(store.transcript(forTab: session.tabID)?.messages.map(\.blocks) == [[.markdown("Saved question")]])
-    }
-
-    /// A live tab whose first process uses `knobs`, and whose later ones share
-    /// its conversations but reject `failingMethods`.
-    @MainActor private final class ReopenedTab {
-        let task: WorkTask
-        let tab: TaskTab
-        let session: AntigravitySession
-        private let context: ModelContext
-        private let folder: URL
-        private let previousFactory = ACPClient.debugClientFactory
-
-        init(knobs: FakeACPKnobs, failingMethods: Set<String> = []) throws {
-            folder = FileManager.default.temporaryDirectory
-                .appending(path: "plume-agy-restart-\(UUID().uuidString)")
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            context = ModelContext(try ModelContainer(
-                for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),
-                configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
-            ))
-            task = TaskStore.createTask(in: context, siblings: [])
-            tab = try #require(task.tabs.first)
-            tab.provider = .antigravity
-            tab.transport = .headless
-            tab.workingDirectoryPath = folder.path
-
-            ACPClient.debugClientFactory = { FakeACPBackend.makeClient(knobs: knobs) }
-            AgentLauncher.launch(blocks: [], task: task, tab: tab, resumeSessionID: nil)
-            session = try #require(
-                AgentSessionManager.shared.existingSession(for: tab.id) as? AntigravitySession
-            )
-            var laterKnobs = knobs
-            laterKnobs.failingMethods = failingMethods
-            let seeded = FakeACPServer.SeededSession(
-                id: "sess_fake_1",
-                cwd: folder.path,
-                history: [.init(userText: "Long turn", assistantText: "Stopped")]
-            )
-            ACPClient.debugClientFactory = {
-                FakeACPBackend.makeClient(knobs: laterKnobs, seededSessions: [seeded])
-            }
-        }
-
-        var current: AntigravitySession? {
-            AgentSessionManager.shared.existingSession(for: tab.id) as? AntigravitySession
-        }
-
-        var hasSettled: Bool { current?.isReady == true || current?.hasExited == true }
-
-        /// Reopens the tab's conversation with no session left to inherit from.
-        func launchAgain() {
-            AgentSessionManager.shared.closeSession(for: tab.id)
-            AgentLauncher.launch(blocks: [], task: task, tab: tab, resumeSessionID: tab.agentSessionID)
-        }
-
-        func shows(_ text: String) -> Bool {
-            AntigravityItemStore.shared.transcript(forTab: tab.id)?.messages.contains {
-                $0.role == .user && $0.blocks == [.markdown(text)]
-            } == true
-        }
-
-        func cleanUp() {
-            ACPClient.debugClientFactory = previousFactory
-            AgentSessionManager.shared.closeSession(for: tab.id)
-            AntigravityItemStore.shared.forget(tabID: tab.id)
-            AntigravityCatalogStore.shared.forget(tabID: tab.id)
-            StatusEngine.shared.forget(tabID: tab.id, taskID: task.id)
-            TabDirectoryStore.shared.forget(tabID: tab.id)
-            TitleStore.shared.beginNewConversation(forTab: tab.id)
-            DraftStore.shared.setDraft("", forTab: tab.id)
-            try? FileManager.default.removeItem(at: folder)
-        }
-    }
-
     @Test func sessionTracksBackgroundWorkAcrossTurnAndClearsOnNotificationAndStop() async throws {
         @MainActor final class BackgroundWorkTransport {
             weak var client: ACPClient?
@@ -3380,6 +3210,876 @@ struct AntigravitySessionTests {
         session.stop()
         #expect(sharedTracker.inFlight(tabID: session.tabID).isEmpty)
         #expect(!sharedTracker.tabsWithBackgroundTasks.contains { $0.tabID == session.tabID })
+    }
+
+    // MARK: - Linked folders & restart when idle
+
+    @Test func handshakeForwardsAdditionalDirectoriesOnlyWhenCapabilityAdvertised() async throws {
+        @MainActor final class RecordingTransport {
+            let advertiseAdditionalDirs: Bool
+            let loadSession: Bool
+            let supportsResume: Bool
+            weak var client: ACPClient?
+            var recordedParams: [(method: String, params: JSONValue)] = []
+
+            init(advertiseAdditionalDirs: Bool, loadSession: Bool = true, supportsResume: Bool = true) {
+                self.advertiseAdditionalDirs = advertiseAdditionalDirs
+                self.loadSession = loadSession
+                self.supportsResume = supportsResume
+            }
+
+            func write(_ line: String) -> Bool {
+                guard case .serverRequest(let id, let method, let params)? = ACPRPC.decode(line: line) else {
+                    return true
+                }
+                recordedParams.append((method, params))
+                switch method {
+                case "initialize":
+                    var sessionCaps: [String: JSONValue] = [:]
+                    if supportsResume { sessionCaps["resume"] = .object([:]) }
+                    if advertiseAdditionalDirs { sessionCaps["additionalDirectories"] = .object([:]) }
+                    let reply = ACPRPC.encodeResponse(id: id, result: .object([
+                        "protocolVersion": .number(1),
+                        "agentCapabilities": .object([
+                            "loadSession": .bool(loadSession),
+                            "sessionCapabilities": .object(sessionCaps)
+                        ])
+                    ]))!
+                    Task { @MainActor [weak self] in self?.client?.receive(line: reply) }
+                case "session/new", "session/load", "session/resume":
+                    let sessionID = params["sessionId"]?.stringValue ?? "sess_dirs_1"
+                    let reply = ACPRPC.encodeResponse(id: id, result: .object([
+                        "sessionId": .string(sessionID)
+                    ]))!
+                    Task { @MainActor [weak self] in self?.client?.receive(line: reply) }
+                default:
+                    let err = ACPRPC.encodeError(id: id, code: -32601, message: "Unexpected \(method)")!
+                    Task { @MainActor [weak self] in self?.client?.receive(line: err) }
+                }
+                return true
+            }
+        }
+
+        // 1. session/new with capability advertised normalizes & drops workingDirectory.
+        do {
+            let transport = RecordingTransport(advertiseAdditionalDirs: true)
+            let client = ACPClient { transport.write($0) }
+            transport.client = client
+            let session = AntigravitySession(
+                tabID: UUID(),
+                taskID: UUID(),
+                client: client,
+                itemStore: AntigravityItemStore(),
+                catalogStore: AntigravityCatalogStore()
+            )
+            defer { cleanup(session) }
+
+            session.start(
+                workingDirectory: "/tmp/repo",
+                additionalDirectories: ["/tmp/repo", "/tmp/extra/", "/tmp/extra"]
+            )
+            try await waitUntil { session.isReady }
+
+            #expect(session.agentCapabilities.supportsAdditionalDirectories)
+            #expect(session.launchAdditionalDirectories == ["/tmp/extra"])
+            let newCall = try #require(transport.recordedParams.first { $0.method == "session/new" })
+            #expect(newCall.params["additionalDirectories"] == .array([.string("/tmp/extra")]))
+        }
+
+        // 2. session/load with capability advertised passes additionalDirectories.
+        do {
+            let transport = RecordingTransport(advertiseAdditionalDirs: true, loadSession: true)
+            let client = ACPClient { transport.write($0) }
+            transport.client = client
+            let session = AntigravitySession(
+                tabID: UUID(),
+                taskID: UUID(),
+                client: client,
+                itemStore: AntigravityItemStore(),
+                catalogStore: AntigravityCatalogStore()
+            )
+            defer { cleanup(session) }
+
+            session.start(
+                workingDirectory: "/tmp/repo",
+                resumeSessionID: "sess_existing",
+                additionalDirectories: ["/tmp/a", "/tmp/b"]
+            )
+            try await waitUntil { session.isReady }
+
+            let loadCall = try #require(transport.recordedParams.first { $0.method == "session/load" })
+            #expect(loadCall.params["additionalDirectories"] == .array([.string("/tmp/a"), .string("/tmp/b")]))
+        }
+
+        // 3. session/resume with capability advertised passes additionalDirectories.
+        do {
+            let transport = RecordingTransport(advertiseAdditionalDirs: true, loadSession: false, supportsResume: true)
+            let client = ACPClient { transport.write($0) }
+            transport.client = client
+            let session = AntigravitySession(
+                tabID: UUID(),
+                taskID: UUID(),
+                client: client,
+                itemStore: AntigravityItemStore(),
+                catalogStore: AntigravityCatalogStore()
+            )
+            defer { cleanup(session) }
+
+            session.start(
+                workingDirectory: "/tmp/repo",
+                resumeSessionID: "sess_existing",
+                additionalDirectories: ["/tmp/a"]
+            )
+            try await waitUntil { session.isReady }
+
+            let resumeCall = try #require(transport.recordedParams.first { $0.method == "session/resume" })
+            #expect(resumeCall.params["additionalDirectories"] == .array([.string("/tmp/a")]))
+        }
+
+        // 4. Without capability, additionalDirectories is recorded locally but omitted from RPC params.
+        do {
+            let transport = RecordingTransport(advertiseAdditionalDirs: false)
+            let client = ACPClient { transport.write($0) }
+            transport.client = client
+            let session = AntigravitySession(
+                tabID: UUID(),
+                taskID: UUID(),
+                client: client,
+                itemStore: AntigravityItemStore(),
+                catalogStore: AntigravityCatalogStore()
+            )
+            defer { cleanup(session) }
+
+            session.start(workingDirectory: "/tmp/repo", additionalDirectories: ["/tmp/extra"])
+            try await waitUntil { session.isReady }
+
+            #expect(!session.agentCapabilities.supportsAdditionalDirectories)
+            #expect(session.launchAdditionalDirectories == ["/tmp/extra"])
+            let newCall = try #require(transport.recordedParams.first { $0.method == "session/new" })
+            #expect(newCall.params["additionalDirectories"] == nil)
+        }
+    }
+
+    @Test func restartWhenIdleFiresImmediatelyWhenIdleAndDefersWhileWorking() async throws {
+        // 1. Idle session restarts immediately.
+        do {
+            let (session, _) = makeSession(knobs: FakeACPKnobs(scenario: .default))
+            defer { cleanup(session) }
+            session.start(workingDirectory: "/tmp/idle-restart")
+            try await waitUntil { session.isReady }
+
+            var restarts = 0
+            session.restartWhenIdle { restarts += 1; return true }
+            #expect(restarts == 1)
+            #expect(!session.isRestartPending)
+        }
+
+        // 2. Busy session defers until end_turn and keeps queued messages for the new process.
+        do {
+            let (session, _) = makeSession(knobs: FakeACPKnobs(scenario: .permissions))
+            defer { cleanup(session) }
+            session.start(workingDirectory: "/tmp/busy-restart")
+            try await waitUntil { session.isReady }
+
+            session.submit(text: "Run tests")
+            try await waitUntil { !session.pendingPermissions.isEmpty }
+            #expect(session.restartBlockers == [.turn])
+
+            var restarts = 0
+            session.restartWhenIdle { restarts += 1; return true }
+            #expect(session.isRestartPending)
+            #expect(restarts == 0)
+
+            // Queue a follow-up while busy; the restart must fire before flushing it.
+            #expect(session.submit(blocks: [.text("Follow up")]) == .queued)
+
+            let permission = try #require(session.pendingPermissions.first)
+            session.resolve(permission, with: .allow(updatedInput: permission.input))
+            try await waitUntil { !session.isWorking }
+
+            #expect(restarts == 1)
+            #expect(!session.isRestartPending)
+            #expect(session.queuedMessages == [[.text("Follow up")]])
+        }
+
+        // 3. Busy session also fires pending restart on cancelled turn.
+        do {
+            let (session, _) = makeSession(knobs: FakeACPKnobs(scenario: .permissions))
+            defer { cleanup(session) }
+            session.start(workingDirectory: "/tmp/cancel-restart")
+            try await waitUntil { session.isReady }
+
+            session.submit(text: "Run tests")
+            try await waitUntil { !session.pendingPermissions.isEmpty }
+
+            var restarts = 0
+            session.restartWhenIdle { restarts += 1; return true }
+            #expect(restarts == 0)
+
+            session.interrupt()
+            try await waitUntil { !session.isWorking }
+
+            #expect(restarts == 1)
+            #expect(!session.isRestartPending)
+        }
+
+        // 4. Cancelling pending restart lets queued messages run on the current process.
+        do {
+            let (session, _) = makeSession(knobs: FakeACPKnobs(scenario: .permissions))
+            defer { cleanup(session) }
+            session.start(workingDirectory: "/tmp/revert-restart")
+            try await waitUntil { session.isReady }
+
+            session.submit(text: "Run tests")
+            try await waitUntil { !session.pendingPermissions.isEmpty }
+
+            var restarts = 0
+            session.restartWhenIdle { restarts += 1; return true }
+            #expect(session.isRestartPending)
+
+            session.cancelPendingRestart()
+            #expect(!session.isRestartPending)
+
+            let permission = try #require(session.pendingPermissions.first)
+            session.resolve(permission, with: .allow(updatedInput: permission.input))
+            try await waitUntil { !session.isWorking }
+
+            #expect(restarts == 0)
+        }
+    }
+
+    @Test func restartWhenIdleWaitsForSubagentsAndSupportsRestartNow() async throws {
+        let tracker = BackgroundTaskTracker()
+        let engine = StatusEngine(backgroundTasks: tracker)
+        let client = FakeACPBackend.makeClient(knobs: FakeACPKnobs(scenario: .default))
+        let session = AntigravitySession(
+            tabID: UUID(),
+            taskID: UUID(),
+            client: client,
+            itemStore: AntigravityItemStore(),
+            catalogStore: AntigravityCatalogStore(),
+            statusEngine: engine,
+            backgroundTasks: tracker
+        )
+        engine.register(tabID: session.tabID, taskID: session.taskID)
+        defer {
+            cleanup(session)
+            engine.forget(tabID: session.tabID, taskID: session.taskID)
+        }
+
+        session.start(workingDirectory: "/tmp/subagent-restart")
+        try await waitUntil { session.isReady }
+
+        engine.setSubagentActivity(tabID: session.tabID, working: true)
+        var restarts = 0
+        session.restartWhenIdle { restarts += 1; return true }
+        #expect(restarts == 0)
+        #expect(session.isRestartPending)
+        #expect(session.restartBlockers == [.subagents])
+        #expect(AdditionalDirectoryStore.canRestartNow(session))
+
+        engine.setSubagentActivity(tabID: session.tabID, working: false)
+        try await waitUntil { restarts == 1 }
+        #expect(!session.isRestartPending)
+    }
+
+    @Test func stopForRestartQueuesGapMessagesWithoutMarkingExited() async throws {
+        let (session, _) = makeSession(knobs: FakeACPKnobs(scenario: .default))
+        defer { cleanup(session) }
+        session.start(workingDirectory: "/tmp/stop-for-restart")
+        try await waitUntil { session.isReady }
+
+        _ = session.stopForRestart()
+        #expect(session.isRestarting)
+        #expect(!session.hasExited)
+
+        let delivery = session.submit(blocks: [.text("sent in gap")])
+        #expect(delivery == .queued)
+        #expect(session.queuedMessages == [[.text("sent in gap")]])
+    }
+
+    @Test func additionalDirectoryStoreRestartsAntigravitySessionAndCancelsWhenReverted() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("plume-agy-dirs-\(UUID().uuidString)", isDirectory: true)
+        let extraDir = tempRoot.appendingPathComponent("extra", isDirectory: true)
+        try FileManager.default.createDirectory(at: extraDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let task = WorkTask(title: "Antigravity dirs", orderIndex: 0)
+        let tab = TaskTab(kind: .agent, orderIndex: 0, task: task)
+        task.tabs = [tab]
+        tab.provider = .antigravity
+        tab.transport = .headless
+        tab.workingDirectoryPath = tempRoot.path
+
+        let prevFactory = ACPClient.debugClientFactory
+        defer {
+            ACPClient.debugClientFactory = prevFactory
+            AgentSessionManager.shared.closeSession(for: tab.id)
+            AntigravityItemStore.shared.forget(tabID: tab.id)
+            AntigravityCatalogStore.shared.forget(tabID: tab.id)
+            StatusEngine.shared.forget(tabID: tab.id, taskID: task.id)
+            TabDirectoryStore.shared.forget(tabID: tab.id)
+        }
+
+        // 1. Busy session: adding sets isRestartPending, removing back cancels it.
+        do {
+            let busySession = AntigravitySession(
+                tabID: tab.id,
+                taskID: task.id,
+                client: FakeACPBackend.makeClient(knobs: FakeACPKnobs(scenario: .permissions))
+            )
+            AgentSessionManager.shared.debugHold(busySession)
+            busySession.start(workingDirectory: tempRoot.path) { tab.agentSessionID = $0 }
+            try await waitUntil { busySession.isReady }
+
+            busySession.submit(text: "Run command")
+            try await waitUntil { !busySession.pendingPermissions.isEmpty }
+
+            let scratchName = "plume-agy-dirs-test-\(UUID().uuidString)"
+            let defaults = ScratchDefaults.make(suiteName: scratchName)!
+            defer { ScratchDefaults.remove(scratchName) }
+
+            await AdditionalDirectoryStore.add([extraDir.path], to: tab, history: defaults)
+            #expect(busySession.isRestartPending)
+            #expect(!AdditionalDirectoryStore.canRestartNow(busySession))
+
+            AdditionalDirectoryStore.remove(extraDir.path, from: tab)
+            #expect(!busySession.isRestartPending)
+            AgentSessionManager.shared.closeSession(for: tab.id)
+        }
+
+        // 2. Idle session: adding restarts via AgentLauncher.restartHeadless, preserving sessionID and passing the new folder.
+        do {
+            let seeded = FakeACPServer.SeededSession(id: "sess_keep_id", cwd: tempRoot.path)
+            ACPClient.debugClientFactory = {
+                FakeACPBackend.makeClient(knobs: FakeACPKnobs(scenario: .default), seededSessions: [seeded])
+            }
+            let initialSession = AntigravitySession(
+                tabID: tab.id,
+                taskID: task.id,
+                client: FakeACPBackend.makeClient(knobs: FakeACPKnobs(scenario: .default), seededSessions: [seeded])
+            )
+            AgentSessionManager.shared.debugHold(initialSession)
+            initialSession.start(workingDirectory: tempRoot.path, resumeSessionID: "sess_keep_id") {
+                tab.agentSessionID = $0
+            }
+            try await waitUntil { initialSession.isReady }
+            #expect(tab.agentSessionID == "sess_keep_id")
+
+            let scratchName = "plume-agy-dirs-restart-\(UUID().uuidString)"
+            let defaults = ScratchDefaults.make(suiteName: scratchName)!
+            defer { ScratchDefaults.remove(scratchName) }
+
+            await AdditionalDirectoryStore.add([extraDir.path], to: tab, history: defaults)
+            try await waitUntil {
+                guard let current = AgentSessionManager.shared.existingSession(for: tab.id) as? AntigravitySession else {
+                    return false
+                }
+                return current !== initialSession && current.isReady
+            }
+
+            let restarted = try #require(AgentSessionManager.shared.existingSession(for: tab.id) as? AntigravitySession)
+            #expect(restarted !== initialSession)
+            #expect(restarted.sessionID == "sess_keep_id")
+            #expect(restarted.launchAdditionalDirectories == [AdditionalDirectories.normalized(extraDir.path)!])
+        }
+    }
+
+    @Test func promptRPCErrorWithPendingRestartPreservesParentDrivenOutcome() async throws {
+        @MainActor final class DeferredPromptErrorTransport {
+            weak var client: ACPClient?
+            var pendingPromptID: ACPRPC.RequestID?
+
+            func write(_ line: String) -> Bool {
+                guard case .serverRequest(let id, let method, _)? = ACPRPC.decode(line: line) else {
+                    return true
+                }
+                switch method {
+                case "initialize":
+                    let reply = ACPRPC.encodeResponse(id: id, result: .object([
+                        "protocolVersion": .number(1),
+                        "agentCapabilities": .object([
+                            "loadSession": .bool(true),
+                            "sessionCapabilities": .object(["additionalDirectories": .object([:])])
+                        ])
+                    ]))!
+                    Task { @MainActor [weak self] in self?.client?.receive(line: reply) }
+                case "session/new":
+                    let reply = ACPRPC.encodeResponse(id: id, result: .object([
+                        "sessionId": .string("sess_err_restart")
+                    ]))!
+                    Task { @MainActor [weak self] in self?.client?.receive(line: reply) }
+                case "session/prompt":
+                    pendingPromptID = id
+                default:
+                    let err = ACPRPC.encodeError(id: id, code: -32601, message: "Unexpected \(method)")!
+                    Task { @MainActor [weak self] in self?.client?.receive(line: err) }
+                }
+                return true
+            }
+
+            func failPendingPrompt(message: String) {
+                guard let id = pendingPromptID else { return }
+                pendingPromptID = nil
+                let err = ACPRPC.encodeError(id: id, code: -32000, message: message)!
+                client?.receive(line: err)
+            }
+        }
+
+        let transport = DeferredPromptErrorTransport()
+        let client = ACPClient { transport.write($0) }
+        transport.client = client
+        let session = AntigravitySession(
+            tabID: UUID(),
+            taskID: UUID(),
+            client: client,
+            itemStore: AntigravityItemStore(),
+            catalogStore: AntigravityCatalogStore()
+        )
+        defer { cleanup(session) }
+
+        var outcomes: [AgentTurnOutcome] = []
+        var returnedHosts: [HostMessage] = []
+        session.onTurnFinished = { outcomes.append($0) }
+        session.onHostMessagesReturned = { messages, _ in returnedHosts += messages }
+
+        session.start(workingDirectory: "/tmp/err-restart")
+        try await waitUntil { session.isReady }
+
+        let brief = HostMessage(
+            display: [.text("Parent brief")],
+            wire: [.text("Parent brief")],
+            origin: .fromParent(text: "Parent brief")
+        )
+        #expect(session.submit(QueuedMessage(parts: [.host(brief)])) == .sent)
+        try await waitUntil { session.isWorking && transport.pendingPromptID != nil }
+
+        var restarts = 0
+        session.restartWhenIdle {
+            restarts += 1
+            _ = session.stopForRestart()
+            return true
+        }
+        #expect(session.isRestartPending)
+        #expect(restarts == 0)
+
+        transport.failPendingPrompt(message: "Simulated prompt RPC error")
+        try await waitUntil { !outcomes.isEmpty }
+
+        #expect(restarts == 1)
+        #expect(session.isRestarting)
+        #expect(!session.isRestartPending)
+        #expect(returnedHosts.isEmpty)
+        let outcome = try #require(outcomes.first)
+        #expect(outcome.isError)
+        #expect(outcome.isHostDriven)
+        #expect(outcome.isParentDriven)
+        #expect(outcome.text == "Simulated prompt RPC error")
+    }
+
+    @Test func undeliveredPromptFailureFiresPendingRestartBeforeReentrantHostReturn() async throws {
+        @MainActor final class RefusingPromptTransport {
+            weak var client: ACPClient?
+            var promptWriteAttempts = 0
+
+            func write(_ line: String) -> Bool {
+                guard case .serverRequest(let id, let method, _)? = ACPRPC.decode(line: line) else {
+                    return true
+                }
+                switch method {
+                case "initialize":
+                    let reply = ACPRPC.encodeResponse(id: id, result: .object([
+                        "protocolVersion": .number(1),
+                        "agentCapabilities": .object([
+                            "loadSession": .bool(true),
+                            "sessionCapabilities": .object(["additionalDirectories": .object([:])])
+                        ])
+                    ]))!
+                    Task { @MainActor [weak self] in self?.client?.receive(line: reply) }
+                    return true
+                case "session/new":
+                    let reply = ACPRPC.encodeResponse(id: id, result: .object([
+                        "sessionId": .string("sess_undelivered_restart")
+                    ]))!
+                    Task { @MainActor [weak self] in self?.client?.receive(line: reply) }
+                    return true
+                case "session/prompt":
+                    promptWriteAttempts += 1
+                    return false
+                default:
+                    let err = ACPRPC.encodeError(id: id, code: -32601, message: "Unexpected \(method)")!
+                    Task { @MainActor [weak self] in self?.client?.receive(line: err) }
+                    return true
+                }
+            }
+        }
+
+        let transport = RefusingPromptTransport()
+        let client = ACPClient { transport.write($0) }
+        transport.client = client
+        let session = AntigravitySession(
+            tabID: UUID(),
+            taskID: UUID(),
+            client: client,
+            itemStore: AntigravityItemStore(),
+            catalogStore: AntigravityCatalogStore()
+        )
+        defer { cleanup(session) }
+
+        let brief = HostMessage(
+            display: [.text("Initial brief")],
+            wire: [.text("Initial brief")],
+            origin: .fromParent(text: "Initial brief")
+        )
+        let reentered = HostMessage(
+            display: [.text("Re-entered note")],
+            wire: [.text("Re-entered note")],
+            origin: .fromParent(text: "Re-entered note")
+        )
+
+        var outcomes: [AgentTurnOutcome] = []
+        var returnedHosts: [HostMessage] = []
+        var reentrantDelivery: AgentDelivery?
+        var events: [String] = []
+        session.onHostMessagesReturned = { [weak session] messages, _ in
+            returnedHosts += messages
+            events.append("returned")
+            reentrantDelivery = session?.submit(QueuedMessage(parts: [.host(reentered)]))
+        }
+        session.onTurnFinished = { outcome in
+            outcomes.append(outcome)
+            events.append("finished")
+        }
+
+        session.start(workingDirectory: "/tmp/undelivered-restart")
+        try await waitUntil { session.isReady }
+
+        #expect(session.submit(QueuedMessage(parts: [.host(brief)])) == .sent)
+        #expect(session.isWorking)
+
+        var restarts = 0
+        session.restartWhenIdle {
+            restarts += 1
+            events.append("restarted")
+            _ = session.stopForRestart()
+            return true
+        }
+        #expect(session.isRestartPending)
+        #expect(restarts == 0)
+
+        try await waitUntil { !outcomes.isEmpty }
+
+        #expect(restarts == 1)
+        #expect(session.isRestarting)
+        #expect(!session.isRestartPending)
+        #expect(transport.promptWriteAttempts == 1)
+        #expect(returnedHosts == [brief])
+        #expect(reentrantDelivery == .queued)
+        #expect(session.queue.map(\.parts) == [[.host(reentered)]])
+        #expect(events == ["restarted", "returned", "finished"])
+        let outcome = try #require(outcomes.first)
+        #expect(outcome.isError)
+        #expect(!outcome.isHostDriven)
+        #expect(!outcome.isParentDriven)
+    }
+
+    @Test func rejectedFolderChangeKeepsConversationAndHeldMessages() async throws {
+        let restart = try ReopenedTab(knobs: FakeACPKnobs(scenario: .slow), failingMethods: ["session/load"])
+        defer { restart.cleanUp() }
+        let previous = restart.session
+        try await waitUntil { previous.isReady }
+        let sessionID = try #require(previous.sessionID)
+        previous.submit(text: "Before the folder change")
+        previous.submit(text: "Held message")
+        restart.addFolder()
+        #expect(previous.isRestartPending)
+
+        try await waitUntil { restart.current !== previous && restart.hasSettled }
+        let rejected = try #require(restart.current)
+        #expect(rejected.startFailure != nil)
+        #expect(rejected.queuedMessages == [[.text("Held message")]])
+        #expect(restart.tab.agentSessionID == sessionID)
+        #expect(restart.shows("Before the folder change"))
+
+        AgentLauncher.relaunchHeadless(task: restart.task, tab: restart.tab)
+        try await waitUntil { restart.current !== rejected && restart.hasSettled }
+        #expect(restart.current?.queuedMessages == [[.text("Held message")]])
+        #expect(restart.tab.agentSessionID == sessionID)
+        #expect(restart.shows("Before the folder change"))
+
+        AgentSessionManager.shared.moveHeldMessagesToDrafts()
+        #expect(DraftStore.shared.draft(forTab: restart.tab.id) == "Held message")
+    }
+
+    @Test(arguments: ["session/load", "a crash, then session/load"])
+    func reopeningAUsedConversationNeverReplacesIt(failure: String) async throws {
+        let restart = try ReopenedTab(knobs: FakeACPKnobs(scenario: .slow), failingMethods: ["session/load"])
+        defer { restart.cleanUp() }
+        let previous = restart.session
+        try await waitUntil { previous.isReady }
+        let sessionID = try #require(previous.sessionID)
+        previous.submit(text: "Before the relaunch")
+
+        if failure == "session/load" {
+            restart.launchAgain()
+        } else {
+            previous.client.simulateExit(status: 1, stderr: "agy crashed")
+            AgentLauncher.relaunchHeadless(task: restart.task, tab: restart.tab)
+        }
+        restart.current?.submit(text: "Held message")
+        try await waitUntil { restart.current !== previous && restart.hasSettled }
+
+        let rejected = try #require(restart.current)
+        #expect(rejected.startFailure?.offersNewChat == true)
+        #expect(restart.tab.agentSessionID == sessionID)
+        #expect(restart.shows("Before the relaunch"))
+        #expect(rejected.queuedMessages == [[.text("Held message")]])
+
+        TaskStore.startNewChat(restart.tab)
+        #expect(restart.current == nil)
+        #expect(restart.tab.agentSessionID == nil)
+        #expect(DraftStore.shared.draft(forTab: restart.tab.id) == "Held message")
+    }
+
+    @Test func folderAddedWhileConnectingStillSendsTheFirstMessage() async throws {
+        let restart = try ReopenedTab(knobs: FakeACPKnobs(scenario: .slow), failingMethods: ["session/load"])
+        defer { restart.cleanUp() }
+        restart.session.submit(text: "First message")
+        restart.addFolder()
+        #expect(restart.session.isRestartPending)
+
+        try await waitUntil { restart.current !== restart.session && restart.hasSettled }
+        #expect(restart.current?.startFailure == nil)
+        #expect(restart.shows("First message"))
+        #expect(restart.current?.queuedMessages.isEmpty == true)
+    }
+
+    @Test func unusedConversationMayBeReplacedAfterARelaunch() async throws {
+        let restart = try ReopenedTab(knobs: FakeACPKnobs(scenario: .slow), failingMethods: ["session/load"])
+        defer { restart.cleanUp() }
+        try await waitUntil { restart.session.isReady }
+
+        restart.launchAgain()
+        restart.current?.submit(text: "First message")
+        try await waitUntil { restart.hasSettled }
+        #expect(restart.current?.startFailure == nil)
+        #expect(restart.shows("First message"))
+
+        let replacementID = restart.tab.agentSessionID
+        restart.launchAgain()
+        try await waitUntil { restart.hasSettled }
+        #expect(restart.current?.startFailure != nil)
+        #expect(restart.tab.agentSessionID == replacementID)
+        #expect(restart.shows("First message"))
+    }
+
+    @Test func stoppingAsTheReplacementOpensKeepsHistory() async throws {
+        @MainActor final class StoppingTransport {
+            weak var client: ACPClient?
+            var onNewSession: (() -> Void)?
+
+            func write(_ line: String) -> Bool {
+                guard case .serverRequest(let id, let method, _)? = ACPRPC.decode(line: line) else { return true }
+                Task { @MainActor [weak self] in
+                    switch method {
+                    case "initialize":
+                        self?.client?.receive(line: ACPRPC.encodeResponse(id: id, result: .object([
+                            "protocolVersion": .number(1),
+                            "agentCapabilities": .object(["loadSession": .bool(true)]),
+                        ]))!)
+                    case "session/new":
+                        self?.client?.receive(line: ACPRPC.encodeResponse(id: id, result: .object([
+                            "sessionId": .string("sess_replacement"),
+                        ]))!)
+                        self?.onNewSession?()
+                    default:
+                        self?.client?.receive(line: ACPRPC.encodeError(id: id, code: -32602, message: "Unknown session")!)
+                    }
+                }
+                return true
+            }
+        }
+
+        let transport = StoppingTransport()
+        let client = ACPClient { transport.write($0) }
+        transport.client = client
+        let store = AntigravityItemStore()
+        let session = AntigravitySession(
+            tabID: UUID(), taskID: UUID(), client: client, itemStore: store, catalogStore: AntigravityCatalogStore()
+        )
+        defer { cleanup(session) }
+        store.bind(tabID: session.tabID, sessionID: "sess_saved")
+        store.recordUserMessage(tabID: session.tabID, blocks: [.text("Saved question")])
+        var hasStopped = false
+        transport.onNewSession = {
+            session.stop()
+            hasStopped = true
+        }
+
+        session.start(workingDirectory: "/tmp/stop-on-replacement", resumeSessionID: "sess_saved")
+        try await waitUntil { hasStopped }
+        for _ in 0..<20 { await Task.yield() }
+
+        #expect(store.transcript(forTab: session.tabID)?.messages.map(\.blocks) == [[.markdown("Saved question")]])
+    }
+
+    @Test func pausedRestartDoesNotCountAsWorking() async throws {
+        let restart = try ReopenedTab(knobs: FakeACPKnobs(scenario: .slow))
+        defer { restart.cleanUp() }
+        let previous = restart.session
+        try await waitUntil { previous.isReady }
+        previous.submit(text: "Long turn")
+        try await waitUntil { restart.isStreaming }
+        let brief = HostMessage(display: [.text("Brief")], wire: [.text("Brief")], origin: .fromParent(text: "Brief"))
+        previous.submit(QueuedMessage(parts: [.host(brief), .user([.text("Paused message")])]))
+        restart.addFolder()
+        previous.interrupt()
+
+        try await waitUntil { restart.current !== previous && restart.current?.isReady == true }
+        let resumed = try #require(restart.current)
+        #expect(resumed.queue.count == 1)
+        #expect(resumed.workingSince == nil)
+    }
+
+    @Test func stopDuringPendingRestartLeavesQueuePausedInNewSession() async throws {
+        let restart = try ReopenedTab(knobs: FakeACPKnobs(scenario: .slow))
+        defer { restart.cleanUp() }
+        let previous = restart.session
+        try await waitUntil { previous.isReady }
+        previous.submit(text: "Long turn")
+        try await waitUntil { restart.isStreaming }
+        previous.submit(text: "Paused message")
+        restart.addFolder()
+        previous.interrupt()
+
+        try await waitUntil { restart.current !== previous && restart.current?.isReady == true }
+        let resumed = try #require(restart.current)
+        #expect(resumed.queuedMessages == [[.text("Paused message")]])
+        #expect(!resumed.isWorking)
+        #expect(StatusEngine.shared.status(forTab: restart.tab.id) == .awaitingReply)
+
+        resumed.submit(text: "Next message")
+        #expect(resumed.isWorking)
+        #expect(restart.shows("Next message"))
+        #expect(resumed.queuedMessages == [[.text("Paused message")]])
+    }
+
+    @Test func messageSentWhileAPausedRestartReconnectsGoesFirst() async throws {
+        let restart = try ReopenedTab(knobs: FakeACPKnobs(scenario: .slow))
+        defer { restart.cleanUp() }
+        let previous = restart.session
+        try await waitUntil { previous.isReady }
+        previous.submit(text: "Long turn")
+        try await waitUntil { restart.isStreaming }
+        previous.submit(text: "Paused message")
+        restart.addFolder()
+        previous.interrupt()
+
+        try await waitUntil { previous.isRestarting }
+        restart.current?.submit(text: "Next message")
+        try await waitUntil { restart.current !== previous && restart.current?.isWorking == true }
+        #expect(restart.shows("Next message"))
+        #expect(restart.current?.queuedMessages == [[.text("Paused message")]])
+    }
+
+    @Test func sendNowDuringPendingRestartStillMergesTheQueue() async throws {
+        let restart = try ReopenedTab(knobs: FakeACPKnobs(scenario: .slow))
+        defer { restart.cleanUp() }
+        let previous = restart.session
+        try await waitUntil { previous.isReady }
+        previous.submit(text: "Long turn")
+        try await waitUntil { restart.isStreaming }
+        previous.submit(text: "First queued")
+        previous.submit(text: "Second queued")
+        restart.addFolder()
+        previous.sendNow(appending: [])
+
+        try await waitUntil { restart.current !== previous && restart.current?.isWorking == true }
+        #expect(restart.current?.queuedMessages.isEmpty == true)
+    }
+
+    /// A live tab whose first process uses `knobs`, and whose later ones share
+    /// its conversations but reject `failingMethods`.
+    @MainActor private final class ReopenedTab {
+        let task: WorkTask
+        let tab: TaskTab
+        let session: AntigravitySession
+        private let context: ModelContext
+        private let folder: URL
+        private let previousFactory = ACPClient.debugClientFactory
+
+        init(knobs: FakeACPKnobs, failingMethods: Set<String> = []) throws {
+            folder = FileManager.default.temporaryDirectory
+                .appending(path: "plume-agy-restart-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            context = ModelContext(try ModelContainer(
+                for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),
+                configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
+            ))
+            task = TaskStore.createTask(in: context, siblings: [])
+            tab = try #require(task.tabs.first)
+            tab.provider = .antigravity
+            tab.transport = .headless
+            tab.workingDirectoryPath = folder.path
+
+            ACPClient.debugClientFactory = { FakeACPBackend.makeClient(knobs: knobs) }
+            AgentLauncher.launch(blocks: [], task: task, tab: tab, resumeSessionID: nil)
+            session = try #require(
+                AgentSessionManager.shared.existingSession(for: tab.id) as? AntigravitySession
+            )
+            var laterKnobs = knobs
+            laterKnobs.failingMethods = failingMethods
+            let seeded = FakeACPServer.SeededSession(
+                id: "sess_fake_1",
+                cwd: folder.path,
+                history: [.init(userText: "Long turn", assistantText: "Stopped")]
+            )
+            ACPClient.debugClientFactory = {
+                FakeACPBackend.makeClient(knobs: laterKnobs, seededSessions: [seeded])
+            }
+        }
+
+        var current: AntigravitySession? {
+            AgentSessionManager.shared.existingSession(for: tab.id) as? AntigravitySession
+        }
+
+        var hasSettled: Bool { current?.isReady == true || current?.hasExited == true }
+
+        /// Reopens the tab's conversation with no session left to inherit from.
+        func launchAgain() {
+            AgentSessionManager.shared.closeSession(for: tab.id)
+            AgentLauncher.launch(blocks: [], task: task, tab: tab, resumeSessionID: tab.agentSessionID)
+        }
+
+        func addFolder() {
+            tab.additionalDirectories = [folder.appending(path: "extra").path]
+            session.restartWhenIdle { [task, tab] in
+                AgentLauncher.restartHeadless(task: task, tab: tab) == .restarting
+            }
+        }
+
+        var isStreaming: Bool {
+            AntigravityItemStore.shared.transcript(forTab: tab.id)?.messages.contains { $0.role == .assistant } == true
+        }
+
+        func shows(_ text: String) -> Bool {
+            AntigravityItemStore.shared.transcript(forTab: tab.id)?.messages.contains {
+                $0.role == .user && $0.blocks == [.markdown(text)]
+            } == true
+        }
+
+        func cleanUp() {
+            ACPClient.debugClientFactory = previousFactory
+            AgentSessionManager.shared.closeSession(for: tab.id)
+            AntigravityItemStore.shared.forget(tabID: tab.id)
+            AntigravityCatalogStore.shared.forget(tabID: tab.id)
+            StatusEngine.shared.forget(tabID: tab.id, taskID: task.id)
+            TabDirectoryStore.shared.forget(tabID: tab.id)
+            TitleStore.shared.beginNewConversation(forTab: tab.id)
+            DraftStore.shared.setDraft("", forTab: tab.id)
+            try? FileManager.default.removeItem(at: folder)
+        }
     }
 
     /// Polls with no deadline: several conditions read plain test state that

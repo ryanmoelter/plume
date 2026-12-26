@@ -110,4 +110,18 @@ struct ACPCommandTests {
         #expect(ACPCommand.arguments(autoCompactOverride: "") == ["agy", "acp"])
         #expect(ACPCommand.arguments(autoCompactOverride: ".5M") == ["agy", "acp"])
     }
+
+    @Test func argumentsAppendRepeatableAddDirFlagsForNonEmptyDirectories() {
+        #expect(ACPCommand.arguments(additionalDirectories: []) == ["agy", "acp"])
+        #expect(ACPCommand.arguments(additionalDirectories: ["", "   "]) == ["agy", "acp"])
+        #expect(ACPCommand.arguments(additionalDirectories: ["/a"]) == ["agy", "acp", "--add-dir", "/a"])
+        #expect(
+            ACPCommand.arguments(additionalDirectories: ["/a", "", "/b c", "/it's here"])
+                == ["agy", "acp", "--add-dir", "/a", "--add-dir", "/b c", "--add-dir", "/it's here"]
+        )
+        #expect(
+            ACPCommand.arguments(autoCompactOverride: "300K", additionalDirectories: ["/a", "/b c"])
+                == ["env", "AGY_CLI_AUTO_COMPACT_OVERRIDE=300K", "agy", "acp", "--add-dir", "/a", "--add-dir", "/b c"]
+        )
+    }
 }

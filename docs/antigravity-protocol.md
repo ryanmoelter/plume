@@ -6,7 +6,7 @@ How Plume talks to `agy acp`. Sibling of `docs/headless-protocol.md` (Claude Cod
 
 ## Transport
 
-`agy acp` speaks newline-delimited JSON-RPC 2.0 over stdin/stdout via `AgentProcess`. `ACPCommand.arguments()` builds `["agy", "acp"]`, and `AgentProcess` wraps it in a login shell so `agy` resolves on `PATH` even when Plume launches from Finder. `ACPCommand.environment(taskID:tabID:autoCompactOverride:)` injects Plume's tab/task/socket environment variables, and when Settings ▸ Agents ▸ Antigravity (Beta) ▸ Auto-compact limit holds a valid override, sets `AGY_CLI_AUTO_COMPACT_OVERRIDE` for new sessions:
+`agy acp` speaks newline-delimited JSON-RPC 2.0 over stdin/stdout via `AgentProcess`. `ACPCommand.arguments(autoCompactOverride:additionalDirectories:)` builds `["agy", "acp"]` (appending repeatable `--add-dir <path>` flags for each non-empty linked folder), and `AgentProcess` wraps it in a login shell so `agy` resolves on `PATH` even when Plume launches from Finder. `ACPCommand.environment(taskID:tabID:autoCompactOverride:)` injects Plume's tab/task/socket environment variables, and when Settings ▸ Agents ▸ Antigravity (Beta) ▸ Auto-compact limit holds a valid override, sets `AGY_CLI_AUTO_COMPACT_OVERRIDE` for new sessions:
 
 - Percentage (`<unsigned-decimal>%`): `0 < pct <= 100` (e.g. `80%`, `75.5%`, `100%`).
 - Shorthand (`<unsigned-decimal>K`/`k` or `M`/`m`): decimal multipliers (`K` = `1_000`, `M` = `1_000_000`), floored integer in `1...4_294_967_295` (`UInt32.max`) (e.g. `300K`, `0.5M`, `1.25m`).
@@ -26,15 +26,24 @@ Envelope handling lives in `ACPRPC` and `ACPClient` (`Plume/Agent/Antigravity/`)
 
 `AntigravitySession` runs the handshake sequentially on startup:
 
-1. `initialize` — sends `protocolVersion: 1`, `clientCapabilities: {elicitation: {form: {}}}`, and `clientInfo: {name: "plume", title, version}`. Parses `agentCapabilities` (`loadSession`, `sessionCapabilities.list`, `sessionCapabilities.resume`, `promptCapabilities.image`, plus snake_case `session_capabilities` fallback).
+1. `initialize` — sends `protocolVersion: 1`, `clientCapabilities: {elicitation: {form: {}}}`, and `clientInfo: {name: "plume", title, version}`. Parses `agentCapabilities` (`loadSession`, `sessionCapabilities.list`, `sessionCapabilities.resume`, `sessionCapabilities.additionalDirectories`, `promptCapabilities.image`, plus snake_case `session_capabilities` fallback).
 2. Session open or restore:
-   - When resuming an existing `sessionID` and `loadSession` is advertised: snapshots and clears `AntigravityItemStore` (`beginReplay`), calls `session/load` (`{sessionId, cwd, mcpServers: []}`), replays streamed `user_message_chunk` / `agent_message_chunk` updates, then commits (`commitReplay`) and finishes the replayed turn. On any error or disconnect it drops the partial replay and keeps the previous history (`restoreReplay`).
+   - When resuming an existing `sessionID` and `loadSession` is advertised: snapshots and clears `AntigravityItemStore` (`beginReplay`), calls `session/load` (`{sessionId, cwd, mcpServers: [], additionalDirectories?}`), replays streamed `user_message_chunk` / `agent_message_chunk` updates, then commits (`commitReplay`) and finishes the replayed turn. On any error or disconnect it drops the partial replay and keeps the previous history (`restoreReplay`).
    - Else when resuming and `sessionCapabilities.resume` is advertised: calls `session/resume`.
-   - With no `resumeSessionID`: calls `session/new` with `{cwd, mcpServers: []}` and `_meta.antigravity.systemPrompt.append` populated from `ACPCommand.systemPromptAppend()` when Plume's bundled formatting rule exists.
-   - If `session/load` or `session/resume` fails, or the agent supports neither, Plume never replaces a conversation that has had a turn. The chat keeps its history, session ID and queued messages and shows the start failure, on a cold launch and a Reconnect alike (`keepsConversation`). Reconnect tries the same conversation again.
+   - With no `resumeSessionID`: calls `session/new` with `{cwd, mcpServers: [], additionalDirectories?}` and `_meta.antigravity.systemPrompt.append` populated from `ACPCommand.systemPromptAppend()` when Plume's bundled formatting rule exists.
+   - If `session/load` or `session/resume` fails, or the agent supports neither, Plume never replaces a conversation that has had a turn. The chat keeps its history, session ID and queued messages and shows the start failure, on a cold launch, a Reconnect and a restart alike (`keepsConversation`). Reconnect tries the same conversation again.
    - A conversation Plume opened and has sent nothing to may never have been saved by the agent, so a server error there falls back to `session/new` and the queued messages go to the new conversation. `TaskTab.unusedAgentSessionID` names such a conversation and persists across a relaunch. The first prompt clears it. A conversation from the resume picker is never unused. `discardReplayAndClear` drops the old one's cache only once `session/new` succeeds and the session is still running.
    - When the agent refuses the reload, the failure also offers Start New Chat beside Reconnect (`ChatStartFailure.offersNewChat`). It closes the dead session, drops the history and puts the queued messages back in the composer. An error that reads like a sign-in or connection problem offers only Reconnect, since a new chat would fail the same way.
+   - `additionalDirectories` is included on `session/new`, `session/load`, and `session/resume` only when `agentCapabilities.supportsAdditionalDirectories` is `true` and the normalized list (excluding `cwd`) is non-empty.
 3. Configuration hydration — parses `configOptions` (falling back to legacy `modes` / `models`), applies any launch-requested model, mode, or effort, marks `isReady = true`, and flushes queued messages.
+
+## Linked folders (`--add-dir` & restart-when-idle)
+
+`AgentProviderKind.antigravity.supportsAdditionalDirectories` is `true`, so Antigravity chats share Plume's linked-folder UI (`EmptyStateFolders`, info pane `FoldersSection`, and `/add-dir`).
+
+- **Launch & session open**: `AgentLauncher.launchAntigravityHeadless` normalizes `tab.additionalDirectories` (excluding `workingDirectory`) and passes them to `AntigravitySession.start(...)`, which records `launchAdditionalDirectories`, forwards them as repeatable `--add-dir <path>` flags via `ACPClient.start(...)` -> `ACPCommand.arguments(...)`, and sends `"additionalDirectories": [...]` in `session/new` / `session/load` / `session/resume` when `agentCapabilities.supportsAdditionalDirectories` is advertised.
+- **Mid-session edits**: ACP has no mid-session RPC or config option to mutate linked folders, so `AdditionalDirectoryStore` uses the same restart-when-idle flow as Claude Code's `HeadlessSession`. When `AdditionalDirectories.needsRestart(launched:stored:launchDirectory:)` is `true`, `AntigravitySession.restartWhenIdle(_:)` fires immediately if idle, or defers while `restartBlockers` is non-empty (in-flight handshake/turn, working subagents, or running background tasks) and retries on turn end or when blockers clear. Reverting to the launched folder set calls `cancelPendingRestart()`. `AgentLauncher.restartHeadless` stops the running process via `stopForRestart()`, waits for exit, and resumes the same `sessionID` (`session/load` / `session/resume`) with the updated linked folders and any queued messages preserved. The new session inherits whether the queue is paused and whether it goes out as one turn (`inheritQueueState`), so Stop during a pending restart still holds the queue.
+- **Rejected restart**: a restart follows the rules in Handshake. A used conversation is kept and shows the start failure; one with no turns yet, such as when a folder is added while a new chat is still connecting, may be replaced, and its first message still sends.
 
 ## Turns and streaming updates
 
@@ -200,6 +209,7 @@ Select with `PLUME_ACP_FAKE=<scenario>` (`1` is an alias for `default`; an unkno
 
 - `PLUME_ACP_FAKE=<scenario>` — enables the fake backend and selects a scenario.
 - `PLUME_ACP_FAKE_DELAY_MS=<ms>` — overrides per-frame streaming delay (defaults to `150` for `slow`, `0` for all other scenarios).
+- `PLUME_ACP_FAKE_CONNECT_DELAY_MS=<ms>` — delays the reply to `initialize`, so a chat stays connecting that long.
 - `PLUME_ACP_FAKE_FAIL=<method>[,<method>...]` — forces JSON-RPC `-32000` errors on the named method(s), e.g. `initialize`, `session/new`, `session/prompt`, `session/set_config_option`.
 
 ### Launch command

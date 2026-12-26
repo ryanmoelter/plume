@@ -20,6 +20,7 @@ nonisolated struct FakeACPServer: Sendable {
         let model: String
         let mode: String
         let thoughtLevel: String
+        let additionalDirectories: [String]
         let history: [RecordedTurn]
 
         init(
@@ -30,6 +31,7 @@ nonisolated struct FakeACPServer: Sendable {
             model: String = "gemini-4-neon",
             mode: String = "default",
             thoughtLevel: String = "medium",
+            additionalDirectories: [String] = [],
             history: [RecordedTurn] = []
         ) {
             self.id = id
@@ -39,6 +41,7 @@ nonisolated struct FakeACPServer: Sendable {
             self.model = model
             self.mode = mode
             self.thoughtLevel = thoughtLevel
+            self.additionalDirectories = additionalDirectories
             self.history = history
         }
     }
@@ -49,6 +52,7 @@ nonisolated struct FakeACPServer: Sendable {
         let systemPromptAppend: String?
         var title: String?
         var updatedAt: Date
+        var additionalDirectories: [String]
         var currentModel: String
         var currentMode: String
         var currentThoughtLevel: String
@@ -164,6 +168,7 @@ nonisolated struct FakeACPServer: Sendable {
                 systemPromptAppend: nil,
                 title: derivedTitle,
                 updatedAt: timestamp,
+                additionalDirectories: seeded.additionalDirectories,
                 currentModel: seeded.model,
                 currentMode: seeded.mode,
                 currentThoughtLevel: seeded.thoughtLevel,
@@ -283,7 +288,8 @@ nonisolated struct FakeACPServer: Sendable {
                 "loadSession": .bool(true),
                 "sessionCapabilities": .object([
                     "list": .object([:]),
-                    "resume": .object([:])
+                    "resume": .object([:]),
+                    "additionalDirectories": .object([:])
                 ]),
                 "promptCapabilities": .object([
                     "image": .bool(true),
@@ -304,6 +310,7 @@ nonisolated struct FakeACPServer: Sendable {
         let sessionID = nextSessionID()
         let cwd = params["cwd"]?.stringValue ?? ""
         let systemPromptAppend = params["_meta"]?["antigravity"]?["systemPrompt"]?["append"]?.stringValue
+        let additionalDirectories = (params["additionalDirectories"]?.arrayValue ?? []).compactMap(\.stringValue)
 
         let state = SessionState(
             id: sessionID,
@@ -311,6 +318,7 @@ nonisolated struct FakeACPServer: Sendable {
             systemPromptAppend: systemPromptAppend,
             title: nil,
             updatedAt: nextTimestamp(),
+            additionalDirectories: additionalDirectories,
             currentModel: "gemini-4-neon",
             currentMode: "default",
             currentThoughtLevel: "medium",
@@ -391,10 +399,12 @@ nonisolated struct FakeACPServer: Sendable {
 
     private mutating func handleSessionLoad(id: ACPRPC.RequestID, params: JSONValue) -> [String] {
         guard let sessionID = params["sessionId"]?.stringValue,
-              let state = sessions[sessionID]
+              var state = sessions[sessionID]
         else {
             return [encodeError(id: id, code: -32602, message: "Unknown session")]
         }
+        state.additionalDirectories = (params["additionalDirectories"]?.arrayValue ?? []).compactMap(\.stringValue)
+        sessions[sessionID] = state
 
         var lines: [String] = []
         for turn in state.history {
@@ -427,10 +437,12 @@ nonisolated struct FakeACPServer: Sendable {
 
     private mutating func handleSessionResume(id: ACPRPC.RequestID, params: JSONValue) -> [String] {
         guard let sessionID = params["sessionId"]?.stringValue,
-              let state = sessions[sessionID]
+              var state = sessions[sessionID]
         else {
             return [encodeError(id: id, code: -32602, message: "Unknown session")]
         }
+        state.additionalDirectories = (params["additionalDirectories"]?.arrayValue ?? []).compactMap(\.stringValue)
+        sessions[sessionID] = state
 
         return [encodeResponse(id: id, result: .object([
             "sessionId": .string(sessionID),

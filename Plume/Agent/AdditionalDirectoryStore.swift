@@ -1,13 +1,12 @@
 import Foundation
 
 /// Changes a tab's linked folders. Codex applies changes to the next turn;
-/// Claude Code restarts its headless session when idle.
+/// Claude Code and Antigravity restart their headless sessions when idle.
 ///
-/// Claude Code can neither add nor remove a folder mid-session, and a resume
-/// restores none, so the restart passes the whole list again. Nothing
-/// running is cut short for it: the restart waits until the session is idle
-/// (`HeadlessSession.restartBlockers`), unless the user forces it with
-/// `restartNow`.
+/// Claude Code and Antigravity can neither add nor remove a folder mid-session,
+/// and a resume restores none, so the restart passes the whole list again.
+/// Nothing running is cut short for it: the restart waits until the session is
+/// idle (`restartBlockers`), unless the user forces it with `restartNow`.
 ///
 /// The stored list keeps every folder the user adds, even the working
 /// directory. Only a launch drops the folder it starts in, so the launch and
@@ -72,11 +71,23 @@ enum AdditionalDirectoryStore {
         return session.isRestartPending && !blockers.isEmpty && blockers.allSatisfy(\.canBeCutShort)
     }
 
+    static func canRestartNow(_ session: AntigravitySession) -> Bool {
+        let blockers = session.restartBlockers
+        return session.isRestartPending && !blockers.isEmpty && blockers.allSatisfy(\.canBeCutShort)
+    }
+
     /// Applies a waiting change at once, ending whatever background work
     /// held it. A side question still waiting is failed, since the new
     /// process will never answer it. A restart that is refused changes nothing
     /// and says why.
     static func restartNow(_ tab: TaskTab) {
+        if let session = runningAntigravitySession(of: tab), canRestartNow(session), let task = tab.task {
+            switch AgentLauncher.restartHeadless(task: task, tab: tab) {
+            case .restarting, .nothingToResume: break
+            case .refused(let refusal): session.refuseRestart(refusal)
+            }
+            return
+        }
         guard let session = runningSession(of: tab), canRestartNow(session), let task = tab.task else { return }
         switch AgentLauncher.restartHeadless(task: task, tab: tab) {
         case .restarting: session.abandonUnansweredSideQuestions()
@@ -102,6 +113,7 @@ enum AdditionalDirectoryStore {
 
     private static func runningLaunchDirectory(of tab: TaskTab) -> String? {
         if let codex = runningCodexSession(of: tab) { return codex.launchDirectory }
+        if let antigravity = runningAntigravitySession(of: tab) { return antigravity.launchDirectory }
         return runningSession(of: tab)?.launchDirectory
     }
 
@@ -112,9 +124,31 @@ enum AdditionalDirectoryStore {
         return session
     }
 
+    private static func runningAntigravitySession(of tab: TaskTab) -> AntigravitySession? {
+        guard tab.provider == .antigravity, tab.transport == .headless,
+              let session = AgentSessionManager.shared.existingSession(for: tab.id) as? AntigravitySession,
+              !session.hasExited, !session.isRestarting else { return nil }
+        return session
+    }
+
     private static func applyToRunningSession(of tab: TaskTab) {
         if let codex = runningCodexSession(of: tab) {
             codex.setAdditionalDirectories(tab.additionalDirectories)
+            return
+        }
+        if let antigravity = runningAntigravitySession(of: tab) {
+            guard AdditionalDirectories.needsRestart(
+                launched: antigravity.launchAdditionalDirectories,
+                stored: tab.additionalDirectories,
+                launchDirectory: antigravity.launchDirectory
+            ) else {
+                antigravity.cancelPendingRestart()
+                return
+            }
+            antigravity.restartWhenIdle { [weak tab] in
+                guard let tab, let task = tab.task else { return false }
+                return AgentLauncher.restartHeadless(task: task, tab: tab) == .restarting
+            }
             return
         }
         guard let session = runningSession(of: tab) else { return }

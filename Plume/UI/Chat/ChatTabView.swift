@@ -420,6 +420,10 @@ struct ChatTabView: View, ThemedView {
         claudeSession.flatMap { $0.hasExited ? nil : $0 }
     }
 
+    private var liveAntigravitySession: AntigravitySession? {
+        (headlessSession as? AntigravitySession).flatMap { $0.hasExited ? nil : $0 }
+    }
+
     private var folderRowsInput: FolderRowsInput {
         if let codex = headlessSession as? CodexSession, !codex.hasExited {
             return FolderRowsInput(
@@ -427,6 +431,14 @@ struct ChatTabView: View, ThemedView {
                 launchDirectory: codex.launchDirectory,
                 added: tab.additionalDirectories,
                 launched: codex.hasPendingAdditionalDirectories ? codex.appliedAdditionalDirectories : nil
+            )
+        }
+        if let antigravity = liveAntigravitySession {
+            return FolderRowsInput(
+                workingDirectory: gitDirectory,
+                launchDirectory: antigravity.launchDirectory,
+                added: tab.additionalDirectories,
+                launched: antigravity.isRestartPending ? antigravity.launchAdditionalDirectories : nil
             )
         }
         let live = liveClaudeSession
@@ -442,6 +454,13 @@ struct ChatTabView: View, ThemedView {
         if let codex = headlessSession as? CodexSession,
            !codex.hasExited, codex.hasPendingAdditionalDirectories {
             return FolderRestartFacts(blockers: [], canRestartNow: false, appliesOnNextTurn: true)
+        }
+        if let antigravity = liveAntigravitySession, antigravity.isRestartPending {
+            return FolderRestartFacts(
+                blockers: antigravity.restartBlockers,
+                canRestartNow: AdditionalDirectoryStore.canRestartNow(antigravity),
+                hasFailed: antigravity.hasFailedRestart
+            )
         }
         guard let live = liveClaudeSession, live.isRestartPending else { return nil }
         return FolderRestartFacts(

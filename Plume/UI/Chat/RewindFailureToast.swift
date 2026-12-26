@@ -27,8 +27,13 @@ struct RestartRefusalToast: View {
     let tabID: UUID
 
     var body: some View {
-        if let session = AgentSessionManager.shared.existingSession(for: tabID) as? HeadlessSession,
+        let existing = AgentSessionManager.shared.existingSession(for: tabID)
+        if let session = existing as? HeadlessSession,
            let refusal = session.restartRefusal {
+            FailureToast(text: refusal.message, dismiss: session.dismissRestartRefusal)
+                .plumeID(AccessibilityID.restartRefusalToast, value: refusal.message)
+        } else if let session = existing as? AntigravitySession,
+                  let refusal = session.restartRefusal {
             FailureToast(text: refusal.message, dismiss: session.dismissRestartRefusal)
                 .plumeID(AccessibilityID.restartRefusalToast, value: refusal.message)
         }

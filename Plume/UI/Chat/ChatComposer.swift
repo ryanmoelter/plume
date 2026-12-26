@@ -238,19 +238,23 @@ struct ChatComposer: View, ThemedView {
         case .codex:
             return CodexComposerCommand.completions(prefix: prefix, skills: CodexSkillStore.shared.catalog(in: skillDirectory))
         case .antigravity:
-            return headlessSession?.slashCommands ?? []
+            let reported = headlessSession?.slashCommands ?? []
+            let plumeCommands = PlumeSlashCommand.commands(
+                for: .antigravity,
+                hasConversation: hasConversation,
+                hasLiveSession: headlessSession != nil,
+                reportedNames: Set(reported.map(\.name))
+            )
+            return reported + plumeCommands
         case .claudeCode:
             let remembered = commandMemory.commands(inDirectory: tabDirectories.directory(for: tab))
             let reported = headlessSession.map { $0.slashCommands.isEmpty ? remembered : $0.slashCommands } ?? remembered
-            let reportedNames = Set(reported.map(\.name))
-            let plumeCommands = PlumeSlashCommand.all.filter { command in
-                guard !reportedNames.contains(command.name) else { return false }
-                switch command.name {
-                case "btw": return hasConversation
-                case "add-dir", "cd": return true
-                default: return headlessSession != nil
-                }
-            }
+            let plumeCommands = PlumeSlashCommand.commands(
+                for: .claudeCode,
+                hasConversation: hasConversation,
+                hasLiveSession: headlessSession != nil,
+                reportedNames: Set(reported.map(\.name))
+            )
             return reported + plumeCommands
         }
     }
@@ -851,7 +855,7 @@ struct ChatComposer: View, ThemedView {
         // of, so they stay in the draft rather than reaching a new agent as
         // prose.
         if handleCodexCommand(text) { return }
-        if handOff != nil, tab.provider != .codex, PlumeSlashCommand.parse(text) != nil {
+        if handOff != nil, tab.provider != .codex, PlumeSlashCommand.parse(text, for: tab.provider) != nil {
             NSSound.beep()
             return
         }
@@ -863,7 +867,8 @@ struct ChatComposer: View, ThemedView {
         // real TUI, where `/rc` already works. And only with a session live —
         // the launch path below is a tab's first message, which has no bridge
         // to attach to, so the command is dropped rather than sent as prose.
-        if !isCommandMode, images.isEmpty, tab.provider == .claudeCode, tab.transport == .headless, let command = PlumeSlashCommand.parse(text) {
+        if !isCommandMode, images.isEmpty, tab.transport == .headless,
+           let command = PlumeSlashCommand.parse(text, for: tab.provider) {
             switch command {
             case .addDirectory(let path):
                 addDirectory(path, typed: text)
@@ -949,7 +954,9 @@ struct ChatComposer: View, ThemedView {
         }
         let text = drafts.draft(forTab: tab.id)
         var draftBlocks: [UserContentBlock] = []
-        let isPlumeCommand = tab.provider == .codex ? codexCommand(in: text) != nil : PlumeSlashCommand.parse(text) != nil
+        let isPlumeCommand = tab.provider == .codex
+            ? codexCommand(in: text) != nil
+            : PlumeSlashCommand.parse(text, for: tab.provider) != nil
         if canSend, !isCommandMode, !isPlumeCommand {
             draftBlocks = [.text(CommandModeMatcher.unescaped(expandingMentions(in: text)))]
                 + attachedImages.map { .image($0) }
