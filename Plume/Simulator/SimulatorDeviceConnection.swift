@@ -51,7 +51,7 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
             self.device = device
             self.hid = hid
         }
-        return DeviceConnectionInfo(deviceSize: size, rotation: rotation)
+        return DeviceConnectionInfo(deviceSize: size, postures: device.screens.isFoldable ? [.closed, .open] : [], rotation: rotation)
     }
 
     /// Each stream gets its own display connection, so stopping an old stream can never

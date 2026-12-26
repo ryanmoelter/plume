@@ -430,6 +430,7 @@ enum AccessibilityID {
     static let deviceRotateLeftButton = "device-rotate-left-button"
     static let deviceRotateRightButton = "device-rotate-right-button"
     static let deviceTurnFailureNotice = "device-turn-failure-notice"
+    static let deviceFoldFailureNotice = "device-fold-failure-notice"
     static let deviceFoldPostureButton = "device-fold-posture-button"
     static let deviceVolumeDownButton = "device-volume-down-button"
     static let deviceVolumeUpButton = "device-volume-up-button"
