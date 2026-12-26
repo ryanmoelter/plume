@@ -178,7 +178,7 @@ struct SimulatorHingeTests {
         for isLit in [true, false] {
             #expect(SimulatorHinge.start(last: nil, showsFolded: true, isLit: isLit) == 0)
             #expect(SimulatorHinge.start(last: nil, showsFolded: false, isLit: isLit) == 180)
-            #expect(SimulatorHinge.start(last: 72, showsFolded: false, isLit: isLit) == 72)
+            #expect(SimulatorHinge.start(last: 120, showsFolded: false, isLit: isLit) == 120)
         }
         #expect(SimulatorHinge.start(last: 0, showsFolded: false, isLit: false) == 0)
     }
