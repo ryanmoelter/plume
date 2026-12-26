@@ -151,6 +151,69 @@ struct FakeACPServerTests {
         #expect(finalResult["stopReason"] == .string("end_turn"))
     }
 
+    @Test func multiStepTurnsReportCumulativePromptUsageHigherThanContextFill() throws {
+        func lastUsageUpdate(in lines: [String]) -> JSONValue? {
+            lines.compactMap { line -> JSONValue? in
+                guard case .notification("session/update", let params)? = ACPRPC.decode(line: line) else { return nil }
+                let update = params["update"] ?? params
+                return update["sessionUpdate"] == .string("usage_update") ? update : nil
+            }.last
+        }
+
+        // Default scenario (3 LLM calls per turn across 2 turns)
+        do {
+            var server = FakeACPServer(scenario: .default)
+            _ = server.handle(line: requestLine(id: 1, method: "initialize", params: ACPRPC.initializeParams()))
+            _ = server.handle(line: requestLine(id: 2, method: "session/new", params: ACPRPC.sessionNewParams(cwd: "/tmp")))
+
+            let turn1Lines = server.handle(line: requestLine(id: 3, method: "session/prompt", params: ACPRPC.sessionPromptParams(
+                sessionID: "sess_fake_1",
+                prompt: [.object(["type": .string("text"), "text": .string("Turn 1")])]
+            )))
+            let turn1UsageUpdate = try #require(lastUsageUpdate(in: turn1Lines))
+            let turn1Used = try #require(turn1UsageUpdate["used"]?.intValue)
+            let turn1Response = ACPRPC.PromptResponse(json: try decodeResult(try #require(turn1Lines.last)))
+            #expect(turn1Used == 4_200)
+            #expect(turn1Response.totalTokens == 12_600)
+            #expect(turn1Response.inputTokens == 9_000)
+            #expect(turn1Response.outputTokens == 3_600)
+            #expect((turn1Response.totalTokens ?? 0) > turn1Used)
+
+            let turn2Lines = server.handle(line: requestLine(id: 4, method: "session/prompt", params: ACPRPC.sessionPromptParams(
+                sessionID: "sess_fake_1",
+                prompt: [.object(["type": .string("text"), "text": .string("Turn 2")])]
+            )))
+            let turn2UsageUpdate = try #require(lastUsageUpdate(in: turn2Lines))
+            let turn2Used = try #require(turn2UsageUpdate["used"]?.intValue)
+            let turn2Response = ACPRPC.PromptResponse(json: try decodeResult(try #require(turn2Lines.last)))
+            #expect(turn2Used == 8_400)
+            #expect(turn2Response.totalTokens == 25_200)
+            #expect(turn2Response.inputTokens == 21_600)
+            #expect(turn2Response.outputTokens == 3_600)
+            #expect((turn2Response.totalTokens ?? 0) > turn2Used)
+        }
+
+        // tools-and-diffs scenario (4 LLM calls in the turn)
+        do {
+            var server = FakeACPServer(scenario: .toolsAndDiffs)
+            _ = server.handle(line: requestLine(id: 1, method: "initialize", params: ACPRPC.initializeParams()))
+            _ = server.handle(line: requestLine(id: 2, method: "session/new", params: ACPRPC.sessionNewParams(cwd: "/tmp")))
+
+            let lines = server.handle(line: requestLine(id: 3, method: "session/prompt", params: ACPRPC.sessionPromptParams(
+                sessionID: "sess_fake_1",
+                prompt: [.object(["type": .string("text"), "text": .string("Refactor")])]
+            )))
+            let usageUpdate = try #require(lastUsageUpdate(in: lines))
+            let used = try #require(usageUpdate["used"]?.intValue)
+            let response = ACPRPC.PromptResponse(json: try decodeResult(try #require(lines.last)))
+            #expect(used == 4_200)
+            #expect(response.totalTokens == 16_800)
+            #expect(response.inputTokens == 12_000)
+            #expect(response.outputTokens == 4_800)
+            #expect((response.totalTokens ?? 0) > used)
+        }
+    }
+
     @Test func permissionsScenarioHandlesAllowRejectCancelAndSessionCancel() throws {
         // Allow
         do {

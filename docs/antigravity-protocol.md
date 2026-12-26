@@ -48,12 +48,14 @@ A user turn is a `session/prompt` request carrying `{sessionId, prompt: [...]}` 
 | `current_mode_update` | Updates `currentModePreset` and `permissionMode` |
 | `config_option_update`, `config_options_update` | Re-applies `SessionConfiguration` |
 | `session_info_update` | Updates tab title via `TitleStore` |
-| `usage_update` | Updates `contextUsedTokens`, `contextWindow`, and `sessionCostUSD` |
+| `usage_update` | Updates `contextUsedTokens` (from `used` / `contextUsedTokens`, current context window occupancy), `contextWindow` (`size`), and `sessionCostUSD` |
 
 When `session/prompt` resolves, `stopReason` drives state transitions:
 - `end_turn` -> `.awaitingReply`, flushes next queued message.
 - `cancelled` -> `.interrupted` (or immediately flushes a merged turn when triggered by `sendNow`).
 - `error` -> `.error`, pauses queue.
+
+`session/prompt`'s `usage` object (`inputTokens`, `outputTokens`, `totalTokens`) sums token consumption across every LLM call in the turn rather than reporting current context window occupancy, so `finishPrompt` leaves `contextUsedTokens` to `usage_update` and only reads `cost` (`sessionCostUSD`) from the prompt response.
 
 ## Permissions, Plan Approval & Interactive Questions
 

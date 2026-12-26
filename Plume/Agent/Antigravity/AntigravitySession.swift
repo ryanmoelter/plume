@@ -651,9 +651,9 @@ final class AntigravitySession: AgentSession {
     private func finishPrompt(result: JSONValue) {
         activePromptTask = nil
         let response = ACPRPC.PromptResponse(json: result)
-        if let total = response.totalTokens ?? response.inputTokens {
-            contextUsedTokens = total
-        }
+        // PromptResponse.usage sums tokens across every LLM call in the turn
+        // rather than reporting current context window occupancy; context fill
+        // comes exclusively from `usage_update` notifications.
         if let cost = response.costUSD {
             sessionCostUSD = cost
         }
@@ -1307,8 +1307,7 @@ final class AntigravitySession: AgentSession {
 
         case "usage_update":
             if let used = update["used"]?.intValue
-                ?? update["contextUsedTokens"]?.intValue
-                ?? update["totalTokens"]?.intValue {
+                ?? update["contextUsedTokens"]?.intValue {
                 contextUsedTokens = used
             }
             if let size = update["size"]?.intValue

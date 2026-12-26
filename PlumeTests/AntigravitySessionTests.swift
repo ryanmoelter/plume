@@ -2299,6 +2299,236 @@ struct AntigravitySessionTests {
         }
     }
 
+    @Test func promptResponseCumulativeUsageDoesNotOverwriteUsageUpdateContextFill() async throws {
+        @MainActor final class MultiToolUsageTransport {
+            struct TurnScript {
+                let used: Int
+                let size: Int
+                let usageUpdateCostUSD: Double?
+                let promptInputTokens: Int
+                let promptOutputTokens: Int
+                let promptTotalTokens: Int
+                let promptCostUSD: Double
+            }
+
+            let scripts: [TurnScript]
+            var turnIndex = 0
+            weak var client: ACPClient?
+
+            init(scripts: [TurnScript]) {
+                self.scripts = scripts
+            }
+
+            func write(_ line: String) -> Bool {
+                guard case .serverRequest(let id, let method, _)? = ACPRPC.decode(line: line) else {
+                    return true
+                }
+                switch method {
+                case "initialize":
+                    let reply = ACPRPC.encodeResponse(id: id, result: .object([:]))!
+                    Task { @MainActor [weak self] in self?.client?.receive(line: reply) }
+                case "session/new":
+                    let reply = ACPRPC.encodeResponse(id: id, result: .object(["sessionId": .string("sess_usage")]))!
+                    Task { @MainActor [weak self] in self?.client?.receive(line: reply) }
+                case "session/prompt":
+                    let script = scripts[turnIndex]
+                    turnIndex += 1
+                    var update: [String: JSONValue] = [
+                        "sessionUpdate": .string("usage_update"),
+                        "used": .number(Double(script.used)),
+                        "size": .number(Double(script.size))
+                    ]
+                    if let updateCost = script.usageUpdateCostUSD {
+                        update["cost"] = .object([
+                            "amount": .number(updateCost),
+                            "currency": .string("USD")
+                        ])
+                    }
+                    let usageNotif = ACPRPC.encodeNotification(
+                        method: "session/update",
+                        params: .object([
+                            "sessionId": .string("sess_usage"),
+                            "update": .object(update)
+                        ])
+                    )!
+                    let promptReply = ACPRPC.encodeResponse(id: id, result: .object([
+                        "stopReason": .string("end_turn"),
+                        "usage": .object([
+                            "inputTokens": .number(Double(script.promptInputTokens)),
+                            "outputTokens": .number(Double(script.promptOutputTokens)),
+                            "totalTokens": .number(Double(script.promptTotalTokens))
+                        ]),
+                        "cost": .object([
+                            "amount": .number(script.promptCostUSD),
+                            "currency": .string("USD")
+                        ])
+                    ]))!
+                    Task { @MainActor [weak self] in
+                        self?.client?.receive(line: usageNotif)
+                        self?.client?.receive(line: promptReply)
+                    }
+                default:
+                    break
+                }
+                return true
+            }
+        }
+
+        let transport = MultiToolUsageTransport(scripts: [
+            // Turn 1: 6-tool turn where cumulative turn tokens far exceed context window fill.
+            .init(
+                used: 48_000,
+                size: 1_000_000,
+                usageUpdateCostUSD: 0.04,
+                promptInputTokens: 290_000,
+                promptOutputTokens: 12_000,
+                promptTotalTokens: 302_000,
+                promptCostUSD: 0.11
+            ),
+            // Turn 2: context grows smoothly; prompt response cumulative sum is much larger.
+            .init(
+                used: 72_500,
+                size: 1_000_000,
+                usageUpdateCostUSD: nil,
+                promptInputTokens: 430_000,
+                promptOutputTokens: 9_000,
+                promptTotalTokens: 439_000,
+                promptCostUSD: 0.23
+            ),
+            // Turn 3: compaction drops context fill; prompt response cumulative sum must not spike it back up.
+            .init(
+                used: 19_200,
+                size: 1_000_000,
+                usageUpdateCostUSD: nil,
+                promptInputTokens: 155_000,
+                promptOutputTokens: 4_000,
+                promptTotalTokens: 159_000,
+                promptCostUSD: 0.29
+            )
+        ])
+        let client = ACPClient { transport.write($0) }
+        transport.client = client
+        let session = AntigravitySession(
+            tabID: UUID(),
+            taskID: UUID(),
+            client: client,
+            itemStore: AntigravityItemStore(),
+            catalogStore: AntigravityCatalogStore()
+        )
+        defer { cleanup(session) }
+
+        session.start(workingDirectory: "/tmp/usage-no-jump")
+        try await waitUntil { session.isReady }
+
+        // Turn 1
+        session.submit(text: "Run multi-tool investigation")
+        try await waitUntil { transport.turnIndex == 1 && !session.isWorking }
+        #expect(session.contextUsedTokens == 48_000)
+        #expect(session.contextWindow == 1_000_000)
+        #expect(session.sessionCostUSD == 0.11)
+
+        // Turn 2
+        session.submit(text: "Continue editing files")
+        try await waitUntil { transport.turnIndex == 2 && !session.isWorking }
+        #expect(session.contextUsedTokens == 72_500)
+        #expect(session.contextWindow == 1_000_000)
+        #expect(session.sessionCostUSD == 0.23)
+
+        // Turn 3 (compaction)
+        session.submit(text: "Compact and summarize")
+        try await waitUntil { transport.turnIndex == 3 && !session.isWorking }
+        #expect(session.contextUsedTokens == 19_200)
+        #expect(session.contextWindow == 1_000_000)
+        #expect(session.sessionCostUSD == 0.29)
+    }
+
+    @Test func promptResponseAndTotalTokensOnlyUsageUpdateNeverPopulateContextUsedTokens() async throws {
+        var outboundLines: [String] = []
+        var promptIDs: [ACPRPC.RequestID] = []
+        let client = ACPClient { line in
+            outboundLines.append(line)
+            if case .serverRequest(let id, "session/prompt", _)? = ACPRPC.decode(line: line) {
+                promptIDs.append(id)
+            }
+            return true
+        }
+        let session = AntigravitySession(
+            tabID: UUID(),
+            taskID: UUID(),
+            client: client,
+            itemStore: AntigravityItemStore(),
+            catalogStore: AntigravityCatalogStore()
+        )
+        defer { cleanup(session) }
+
+        session.start(workingDirectory: "/tmp/usage-no-fallback")
+        try await waitUntil { outboundLines.contains { $0.contains("initialize") } }
+        client.receive(line: ACPRPC.encodeResponse(id: .number(1), result: .object([:]))!)
+        try await waitUntil { outboundLines.contains { $0.contains("session/new") } }
+        client.receive(line: ACPRPC.encodeResponse(id: .number(2), result: .object(["sessionId": .string("sess_nofb")]))!)
+        try await waitUntil { session.isReady }
+
+        // Turn 1: no usage_update at all; prompt response has cumulative usage + cost.
+        session.submit(text: "First turn without usage_update")
+        try await waitUntil { promptIDs.count == 1 }
+        client.receive(line: ACPRPC.encodeResponse(id: promptIDs[0], result: .object([
+            "stopReason": .string("end_turn"),
+            "usage": .object([
+                "inputTokens": .number(180_000),
+                "outputTokens": .number(6_000),
+                "totalTokens": .number(186_000)
+            ]),
+            "cost": .object([
+                "amount": .number(0.09),
+                "currency": .string("USD")
+            ])
+        ]))!)
+        try await waitUntil { !session.isWorking }
+        #expect(session.contextUsedTokens == nil)
+        #expect(session.sessionCostUSD == 0.09)
+
+        // A usage_update carrying only totalTokens (no used/contextUsedTokens) does not populate contextUsedTokens.
+        client.receive(line: ACPRPC.encodeNotification(
+            method: "session/update",
+            params: .object([
+                "sessionId": .string("sess_nofb"),
+                "update": .object([
+                    "sessionUpdate": .string("usage_update"),
+                    "totalTokens": .number(250_000),
+                    "size": .number(1_000_000)
+                ])
+            ])
+        )!)
+        #expect(session.contextUsedTokens == nil)
+        #expect(session.contextWindow == 1_000_000)
+
+        // Explicit `used` populates contextUsedTokens, and a later totalTokens-only update leaves it untouched.
+        client.receive(line: ACPRPC.encodeNotification(
+            method: "session/update",
+            params: .object([
+                "sessionId": .string("sess_nofb"),
+                "update": .object([
+                    "sessionUpdate": .string("usage_update"),
+                    "used": .number(31_000),
+                    "size": .number(1_000_000)
+                ])
+            ])
+        )!)
+        #expect(session.contextUsedTokens == 31_000)
+
+        client.receive(line: ACPRPC.encodeNotification(
+            method: "session/update",
+            params: .object([
+                "sessionId": .string("sess_nofb"),
+                "update": .object([
+                    "sessionUpdate": .string("usage_update"),
+                    "totalTokens": .number(400_000)
+                ])
+            ])
+        )!)
+        #expect(session.contextUsedTokens == 31_000)
+    }
+
     /// Polls with no deadline: several conditions read plain test state that
     /// observation cannot see, and a loaded run can starve any fixed budget.
     private func waitUntil(_ condition: () -> Bool) async throws {

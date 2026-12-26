@@ -45,7 +45,7 @@ nonisolated struct FakeACPServer: Sendable {
         var currentMode: String
         var currentThoughtLevel: String
         var turnCount: Int
-        var totalTokensUsed: Int
+        var contextUsedTokens: Int
         var totalCostUSD: Double
         var history: [RecordedTurn]
     }
@@ -142,7 +142,7 @@ nonisolated struct FakeACPServer: Sendable {
                 currentMode: seeded.mode,
                 currentThoughtLevel: seeded.thoughtLevel,
                 turnCount: seeded.history.count,
-                totalTokensUsed: seeded.history.count * 4_200,
+                contextUsedTokens: seeded.history.count * 4_200,
                 totalCostUSD: Double(seeded.history.count) * 0.012,
                 history: seeded.history
             )
@@ -281,7 +281,7 @@ nonisolated struct FakeACPServer: Sendable {
             currentMode: "default",
             currentThoughtLevel: "medium",
             turnCount: 0,
-            totalTokensUsed: 0,
+            contextUsedTokens: 0,
             totalCostUSD: 0,
             history: []
         )
@@ -434,7 +434,7 @@ nonisolated struct FakeACPServer: Sendable {
 
         let userText = Self.extractPromptText(from: params["prompt"])
         state.turnCount += 1
-        state.totalTokensUsed += 4_200
+        state.contextUsedTokens += 4_200
         state.totalCostUSD += 0.012
         sessions[sessionID] = state
 
@@ -610,7 +610,7 @@ nonisolated struct FakeACPServer: Sendable {
             ])))
             if let state = sessions[turn.sessionID] {
                 frames.append(encodeUsageUpdate(sessionID: turn.sessionID, state: state))
-                frames.append(encodePromptEndTurn(id: turn.promptRequestID, state: state))
+                frames.append(encodePromptEndTurn(id: turn.promptRequestID, state: state, llmCallCount: 2))
             } else {
                 frames.append(encodeResponse(id: turn.promptRequestID, result: .object([
                     "stopReason": .string("end_turn")
@@ -650,7 +650,7 @@ nonisolated struct FakeACPServer: Sendable {
             ])))
             if let state = sessions[turn.sessionID] {
                 frames.append(encodeUsageUpdate(sessionID: turn.sessionID, state: state))
-                frames.append(encodePromptEndTurn(id: turn.promptRequestID, state: state))
+                frames.append(encodePromptEndTurn(id: turn.promptRequestID, state: state, llmCallCount: 2))
             } else {
                 frames.append(encodeResponse(id: turn.promptRequestID, result: .object([
                     "stopReason": .string("end_turn")
@@ -731,7 +731,7 @@ nonisolated struct FakeACPServer: Sendable {
             ])))
             if let state = sessions[turn.sessionID] {
                 frames.append(encodeUsageUpdate(sessionID: turn.sessionID, state: state))
-                frames.append(encodePromptEndTurn(id: turn.promptRequestID, state: state))
+                frames.append(encodePromptEndTurn(id: turn.promptRequestID, state: state, llmCallCount: 2))
             } else {
                 frames.append(encodeResponse(id: turn.promptRequestID, result: .object([
                     "stopReason": .string("end_turn")
@@ -763,7 +763,7 @@ nonisolated struct FakeACPServer: Sendable {
             ])))
             if let state = sessions[turn.sessionID] {
                 frames.append(encodeUsageUpdate(sessionID: turn.sessionID, state: state))
-                frames.append(encodePromptEndTurn(id: turn.promptRequestID, state: state))
+                frames.append(encodePromptEndTurn(id: turn.promptRequestID, state: state, llmCallCount: 2))
             } else {
                 frames.append(encodeResponse(id: turn.promptRequestID, result: .object([
                     "stopReason": .string("end_turn")
@@ -917,7 +917,7 @@ nonisolated struct FakeACPServer: Sendable {
         ])))
 
         frames.append(encodeUsageUpdate(sessionID: sessionID, state: state))
-        frames.append(encodePromptEndTurn(id: promptRequestID, state: state))
+        frames.append(encodePromptEndTurn(id: promptRequestID, state: state, llmCallCount: 3))
         return (frames, fullReply)
     }
 
@@ -1020,7 +1020,7 @@ nonisolated struct FakeACPServer: Sendable {
         ])))
 
         frames.append(encodeUsageUpdate(sessionID: sessionID, state: state))
-        frames.append(encodePromptEndTurn(id: promptRequestID, state: state))
+        frames.append(encodePromptEndTurn(id: promptRequestID, state: state, llmCallCount: 4))
         return (frames, replyText)
     }
 
@@ -1079,7 +1079,7 @@ nonisolated struct FakeACPServer: Sendable {
         ])))
 
         frames.append(encodeUsageUpdate(sessionID: sessionID, state: state))
-        frames.append(encodePromptEndTurn(id: promptRequestID, state: state))
+        frames.append(encodePromptEndTurn(id: promptRequestID, state: state, llmCallCount: 3))
         return (frames, replyText)
     }
 
@@ -1110,7 +1110,7 @@ nonisolated struct FakeACPServer: Sendable {
             ])))
         }
         frames.append(encodeUsageUpdate(sessionID: sessionID, state: state))
-        frames.append(encodePromptEndTurn(id: promptRequestID, state: state))
+        frames.append(encodePromptEndTurn(id: promptRequestID, state: state, llmCallCount: 1))
         return (frames, fullReply)
     }
 
@@ -1397,7 +1397,7 @@ nonisolated struct FakeACPServer: Sendable {
     private func encodeUsageUpdate(sessionID: String, state: SessionState) -> String {
         encodeSessionUpdate(sessionID: sessionID, update: .object([
             "sessionUpdate": .string("usage_update"),
-            "used": .number(Double(state.totalTokensUsed)),
+            "used": .number(Double(state.contextUsedTokens)),
             "size": .number(Double(Self.contextWindowSize)),
             "cost": .object([
                 "amount": .number(state.totalCostUSD),
@@ -1406,13 +1406,23 @@ nonisolated struct FakeACPServer: Sendable {
         ]))
     }
 
-    private func encodePromptEndTurn(id: ACPRPC.RequestID, state: SessionState) -> String {
-        encodeResponse(id: id, result: .object([
+    private func encodePromptEndTurn(
+        id: ACPRPC.RequestID,
+        state: SessionState,
+        llmCallCount: Int = 1
+    ) -> String {
+        let calls = max(llmCallCount, 1)
+        let perCallOutput = 1_200
+        let perCallInput = max(state.contextUsedTokens - perCallOutput, 0)
+        let turnInput = perCallInput * calls
+        let turnOutput = perCallOutput * calls
+        let turnTotal = turnInput + turnOutput
+        return encodeResponse(id: id, result: .object([
             "stopReason": .string("end_turn"),
             "usage": .object([
-                "inputTokens": .number(3_000),
-                "outputTokens": .number(1_200),
-                "totalTokens": .number(Double(state.totalTokensUsed))
+                "inputTokens": .number(Double(turnInput)),
+                "outputTokens": .number(Double(turnOutput)),
+                "totalTokens": .number(Double(turnTotal))
             ]),
             "cost": .object([
                 "amount": .number(state.totalCostUSD),

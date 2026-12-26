@@ -959,6 +959,9 @@ nonisolated enum ACPRPC {
         }
     }
 
+    /// Parsed `session/prompt` response. Token counts under `usage` are the
+    /// cumulative sum across every LLM call in that turn, not current context
+    /// window occupancy (which arrives in `usage_update` notifications).
     struct PromptResponse: Equatable, Sendable {
         let stopReason: String?
         let errorMessage: String?
