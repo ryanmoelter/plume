@@ -35,6 +35,10 @@ struct TerminalTabView: View {
             .claimsPaneFocus(isVisible: isVisible, isFocused: isFocused) {
                 session.state.requestFocus()
             }
+            // Refreshing an agent tab replaces its session. SwiftUI would keep
+            // the old session's platform view, and the new session, holding
+            // no view, would lose its process at the next unmount.
+            .id(ObjectIdentifier(session))
     }
 
     private func markBellSeen() {

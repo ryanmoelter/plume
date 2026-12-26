@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import GhosttyTerminal
+import SwiftUI
 import Testing
 @testable import Plume
 
@@ -143,5 +144,33 @@ struct TerminalSessionHostTests {
         TabDirectoryStore.shared.setDirectory("/moved", forTab: session.id)
         defer { TabDirectoryStore.shared.forget(tabID: session.id) }
         #expect(session.linkDirectory == "/moved")
+    }
+
+    /// Refreshing a tab puts a new session in the view that showed the old one.
+    @Test func aReplacedSessionGetsItsOwnViewAndTakesDrops() throws {
+        let (old, new) = (session(), session())
+        let host = NSHostingView(rootView: TerminalTabView(session: old))
+        host.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer {
+            window.contentView = nil
+            window.close()
+            new.releaseHostedView()
+        }
+        host.layoutSubtreeIfNeeded()
+        #expect(try #require(terminalView(in: host)).registeredDraggedTypes.contains(.fileURL))
+
+        old.releaseHostedView()
+        host.rootView = TerminalTabView(session: new)
+        host.layoutSubtreeIfNeeded()
+        #expect(new.isOnScreen)
+        #expect(new.isHostedInWindow)
+        #expect(try #require(terminalView(in: host)).registeredDraggedTypes.contains(.fileURL))
+    }
+
+    private func terminalView(in view: NSView) -> TerminalView? {
+        (view as? TerminalView) ?? view.subviews.lazy.compactMap(terminalView).first
     }
 }
