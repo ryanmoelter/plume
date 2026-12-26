@@ -90,6 +90,49 @@ struct FileTabTests {
         #expect(task.selectedTabID == first.id)
     }
 
+    @Test func openingBesideAnUnsplitChatSplitsRightAndKeepsTheChatShown() throws {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let chat = try #require(task.orderedTabs.first)
+
+        let shot = TaskStore.openFileTab(path: "/tmp/shot.png", in: task, besideTab: chat.id, context: context)
+        let next = TaskStore.openFileTab(path: "/tmp/next.png", in: task, besideTab: chat.id, context: context)
+
+        #expect(task.paneCount == 2)
+        #expect(chat.paneIndex == 0)
+        #expect(shot.paneIndex == 1 && next.paneIndex == 1)
+        #expect(shot.markdownPath == "/tmp/shot.png")
+        #expect(task.paneSelectedTabIDs == [chat.id, next.id])
+        #expect(task.selectedTabID == next.id)
+    }
+
+    @Test func openingBesideAChatInASplitTaskUsesTheOtherPane() throws {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let chat = try #require(task.orderedTabs.first)
+        let terminal = TaskStore.addTab(to: task, kind: .terminal, in: context)
+        TaskStore.openInSplit(chat, side: .right, in: task)
+        TaskStore.selectTab(terminal, in: task)
+
+        let shot = TaskStore.openFileTab(path: "/tmp/shot.png", in: task, besideTab: chat.id, context: context)
+
+        #expect(task.paneCount == 2)
+        #expect(chat.paneIndex == 1)
+        #expect(shot.paneIndex == 0)
+        #expect(task.selectedTabID == shot.id)
+    }
+
+    @Test func aFileAlreadyOpenStaysInItsPane() throws {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let chat = try #require(task.orderedTabs.first)
+        let open = TaskStore.openFileTab(path: "/tmp/shot.png", in: task, context: context)
+        TaskStore.selectTab(chat, in: task)
+
+        let again = TaskStore.openFileTab(path: "/tmp/shot.png", in: task, besideTab: chat.id, context: context)
+
+        #expect(again.id == open.id)
+        #expect(!task.isSplit)
+        #expect(task.selectedTabID == open.id)
+    }
+
     @Test func aMediaTabHasNothingToSaveAndClosesUnasked() async throws {
         let task = TaskStore.createTask(in: context, siblings: [])
         let tab = TaskStore.openFileTab(path: "/tmp/\(UUID()).png", in: task, context: context)
