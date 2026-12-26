@@ -204,17 +204,21 @@ enum ChatLinkOpener {
         let anchor = splitAnchor(
             for: file,
             chatTabID: chatTabID,
-            opensImagesInSplit: AppSettings.shared.opensImageLinksInSplit
+            opensImagesInSplit: AppSettings.shared.opensImageLinksInSplit,
+            opensMarkdownInSplit: AppSettings.shared.opensMarkdownLinksInSplit
         )
         return FileTabOpening.shared.open(path: file.path, besideTab: anchor)
     }
 
     /// The tab a file's new tab opens beside: the chat it was clicked in when
     /// its kind's setting is on, else nil.
-    nonisolated static func splitAnchor(for file: URL, chatTabID: UUID?, opensImagesInSplit: Bool) -> UUID? {
+    nonisolated static func splitAnchor(
+        for file: URL, chatTabID: UUID?, opensImagesInSplit: Bool, opensMarkdownInSplit: Bool
+    ) -> UUID? {
         switch FileTabContent(path: file.path) {
         case .image, .video: opensImagesInSplit ? chatTabID : nil
-        case .markdown, nil: nil
+        case .markdown: opensMarkdownInSplit ? chatTabID : nil
+        case nil: nil
         }
     }
 

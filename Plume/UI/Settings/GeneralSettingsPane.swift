@@ -136,6 +136,12 @@ struct GeneralSettingsPane: View {
                 value: settings.opensImageLinksInSplit ? "on" : "off",
                 invoke: { settings.opensImageLinksInSplit.toggle() }
             )
+            Toggle("Open markdown links in a split tab", isOn: $settings.opensMarkdownLinksInSplit)
+                .plumeID(
+                    AccessibilityID.settingsMarkdownSplitToggle,
+                    value: settings.opensMarkdownLinksInSplit ? "on" : "off",
+                    invoke: { settings.opensMarkdownLinksInSplit.toggle() }
+                )
         } header: {
             Text("Links")
         } footer: {

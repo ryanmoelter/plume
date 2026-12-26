@@ -172,25 +172,29 @@ struct FileTabTests {
         #expect(!ChatLinkOpener.opensInFileTab(directory.appending(path: "missing.png"), routesToPlume: true))
     }
 
-    @Test(arguments: [("shot.png", true), ("demo.mov", true), ("notes.md", false), ("main.swift", false)])
-    func imagesAndVideosSplitBesideTheirChatWhileTheSettingIsOn(name: String, splits: Bool) {
+    @Test(arguments: ["shot.png", "demo.mov", "notes.md", "main.swift"], [false, true])
+    func aFileSplitsBesideItsChatWhileItsKindsSettingIsOn(name: String, on: Bool) {
         let chat = UUID()
         let file = URL(fileURLWithPath: "/tmp/\(name)")
-        func anchor(on: Bool, chatTabID: UUID?) -> UUID? {
-            ChatLinkOpener.splitAnchor(for: file, chatTabID: chatTabID, opensImagesInSplit: on)
+        func anchor(images: Bool, markdown: Bool, chatTabID: UUID? = chat) -> UUID? {
+            ChatLinkOpener.splitAnchor(
+                for: file, chatTabID: chatTabID, opensImagesInSplit: images, opensMarkdownInSplit: markdown
+            )
         }
-        #expect(anchor(on: true, chatTabID: chat) == (splits ? chat : nil))
-        #expect(anchor(on: false, chatTabID: chat) == nil)
-        #expect(anchor(on: true, chatTabID: nil) == nil)
+        let isMedia = name == "shot.png" || name == "demo.mov"
+        #expect(anchor(images: on, markdown: !on) == ((isMedia && on) || (name == "notes.md" && !on) ? chat : nil))
+        #expect(anchor(images: true, markdown: true, chatTabID: nil) == nil)
     }
 
-    @Test func imageLinksSplitUntilTurnedOffAndTheChoicePersists() throws {
+    @Test(arguments: [false, true])
+    func linksSplitUntilTurnedOffAndTheChoicePersists(markdown: Bool) throws {
+        let setting = markdown ? \AppSettings.opensMarkdownLinksInSplit : \AppSettings.opensImageLinksInSplit
         let suite = "FileTabTests-\(UUID().uuidString)"
         let defaults = try #require(ScratchDefaults.make(suiteName: suite))
         let settings = AppSettings(defaults: defaults, domainName: suite)
-        #expect(settings.opensImageLinksInSplit)
-        settings.opensImageLinksInSplit = false
-        #expect(!AppSettings(defaults: defaults, domainName: suite).opensImageLinksInSplit)
+        #expect(settings[keyPath: setting])
+        settings[keyPath: setting] = false
+        #expect(!AppSettings(defaults: defaults, domainName: suite)[keyPath: setting])
     }
 
     @Test func aChatImageFromALocalFileOpensATab() {

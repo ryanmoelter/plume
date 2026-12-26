@@ -386,6 +386,7 @@ enum AccessibilityID {
     static let artifactLinkOpeningPicker = "artifact-link-opening-picker"
     static let settingsImageSplitToggle = "settings-image-split-toggle"
     static let settingsImageSplitCaption = "settings-image-split-caption"
+    static let settingsMarkdownSplitToggle = "settings-markdown-split-toggle"
     /// A VM tab's whole content; `value` is its `VMTabPhase.label`.
     static let vmTab = "vm-tab"
     static let vmSurface = "vm-surface"
