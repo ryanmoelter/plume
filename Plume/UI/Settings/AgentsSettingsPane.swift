@@ -2,6 +2,7 @@ import SwiftUI
 
 struct AgentsSettingsPane: View {
     @State private var settings = AppSettings.shared
+    @State private var agentUpdates = AgentCLIUpdates.shared
 
     private var readsClaudeUsage: Binding<Bool> {
         Binding(
@@ -27,6 +28,12 @@ struct AgentsSettingsPane: View {
                 ForEach(AgentProviderKind.allCases) { provider in
                     agentAccountRow(for: provider)
                 }
+                Button(
+                    agentUpdates.isChecking ? "Checking for Updates…" : "Check for Updates",
+                    action: agentUpdates.refresh
+                )
+                .plumeID("settings-agent-cli-refresh", invoke: agentUpdates.refresh)
+                .disabled(agentUpdates.isChecking)
             }
 
             Section("Defaults") {
@@ -184,33 +191,40 @@ struct AgentsSettingsPane: View {
             }
         }
         .formStyle(.grouped)
+        .task { agentUpdates.start() }
     }
 
     @ViewBuilder
     private func agentAccountRow(for provider: AgentProviderKind) -> some View {
-        LabeledContent {
-            switch displayedProviders {
-            case nil:
-                Text("Checking…")
-                    .foregroundStyle(.secondary)
-            case .some(let installed) where installed.contains(provider):
-                Text("Installed")
-                    .foregroundStyle(.secondary)
-            case .some:
-                Link(destination: AgentCLIInstallation.downloadURL(for: provider)) {
-                    HStack(spacing: 4) {
-                        Text("Install")
-                        Image(systemName: "arrow.up.right.square")
+        if agentUpdates.usesFakeBackend || isInstalled(provider) {
+            AgentCLIUpdateRow(
+                provider: provider,
+                title: provider.menuDisplayName,
+                state: agentUpdates.states[provider],
+                idPrefix: "settings-agent-cli",
+                onUpdate: { agentUpdates.update(provider) }
+            )
+        } else {
+            LabeledContent {
+                if displayedProviders == nil {
+                    Text("Checking…")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Link(destination: AgentCLIInstallation.downloadURL(for: provider)) {
+                        HStack(spacing: 4) {
+                            Text("Install")
+                            Image(systemName: "arrow.up.right.square")
+                        }
                     }
+                    .buttonStyle(.bordered)
+                    .plumeID("settings-install-cli", label: provider.rawValue)
                 }
-                .buttonStyle(.bordered)
-                .plumeID("settings-install-cli", label: provider.rawValue)
-            }
-        } label: {
-            Label {
-                Text(provider.menuDisplayName)
-            } icon: {
-                AgentProviderIcon(provider: provider)
+            } label: {
+                Label {
+                    Text(provider.menuDisplayName)
+                } icon: {
+                    AgentProviderIcon(provider: provider)
+                }
             }
         }
     }
