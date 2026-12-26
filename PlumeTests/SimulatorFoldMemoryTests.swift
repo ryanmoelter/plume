@@ -6,7 +6,7 @@ import XPC
 
 @testable import Plume
 
-/// Covers what Plume keeps about a foldable between streams.
+/// Covers what Plume keeps about a foldable between streams and folds, and folding one at a time.
 struct SimulatorFoldMemoryTests {
     private let udid = "6C1D7F0E-0000-4000-8000-000000000001"
     private let boot = Date(timeIntervalSince1970: 1)
@@ -18,6 +18,41 @@ struct SimulatorFoldMemoryTests {
         #expect(folds.isFolded(udid: udid.lowercased(), boot: boot) == false)
         #expect(folds.isFolded(udid: udid, boot: boot + 1) == nil)
         #expect(folds.isFolded(udid: udid, boot: nil) == nil)
+    }
+
+    @Test func theLastHingeAngleOutlivesAFoldButNotABoot() {
+        let folds = SimulatorFoldMemory()
+        folds.recordHinge(72, udid: udid, boot: boot)
+        #expect(folds.hinge(udid: udid.lowercased(), boot: boot) == 72)
+        #expect(folds.hinge(udid: udid, boot: boot + 1) == nil)
+        #expect(folds.isFolded(udid: udid, boot: boot) == nil)
+        folds.recordHinge(0, udid: udid, boot: nil)
+        #expect(folds.hinge(udid: udid, boot: boot) == 72)
+    }
+
+    @Test func foldsOfOneSimulatorNeverOverlap() async {
+        let folds = SimulatorFoldMemory()
+        let running = Mutex(0)
+        let most = Mutex(0)
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<4 {
+                group.addTask { @concurrent in
+                    folds.oneFoldAtATime(udid: udid) {
+                        let now = running.withLock { $0 += 1; return $0 }
+                        most.withLock { $0 = max($0, now) }
+                        usleep(5_000)
+                        running.withLock { $0 -= 1 }
+                    }
+                }
+            }
+        }
+        #expect(most.withLock { $0 } == 1)
+    }
+
+    @Test func aFoldOfAnotherSimulatorDoesntWait() {
+        let folds = SimulatorFoldMemory()
+        let entered = folds.oneFoldAtATime(udid: udid) { folds.oneFoldAtATime(udid: "other") { true } }
+        #expect(entered)
     }
 }
 

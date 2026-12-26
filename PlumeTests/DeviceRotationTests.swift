@@ -1,5 +1,6 @@
 import AppKit
 import EmulatorControl
+import IOKit
 import IOSurface
 import os
 import Testing
@@ -155,6 +156,51 @@ struct SimulatorFoldableScreenTests {
         #expect(!SimulatorSurfaceLight.isLit(surface))
         fill([0, 40, 0, 255])
         #expect(SimulatorSurfaceLight.isLit(surface))
+    }
+}
+
+struct SimulatorHingeTests {
+    @Test func aFoldSwingsInSmallStepsToTheEnd() {
+        let folding = SimulatorHinge.swing(from: SimulatorHinge.open, to: SimulatorHinge.closed)
+        let unfolding = SimulatorHinge.swing(from: SimulatorHinge.closed, to: SimulatorHinge.open)
+        #expect(folding.first == SimulatorHinge.open)
+        #expect(unfolding.first == SimulatorHinge.closed)
+        #expect(folding.last == SimulatorHinge.closed)
+        #expect(unfolding.last == SimulatorHinge.open)
+        #expect(folding == folding.sorted(by: >))
+        #expect(unfolding == unfolding.sorted())
+        #expect(zip(unfolding, unfolding.dropFirst()).allSatisfy { $1 - $0 < 10 })
+        #expect(SimulatorHinge.swing(from: 72, to: 60) == [72, 66, 60])
+        #expect(SimulatorHinge.swing(from: 0, to: 0) == [0])
+    }
+
+    @Test func aSwingStartsAtTheLastAngleTheGuestTook() {
+        for isLit in [true, false] {
+            #expect(SimulatorHinge.start(last: nil, showsFolded: true, isLit: isLit) == 0)
+            #expect(SimulatorHinge.start(last: nil, showsFolded: false, isLit: isLit) == 180)
+            #expect(SimulatorHinge.start(last: 72, showsFolded: false, isLit: isLit) == 72)
+        }
+        #expect(SimulatorHinge.start(last: 0, showsFolded: false, isLit: false) == 0)
+    }
+
+    @Test func aLitScreenOverrulesAnAngleAtTheOtherEnd() {
+        #expect(SimulatorHinge.start(last: 0, showsFolded: false, isLit: true) == 180)
+        #expect(SimulatorHinge.start(last: 180, showsFolded: true, isLit: true) == 0)
+    }
+
+    @Test func theHingeMessageIsDeviceHubsSliderEvent() throws {
+        let message = try SimulatorHingeMessage.make(degrees: 90)
+        #expect(xpc_dictionary_get_string(message, "featureIdentifier").map { String(cString: $0) } == SimulatorGuestService.vendorDefined.rawValue)
+        #expect(xpc_dictionary_get_string(message, "messageType").map { String(cString: $0) } == "IndigoVendorDefinedEvent")
+        let payload = try #require(xpc_dictionary_get_value(message, "payload"))
+        #expect(xpc_dictionary_get_uint64(payload, "usagePage") == 0xFF61)
+        #expect(xpc_dictionary_get_uint64(payload, "usage") == 0x5B)
+        var length = 0
+        let bytes = try #require(xpc_dictionary_get_data(payload, "data", &length))
+        let event = IOCFUnserializeWithSize(bytes, length, kCFAllocatorDefault, 0, nil) as? [String: Any]
+        #expect(event?["source"] as? String == "hinge-slider-control")
+        #expect(event?["type"] as? String == "range")
+        #expect(event?["value"] as? Double == 90)
     }
 }
 

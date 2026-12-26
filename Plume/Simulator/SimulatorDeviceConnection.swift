@@ -19,7 +19,8 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
     private let lock = NSLock()
     private var device: SimulatorDevice?
     private var hid: SimulatorHIDClient?
-    private var lastFrame: (interfaceRotation: DeviceRotation, display: UInt32?) = (.portrait, nil)
+    private var lastFrame: (interfaceRotation: DeviceRotation, isFolded: Bool?, display: UInt32?) =
+        (.portrait, nil, nil)
     private var endStream: (id: UUID, end: @Sendable (any Error) -> Void)?
 
     init(udid: String, developerDirectory: String, form: SimulatorForm?) {
@@ -97,7 +98,7 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
     }
 
     private func drew(_ frame: SimulatorFrame) {
-        lock.withLock { lastFrame = (frame.interfaceRotation, frame.display) }
+        lock.withLock { lastFrame = (frame.interfaceRotation, frame.isFolded, frame.display) }
     }
 
     private func forgetStream(_ id: UUID) {
@@ -189,6 +190,21 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
             throw DeviceConnectionError(message: "The simulator isn't connected.")
         }
         try await turns.run { try device.rotate(to: rotation) }
+    }
+
+    func posture() async -> DevicePosture? {
+        let (device, isFolded) = lock.withLock { (device, lastFrame.isFolded) }
+        if let isFolded { return DevicePosture(isFolded: isFolded) }
+        guard let device else { return nil }
+        let frame = try? await Self.offMain { try SimulatorDisplayConnection.firstFrame(of: device) }
+        return frame?.isFolded.map(DevicePosture.init(isFolded:))
+    }
+
+    func setPosture(_ posture: DevicePosture) async throws {
+        guard let device = lock.withLock({ device }) else {
+            throw DeviceConnectionError(message: "The simulator isn't connected.")
+        }
+        try await turns.run { try device.setFolded(posture == .closed) }
     }
 
     func autoRotate() async -> Bool? { nil }
