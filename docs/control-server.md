@@ -225,7 +225,7 @@ Every curve comes from `SwitchEasing`: the system's ease-in for what leaves, eas
 
 Launch variables, all `#if DEBUG`:
 
-- `PLUME_SWITCH_ANIMATION_SCALE=<factor>` (Settings ▸ Debug ▸ Switch animations ▸ Slow motion; the variable overrides the setting) stretches every switch transition and the spinner's delay, so a 20 fps recording shows the motion frame by frame. `4` is a good start. It does not stretch the readiness timeout.
+- `PLUME_SWITCH_ANIMATION_SCALE=<factor>` (Settings ▸ Debug ▸ Switch animations ▸ Slow motion; the variable overrides the setting) stretches every switch transition, the spinner's delay, the composer's chip transitions and its height ease, so a 20 fps recording shows the motion frame by frame. `4` is a good start. It does not stretch the readiness timeout.
 - `PLUME_SWITCH_READY_DELAY=<seconds>` holds back every reveal by that long after readiness, to show the spinner. A delay of 4 or more reveals at the timeout instead, which logs `switch-reveal timed out waiting for content` under the `app` category.
 - `PLUME_SWITCH_TRANSITION=off` cuts straight to the new view. Launch once with and once without it to compare `selectTask` numbers.
 - `PLUME_SWITCH_IGNORE_OCCLUSION=1` runs transitions in a window that reads occluded, so a scratch instance behind other windows can time them. Without it, such an instance gets no transitions, and no `exitFlushed` marks.
@@ -285,6 +285,15 @@ Compare `hitchMsPerSecond` first, then `overTwoPeriods` and `overFourPeriods`, t
 - `EXTRA_ENV="A=1 B=2"`: extra environment for the app.
 
 The minimap re-renders whenever the set of visible rows changes, and that cost can hide the list's own. Launch with `PLUME_NO_VISIBLE_PUBLISH=1` (`EXTRA_ENV` in the script) to stop the list publishing that set, so the minimap stays still while the list scrolls. Debug builds only.
+
+## Measuring the composer's height ease
+
+`PLUME_COMPOSER_RESIZE_LOG=<path>` logs the chat composer's geometry after every Core Animation commit to a tab-separated file (`ComposerResizeProbe`, debug builds only). Use it to check that the text holds still while the height eases, which a recording's frame rate can miss. The file starts with a `#S` row that names the columns.
+
+- An `S` row is what one run loop turn committed: the text's scroll offset (`clipY`), the top of the first line, the field's, the text view's and the panel's frames, the caret, and the turn's wall and main-thread CPU time. Every y runs down from the top of the window's content. The caret's rect stops at the edge of what the field shows, so a caret shorter than its line is partly hidden.
+- A `T` row is a display link tick, which stops while the window is off screen.
+
+`PLUME_SWITCH_ANIMATION_SCALE` stretches the ease here too.
 
 ## How it works
 

@@ -28,6 +28,7 @@ class MarkdownTextView: NSTextView {
         didSet {
             guard referenceChips != oldValue else { return }
             needsDisplay = true
+            showSelectedChips()
             if textLayoutManager?.delegate == nil { textLayoutManager?.delegate = self }
         }
     }
@@ -172,9 +173,11 @@ class MarkdownTextView: NSTextView {
         lastDecorationCost = debugDuration {
             decorations = markdownMetrics.map { self.decorations(metrics: $0, in: rect.union(visibleRect)) }
         }
-        if let decorations, let markdownMetrics {
+        if var decorations, let markdownMetrics {
+            decorations.referenceChips.removeAll { isSelected($0.range) }
             ComposerDecorations.draw(decorations, in: rect, metrics: markdownMetrics, drawsChipWashes: drawsChipWashes)
         }
+        selectedChips.needsDisplay = true
         referenceToolTips.update(decorations?.referenceChips ?? [], in: self)
         guard let placeholderText, let font = self.font else { return }
         let attributes: [NSAttributedString.Key: Any] = [
@@ -183,6 +186,38 @@ class MarkdownTextView: NSTextView {
         ]
         let origin = NSPoint(x: textContainerInset.width + 5, y: textContainerInset.height)
         placeholderText.draw(at: origin, withAttributes: attributes)
+    }
+
+    // MARK: - Selected chips
+
+    private let selectedChips = SelectedChipsView()
+    private var selectedChipRanges: [NSRange] = []
+
+    private func isSelected(_ range: NSRange) -> Bool {
+        selectedRanges.contains { NSIntersectionRange($0.rangeValue, range).length > 0 }
+    }
+
+    /// Moves the chips the selection covers between this view's background
+    /// and `selectedChips`.
+    func showSelectedChips() {
+        let ranges = referenceChips.map(\.range).filter(isSelected)
+        guard ranges != selectedChipRanges else { return }
+        needsDisplay = true
+        guard !ranges.isEmpty else {
+            selectedChipRanges = []
+            return selectedChips.removeFromSuperview()
+        }
+        // TextKit 2's lowest view paints the selection, and the ones above it the text.
+        guard let selection = subviews.first(where: { $0 !== selectedChips }) else { return }
+        selectedChipRanges = ranges
+        selectedChips.frame = bounds
+        addSubview(selectedChips, positioned: .above, relativeTo: selection)
+    }
+
+    fileprivate func drawSelectedChips(in rect: NSRect) {
+        guard let markdownMetrics else { return }
+        let chips = decorations(metrics: markdownMetrics, in: rect.union(visibleRect)).referenceChips.filter { isSelected($0.range) }
+        ComposerDecorations.draw(.init(referenceChips: chips), in: rect, metrics: markdownMetrics, drawsChipWashes: drawsChipWashes)
     }
 
     // MARK: - Markdown editing
@@ -325,6 +360,7 @@ class MarkdownTextView: NSTextView {
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting stillSelectingFlag: Bool) {
         isDragSelecting = stillSelectingFlag
         defer {
+            showSelectedChips()
             chipTransition?.selectionDidChange(selectedRanges)
             if !stillSelectingFlag { markdownCoordinator?.dragSelectionDidEnd() }
         }
@@ -371,6 +407,28 @@ class MarkdownTextView: NSTextView {
             scrollRangeToVisible(result.selection)
         }
         breakUndoCoalescing()
+    }
+}
+
+/// Draws the chips the selection covers. The selection paints over what
+/// `drawBackground` draws, in an opaque gray while the window isn't key.
+private final class SelectedChipsView: NSView {
+    init() {
+        super.init(frame: .zero)
+        autoresizingMask = [.width, .height]
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override var isFlipped: Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        (superview as? MarkdownTextView)?.drawSelectedChips(in: dirtyRect)
     }
 }
 

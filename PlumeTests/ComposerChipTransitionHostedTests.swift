@@ -92,7 +92,11 @@ struct ComposerChipTransitionHostedTests {
     }
 
     private static func alphas(_ rep: NSBitmapImageRep) -> [[CGFloat]] {
-        (0..<rep.pixelsHigh).map { y in (0..<rep.pixelsWide).map { x in rep.colorAt(x: x, y: y)?.alphaComponent ?? 0 } }
+        values(rep, \.alphaComponent)
+    }
+
+    private static func values(_ rep: NSBitmapImageRep, _ value: (NSColor) -> CGFloat) -> [[CGFloat]] {
+        (0..<rep.pixelsHigh).map { y in (0..<rep.pixelsWide).map { x in rep.colorAt(x: x, y: y).map(value) ?? 0 } }
     }
 
     @Test func aCaretEnteringAChipCapturesGlyphsAndHidesTheTextView() async throws {
@@ -111,8 +115,8 @@ struct ComposerChipTransitionHostedTests {
 
     /// The overlay's layers at their model values beside the live text
     /// view, as alpha per pixel, for the rows above `maxY`.
-    private func compareOverlay(_ harness: Harness, above maxY: CGFloat? = nil, tolerance: CGFloat = 0.5) throws -> (inked: Int, mismatched: Int) {
-        let (live, got, rect) = try renders(harness)
+    private func compareOverlay(_ harness: Harness, above maxY: CGFloat? = nil, tolerance: CGFloat = 0.5, _ value: (NSColor) -> CGFloat = \.alphaComponent) throws -> (inked: Int, mismatched: Int) {
+        let (live, got, rect) = try renders(harness, value)
         let scale = CGFloat(live[0].count) / rect.width
         let rows = maxY.map { Int((($0 - rect.minY) * scale).rounded(.down)) } ?? live.count
         var inked = 0
@@ -126,7 +130,7 @@ struct ComposerChipTransitionHostedTests {
         return (inked, mismatched)
     }
 
-    private func renders(_ harness: Harness) throws -> (live: [[CGFloat]], overlay: [[CGFloat]], rect: CGRect) {
+    private func renders(_ harness: Harness, _ value: (NSColor) -> CGFloat = \.alphaComponent) throws -> (live: [[CGFloat]], overlay: [[CGFloat]], rect: CGRect) {
         let view = harness.view
         // On whole points, which are also whole pixels of the text view.
         let rect = view.visibleRect.integral
@@ -151,7 +155,7 @@ struct ComposerChipTransitionHostedTests {
         try #require(overlay.layer).render(in: context.cgContext)
         context.flushGraphics()
 
-        return (Self.alphas(expected), Self.alphas(rendered), rect)
+        return (Self.values(expected, value), Self.values(rendered, value), rect)
     }
 
     /// At their final values the pieces draw what the live text view draws,
@@ -165,6 +169,32 @@ struct ComposerChipTransitionHostedTests {
         let (inked, mismatched) = try compareOverlay(harness)
         #expect(inked > 50)
         #expect(Double(mismatched) < Double(inked) * 0.1, "mismatched \(mismatched) of \(inked) inked pixels")
+    }
+
+    @Test func theOverlayAtRestDrawsASelectedChip() async throws {
+        let harness = try await Self.makeHarness()
+        defer { harness.close() }
+        harness.setText(Self.text, caret: (Self.text as NSString).length)
+        harness.host.layoutSubtreeIfNeeded()
+        harness.view.setSelectedRange(NSRange(location: 0, length: (Self.text as NSString).length))
+        let resolver = try #require(harness.coordinator.referenceResolver)
+        resolver.resolver.remember(
+            ResolvedMention(target: "https://linear.app/p/issue/PLUME-1", title: "Add chips", state: .linear(.started, progress: .half, colorHex: "#f2c94c")),
+            for: .linear(identifier: "PLUME-1"),
+            tabID: resolver.tabID
+        )
+        harness.coordinator.restyle()
+        try #require(harness.view.referenceChips.first?.title == "Add chips")
+        try #require(harness.transition.lastSlides != nil)
+        try #require(harness.view.selectedRange().length > 0)
+
+        // The selection is gray, so only the chip has a hue. The
+        // capture shifts the ink's hue a little, so what this checks is the wash.
+        let (inked, mismatched) = try compareOverlay(harness, tolerance: 0.15) {
+            $0.usingColorSpace(.deviceRGB).map { ($0.redComponent - $0.blueComponent) * 5 } ?? 0
+        }
+        #expect(inked > 1000)
+        #expect(Double(mismatched) < Double(inked) * 0.5, "mismatched \(mismatched) of \(inked) inked pixels")
     }
 
     /// The lines above a change are never animated, so the overlay draws

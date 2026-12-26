@@ -2,9 +2,8 @@ import AppKit
 import QuartzCore
 import os
 
-/// Animates a composer chip turning into text and back, or changing size,
-/// when the change slides along its line. Any other change, and every change
-/// with reduced motion, applies at once.
+/// Animates a composer chip turning into text and back, or changing size.
+/// Every change with reduced motion applies at once.
 /// `MarkdownTextView` and `MarkdownTextCoordinator` call it, and only the
 /// composer sets one, so a markdown tab never animates its chips.
 @MainActor
@@ -25,13 +24,18 @@ protocol ComposerChipTransitioning: AnyObject {
     func finish()
 }
 
-/// Draws a transition from two bitmaps of the text view, the one before the
-/// change and the one after, on layers in `ComposerChipTransitionOverlay`.
-/// The live text view sits underneath at its final layout, hidden until the
-/// animation ends, so the text itself is never moved by hand. A change that
-/// moves line breaks or the text's height applies at once: SwiftUI gives the
-/// composer its new height a frame or two late, so no capture would match
-/// what the composer shows.
+/// Draws a transition over the live text view, which already has its final
+/// layout, on layers in `ComposerChipTransitionOverlay`.
+///
+/// A change that keeps its line breaks slides, drawn from two bitmaps, the
+/// one before the change and the one after, with the text view hidden until
+/// the animation ends.
+///
+/// A change that moves line breaks or the text's height crossfades instead:
+/// a bitmap of the old text fades out while a mask fades the live text in.
+/// SwiftUI gives the composer its new height a frame or two late, so no
+/// bitmap could show the text after the change. It needs `fieldEdge`, whose
+/// height eases with it. Without one the change applies at once.
 @MainActor
 final class ComposerChipTransitionController: ComposerChipTransitioning {
     private weak var textView: MarkdownTextView?
@@ -44,11 +48,22 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
 
     static let duration: CFTimeInterval = 0.18
 
+    var fieldEdge: ComposerFieldEdge?
+    /// The height the composer rests at with the text as it is, or nil when
+    /// that doesn't show all of it.
+    var wholeTextHeight: () -> CGFloat? = { nil }
+
+    /// Calls back when the animations added in the current transaction end.
+    var onAnimationsEnd: (@escaping () -> Void) -> Void = { CATransaction.setCompletionBlock($0) }
+    /// Ends a transition whose completion never comes. Fires on the main queue.
+    var fallbackScheduler: any TimeoutScheduler = DispatchTimeoutScheduler(queue: .main)
+
     #if DEBUG
     /// Replaces the duration, for tests that act mid-transition.
     var durationOverride: CFTimeInterval?
     private(set) var captureCount = 0
     private(set) var lastSlides: [ComposerChipTransition.LineSlide]?
+    private(set) var lastReflow: ComposerChipTransition.Reflow?
     /// Whether the before image hid the text at each after capture.
     private(set) var coveredAtCapture: [Bool] = []
     #endif
@@ -69,6 +84,7 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         var spans: [ComposerChipTransition.ChangedSpan]
         var edit: ComposerChipTransition.Edit?
         var contentHeight: CGFloat
+        var wholeTextHeight: CGFloat?
     }
 
     private struct Pending {
@@ -86,6 +102,9 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
     /// layout already shows the new text.
     private var settledVersion: Int?
     private var running: Running?
+    /// Where the last crossfade left its tail, with the field's height then.
+    /// The next one can carry on from there while nothing has moved.
+    private var interruptedTail: (aboveBottom: CGFloat, fieldHeight: CGFloat)?
     private var nextToken = 0
 
     private struct Running {
@@ -95,6 +114,24 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         var visibleRect: CGRect
         var startTime: CFTimeInterval
         var duration: CFTimeInterval
+        var reflow: Crossfade?
+    }
+
+    private struct Crossfade {
+        /// The height the old text needs drawn, past a composer that shrank.
+        var overlayHeight: CGFloat
+        var tail: Tail?
+        /// The fade ran its course, and only the field's edge still moves.
+        var isFaded = false
+    }
+
+    /// The unchanged last lines, drawn against the field's eased edge.
+    private struct Tail {
+        /// The field's height when it stops easing.
+        var settledHeight: CGFloat
+        /// Their top now, in the text view's coordinates. The changing text
+        /// shows only above it, so the two never overlap.
+        var top: CGFloat
     }
 
     // MARK: Hooks
@@ -174,14 +211,30 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         Log.app.debug("chip-transition finish after \(elapsed, format: .fixed(precision: 3)) of \(running.duration, format: .fixed(precision: 3)) s")
         #endif
         self.running = nil
+        fieldEdge?.isCrossfading = false
+        interruptedTail = fieldEdge?.view.flatMap { edge in
+            edge.pinnedAboveBottom.map { ($0, edge.bounds.height) }
+        }
         reveal()
+        if running.reflow != nil { overlay.superview?.needsLayout = true }
     }
 
     /// The captures cover only what the composer showed, so a scroll or a
-    /// resize ends the animation.
+    /// resize ends the animation. A crossfade causes a height change itself.
     func finishIfScrolledOrResized() {
-        guard let running, textView?.enclosingScrollView?.documentVisibleRect != running.visibleRect else { return }
+        guard let running, let visible = textView?.enclosingScrollView?.documentVisibleRect, visible != running.visibleRect else { return }
+        // Resizing the composer can nudge the scroll by a fraction of a point.
+        if running.reflow != nil, abs(visible.minY - running.visibleRect.minY) < 1, abs(visible.width - running.visibleRect.width) < 0.5 { return }
         finish()
+    }
+
+    /// The overlay's frame while the text shows in `textFrame`, both in the
+    /// overlay's superview.
+    func overlayFrame(over textFrame: CGRect) -> CGRect {
+        guard let reflow = running?.reflow else { return textFrame }
+        let height = reflow.tail?.top ?? max(textFrame.height, reflow.overlayHeight)
+        let top = overlay.superview?.isFlipped == true ? textFrame.minY : textFrame.maxY - height
+        return CGRect(x: textFrame.minX, y: top, width: textFrame.width, height: height)
     }
 
     private func reveal() {
@@ -189,6 +242,8 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         CATransaction.setDisableActions(true)
         overlay.clear()
         hiddenView?.alphaValue = 1
+        hiddenView?.layer?.mask = nil
+        fieldEdge?.view?.clear()
         CATransaction.commit()
     }
 
@@ -200,6 +255,31 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
 
     private func finish(token: Int) {
         if running?.token == token { finish() }
+    }
+
+    /// Ends a crossfade that ran its course, once the field's edge has
+    /// brought the text drawn against it to where the live text is.
+    private func finishAtRest(token: Int) {
+        guard running?.token == token else { return }
+        running?.reflow?.isFaded = true
+        if let tail = running?.reflow?.tail, let edge = fieldEdge?.view,
+           abs(edge.bounds.height - tail.settledHeight) > 0.25 { return }
+        finish()
+    }
+
+    private func tailDidMove(to top: CGFloat, token: Int) {
+        guard running?.token == token else { return }
+        running?.reflow?.tail?.top = top
+        clipAboveTail()
+        guard running?.reflow?.isFaded == true else { return }
+        // Past SwiftUI's layout, which the clean-up would re-enter.
+        DispatchQueue.main.async { [weak self] in self?.finishAtRest(token: token) }
+    }
+
+    private func clipAboveTail() {
+        guard let top = running?.reflow?.tail?.top, let mask = hiddenView?.layer?.mask, let clipView = hiddenView else { return }
+        mask.bounds.size.height = top - mask.bounds.minY
+        overlay.frame = overlayFrame(over: overlay.superview?.convert(clipView.frame, from: clipView.superview) ?? overlay.frame)
     }
 
     // MARK: Capture
@@ -218,12 +298,17 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         // cover all of what it shows.
         let rect = captureRect(of: textView)
         guard rect.width > 0, rect.height > 0 else { return nil }
+        // A selection change can reach here before the text view shows the
+        // chips it covers.
+        textView.showSelectedChips()
         let geometry = readGeometry(in: textView, rect: rect, ranges: spans.map(\.old))
         guard geometry.spans.contains(where: { $0.startLine != nil || $0.endLine != nil }),
               let capture = capture(textView, rect)
         else { return nil }
-        let unwashed = spans.contains(where: \.keepsChip) ? captureUnwashed(textView, rect) : nil
-        return Before(capture: capture, unwashed: unwashed, geometry: geometry, spans: spans, edit: edit, contentHeight: contentHeight(of: textView))
+        // A selection would show over a wash that slides beneath the capture.
+        let slidesWashes = textView.selectedRange().length == 0 && spans.contains(where: \.keepsChip)
+        let unwashed = slidesWashes ? captureUnwashed(textView, rect) : nil
+        return Before(capture: capture, unwashed: unwashed, geometry: geometry, spans: spans, edit: edit, contentHeight: contentHeight(of: textView), wholeTextHeight: wholeTextHeight())
     }
 
     /// What the text view shows, out to whole pixels of its own. A composer
@@ -329,8 +414,9 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         let startTime = CACurrentMediaTime()
         let visible = captureRect(of: textView)
         guard visible.width > 0, visible.height > 0,
-              let scrollView = textView.enclosingScrollView,
-              abs(contentHeight(of: textView) - before.contentHeight) < 0.5,
+              let scrollView = textView.enclosingScrollView
+        else { return }
+        guard abs(contentHeight(of: textView) - before.contentHeight) < 0.5,
               let lines = ComposerChipTransition.slides(
                   old: before.geometry,
                   new: readGeometry(in: textView, rect: visible, ranges: before.spans.map(\.new)),
@@ -341,7 +427,7 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
                   // Descenders draw one device pixel below the line.
                   overhang: 1 / before.capture.scale
               )
-        else { return }
+        else { return crossfade(from: before, in: textView, visible: visible, startTime: startTime) }
         cover(textView, with: before.capture)
         guard let after = captureAfter(textView, visible) else { return reveal() }
         let afterUnwashed = before.unwashed == nil ? nil : captureUnwashed(textView, visible)
@@ -357,7 +443,7 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         let token = nextToken
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        CATransaction.setCompletionBlock { [weak self] in self?.finish(token: token) }
+        onAnimationsEnd { [weak self] in self?.finish(token: token) }
         overlay.clear()
         let animator = PieceAnimator(
             duration: duration,
@@ -386,9 +472,132 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         )
         // The completion block may never run if the window stops drawing, and
         // a text view left hidden would hide the draft.
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.25) { [weak self] in
-            self?.finish(token: token)
+        scheduleFallback(after: duration, token: token)
+    }
+
+    private func scheduleFallback(after duration: CFTimeInterval, token: Int) {
+        _ = fallbackScheduler.schedule(after: .seconds(duration) + Self.fallbackDelay) { [weak self] in
+            MainActor.assumeIsolated { self?.finish(token: token) }
         }
+    }
+
+    static let fallbackDelay: Duration = .milliseconds(250)
+
+    private func crossfade(from before: Before, in textView: MarkdownTextView, visible: CGRect, startTime: CFTimeInterval) {
+        guard let fieldEdge, fieldEdge.eases, let edge = fieldEdge.view,
+              let scrollView = textView.enclosingScrollView, let clipLayer = hiddenView?.layer
+        else { return }
+        let shown = readGeometry(in: textView, rect: before.capture.rect, ranges: before.spans.map(\.new))
+        guard abs(contentHeight(of: textView) - before.contentHeight) >= 0.5
+            || !ComposerChipTransition.sameLineBreaks(before.geometry, shown, edit: before.edit)
+        else { return }
+        let scale = before.capture.scale
+        // The new lines can reach past a composer that hasn't grown yet.
+        var newRect = visible
+        newRect.size.height = max(visible.height, contentHeight(of: textView) + textView.textContainerOrigin.y)
+        let heights = before.wholeTextHeight.flatMap { old in wholeTextHeight().map { (old: old, new: $0) } }
+        let isAtRest = heights.map { abs(edge.bounds.height - $0.old) < 0.5 } ?? false
+        let geometry = readGeometry(in: textView, rect: newRect, ranges: before.spans.map(\.new))
+        func plan(movesTail: Bool) -> ComposerChipTransition.Reflow? {
+            ComposerChipTransition.reflow(
+                old: before.geometry,
+                new: geometry,
+                edit: before.edit,
+                visibleRect: before.capture.rect,
+                overhang: 1 / scale,
+                movesTail: movesTail
+            )
+        }
+        func aboveBottom(_ tail: ComposerChipTransition.Tail, from height: CGFloat) -> CGFloat {
+            height - textView.convert(tail.old, to: edge).minY
+        }
+        guard var reflow = plan(movesTail: heights != nil) else { return }
+        // Mid-ease the live tail isn't against the edge, so only one that was
+        // already drawn there can stay.
+        if let heights, let tail = reflow.tail, !isAtRest {
+            let continues = interruptedTail.map {
+                $0.fieldHeight == edge.bounds.height && abs($0.aboveBottom - aboveBottom(tail, from: heights.old)) < 0.5
+            } ?? false
+            if !continues { reflow = plan(movesTail: false) ?? reflow }
+        }
+        var duration = ComposerHeightMotion.crossfadeDuration * SwitchTransitionStyle.slowFactor
+        #if DEBUG
+        if let durationOverride { duration = durationOverride }
+        lastReflow = reflow
+        Log.app.debug("chip-transition crossfade")
+        #endif
+
+        func snapped(_ rect: CGRect) -> CGRect {
+            func snap(_ value: CGFloat) -> CGFloat { (value * scale).rounded() / scale }
+            let origin = CGPoint(x: snap(rect.minX), y: snap(rect.minY))
+            return CGRect(origin: origin, size: CGSize(width: snap(rect.maxX) - origin.x, height: snap(rect.maxY) - origin.y))
+        }
+        nextToken += 1
+        let token = nextToken
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        onAnimationsEnd { [weak self] in self?.finishAtRest(token: token) }
+        overlay.clear()
+        overlay.content.position = textView.convert(NSPoint.zero, to: overlay)
+        let animator = PieceAnimator(
+            duration: duration,
+            beginTime: overlay.content.convertTime(startTime, from: nil),
+            layer: overlay.content,
+            before: before.capture,
+            after: before.capture,
+            unwashed: nil,
+            washColors: [],
+            washCornerRadius: 0
+        )
+        for region in reflow.fadingOut { animator.fadeOut(snapped(region)) }
+
+        let everything = visible.insetBy(dx: -1000, dy: -10000)
+        let mask = CALayer()
+        mask.anchorPoint = .zero
+        mask.bounds = everything
+        mask.position = everything.origin
+        mask.masksToBounds = true
+        let fadingIn = reflow.fadingIn.map(snapped)
+        for region in fadingIn { animator.fadeIn(region, in: mask) }
+        var holes = fadingIn
+        var tail: Tail?
+        if let heights, let moved = reflow.tail, let piece = animator.piece(before.capture, snapped(moved.old)) {
+            // Both views keep their distance through the ease.
+            let offset = textView.convert(NSPoint.zero, to: edge).y
+            piece.frame = textView.convert(piece.frame, to: edge)
+            edge.pin(piece, aboveBottom: aboveBottom(moved, from: heights.old))
+            // The mask hides the caret along with the live last lines.
+            textView.updateInsertionPointStateAndRestartTimer(true)
+            if let caret = textView.subviews.lazy.compactMap({ $0 as? NSTextInsertionIndicator }).first,
+               !caret.isHidden, caret.frame.minY >= moved.newTop - 1 {
+                edge.pinCopy(of: caret, belowTop: caret.frame.minY - moved.newTop)
+            }
+            tail = Tail(settledHeight: heights.new, top: piece.frame.minY - offset)
+            holes.append(snapped(CGRect(x: everything.minX, y: moved.newTop, width: everything.width, height: everything.maxY - moved.newTop)))
+            edge.onMove = { [weak self] top in self?.tailDidMove(to: top - offset, token: token) }
+        }
+        for region in ComposerChipTransition.baseRects(in: everything, excluding: holes.map {
+            CGRect(x: $0.minX, y: $0.minY, width: everything.maxX - $0.minX, height: $0.height)
+        }) {
+            mask.addSublayer(animator.opaque(region))
+        }
+        clipLayer.mask = mask
+        running = Running(
+            token: token,
+            selection: textView.selectedRanges.map(\.rangeValue),
+            visibleRect: scrollView.documentVisibleRect,
+            startTime: startTime,
+            duration: duration,
+            reflow: Crossfade(
+                overlayHeight: before.capture.rect.maxY - visible.minY,
+                tail: tail
+            )
+        )
+        fieldEdge.isCrossfading = true
+        clipAboveTail()
+        CATransaction.commit()
+        overlay.superview?.needsLayout = true
+        scheduleFallback(after: duration, token: token)
     }
 
     /// Bottom to top.
@@ -489,6 +698,38 @@ private struct PieceAnimator {
         animation.fillMode = .backwards
         animation.timingFunction = timing
         layer.add(animation, forKey: keyPath)
+    }
+
+    /// Fades with the height's progress. The two fades of a crossfade add up
+    /// to one throughout, so text is never brighter than at either end, and
+    /// two texts never both show in full.
+    private func fade(_ layer: CALayer, isAppearing: Bool) {
+        let animation = CAKeyframeAnimation(keyPath: "opacity")
+        animation.values = ComposerHeightMotion.crossfadeProgress.map { isAppearing ? $0 : 1 - $0 }
+        animation.duration = duration
+        animation.beginTime = beginTime
+        animation.fillMode = .backwards
+        layer.add(animation, forKey: "opacity")
+    }
+
+    func fadeOut(_ region: CGRect) {
+        guard let piece = piece(before, region) else { return }
+        piece.opacity = 0
+        fade(piece, isAppearing: false)
+        add(piece)
+    }
+
+    func fadeIn(_ region: CGRect, in mask: CALayer) {
+        let layer = opaque(region)
+        fade(layer, isAppearing: true)
+        mask.addSublayer(layer)
+    }
+
+    func opaque(_ region: CGRect) -> CALayer {
+        let layer = CALayer()
+        layer.backgroundColor = .black
+        layer.frame = region
+        return layer
     }
 
     /// Both crops sit in a clip that moves and resizes from the chip's old

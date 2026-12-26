@@ -5,7 +5,8 @@ import Testing
 @testable import Plume
 
 /// Which chip changes animate, and how: a change that keeps every line break
-/// slides the rest of its line, and anything else doesn't animate.
+/// slides the rest of its line, and one that moves a line break crossfades
+/// the text that changed.
 struct ComposerChipTransitionTests {
     typealias T = ComposerChipTransition
 
@@ -198,6 +199,59 @@ struct ComposerChipTransitionTests {
         }
         #expect(try hole(on: 0)?.maxY == 16)
         #expect(try hole(on: 1)?.maxY == 32.5)
+    }
+
+    // MARK: reflow
+
+    private func reflow(_ old: T.Geometry, _ new: T.Geometry, movesTail: Bool = true) -> T.Reflow? {
+        T.reflow(old: old, new: new, edit: nil, visibleRect: visible, movesTail: movesTail)
+    }
+
+    /// The first line is plain, the second holds the span, and the last is plain.
+    private var chipOnOneLine: T.Geometry {
+        T.Geometry(lines: [line(0, start: 0), line(1, start: 20, length: 40), line(2, start: 60)], spans: [span(50, 120, line: 1)])
+    }
+
+    /// The same text with the span wrapped onto a third line.
+    private var textOnTwoLines: T.Geometry {
+        T.Geometry(
+            lines: [line(0, start: 0), line(1, start: 20), line(2, start: 40), line(3, start: 60)],
+            spans: [span(50, 90, line: 1, endLine: 2)]
+        )
+    }
+
+    @Test func theSameLineBreaksDoNotReflow() {
+        #expect(reflow(chipOnOneLine, chipOnOneLine) == nil)
+    }
+
+    @Test func aWrappingChipFadesOnlyFromWhereItStarts() throws {
+        let change = try #require(reflow(chipOnOneLine, textOnTwoLines))
+        #expect(change.fadingOut == [CGRect(x: 50, y: 16, width: 250, height: 16)])
+        #expect(change.fadingIn == [CGRect(x: 50, y: 16, width: 250, height: 16), CGRect(x: 0, y: 32, width: 300, height: 16)])
+        #expect(change.tail == T.Tail(old: CGRect(x: 0, y: 32, width: 300, height: 16), newTop: 48))
+    }
+
+    @Test func anUnwrappingChipMovesTheLastLinesUp() throws {
+        let change = try #require(reflow(textOnTwoLines, chipOnOneLine))
+        #expect(change.fadingIn == [CGRect(x: 50, y: 16, width: 250, height: 16)])
+        #expect(change.tail == T.Tail(old: CGRect(x: 0, y: 48, width: 300, height: 16), newTop: 32))
+    }
+
+    @Test func lastLinesThatCannotMoveCrossfade() throws {
+        let change = try #require(reflow(chipOnOneLine, textOnTwoLines, movesTail: false))
+        #expect(change.tail == nil)
+        #expect(change.fadingOut.last == CGRect(x: 0, y: 32, width: 300, height: 16))
+        #expect(change.fadingIn.last == CGRect(x: 0, y: 48, width: 300, height: 16))
+    }
+
+    /// A paragraph can rewrap and keep its line count, so nothing below moves.
+    @Test func linesBelowARewrapOfTheSameHeightStayLive() throws {
+        let old = T.Geometry(lines: [line(0, start: 0), line(1, start: 20), line(2, start: 40)], spans: [span(50, 80)])
+        let new = T.Geometry(lines: [line(0, start: 0, length: 16), line(1, start: 16, length: 24), line(2, start: 40)], spans: [span(50, 120)])
+        let change = try #require(reflow(old, new))
+        #expect(change.tail == nil)
+        #expect(change.fadingOut == [CGRect(x: 50, y: 0, width: 250, height: 16), CGRect(x: 0, y: 16, width: 300, height: 16)])
+        #expect(change.fadingIn == change.fadingOut)
     }
 
     @Test func baseRectsLeaveTheHolesOut() {

@@ -930,6 +930,9 @@ struct ChatTabView: View, ThemedView {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: claudeSession?.turnRecovery.autoContinueAt)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
             panelHeight = height
+            #if DEBUG
+            ComposerResizeProbe.shared.panelHeightDidChange()
+            #endif
             ChatPanelHeights.record(height, forTab: tab.id)
         }
         // A queued run is retired by the session taking its text off the
