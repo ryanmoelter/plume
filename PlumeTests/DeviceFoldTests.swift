@@ -232,7 +232,7 @@ struct SimulatorFoldTests {
         #expect(session.slowFold == nil)
     }
 
-    @Test func reconnectingDuringASlowFoldEndsItsProgress() async {
+    @Test func reconnectingDuringASlowFoldEndsItsProgress() async throws {
         let connection = FoldableConnection(postures: [.closed, .open], posture: .closed)
         let sleeper = ManualSleeper()
         let session = await connectedSimulator(to: connection, sink: sink, slowFoldSleep: { await sleeper.sleep($0) })
@@ -246,13 +246,18 @@ struct SimulatorFoldTests {
         #expect(session.slowFold == .open)
 
         session.locate()
-        await waitUntil { session.state == .connected }
+        await waitUntil { session.state == .connected && session.isStreaming && session.posture == .closed }
         #expect(session.state == .connected)
         #expect(session.slowFold == nil)
+        #expect(session.posture == .closed)
+        // A fold still pending would ignore the frame's posture.
+        try connection.show(.open)
+        await waitUntil { sink.presented.count == 1 }
+        #expect(session.posture == .open)
         answer.finish()
         for _ in 0..<100 { await Task.yield() }
         #expect(session.slowFold == nil)
-        #expect(session.posture == .closed)
+        #expect(session.posture == .open)
     }
 
     @Test func aLatePostureReadThatCantTellKeepsTheFramesPosture() async throws {

@@ -188,6 +188,12 @@ struct SimulatorHingeTests {
         #expect(SimulatorHinge.start(last: 180, showsFolded: true, isLit: true) == 0)
     }
 
+    @Test func onlyALitOldScreenFailsAFold() {
+        #expect(SimulatorFoldOutcome.after(swapped: { true }, isLit: { Issue.record("asked"); return true }) == .folded)
+        #expect(SimulatorFoldOutcome.after(swapped: { false }, isLit: { false }) == .assumed)
+        #expect(SimulatorFoldOutcome.after(swapped: { false }, isLit: { true }) == .stuck)
+    }
+
     @Test func theHingeMessageIsDeviceHubsSliderEvent() throws {
         let message = try SimulatorHingeMessage.make(degrees: 90)
         #expect(xpc_dictionary_get_string(message, "featureIdentifier").map { String(cString: $0) } == SimulatorGuestService.vendorDefined.rawValue)
