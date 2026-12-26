@@ -239,7 +239,8 @@ struct ComposerSettings {
                 return permissionPresets.first(where: { $0.id == raw })
                     ?? AgentPermissionPreset(id: raw, label: raw)
             }
-            if let configured = defaults.antigravityMode {
+            let hasResumeID = tab.agentSessionID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            if !tab.isChildSession, !hasResumeID, let configured = defaults.antigravityMode {
                 return permissionPresets.first(where: { $0.id == configured.id })
                     ?? configured
             }

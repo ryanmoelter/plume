@@ -221,9 +221,10 @@ final class AppSettings {
         self.defaultCodexCollaborationMode = defaults.string(forKey: Key.defaultCodexCollaborationModeRaw)
             .flatMap(CodexCollaborationMode.init(rawValue:)) ?? .default
 
-        self.defaultAntigravityModeRaw = defaults.string(
-            forKey: Key.defaultAntigravityModeRaw
-        ) ?? AgentPermissionPreset.antigravityDefault.id
+        let storedAntigravityMode = defaults.string(forKey: Key.defaultAntigravityModeRaw)
+        self.defaultAntigravityModeRaw = AgentPermissionPreset.antigravityPresets
+            .first { $0.id == storedAntigravityMode }?.id
+            ?? AgentPermissionPreset.antigravityDefault.id
 
         self.antigravityAutoCompactOverride = defaults.string(forKey: Key.antigravityAutoCompactOverride) ?? ""
 

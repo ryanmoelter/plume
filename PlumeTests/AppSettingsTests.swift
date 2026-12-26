@@ -227,10 +227,14 @@ struct AppSettingsTests {
         #expect(reloadedAccept.defaultAntigravityModePreset == .antigravityAcceptEdits)
 
         defaults.set("unknown-mode", forKey: "defaultAntigravityModeRaw")
-        #expect(AppSettings(defaults: defaults).defaultAntigravityModePreset == .antigravityDefault)
+        let reloadedUnknown = AppSettings(defaults: defaults)
+        #expect(reloadedUnknown.defaultAntigravityModeRaw == AgentPermissionPreset.antigravityDefault.id)
+        #expect(reloadedUnknown.defaultAntigravityModePreset == .antigravityDefault)
 
         defaults.set("", forKey: "defaultAntigravityModeRaw")
-        #expect(AppSettings(defaults: defaults).defaultAntigravityModePreset == .antigravityDefault)
+        let reloadedEmpty = AppSettings(defaults: defaults)
+        #expect(reloadedEmpty.defaultAntigravityModeRaw == AgentPermissionPreset.antigravityDefault.id)
+        #expect(reloadedEmpty.defaultAntigravityModePreset == .antigravityDefault)
     }
 
     @Test func antigravityAutoCompactOverrideDefaultsEmptyPersistsAndValidates() {

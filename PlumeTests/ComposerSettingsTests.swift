@@ -371,6 +371,35 @@ struct ComposerSettingsTests {
         #expect(switchedState.permissionPreset == .antigravityPlan)
     }
 
+    @Test func antigravityDormantResumedAndChildTabsIgnoreNewTabModeDefault() {
+        let suite = "ComposerSettingsTests.antigravityModeGate.\(UUID().uuidString)"
+        let userDefaults = ScratchDefaults.make(suiteName: suite)!
+        let appSettings = AppSettings(defaults: userDefaults, domainName: "", initialAccentPaletteSlot: { nil })
+        appSettings.defaultAntigravityModeRaw = AgentPermissionPreset.antigravityPlan.id
+
+        // Dormant resumed tab with no stored mode ignores the new-tab default.
+        let resumedTab = makeTab()
+        resumedTab.provider = .antigravity
+        resumedTab.agentSessionID = "sess_existing"
+        let resumedState = ComposerSettings(
+            session: nil,
+            tab: resumedTab,
+            defaults: .resolved(task: nil, settings: appSettings)
+        )
+        #expect(resumedState.permissionPreset == .antigravityDefault)
+
+        // Child tab with no stored mode ignores the new-tab default (matches AgentLauncher).
+        let childTab = makeTab()
+        childTab.provider = .antigravity
+        childTab.parentTabID = UUID()
+        let childState = ComposerSettings(
+            session: nil,
+            tab: childTab,
+            defaults: .resolved(task: nil, settings: appSettings)
+        )
+        #expect(childState.permissionPreset == .antigravityDefault)
+    }
+
     @Test func cycleProviderIncludesAntigravity() {
         let tab = makeTab()
         let state = makeSettings(session: nil, tab: tab)
