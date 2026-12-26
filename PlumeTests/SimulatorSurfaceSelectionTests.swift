@@ -48,6 +48,20 @@ struct SimulatorSurfaceSelectionTests {
         }
     }
 
+    @Test func aFoldableWithOnlyADarkScreenGuesses() {
+        let surfaces = [inner, none]
+        #expect(SimulatorSurfaceSelector.select(from: surfaces, nativeSizes: [cover, inner]) == .init(index: 0, basis: .guessed))
+        #expect(SimulatorSurfaceSelector.select(from: surfaces, nativeSizes: [cover, inner], last: 0) == .init(index: 0, basis: .remembered))
+        #expect(SimulatorSurfaceSelector.select(from: surfaces, nativeSizes: [cover, inner], isLit: { $0 == 0 }) == .init(index: 0))
+    }
+
+    @Test func aSurfaceThatIsNoScreenHasNoPosture() {
+        let screens = [SimulatorScreen(size: cover), SimulatorScreen(size: inner)]
+        #expect(screens.isFolded(showing: cover) == true)
+        #expect(screens.isFolded(showing: inner) == false)
+        #expect(screens.isFolded(showing: presentation) == nil)
+    }
+
     @Test func aFoldStateNamesItsSurface() {
         let screens = [SimulatorScreen(size: cover), SimulatorScreen(size: inner)]
         #expect(screens.index(in: [presentation, inner, cover], whenFolded: false) == 1)
