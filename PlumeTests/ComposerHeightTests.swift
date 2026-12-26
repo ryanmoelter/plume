@@ -313,9 +313,9 @@ struct ComposerHeightTests {
     /// AppKit rounds the text view's height up while the field is between
     /// pixels, as it is through an ease. A text view taller than its text
     /// scrolls by the difference and shows a scroller.
-    @Test(arguments: [0.1, 0.25, 0.6, 0.9])
-    func layingOutBetweenPixelsNeverMakesTheTextScroll(offset: CGFloat) async throws {
-        let harness = try await Harness("one\ntwo\nthree")
+    @Test(arguments: [0.1, 0.25, 0.6, 0.9], [false, true])
+    func layingOutBetweenPixelsNeverMakesTheTextScroll(offset: CGFloat, isNonRetina: Bool) async throws {
+        let harness = try await Harness("one\ntwo\nthree", isNonRetina: isNonRetina)
         defer { harness.close() }
         let origin = harness.host.frame.origin
         harness.host.setFrameOrigin(NSPoint(x: origin.x, y: origin.y + offset))

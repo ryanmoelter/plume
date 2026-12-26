@@ -366,6 +366,19 @@ final class FileImageScrollView: NSScrollView {
     }
 }
 
+extension NSImage {
+    /// The largest representation's own pixels. An `NSImage(cgImage:size:)`
+    /// reports `pixelsWide` as its points times the display's scale.
+    var decodedPixelSize: CGSize {
+        let sizes = representations.map { representation in
+            representation.cgImage(forProposedRect: nil, context: nil, hints: nil)
+                .map { CGSize(width: $0.width, height: $0.height) }
+                ?? CGSize(width: representation.pixelsWide, height: representation.pixelsHigh)
+        }
+        return sizes.max { $0.width * $0.height < $1.width * $1.height } ?? size
+    }
+}
+
 /// Keeps an image smaller than the tab in its middle.
 private final class CenteringClipView: NSClipView {
     override func constrainBoundsRect(_ proposed: NSRect) -> NSRect {
@@ -428,7 +441,7 @@ private final class FileImageDocumentView: NSView {
 
     func show(_ image: NSImage, isAnimated: Bool) {
         self.image = image
-        pixelSize = image.representations.first.map { CGSize(width: $0.pixelsWide, height: $0.pixelsHigh) } ?? image.size
+        pixelSize = image.decodedPixelSize
         if isAnimated {
             still.layer?.contents = nil
             let view = animation ?? PausingImageView(frame: bounds)

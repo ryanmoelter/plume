@@ -39,7 +39,7 @@ struct FileMediaDocumentTests {
 
     private static func pixelWidth(_ document: FileMediaDocument) -> Int? {
         guard case .image(let image, _) = document.phase else { return nil }
-        return image.representations.map(\.pixelsWide).max()
+        return image.representations.compactMap { $0.cgImage(forProposedRect: nil, context: nil, hints: nil)?.width }.max()
     }
 
     /// Wider than the 1600 pixels the chat downsamples to.
@@ -74,6 +74,27 @@ struct FileMediaDocumentTests {
             #expect(document.phase.naturalSize == CGSize(width: 200, height: 100))
             #expect(Self.pixelWidth(document) == 400)
         }
+    }
+
+    /// The sizes in points are far from the pixels, so no display scale can
+    /// turn one into the other.
+    @Test func anImagesPixelSizeIgnoresItsSizeInPoints() throws {
+        func image(_ width: Int, _ height: Int) throws -> CGImage {
+            try #require(CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )?.makeImage())
+        }
+        let single = NSImage(cgImage: try image(400, 200), size: NSSize(width: 50, height: 25))
+        #expect(single.decodedPixelSize == CGSize(width: 400, height: 200))
+
+        let several = NSImage(size: NSSize(width: 16, height: 16))
+        for side in [32, 512, 64] {
+            several.addRepresentation(NSBitmapImageRep(cgImage: try image(side, side)))
+        }
+        #expect(several.decodedPixelSize == CGSize(width: 512, height: 512))
+
+        #expect(NSImage(size: NSSize(width: 30, height: 20)).decodedPixelSize == CGSize(width: 30, height: 20))
     }
 
     @Test func anAnimationAnSVGAndAVideoLoad() async throws {

@@ -147,7 +147,9 @@ struct ControlHierarchyTests {
         try await settle(window)
         let wasActive = NSApp.isActive
 
-        await SyntheticClick.perform(at: CGPoint(x: 100, y: 25), in: window)
+        // SwiftUI drops a tap held past about 0.75s, which a busy main thread
+        // can stretch any hold into.
+        await SyntheticClick.perform(at: CGPoint(x: 100, y: 25), in: window, hold: .zero)
         #expect(taps.log == ["bottom"])
         #expect(wasActive || !NSApp.isActive)
     }

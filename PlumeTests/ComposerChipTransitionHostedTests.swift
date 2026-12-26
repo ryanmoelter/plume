@@ -76,6 +76,7 @@ struct ComposerChipTransitionHostedTests {
         coordinator.referencePalette = ReferenceChipPalette(colors: Palette(colorScheme: .dark, definitions: nil), colorScheme: .dark, linearStrategy: .themePalette)
         host.layoutSubtreeIfNeeded()
         window.makeFirstResponder(view)
+        host.chipTransition.reducesMotionOverride = false
         host.chipTransition.durationOverride = 30
         try await Task.sleep(for: .milliseconds(50))
         return Harness(window: window, host: host, coordinator: coordinator, box: box)
