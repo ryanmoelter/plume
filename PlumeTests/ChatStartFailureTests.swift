@@ -4,6 +4,20 @@ import Testing
 /// A chat that never started reports the process's own last stderr line, or a
 /// bare exit status when even that is missing. A clean exit reports nothing.
 struct ChatStartFailureTests {
+    @Test(arguments: [
+        ("Authentication required", true), ("Your sign-in has expired", true), ("Connection reset by peer", true),
+        ("Unknown session sess_1", false), ("Conversation not found", false),
+    ])
+    func tellsASignInOrConnectionProblemFromALostConversation(error: String, expected: Bool) {
+        #expect(ChatStartFailure.isSignInOrConnectionProblem(error) == expected)
+    }
+
+    @Test(arguments: [AgentProviderKind.claudeCode, .codex])
+    func otherProvidersNeverOfferANewChatBesideReconnect(provider: AgentProviderKind) {
+        let failure = ChatStartFailure.classify(error: "Unknown session", exitStatus: 1, provider: provider)
+        #expect(failure?.offersNewChat == false)
+    }
+
     @Test func cleanExitIsNotAFailure() {
         #expect(ChatStartFailure.classify(error: nil, exitStatus: 0) == nil)
     }

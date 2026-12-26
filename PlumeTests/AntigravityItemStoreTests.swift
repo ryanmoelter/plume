@@ -12,7 +12,7 @@ struct AntigravityItemStoreTests {
         let tabID = UUID()
         var latestEvents: [String] = []
         store.onLatestItemChanged = { id, itemID in
-            if id == tabID { latestEvents.append(itemID) }
+            if id == tabID, let itemID { latestEvents.append(itemID) }
         }
 
         store.recordUserMessage(tabID: tabID, blocks: [.text("Fix the bug")])
@@ -169,7 +169,7 @@ struct AntigravityItemStoreTests {
         let tabID = UUID()
         var latestEvents: [String] = []
         store.onLatestItemChanged = { id, itemID in
-            if id == tabID { latestEvents.append(itemID) }
+            if id == tabID, let itemID { latestEvents.append(itemID) }
         }
 
         // Empty tab: beginReplay keeps transcript nil until commitReplay, even as chunks stream in.
@@ -907,5 +907,116 @@ struct AntigravityItemStoreTests {
 
         store.restoreReplay(tabID: tabID)
         #expect(store.planFilePath(forTab: tabID) == "\(brain)/old_plan.md")
+    }
+
+    @Test func offlineCacheRestoresBeforeReconnectAndClearsSavedCopyOnHydration() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "plume-ag-store-cache-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let cache = AntigravityHistoryCache(directory: directory, debounce: .neverInATest)
+        let tabID = UUID()
+        let planPath = "/Users/tester/.gemini/antigravity-cli/brain/sess_cached/plan.md"
+
+        // First launch: bind, record live conversation + plan path, and flush.
+        let writer = AntigravityItemStore(cache: cache)
+        writer.bind(tabID: tabID, sessionID: "sess_cached")
+        writer.recordUserMessage(tabID: tabID, blocks: [.text("Cached question")])
+        writer.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("agent_message_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("Cached answer")])
+        ]))
+        writer.setPlanFilePathIfUnset(planPath, forTab: tabID)
+        #expect(writer.boundSnapshotReader(tabID: tabID, sessionID: "sess_cached") != nil)
+        #expect(writer.boundSnapshotReader(tabID: tabID, sessionID: "sess_other") == nil)
+        await writer.flush(tabID: tabID)
+
+        // Relaunch: restore before connecting.
+        let restored = AntigravityItemStore(cache: cache)
+        var latestEvents: [String?] = []
+        restored.onLatestItemChanged = { id, itemID in
+            if id == tabID { latestEvents.append(itemID) }
+        }
+        await restored.restore(tabID: tabID, sessionID: "sess_cached")
+
+        #expect(restored.isSavedCopy(forTab: tabID))
+        #expect(!restored.isRestoring(forTab: tabID))
+        #expect(!restored.restoreFoundNoHistory(forTab: tabID))
+        let transcript = try #require(restored.transcript(forTab: tabID))
+        #expect(transcript.messages.count == 2)
+        #expect(transcript.messages[0].blocks == [.markdown("Cached question")])
+        #expect(transcript.messages[1].blocks == [.markdown("Cached answer")])
+        #expect(transcript.messages.allSatisfy { !$0.isLive })
+        #expect(transcript.planFilePath == planPath)
+        #expect(latestEvents == [transcript.messages.last?.id])
+
+        // Appending a new turn after session/resume must not collide with restored IDs.
+        restored.historyHydrated(tabID: tabID)
+        #expect(!restored.isSavedCopy(forTab: tabID))
+        restored.recordUserMessage(tabID: tabID, blocks: [.text("Follow-up after resume")])
+        let afterResume = try #require(restored.transcript(forTab: tabID))
+        #expect(afterResume.messages.count == 3)
+        #expect(afterResume.messages[0].blocks == [.markdown("Cached question")])
+        #expect(afterResume.messages[2].blocks == [.markdown("Follow-up after resume")])
+        #expect(Set(afterResume.messages.map(\.id)).count == 3)
+
+        // forget(tabID:) removes the on-disk cache file.
+        await restored.flush(tabID: tabID)
+        restored.forget(tabID: tabID)
+        await restored.flush(tabID: tabID)
+        #expect(await cache.load(tabID: tabID, sessionID: "sess_cached") == nil)
+    }
+
+    @Test func restoreFoundNoHistoryAndHydratedStoreIgnoresLateCacheRestore() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "plume-ag-store-miss-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let cache = AntigravityHistoryCache(directory: directory, debounce: .neverInATest)
+        let missingTab = UUID()
+        let store = AntigravityItemStore(cache: cache)
+        #expect(!store.restoreFoundNoHistory(forTab: missingTab))
+
+        await store.restore(tabID: missingTab, sessionID: "sess_none")
+        #expect(store.restoreFoundNoHistory(forTab: missingTab))
+        #expect(!store.isSavedCopy(forTab: missingTab))
+
+        // Seed cache for another tab, hydrate live first, then verify restore does not overwrite.
+        let hydratedTab = UUID()
+        await cache.schedule(tabID: hydratedTab, snapshot: .init(
+            sessionID: "sess_live",
+            entries: [AntigravityItemStore.Entry(id: "assistant-1", kind: .assistantText(text: "Stale cached", images: []), isLive: false)]
+        ))
+        await cache.flush(tabID: hydratedTab)
+
+        store.bind(tabID: hydratedTab, sessionID: "sess_live")
+        store.beginReplay(tabID: hydratedTab)
+        store.applySessionUpdate(tabID: hydratedTab, update: .object([
+            "sessionUpdate": .string("agent_message_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("Authoritative live")])
+        ]))
+        store.commitReplay(tabID: hydratedTab)
+        store.finishAssistantTurn(tabID: hydratedTab)
+        store.historyHydrated(tabID: hydratedTab)
+
+        await store.restore(tabID: hydratedTab, sessionID: "sess_live")
+        #expect(!store.isSavedCopy(forTab: hydratedTab))
+        #expect(store.transcript(forTab: hydratedTab)?.messages.map(\.blocks) == [[.markdown("Authoritative live")]])
+    }
+
+    @Test func restoringAnIDWithTheLargestSequenceNumberDoesNotOverflow() {
+        let store = AntigravityItemStore()
+        let tabID = UUID()
+        let largest = "call-\(Int.max)"
+        store.restoreSnapshot(tabID: tabID, snapshot: AntigravityHistoryCache.Snapshot(
+            sessionID: "sess_overflow",
+            entries: [AntigravityItemStore.Entry(id: largest, kind: .user(blocks: [.markdown("Cached")]), isLive: false)]
+        ))
+
+        store.recordUserMessage(tabID: tabID, blocks: [.text("Next")])
+
+        #expect(store.transcript(forTab: tabID)?.messages.map(\.id) == [largest, "user-2"])
     }
 }

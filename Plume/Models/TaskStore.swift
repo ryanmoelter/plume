@@ -1235,7 +1235,7 @@ enum TaskStore {
         CodexSubagentStore.shared.forget(tabID: tabID)
         CodexItemStore.shared.forget(tabID: tabID)
         CodexCatalogStore.shared.forget(tabID: tabID)
-        AntigravityItemStore.shared.forget(tabID: tabID)
+        AntigravityItemStore.shared.forget(tabID: tabID, removeCachedHistory: !capturingHistory)
         AntigravitySubagentStore.shared.forget(tabID: tabID)
         AntigravityCatalogStore.shared.forget(tabID: tabID)
         UntrustedDirectoryStore.shared.clear(tabID: tabID)

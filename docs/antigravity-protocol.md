@@ -28,9 +28,12 @@ Envelope handling lives in `ACPRPC` and `ACPClient` (`Plume/Agent/Antigravity/`)
 
 1. `initialize` — sends `protocolVersion: 1`, `clientCapabilities: {elicitation: {form: {}}}`, and `clientInfo: {name: "plume", title, version}`. Parses `agentCapabilities` (`loadSession`, `sessionCapabilities.resume`, `promptCapabilities.image`).
 2. Session open or restore:
-   - When resuming an existing `sessionID` and `loadSession` is advertised: snapshots and clears `AntigravityItemStore` (`beginReplay`), calls `session/load` (`{sessionId, cwd, mcpServers: []}`), replays streamed `user_message_chunk` / `agent_message_chunk` updates, then commits (`commitReplay`) and finishes the replayed turn. On a transport error or disconnect it restores the snapshot (`restoreReplay`); on a server error before falling back to `session/new` it discards the snapshot and clears partial chunks (`discardReplayAndClear`).
+   - When resuming an existing `sessionID` and `loadSession` is advertised: snapshots and clears `AntigravityItemStore` (`beginReplay`), calls `session/load` (`{sessionId, cwd, mcpServers: []}`), replays streamed `user_message_chunk` / `agent_message_chunk` updates, then commits (`commitReplay`) and finishes the replayed turn. On any error or disconnect it drops the partial replay and keeps the previous history (`restoreReplay`).
    - Else when resuming and `sessionCapabilities.resume` is advertised: calls `session/resume`.
-   - If `session/load` or `session/resume` fails with a server error (or no `resumeSessionID` was provided): falls back to `session/new` with `{cwd, mcpServers: []}` and `_meta.antigravity.systemPrompt.append` populated from `ACPCommand.systemPromptAppend()` when Plume's bundled formatting rule exists.
+   - With no `resumeSessionID`: calls `session/new` with `{cwd, mcpServers: []}` and `_meta.antigravity.systemPrompt.append` populated from `ACPCommand.systemPromptAppend()` when Plume's bundled formatting rule exists.
+   - If `session/load` or `session/resume` fails, or the agent supports neither, Plume never replaces a conversation that has had a turn. The chat keeps its history, session ID and queued messages and shows the start failure, on a cold launch and a Reconnect alike (`keepsConversation`). Reconnect tries the same conversation again.
+   - A conversation Plume opened and has sent nothing to may never have been saved by the agent, so a server error there falls back to `session/new` and the queued messages go to the new conversation. `TaskTab.unusedAgentSessionID` names such a conversation and persists across a relaunch. The first prompt clears it. A conversation from the resume picker is never unused. `discardReplayAndClear` drops the old one's cache only once `session/new` succeeds and the session is still running.
+   - When the agent refuses the reload, the failure also offers Start New Chat beside Reconnect (`ChatStartFailure.offersNewChat`). It closes the dead session, drops the history and puts the queued messages back in the composer. An error that reads like a sign-in or connection problem offers only Reconnect, since a new chat would fail the same way.
 3. Configuration hydration — parses `configOptions` (falling back to legacy `modes` / `models`), applies any launch-requested model, mode, or effort, marks `isReady = true`, and flushes queued messages.
 
 ## Turns and streaming updates
@@ -100,6 +103,21 @@ Model (`category: "model"`), mode (`category: "mode"`), and thought level (`cate
 ## Cancellation
 
 Interrupting a running turn sends the `session/cancel` notification (`{sessionId}`), cancels any pending permission requests with `outcome: "cancelled"`, and waits for the in-flight `session/prompt` request to resolve with `stopReason: "cancelled"`.
+
+## Offline History Caching (`AntigravityHistoryCache`)
+
+`AntigravityHistoryCache` (`Plume/Agent/Antigravity/AntigravityHistoryCache.swift`) keeps a bounded local JSON snapshot of opened Antigravity conversations under `AppPaths.applicationSupport/antigravity-history/<tabID>.json` (with `isExcludedFromBackup = true` on the cache directory). All file I/O, JSON encoding/decoding, atomic replacement, and directory trimming run off the main actor inside the `AntigravityHistoryCache` actor.
+
+- **Snapshot schema**: versioned JSON (`version: 1`) carrying `sessionID`, `updatedAt`, `order`, `entries` (all `Codable` `AntigravityItemStore.Entry` values normalized with `isLive = false`), and `planFilePath`.
+- **Bounds & debouncing**: writes debounce by 300 ms and retain the newest whole entries in order under per-file caps (`10_000` entries, `8 MB`) and directory caps (`100` files, `128 MB` total, evicting oldest cache files while ignoring non-UUID files). `AntigravitySession` flushes pending writes on turn completion, turn failure, `stop()`, and process exit.
+- **Restore & reconnect semantics**:
+  - When a dormant Antigravity tab mounts, `ChatTabView` calls `AntigravityItemStore.shared.restore(tabID:sessionID:)` to render cached history immediately without a blank loading spinner, showing the `"Saved conversation — reconnect to refresh history."` banner while `isSavedCopy(forTab:)` is true.
+  - A `sessionID` mismatch, corrupt JSON, or unsupported schema version is treated as a cache miss.
+  - On `session/load`, `commitReplay` replaces the cached copy with authoritative server history and `historyHydrated` clears the saved-copy banner and persists the refreshed snapshot.
+  - On `session/resume` (no server replay frames), `AntigravitySession` restores any cached copy if not already loaded and calls `historyHydrated`, clearing the saved-copy banner while keeping the cached history visible as new live turns append.
+  - On a `session/load` or `session/resume` error, the cached history stays (see Handshake).
+  - `AntigravityItemStore.forget(tabID:)` deletes the tab's cache file on close/delete/start-fresh; archiving keeps the cached file on disk so unarchiving can restore it.
+- **Unread persistence & search**: `UnreadPersistence` reads the cached snapshot's `order.last` on relaunch (and on `onLatestMessageUnknown`) to confirm persisted unread marks across app restarts. `AntigravityItemStore.boundSnapshotReader(tabID:sessionID:)` and `snapshot(forTab:sessionID:)` expose the same live-or-cached snapshot shape as `CodexItemStore`.
 
 ## Cross-provider child sessions (`PlumeMCPHTTPBridge`)
 

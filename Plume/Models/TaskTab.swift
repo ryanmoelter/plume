@@ -46,6 +46,10 @@ final class TaskTab {
     /// The CLI's own identifier for this conversation, passed back to it to
     /// resume: a Claude Code `session_id`, or a Codex `threadId`.
     var agentSessionID: String?
+    /// The Antigravity conversation Plume opened here and has sent nothing to.
+    /// The agent may not have saved it, so if it can't be reopened a new one
+    /// may take its place. Any other conversation is never replaced.
+    var unusedAgentSessionID: String? = nil
     /// An agent tab that has ever held a session; see `WorkTask.hasNeverStarted`.
     var hasAgentSession: Bool { kind == .agent && agentSessionID != nil }
     var sessionJSONLPath: String?

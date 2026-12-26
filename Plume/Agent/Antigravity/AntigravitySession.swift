@@ -91,6 +91,15 @@ final class AntigravitySession: AgentSession {
     private(set) var supportsImages = false
     private(set) var agentCapabilities = ACPRPC.AgentCapabilities()
 
+    /// While true, failing to reopen the conversation ends this session with
+    /// an error rather than opening a new conversation in its place.
+    private var keepsConversation = false
+    /// Whether nothing has been sent in the open conversation yet, here or
+    /// before a relaunch.
+    private(set) var isConversationUnused = false
+    @ObservationIgnored private var onConversationUsed: (() -> Void)?
+    private var wasRefusedReopening = false
+
     private var hasStartedHandshake = false
     private var activeWorkingDirectory: String?
     private var hasUserSubmitted = false
@@ -169,10 +178,14 @@ final class AntigravitySession: AgentSession {
         modeID: String? = nil,
         effort: AgentEffort? = nil,
         cliTabID: UUID? = nil,
-        onSessionID: @escaping (String) -> Void = { _ in }
+        keepsConversation: Bool = false,
+        onSessionID: @escaping (String) -> Void = { _ in },
+        onConversationUsed: (() -> Void)? = nil
     ) {
         guard !hasStartedHandshake else { return }
         hasStartedHandshake = true
+        self.onConversationUsed = onConversationUsed
+        self.keepsConversation = keepsConversation
         let normalizedDirectory = workingDirectory.isEmpty ? nil : workingDirectory
         activeWorkingDirectory = normalizedDirectory
         availableModels = catalogStore.models(for: tabID, workingDirectory: normalizedDirectory)
@@ -283,7 +296,11 @@ final class AntigravitySession: AgentSession {
             guard !hasExited, !Task.isCancelled else { return }
 
             sessionID = resolvedID
+            isConversationUnused = isFreshSession || !keepsConversation
             onSessionID(resolvedID)
+            if latestPlanFilePath == nil, let restoredPlanPath = itemStore.planFilePath(forTab: tabID) {
+                latestPlanFilePath = restoredPlanPath
+            }
             scheduleBrainPlanDiscoveryIfNeeded(for: resolvedID)
 
             if !workingDirectory.isEmpty {
@@ -357,6 +374,7 @@ final class AntigravitySession: AgentSession {
                 exitStatus: exitStatus,
                 provider: .antigravity
             )
+            startFailure?.offersNewChat = wasRefusedReopening && !ChatStartFailure.isSignInOrConnectionProblem(message)
             mcpServer?.cancelAllCalls()
             stopMCPBridge()
             isWorking = false
@@ -396,23 +414,22 @@ final class AntigravitySession: AgentSession {
                         subagentStore.restoreReplay(tabID: tabID)
                         throw CancellationError()
                     }
+                    let resolvedID = result["sessionId"]?.stringValue ?? resumeID
+                    itemStore.bind(tabID: tabID, sessionID: resolvedID)
                     itemStore.commitReplay(tabID: tabID)
                     itemStore.finishAssistantTurn(tabID: tabID)
+                    itemStore.historyHydrated(tabID: tabID)
                     subagentStore.commitReplay(tabID: tabID)
-                    let resolvedID = result["sessionId"]?.stringValue ?? resumeID
                     return (resolvedID, result, false)
                 } catch let failure as ACPClient.Failure {
-                    if case .server = failure {
-                        itemStore.discardReplayAndClear(tabID: tabID)
-                        subagentStore.discardReplayAndClear(tabID: tabID)
-                        latestPlanMarkdown = nil
-                        latestPlanFilePath = nil
-                        Log.agent.error("Antigravity session/load failed (\(failure.localizedDescription, privacy: .public)); falling back to session/new")
-                    } else {
-                        itemStore.restoreReplay(tabID: tabID)
-                        subagentStore.restoreReplay(tabID: tabID)
+                    itemStore.restoreReplay(tabID: tabID)
+                    subagentStore.restoreReplay(tabID: tabID)
+                    guard case .server = failure else { throw failure }
+                    guard !keepsConversation else {
+                        wasRefusedReopening = true
                         throw failure
                     }
+                    Log.agent.error("Antigravity session/load failed (\(failure.localizedDescription, privacy: .public)); falling back to session/new")
                 } catch {
                     itemStore.restoreReplay(tabID: tabID)
                     subagentStore.restoreReplay(tabID: tabID)
@@ -430,20 +447,24 @@ final class AntigravitySession: AgentSession {
                         )
                     )
                     let resolvedID = result["sessionId"]?.stringValue ?? resumeID
+                    itemStore.bind(tabID: tabID, sessionID: resolvedID)
+                    await itemStore.restore(tabID: tabID, sessionID: resolvedID)
+                    guard !hasExited, !Task.isCancelled else {
+                        throw CancellationError()
+                    }
+                    itemStore.historyHydrated(tabID: tabID)
                     return (resolvedID, result, false)
                 } catch let failure as ACPClient.Failure {
                     guard case .server = failure else { throw failure }
-                    itemStore.discardReplayAndClear(tabID: tabID)
-                    subagentStore.discardReplayAndClear(tabID: tabID)
-                    latestPlanMarkdown = nil
-                    latestPlanFilePath = nil
+                    guard !keepsConversation else {
+                        wasRefusedReopening = true
+                        throw failure
+                    }
                     Log.agent.error("Antigravity session/resume failed (\(failure.localizedDescription, privacy: .public)); falling back to session/new")
                 }
-            } else {
-                itemStore.discardReplayAndClear(tabID: tabID)
-                subagentStore.discardReplayAndClear(tabID: tabID)
-                latestPlanMarkdown = nil
-                latestPlanFilePath = nil
+            } else if keepsConversation {
+                wasRefusedReopening = true
+                throw SessionFailure.cannotReopenConversation
             }
         }
 
@@ -460,9 +481,18 @@ final class AntigravitySession: AgentSession {
                 eagerMcpServers: eagerMcpServers
             )
         )
+        guard !hasExited, !Task.isCancelled else { throw CancellationError() }
         guard let newID = result["sessionId"]?.stringValue, !newID.isEmpty else {
             throw SessionFailure.missingSessionID
         }
+        if trimmedResume?.isEmpty == false {
+            itemStore.discardReplayAndClear(tabID: tabID)
+            subagentStore.discardReplayAndClear(tabID: tabID)
+            latestPlanMarkdown = nil
+            latestPlanFilePath = nil
+        }
+        itemStore.bind(tabID: tabID, sessionID: newID)
+        itemStore.historyHydrated(tabID: tabID)
         return (newID, result, true)
     }
 
@@ -484,6 +514,9 @@ final class AntigravitySession: AgentSession {
         latestPlanFilePath = nil
         itemStore.restoreReplay(tabID: tabID)
         itemStore.finishAssistantTurn(tabID: tabID)
+        Task { [itemStore, tabID] in
+            await itemStore.flush(tabID: tabID)
+        }
         subagentStore.restoreReplay(tabID: tabID)
         subagentStore.connectionClosed(tabID: tabID)
 
@@ -617,6 +650,11 @@ final class AntigravitySession: AgentSession {
         turnBaselineMessageIDs = Set((itemStore.transcript(forTab: tabID)?.messages ?? []).map(\.id))
         let writtenHosts = turn.preamble + turn.hosts
 
+        if isConversationUnused {
+            isConversationUnused = false
+            onConversationUsed?()
+        }
+
         lastError = nil
         turnProgress = nil
         isWorking = true
@@ -664,6 +702,9 @@ final class AntigravitySession: AgentSession {
         }
 
         itemStore.finishAssistantTurn(tabID: tabID)
+        Task { [itemStore, tabID] in
+            await itemStore.flush(tabID: tabID)
+        }
         isWorking = false
         workingSince = nil
         cancelPendingPermissions()
@@ -736,6 +777,9 @@ final class AntigravitySession: AgentSession {
     private func failPrompt(error: Error) {
         activePromptTask = nil
         itemStore.finishAssistantTurn(tabID: tabID)
+        Task { [itemStore, tabID] in
+            await itemStore.flush(tabID: tabID)
+        }
         isWorking = false
         workingSince = nil
         cancelPendingPermissions()
@@ -1513,6 +1557,9 @@ final class AntigravitySession: AgentSession {
         let wasWorking = isWorking
         itemStore.restoreReplay(tabID: tabID)
         itemStore.finishAssistantTurn(tabID: tabID)
+        Task { [itemStore, tabID] in
+            await itemStore.flush(tabID: tabID)
+        }
         subagentStore.restoreReplay(tabID: tabID)
         subagentStore.connectionClosed(tabID: tabID)
         pendingPermissions.removeAll()
@@ -1790,11 +1837,14 @@ final class AntigravitySession: AgentSession {
 
     private enum SessionFailure: LocalizedError {
         case missingSessionID
+        case cannotReopenConversation
 
         var errorDescription: String? {
             switch self {
             case .missingSessionID:
                 return "Antigravity did not return a session ID."
+            case .cannotReopenConversation:
+                return "This version of Antigravity cannot reopen a conversation."
             }
         }
     }

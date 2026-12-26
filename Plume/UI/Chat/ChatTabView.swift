@@ -135,16 +135,12 @@ struct ChatTabView: View, ThemedView {
                     .map { ($0 as? CodexSession)?.isLoadingHistory ?? false }
             )
         case .antigravity:
-            if let session = AgentSessionManager.shared.existingSession(for: tab.id) {
-                return tab.agentSessionID?.isEmpty == false
-                    && ((session as? AntigravitySession)?.isLoadingHistory ?? false)
-            }
-            guard tab.transport == .headless else { return false }
-            return AgentAutoResume.shouldResume(
-                agentSessionID: tab.agentSessionID,
-                workingDirectoryPath: TabDirectoryStore.shared.directory(for: tab),
-                hasExistingSurfaceSession: false,
-                directoryExists: { FileManager.default.fileExists(atPath: $0) }
+            return CodexTranscriptArrival.isComing(
+                hasThreadID: tab.agentSessionID?.isEmpty == false,
+                isRestoring: AntigravityItemStore.shared.isRestoring(forTab: tab.id),
+                restoreFoundNoHistory: AntigravityItemStore.shared.restoreFoundNoHistory(forTab: tab.id),
+                sessionLoadingHistory: AgentSessionManager.shared.existingSession(for: tab.id)
+                    .map { ($0 as? AntigravitySession)?.isLoadingHistory ?? false }
             )
         }
     }
@@ -704,9 +700,16 @@ struct ChatTabView: View, ThemedView {
             if !Task.isCancelled { FolderRowsCache.shared.setRows(rows, for: tab.id) }
         }
         .task(id: tab.agentSessionID) {
-            guard tab.provider == .codex, let threadID = tab.agentSessionID, !threadID.isEmpty else { return }
-            await CodexItemStore.shared.restore(tabID: tab.id, threadID: threadID)
-            await CodexSubagentStore.shared.restore(tabID: tab.id, taskID: task.id, parentThreadID: threadID)
+            guard let sessionID = tab.agentSessionID, !sessionID.isEmpty else { return }
+            switch tab.provider {
+            case .codex:
+                await CodexItemStore.shared.restore(tabID: tab.id, threadID: sessionID)
+                await CodexSubagentStore.shared.restore(tabID: tab.id, taskID: task.id, parentThreadID: sessionID)
+            case .antigravity:
+                await AntigravityItemStore.shared.restore(tabID: tab.id, sessionID: sessionID)
+            case .claudeCode:
+                break
+            }
         }
         .onChange(of: gitDirectory, initial: true) { previous, current in
             if let previous { GitStateStore.shared.release(previous) }
@@ -893,6 +896,10 @@ struct ChatTabView: View, ThemedView {
             } else if headlessSession?.hasExited == true {
                 Button("Reconnect") { reconnectAgent() }
                     .plumeID(AccessibilityID.chatStartFailureRetry, invoke: reconnectAgent)
+                if failure?.offersNewChat == true {
+                    Button("Start New Chat", action: startNewChat)
+                        .plumeID(AccessibilityID.chatStartNewChatButton, invoke: startNewChat)
+                }
             }
         }
         .font(.callout)
@@ -914,7 +921,8 @@ struct ChatTabView: View, ThemedView {
             if let error = headlessSession?.lastError, !error.isEmpty, !isErrorCoveredByRecovery(error) {
                 errorBanner(error)
             }
-            if tab.provider == .codex, CodexItemStore.shared.isSavedCopy(forTab: tab.id) {
+            if (tab.provider == .codex && CodexItemStore.shared.isSavedCopy(forTab: tab.id))
+                || (tab.provider == .antigravity && AntigravityItemStore.shared.isSavedCopy(forTab: tab.id)) {
                 Label("Saved conversation — reconnect to refresh history.", systemImage: "clock.arrow.circlepath")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -1993,6 +2001,10 @@ struct ChatTabView: View, ThemedView {
                     Button("Try Again", action: retryAfterStartFailure)
                         .buttonStyle(.borderedProminent)
                         .plumeID(AccessibilityID.chatStartFailureRetry, invoke: retryAfterStartFailure)
+                    if failure.offersNewChat {
+                        Button("Start New Chat", action: startNewChat)
+                            .plumeID(AccessibilityID.chatStartNewChatButton, invoke: startNewChat)
+                    }
                     Button("Open Terminal Tab") {
                         TaskStore.addTab(to: task, kind: .terminal, pane: tab.paneIndex, in: modelContext)
                     }

@@ -844,9 +844,18 @@ enum AgentLauncher {
             modeID: resolvedModeID,
             effort: resolvedEffort,
             cliTabID: tab.cliTabID,
-            onSessionID: { [weak tab] id in
+            keepsConversation: resumeSessionID != nil && resumeSessionID != tab.unusedAgentSessionID,
+            onSessionID: { [weak tab, weak session] id in
                 guard let tab, tab.isSessionOpen else { return }
                 recordSessionID(id, on: tab)
+                tab.unusedAgentSessionID = session?.isConversationUnused == true ? id : nil
+            },
+            onConversationUsed: { [weak tab] in
+                guard let tab, tab.isSessionOpen else { return }
+                tab.unusedAgentSessionID = nil
+                // A crash before the next autosave would leave a used
+                // conversation open to replacement.
+                try? tab.modelContext?.save()
             }
         )
     }
