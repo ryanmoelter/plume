@@ -76,6 +76,7 @@ Checked with Xcode 27.2 against an iPhone Duo on iOS 27.1, the only one of 134 d
 - The toolbar shows Home, volume, Power and, on an iPhone or iPad (`SimulatorForm.rotates`), Rotate Left and Rotate Right. Back, Overview, folding, streaming and video quality are Android-only.
 - **A turn never moves the toolbar**, on a simulator or an Android device. `DeviceToolbarPlacement` puts it on the side or on top from the shape of the tab and of the upright device (for a physical device, the shape it connected in), so repeated clicks keep hitting Rotate and the device view keeps the keyboard focus.
 - A turn that fails shows its reason at the bottom of the tab for 6 seconds, or until it is clicked. Only the latest turn reports.
+- A turn, a fold and an auto-rotate change each replace only an earlier one of their own kind, so clicks in quick succession all happen (`DeviceSession.adjust`).
 
 ## Driving it from an agent
 

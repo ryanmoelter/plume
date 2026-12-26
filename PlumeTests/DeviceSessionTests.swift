@@ -533,16 +533,33 @@ struct DeviceSessionTests {
         #expect(h.session.turnFailure == nil)
     }
 
-    @Test func otherWorkInterruptingATurnIsNotAFailure() async {
+    @Test func reconnectingDuringATurnIsNotAFailure() async {
         let h = Harness()
         await h.connected()
         h.fake.onRotate = { _ in try await Task.sleep(for: .neverInATest) }
         h.session.rotate(clockwise: false)
         await waitUntil { h.fake.rotations.count == 1 }
-        h.session.setAutoRotate(true)
+        await h.connected()
         await waitUntil { h.session.pendingTurn == nil }
         #expect(h.session.pendingTurn == nil)
         #expect(h.session.turnFailure == nil)
+    }
+
+    @Test func settingAutoRotateLeavesATurnRunning() async {
+        let h = Harness()
+        await h.connected()
+        let (answered, answer) = AsyncStream.makeStream(of: Void.self)
+        h.fake.onRotate = { _ in
+            for await _ in answered {}
+            try Task.checkCancellation()
+            throw DeviceConnectionError(message: "stuck")
+        }
+        h.session.rotate(clockwise: false)
+        await waitUntil { h.fake.rotations.count == 1 }
+        h.session.setAutoRotate(true)
+        answer.finish()
+        await waitUntil { h.session.turnFailure != nil }
+        #expect(h.session.turnFailure?.message == "stuck")
     }
 
     @Test func aTurnFailureExpiresWhileTheTabIsHidden() async {

@@ -136,6 +136,7 @@ final class DeviceSession {
     @ObservationIgnored private var idleStopTask: Task<Void, Never>?
     @ObservationIgnored private var lastFrame: DeviceFrame?
     @ObservationIgnored private var workTask: Task<Void, Never>?
+    @ObservationIgnored private var adjustments: [Adjustment: Task<Void, Never>] = [:]
     @ObservationIgnored private var started = false
     @ObservationIgnored private let remoteCLI: AndroidCLIRunning
     @ObservationIgnored private let ledger: RemoteReservationLedger
@@ -461,8 +462,7 @@ final class DeviceSession {
     }
 
     private func reserve(details: RemoteDeviceDetails, displayName: String?) {
-        workTask?.cancel()
-        workTask = nil
+        cancelWork()
         stopReservationMonitor()
         disconnect()
         releaseReservation()
@@ -567,8 +567,7 @@ final class DeviceSession {
     func abandonReservation(reason: String) {
         guard let reservation, !reservation.isReleased else { return }
         EmulatorLog.info("\(logPrefix) abandoning the reservation: \(reason)")
-        workTask?.cancel()
-        workTask = nil
+        cancelWork()
         stopReservationMonitor()
         disconnect()
         releaseReservation()
@@ -739,8 +738,7 @@ final class DeviceSession {
 
     /// Forgets the device so the tab shows the picker again.
     func changeDevice() {
-        workTask?.cancel()
-        workTask = nil
+        cancelWork()
         stopReservationMonitor()
         disconnect()
         releaseReservation()
@@ -758,8 +756,7 @@ final class DeviceSession {
     func shutDownEmulator() {
         guard target?.isEmulator == true, let connection else { return }
         EmulatorLog.info("\(logPrefix) shutting down the emulator")
-        workTask?.cancel()
-        workTask = nil
+        cancelWork()
         dismissTurnFailure()
         stopStreaming()
         self.connection = nil
@@ -772,8 +769,7 @@ final class DeviceSession {
 
     func close() {
         EmulatorLog.info("\(logPrefix) closing the session")
-        workTask?.cancel()
-        workTask = nil
+        cancelWork()
         sinks.removeAll()
         stopReservationMonitor()
         disconnect()
@@ -789,8 +785,7 @@ final class DeviceSession {
 
     /// Like `close()`, but never waits on the connection, for app termination.
     func terminate() {
-        workTask?.cancel()
-        workTask = nil
+        cancelWork()
         sinks.removeAll()
         stopReservationMonitor()
         stopStreaming()
@@ -841,7 +836,7 @@ final class DeviceSession {
         let held = turn.target.turned(by: frameMounting.inverse)
         pendingTurn = turn
         dismissTurnFailure()
-        runWork { [weak self] in
+        adjust(.rotation) { [weak self] in
             // A later click replaces this turn, and then answers for the rotation itself.
             defer { if self?.pendingTurn?.id == turn.id { self?.pendingTurn = nil } }
             do {
@@ -879,7 +874,7 @@ final class DeviceSession {
 
     func setAutoRotate(_ enabled: Bool) {
         guard isConnected, let connection else { return }
-        runWork { [weak self] in
+        adjust(.autoRotate) { [weak self] in
             _ = await connection.setAutoRotate(enabled)
             guard let self, self.connection === connection else { return }
             await self.refreshAutoRotate(from: connection)
@@ -890,7 +885,7 @@ final class DeviceSession {
     func setPosture(_ posture: DevicePosture) {
         guard isConnected, let connection, postures.contains(posture) else { return }
         self.posture = posture
-        runWork { [weak self] in
+        adjust(.posture) { [weak self] in
             do {
                 try await connection.setPosture(posture)
             } catch {
@@ -1121,8 +1116,7 @@ final class DeviceSession {
     func pauseStreaming() {
         guard canPauseStreaming else { return }
         EmulatorLog.info("\(logPrefix) streaming turned off")
-        workTask?.cancel()
-        workTask = nil
+        cancelWork()
         disconnect()
         state = .streamingPaused
     }
@@ -1158,9 +1152,29 @@ final class DeviceSession {
         if isStreaming { isStreaming = false }
     }
 
+    /// For finding, booting and connecting, which end everything under way.
     private func runWork(_ operation: @escaping @MainActor () async -> Void) {
-        workTask?.cancel()
+        cancelWork()
         workTask = Task { await operation() }
+    }
+
+    private func cancelWork() {
+        workTask?.cancel()
+        workTask = nil
+        adjustments.values.forEach { $0.cancel() }
+        adjustments = [:]
+    }
+
+    /// A change to the connected device, which replaces only an earlier one of its own kind.
+    private func adjust(_ kind: Adjustment, _ operation: @escaping @MainActor () async -> Void) {
+        adjustments[kind]?.cancel()
+        adjustments[kind] = Task { await operation() }
+    }
+
+    private enum Adjustment {
+        case rotation
+        case autoRotate
+        case posture
     }
 }
 
