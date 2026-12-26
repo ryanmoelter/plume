@@ -156,15 +156,16 @@ final class InProcessControlBackend: ControlBackend {
         let point = WindowGeometry.appKitPoint(fromTopLeft: CGPoint(x: params.x, y: params.y), contentHeight: contentHeight(of: window))
         let view = SyntheticClick.hitView(at: point, in: window)
         let hold = params.holdMs.map { Duration.milliseconds($0) } ?? SyntheticClick.releaseDelay
+        let modifiers = MenuShortcut.appKitFlags(try Self.eventModifiers(named: params.modifiers))
         var latency: SwitchLatencyMeasurement?
         if params.measure {
             let activity = ControlActivity.begin(reason: "Measuring a click")
             defer { ProcessInfo.processInfo.endActivity(activity) }
             latency = await SwitchLatencyProbe.measureClick(timeout: params.timeout) {
-                await SyntheticClick.perform(at: point, in: window, clickCount: params.clickCount, hold: hold)
+                await SyntheticClick.perform(at: point, in: window, clickCount: params.clickCount, modifiers: modifiers, hold: hold)
             }
         } else {
-            await SyntheticClick.perform(at: point, in: window, clickCount: params.clickCount, hold: hold)
+            await SyntheticClick.perform(at: point, in: window, clickCount: params.clickCount, modifiers: modifiers, hold: hold)
         }
         var result = ClickResult(
             rect: Rect(CGRect(x: params.x, y: params.y, width: 0, height: 0)), windowNumber: window.windowNumber,
@@ -438,9 +439,14 @@ final class InProcessControlBackend: ControlBackend {
             let names = SyntheticKey.named.map(\.name).joined(separator: ", ")
             throw ControlError.badParams("key must be a single character or one of \(names), got \"\(params.key)\"")
         }
-        var modifiers: EventModifiers = []
+        var modifiers = try eventModifiers(named: params.modifiers)
         if key.isUppercase, key.isLetter { modifiers.insert(.shift) }
-        for name in params.modifiers {
+        return MenuShortcut(key, modifiers: modifiers)
+    }
+
+    private static func eventModifiers(named names: [String]) throws -> EventModifiers {
+        var modifiers: EventModifiers = []
+        for name in names {
             switch name {
             case "command", "cmd": modifiers.insert(.command)
             case "shift": modifiers.insert(.shift)
@@ -449,7 +455,7 @@ final class InProcessControlBackend: ControlBackend {
             default: throw ControlError.badParams("unknown modifier \"\(name)\"")
             }
         }
-        return MenuShortcut(key, modifiers: modifiers)
+        return modifiers
     }
 
     /// A named key reads by its name, since its character is a private-use
