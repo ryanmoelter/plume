@@ -5,7 +5,6 @@ import CoreGraphics
 import Darwin
 import Foundation
 import ObjectiveC
-import Synchronization
 import XPC
 
 nonisolated enum SimulatorTouchPhase: Sendable, Hashable {
@@ -94,17 +93,6 @@ nonisolated enum SimulatorDigitizerMessage {
     }
 }
 
-/// Which of a foldable's screens a touch goes to: the one it began on, though a fold may swap them.
-nonisolated struct SimulatorTouchedDisplay {
-    private var began: UInt32?
-
-    mutating func display(for phase: SimulatorTouchPhase, shown: UInt32?) -> UInt32? {
-        if phase == .down { began = shown }
-        defer { if phase == .up { began = nil } }
-        return began ?? shown
-    }
-}
-
 /// Keeps the time between a touch's events when its first one waited for the guest, since iOS ignores
 /// a tap that ends as it begins.
 nonisolated struct SimulatorTouchPace {
@@ -172,9 +160,9 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.ryanmoelter.Plume.simulator-hid", qos: .userInteractive)
     private var client: NSObject?
     private var completion: AnyObject?
-    private var guestServices: [SimulatorGuestService: (id: UUID, connection: xpc_connection_t)] = [:]
-    private let isFoldable: Bool
-    private var touchedDisplay = SimulatorTouchedDisplay()
+    /// For a foldable, nil for any other device.
+    private let guest: SimulatorGuestInput?
+    private var dropsTouch = false
     private var touchPace = SimulatorTouchPace()
     private let capsLock: SimulatorGuestCapsLock
     private var needsReconnect = false
@@ -189,7 +177,12 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
         self.device = device
         self.capsLock = capsLock
         self.onDeviceGone = onDeviceGone
-        isFoldable = device.isFoldable
+        guest = device.isFoldable ? SimulatorGuestInput(
+            queue: queue, connect: device.connect(to:onLost:),
+            onFailure: { [capsLock] error in
+                EmulatorLog.error("simulator \(device.name): input did nothing: \(error.localizedDescription)")
+                if !device.isBooted { Self.deviceGone(device, capsLock, onDeviceGone) }
+            }) : nil
         self.functions = try functions ?? Functions()
         client = try device.makeIndigoClient()
     }
@@ -200,11 +193,15 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
         let asked = DispatchTime.now()
         queue.async { [self] in
             if phase != .down {
+                if dropsTouch { return }
                 let (due, now) = (touchPace.due(asked: asked), DispatchTime.now())
                 if due > now { usleep(useconds_t((due.uptimeNanoseconds - now.uptimeNanoseconds) / 1000)) }
             }
-            sendTouch(phase, at: point, edge: edge, display: display)
-            if phase == .down { touchPace.began(asked: asked, sent: .now()) }
+            let isSent = sendTouch(phase, at: point, edge: edge, display: display)
+            if phase == .down {
+                dropsTouch = !isSent
+                touchPace.began(asked: asked, sent: .now())
+            }
         }
     }
 
@@ -242,7 +239,7 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
     /// as on hardware.
     func press(_ button: SimulatorButton) {
         queue.async { [self] in
-            sendButton(button, .down)
+            guard sendButton(button, .down) else { return }
             usleep(Self.pressDuration)
             sendButton(button, .up)
         }
@@ -274,7 +271,7 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
             // App Nap stretches the sleeps in a background app, and iOS reads a slow swipe as the app switcher.
             let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "Home swipe")
             defer { ProcessInfo.processInfo.endActivity(activity) }
-            sendTouch(.down, at: point(start), edge: edge, display: display)
+            guard sendTouch(.down, at: point(start), edge: edge, display: display) else { return }
             for step in 1...steps {
                 usleep(16_000)
                 sendTouch(.move, at: point(start + (end - start) * Double(step) / Double(steps)), edge: edge, display: display)
@@ -297,30 +294,23 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
         queue.async { [self] in
             closed = true
             client = nil
-            for (_, connection) in guestServices.values {
-                // Cancelling drops messages not yet sent.
-                xpc_connection_send_barrier(connection) { xpc_connection_cancel(connection) }
-            }
-            guestServices = [:]
+            guest?.close()
             completion = nil
         }
     }
 
     // MARK: - On queue
 
-    private func sendTouch(_ phase: SimulatorTouchPhase, at point: CGPoint, edge: SimulatorTouchEdge, display: UInt32?) {
+    /// Whether it was sent.
+    @discardableResult
+    private func sendTouch(_ phase: SimulatorTouchPhase, at point: CGPoint, edge: SimulatorTouchEdge, display: UInt32?) -> Bool {
         var point = CGPoint(x: min(max(point.x, 0), 1), y: min(max(point.y, 0), 1))
-        if isFoldable {
-            // No frame has told which screen is shown yet, and Indigo reaches only the inner one.
-            guard let display = touchedDisplay.display(for: phase, shown: display) else { return }
-            send(SimulatorDigitizerMessage.make(phase, at: point, edge: edge, display: display), to: .digitizer)
-            return
-        }
+        if let guest { return !closed && guest.touch(phase, at: point, edge: edge, display: display) }
         // The builder rejects a dragged event type, so a move is another down at the new point.
         let eventType: Int32 = phase == .up ? 2 : 1
         // A 1×1 size makes the point its own ratio, as Simulator.app passes it.
-        guard let message = functions.mouse(&point, nil, Self.digitizerTarget, eventType, 1, 1, edge.rawValue) else { return }
-        send(message)
+        guard let message = functions.mouse(&point, nil, Self.digitizerTarget, eventType, 1, 1, edge.rawValue) else { return false }
+        return send(message)
     }
 
     /// An iOS 27 guest ignores `IndigoHIDMessageForKeyboardArbitrary` but takes the same usage on
@@ -335,10 +325,11 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
 
     /// An iOS 27 guest ignores `IndigoHIDMessageForButton` for power, and its Siri source crashes
     /// the guest's backboardd, so buttons go as their consumer page usages sent to the digitizer.
-    private func sendButton(_ button: SimulatorButton, _ phase: SimulatorKeyPhase) {
-        if isFoldable { return send(SimulatorButtonMessage.make(button, phase), to: .button) }
+    @discardableResult
+    private func sendButton(_ button: SimulatorButton, _ phase: SimulatorKeyPhase) -> Bool {
+        if let guest { return !closed && guest.button(button, phase) }
         let message = functions.hidArbitrary?(Self.digitizerTarget, SimulatorButton.usagePage, button.usage, phase.indigoDirection)
-        if let message { send(message) }
+        return message.map(send) ?? false
     }
 
     /// Hands `message` to the client, which frees it; frees it here when there is no client.
@@ -351,43 +342,6 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
         }
         unsafeBitCast(imp, to: SendFunc.self)(client, Self.sendSelector, message, true, queue, completionBlock())
         return true
-    }
-
-    /// Blocks on a new connection until the guest has read `message`, since anything sent before it
-    /// accepts the connection arrives in one burst: a swipe with no speed, or a tap with no length.
-    private func send(_ message: xpc_object_t, to service: SimulatorGuestService) {
-        guard !closed else { return }
-        if let (_, connection) = guestServices[service] { return xpc_connection_send_message(connection, message) }
-        do {
-            let connection = try connect(to: service)
-            let isTaken = Mutex(false)
-            let read = DispatchSemaphore(value: 0)
-            simulatorSend(message, on: connection) { taken in
-                isTaken.withLock { $0 = taken }
-                read.signal()
-            }
-            guard read.wait(timeout: .now() + SimulatorGuestService.acceptTimeout) == .success, isTaken.withLock({ $0 }) else {
-                guestServices[service] = nil
-                xpc_connection_cancel(connection)
-                throw SimulatorNativeError("its input service didn't answer")
-            }
-        } catch {
-            EmulatorLog.error("simulator \(device.name): input did nothing: \(error.localizedDescription)")
-            if !device.isBooted { deviceGone() }
-        }
-    }
-
-    private func connect(to service: SimulatorGuestService) throws -> xpc_connection_t {
-        let id = UUID()
-        let connection = try device.connect(to: service) { [weak self] in
-            guard let self else { return }
-            queue.async { [self] in
-                // A late loss must not drop the connection that replaced it.
-                if guestServices[service]?.id == id { guestServices[service] = nil }
-            }
-        }
-        guestServices[service] = (id, connection)
-        return connection
     }
 
     private func currentClient() -> NSObject? {
@@ -412,7 +366,9 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
         return block as AnyObject
     }
 
-    private func deviceGone() {
+    private func deviceGone() { Self.deviceGone(device, capsLock, onDeviceGone) }
+
+    private static func deviceGone(_ device: any SimulatorInputDevice, _ capsLock: SimulatorGuestCapsLock, _ onDeviceGone: () -> Void) {
         capsLock.reset(udid: device.udid)
         onDeviceGone()
     }

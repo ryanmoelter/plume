@@ -1,0 +1,163 @@
+import CoreGraphics
+import Foundation
+import Synchronization
+import Testing
+import XPC
+
+@testable import Plume
+
+/// `dtuhidd` in this process: takes each message without answering, or, unless it `reads`, accepts
+/// connections and never reads them.
+private nonisolated final class FakeGuest: @unchecked Sendable {
+    private let service = xpc_connection_create(nil, DispatchQueue(label: "fake-dtuhidd"))
+    private let lock = NSLock()
+    private var peers: [xpc_connection_t] = []
+    private var messages: [[String: UInt64]] = []
+    private(set) var connects = 0
+    let reads: Bool
+
+    init(reads: Bool = true) {
+        self.reads = reads
+        xpc_connection_set_event_handler(service) { [weak self] peer in
+            guard let self, xpc_get_type(peer) == XPC_TYPE_CONNECTION else { return }
+            xpc_connection_set_event_handler(peer) { [weak self] message in self?.take(message) }
+            lock.withLock { peers.append(peer) }
+            if reads { xpc_connection_activate(peer) }
+        }
+        xpc_connection_activate(service)
+    }
+
+    /// Each message's numbers, in the order they came.
+    var taken: [[String: UInt64]] { lock.withLock { messages } }
+
+    func connect(_ service: SimulatorGuestService, onLost: @escaping @Sendable () -> Void) -> xpc_connection_t {
+        connects += 1
+        let connection = xpc_connection_create_from_endpoint(xpc_endpoint_create(self.service))
+        xpc_connection_set_event_handler(connection) { event in
+            if xpc_get_type(event) == XPC_TYPE_ERROR { onLost() }
+        }
+        xpc_connection_activate(connection)
+        return connection
+    }
+
+    func dropConnections() {
+        for peer in lock.withLock({ peers }) { xpc_connection_cancel(peer) }
+    }
+
+    func stop() {
+        // libxpc traps on releasing a connection that was never activated.
+        if !reads { for peer in lock.withLock({ peers }) { xpc_connection_activate(peer) } }
+        dropConnections()
+        xpc_connection_cancel(service)
+    }
+
+    private func take(_ message: xpc_object_t) {
+        guard xpc_get_type(message) == XPC_TYPE_DICTIONARY, let payload = xpc_dictionary_get_value(message, "payload") else { return }
+        var numbers: [String: UInt64] = [:]
+        for key in ["eventType", "target", "usagePage", "usageCode", "state"] {
+            if xpc_dictionary_get_value(payload, key) != nil { numbers[key] = xpc_dictionary_get_uint64(payload, key) }
+        }
+        lock.withLock { messages.append(numbers) }
+    }
+}
+
+/// Covers what reaches a guest that takes input, one that never reads it, and one that goes away.
+struct SimulatorGuestInputTests {
+    private let queue = DispatchQueue(label: "guest-input")
+    private let point = CGPoint(x: 0.5, y: 0.5)
+
+    // A full test run can keep a test from resuming for a minute, and no wait may run out meanwhile.
+    private func input(to guest: FakeGuest, acceptTimeout: DispatchTimeInterval = .seconds(250), retryDelay: DispatchTimeInterval = .seconds(60)) -> SimulatorGuestInput {
+        SimulatorGuestInput(queue: queue, acceptTimeout: acceptTimeout, retryDelay: retryDelay, connect: guest.connect(_:onLost:))
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async {
+        for _ in 0..<2_000 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    @Test func aTouchEndsOnTheScreenItBeganOn() async {
+        let guest = FakeGuest()
+        defer { guest.stop() }
+        let input = input(to: guest)
+        queue.sync {
+            #expect(input.touch(.down, at: point, edge: .none, display: 1))
+            #expect(input.touch(.move, at: point, edge: .none, display: 3))
+            #expect(input.touch(.up, at: point, edge: .none, display: 3))
+            #expect(input.touch(.down, at: point, edge: .none, display: 3))
+        }
+        await waitUntil { guest.taken.count == 4 }
+        #expect(guest.taken.map { $0["target"] } == [1, 1, 1, 3])
+        #expect(guest.taken.map { $0["eventType"] } == [0, 1, 2, 0])
+        #expect(guest.connects == 1)
+    }
+
+    @Test func aTouchBeforeAnyScreenIsKnownIsDropped() {
+        let guest = FakeGuest()
+        defer { guest.stop() }
+        let input = input(to: guest)
+        queue.sync {
+            #expect(!input.touch(.down, at: point, edge: .none, display: nil))
+            #expect(!input.touch(.up, at: point, edge: .none, display: 1))
+        }
+        #expect(guest.connects == 0)
+    }
+
+    @Test func aGuestThatNeverReadsHoldsUpOneEventOnly() {
+        let guest = FakeGuest(reads: false)
+        defer { guest.stop() }
+        let input = input(to: guest, acceptTimeout: .milliseconds(100))
+        queue.sync {
+            #expect(!input.touch(.down, at: point, edge: .none, display: 1))
+            for _ in 0..<60 { #expect(!input.touch(.move, at: point, edge: .none, display: 1)) }
+            #expect(!input.touch(.up, at: point, edge: .none, display: 1))
+            #expect(!input.touch(.down, at: point, edge: .none, display: 1))
+            #expect(!input.button(.volumeUp, .down))
+            #expect(!input.button(.volumeUp, .up))
+        }
+        #expect(guest.connects == 1)
+    }
+
+    @Test func aGuestIsTriedAgainAfterAWhile() {
+        let guest = FakeGuest(reads: false)
+        defer { guest.stop() }
+        let input = input(to: guest, acceptTimeout: .milliseconds(20), retryDelay: .milliseconds(20))
+        queue.sync {
+            #expect(!input.touch(.down, at: point, edge: .none, display: 1))
+            usleep(40_000)
+            #expect(!input.touch(.down, at: point, edge: .none, display: 1))
+        }
+        #expect(guest.connects == 2)
+    }
+
+    @Test func aLostConnectionTakesNoMovesWithoutTheirDown() async {
+        let guest = FakeGuest()
+        defer { guest.stop() }
+        let input = input(to: guest)
+        queue.sync { #expect(input.touch(.down, at: point, edge: .none, display: 1)) }
+        guest.dropConnections()
+        await waitUntil { queue.sync { !input.touch(.move, at: point, edge: .none, display: 1) } }
+        let taken = guest.taken.count
+        queue.sync {
+            #expect(!input.touch(.up, at: point, edge: .none, display: 1))
+            #expect(input.touch(.down, at: point, edge: .none, display: 1))
+        }
+        #expect(guest.connects == 2)
+        await waitUntil { guest.taken.count == taken + 1 }
+        #expect(guest.taken.last?["eventType"] == 0)
+    }
+
+    @Test func aButtonGoesDownAndUp() async {
+        let guest = FakeGuest()
+        defer { guest.stop() }
+        let input = input(to: guest)
+        queue.sync {
+            #expect(!input.button(.power, .up))
+            #expect(input.button(.power, .down))
+            #expect(input.button(.power, .up))
+        }
+        await waitUntil { guest.taken.count == 2 }
+        #expect(guest.taken == [
+            ["usagePage": 0x0C, "usageCode": 0x30, "state": 1], ["usagePage": 0x0C, "usageCode": 0x30, "state": 2],
+        ])
+    }
+}

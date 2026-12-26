@@ -70,8 +70,9 @@ private nonisolated final class FakeSimulator: NSObject, SimulatorInputDevice, @
     }
 }
 
-/// Covers what the client sends to a stand-in simulator.
+/// Covers what the client sends to a stand-in simulator, and what happens to the rest of it when a part fails.
 struct SimulatorHIDClientTests {
+    private let point = CGPoint(x: 0.5, y: 0.5)
     private let capsLock = SimulatorGuestCapsLock()
     private let a: UInt32 = 0x04
     private let caps: UInt32 = 0x39
@@ -87,6 +88,30 @@ struct SimulatorHIDClientTests {
     private func tapKey(_ usage: UInt32, on client: SimulatorHIDClient) {
         client.key(.down, usage: usage)
         client.key(.up, usage: usage)
+    }
+
+    @Test func aTouchWhoseDownWasNotSentIsDroppedWhole() async throws {
+        let simulator = FakeSimulator()
+        let client = try client(for: simulator)
+        simulator.failNextClients(1)
+        client.key(.down, usage: a)
+        client.touch(.down, at: point, display: 1)
+        client.touch(.move, at: point, display: 1)
+        client.touch(.up, at: point, display: 1)
+        client.touch(.down, at: CGPoint(x: 0.7, y: 0.5), display: 1)
+        await waitUntil { simulator.indigo.contains(.touch(1, x: 0.7)) }
+        #expect(simulator.indigo.filter(\.isTouch) == [.touch(1, x: 0.7)])
+    }
+
+    @Test func aButtonWhoseDownWasNotSentSendsNoUp() async throws {
+        let simulator = FakeSimulator()
+        let client = try client(for: simulator)
+        simulator.failNextClients(1)
+        client.key(.down, usage: a)
+        client.press(.power)
+        client.press(.volumeUp)
+        await waitUntil { simulator.indigo.count == 3 }
+        #expect(simulator.indigo == [.key(a, 1), .key(0xE9, 1), .key(0xE9, 2)])
     }
 
     @Test func capsLockThroughIndigoIsTheGuestsOwn() async throws {

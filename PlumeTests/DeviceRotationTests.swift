@@ -416,14 +416,6 @@ struct SimulatorDigitizerTests {
         #expect(xpc_dictionary_get_double(point, "y") == 0.5)
     }
 
-    @Test func aTouchEndsOnTheScreenItBeganOn() {
-        var touched = SimulatorTouchedDisplay()
-        #expect(touched.display(for: .down, shown: 1) == 1)
-        #expect(touched.display(for: .move, shown: 3) == 1)
-        #expect(touched.display(for: .up, shown: 3) == 1)
-        #expect(touched.display(for: .down, shown: 3) == 3)
-    }
-
     @Test func aTouchKeepsItsPaceAfterWaitingForTheGuest() {
         func time(_ milliseconds: UInt64) -> DispatchTime { DispatchTime(uptimeNanoseconds: milliseconds * 1_000_000) }
         var pace = SimulatorTouchPace()
@@ -432,12 +424,6 @@ struct SimulatorDigitizerTests {
         #expect(pace.due(asked: time(1100)) == time(1400))
         pace.began(asked: time(2000), sent: time(2000))
         #expect(pace.due(asked: time(2080)) == time(2080))
-    }
-
-    @Test func aDeviceWithOneScreenNamesNone() {
-        var touched = SimulatorTouchedDisplay()
-        #expect(touched.display(for: .down, shown: nil) == nil)
-        #expect(touched.display(for: .up, shown: nil) == nil)
     }
 }
 
