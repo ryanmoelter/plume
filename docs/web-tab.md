@@ -10,7 +10,7 @@ Until a page first paints, the web view is transparent and the pane shows the th
 
 ## The lab
 
-Web tabs are a Labs feature, off by default (Settings ▸ Labs ▸ Web tabs, `AppSettings.labsWebTabsEnabled`). Off, an artifact link opens in the default browser whether or not ⌘ is held, and Plume hides the + menu's Web Tab, File ▸ New Web Tab, the Tab menu's web commands, Settings ▸ General ▸ Links and Settings ▸ Shortcuts ▸ Web tabs. `plume open <URL>` and the control server's `web.open` refuse with "web tabs are a Labs feature; turn them on in Settings ▸ Labs". Turning the lab off never closes an open web tab: it keeps its page and its bar, and a relaunch restores it. In a debug build, `PLUME_LABS_WEB_TABS=1` turns the lab on for one launch without saving it.
+Web tabs are a Labs feature, off by default (Settings ▸ Labs ▸ Web tabs, `AppSettings.labsWebTabsEnabled`). Off, an artifact link opens in the default browser whether or not ⌘ is held, and Plume hides the + menu's Web Tab, File ▸ New Web Tab, the Tab menu's web commands, the artifact picker in Settings ▸ General ▸ Links and Settings ▸ Shortcuts ▸ Web tabs. `plume open <URL>` and the control server's `web.open` refuse with "web tabs are a Labs feature; turn them on in Settings ▸ Labs". Turning the lab off never closes an open web tab: it keeps its page and its bar, and a relaunch restores it. In a debug build, `PLUME_LABS_WEB_TABS=1` turns the lab on for one launch without saving it.
 
 The rest of this page describes the lab turned on.
 

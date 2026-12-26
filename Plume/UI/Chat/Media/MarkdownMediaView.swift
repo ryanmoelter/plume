@@ -142,6 +142,7 @@ struct MarkdownMediaView: View, ThemedView {
     @Environment(\.theme) var theme
     @Environment(\.markdownSourceTrust) private var trust
     @Environment(\.openURL) private var openURL
+    @Environment(\.chatLinkTabID) private var linkTabID
 
     let media: MarkdownMedia
     var defaultWidth: CGFloat?
@@ -379,7 +380,7 @@ struct MarkdownMediaView: View, ThemedView {
     private func openImage(_ file: URL) {
         switch MarkdownImageClick(media, trust: trust, commandHeld: NSEvent.modifierFlags.contains(.command)) {
         case let .followLink(link): URL(string: link).map { openURL($0) }
-        case .openTab: ChatLinkOpener.openImage(file)
+        case .openTab: ChatLinkOpener.openImage(file, besideTab: linkTabID)
         case .openViewer: RemoteMediaOpener.openImage(file)
         }
     }

@@ -133,6 +133,21 @@ struct FileTabTests {
         #expect(task.selectedTabID == open.id)
     }
 
+    @Test func aLinkClickedInAnotherTasksChatOpensNothing() throws {
+        let clicked = TaskStore.createTask(in: context, siblings: [])
+        let shown = TaskStore.createTask(in: context, siblings: [clicked])
+        let chat = try #require(clicked.orderedTabs.first)
+
+        let tab = TaskStore.openLinkedFileTab(path: "/tmp/shot.png", in: shown, besideTab: chat.id, context: context)
+
+        #expect(tab == nil)
+        #expect(!shown.isSplit)
+        #expect(shown.orderedTabs.count == 1)
+
+        TaskStore.openLinkedFileTab(path: "/tmp/shot.png", in: clicked, besideTab: chat.id, context: context)
+        #expect(clicked.isSplit)
+    }
+
     @Test func aMediaTabHasNothingToSaveAndClosesUnasked() async throws {
         let task = TaskStore.createTask(in: context, siblings: [])
         let tab = TaskStore.openFileTab(path: "/tmp/\(UUID()).png", in: task, context: context)
@@ -155,6 +170,27 @@ struct FileTabTests {
         #expect(opened == ["notes.md", "shot.png", "loop.gif", "demo.mov"])
         #expect(!ChatLinkOpener.opensInFileTab(directory.appending(path: "shot.png"), routesToPlume: false))
         #expect(!ChatLinkOpener.opensInFileTab(directory.appending(path: "missing.png"), routesToPlume: true))
+    }
+
+    @Test(arguments: [("shot.png", true), ("demo.mov", true), ("notes.md", false), ("main.swift", false)])
+    func imagesAndVideosSplitBesideTheirChatWhileTheSettingIsOn(name: String, splits: Bool) {
+        let chat = UUID()
+        let file = URL(fileURLWithPath: "/tmp/\(name)")
+        func anchor(on: Bool, chatTabID: UUID?) -> UUID? {
+            ChatLinkOpener.splitAnchor(for: file, chatTabID: chatTabID, opensImagesInSplit: on)
+        }
+        #expect(anchor(on: true, chatTabID: chat) == (splits ? chat : nil))
+        #expect(anchor(on: false, chatTabID: chat) == nil)
+        #expect(anchor(on: true, chatTabID: nil) == nil)
+    }
+
+    @Test func imageLinksSplitUntilTurnedOffAndTheChoicePersists() throws {
+        let suite = "FileTabTests-\(UUID().uuidString)"
+        let defaults = try #require(ScratchDefaults.make(suiteName: suite))
+        let settings = AppSettings(defaults: defaults, domainName: suite)
+        #expect(settings.opensImageLinksInSplit)
+        settings.opensImageLinksInSplit = false
+        #expect(!AppSettings(defaults: defaults, domainName: suite).opensImageLinksInSplit)
     }
 
     @Test func aChatImageFromALocalFileOpensATab() {

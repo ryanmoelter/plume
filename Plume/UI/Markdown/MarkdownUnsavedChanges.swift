@@ -323,12 +323,12 @@ final class FileTabOpening {
     private final class Entry {
         weak var window: NSWindow?
         /// Nil while the view shows a task that takes no file tabs.
-        var handler: ((String) -> Void)?
+        var handler: ((String, UUID?) -> Void)?
     }
 
     private var entries: [UUID: Entry] = [:]
 
-    func register(owner: UUID, handler: @escaping (String) -> Void) {
+    func register(owner: UUID, handler: @escaping (String, UUID?) -> Void) {
         entry(for: owner).handler = handler
     }
 
@@ -354,9 +354,10 @@ final class FileTabOpening {
     }
 
     /// False when no task that takes file tabs is on screen in the key
-    /// or main window, so the caller falls back to revealing the file.
+    /// or main window, so the caller falls back to revealing the file. A new
+    /// tab goes beside `besideTab` when given.
     @discardableResult
-    func open(path: String) -> Bool {
+    func open(path: String, besideTab: UUID? = nil) -> Bool {
         let windows = entries.filter { $0.value.handler != nil }.mapValues { $0.window?.windowNumber }
         var found = PullRequestOpening.owner(
             among: windows, keyWindow: NSApp.keyWindow?.windowNumber, mainWindow: NSApp.mainWindow?.windowNumber
@@ -366,7 +367,7 @@ final class FileTabOpening {
         if found == nil, !NSApp.isActive, windows.count == 1 { found = windows.keys.first }
         #endif
         guard let owner = found, let handler = entries[owner]?.handler else { return false }
-        handler(path)
+        handler(path, besideTab)
         return true
     }
 }

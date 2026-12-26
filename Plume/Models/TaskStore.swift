@@ -723,6 +723,17 @@ enum TaskStore {
         return tab
     }
 
+    /// `openFileTab` for a link clicked in `besideTab`. Opens nothing when
+    /// that tab isn't in `task`: the user switched tasks while the disk was
+    /// being checked.
+    @discardableResult
+    static func openLinkedFileTab(
+        path: String, in task: WorkTask, besideTab: UUID?, context: ModelContext
+    ) -> TaskTab? {
+        if let besideTab, !task.orderedLiveTabs.contains(where: { $0.id == besideTab }) { return nil }
+        return openFileTab(path: path, in: task, besideTab: besideTab, context: context)
+    }
+
     /// Compares resolved paths, so a file reached through a symlink finds
     /// the tab already open on it.
     static func fileTab(path: String, in task: WorkTask) -> TaskTab? {
