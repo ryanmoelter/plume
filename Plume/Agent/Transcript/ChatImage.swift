@@ -14,7 +14,7 @@ nonisolated struct ChatImage: Equatable {
     let mediaType: String
     let base64: String
 
-    var isOversized: Bool { base64.count > Self.maxBase64Length }
+    var isOversized: Bool { base64.utf8.count > Self.maxBase64Length }
 
     /// Roughly the decoded byte count; base64 carries 3 bytes per 4 characters.
     var approximateByteCount: Int { base64.count / 4 * 3 }
