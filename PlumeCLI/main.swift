@@ -26,12 +26,20 @@ func run(_ invocation: CLIInvocation) -> Int32 {
         }
     case .quota(let json):
         return Quota.run(json: json)
+    case .quotaWatch(let thresholds, let quiet):
+        return AgentCommands.watchQuota(thresholds: thresholds, quiet: quiet)
+    case .quotaUnwatch:
+        return AgentCommands.unwatchQuota()
     case .newTab(let directory, let taskID, let select):
         return NewTab.run(directory: directory, taskID: taskID, select: select)
     case .open(let path, let taskID, let select):
-        return OpenMarkdown.run(path: path, taskID: taskID, select: select)
+        return OpenFile.run(path: path, taskID: taskID, select: select)
     case .issue(let action, let issue, let taskID):
         return IssueLink.run(action, issue: issue, taskID: taskID)
+    case .agentList(let json):
+        return AgentCommands.list(json: json)
+    case .agentMessage(let recipient, let text, let quiet):
+        return AgentCommands.message(to: recipient, text: text, quiet: quiet)
     case .shellInit(let aliasNames):
         print(ShellIntegration.zsh(aliasNames: aliasNames), terminator: "")
     case .wt(let arguments):
@@ -52,8 +60,11 @@ enum Notify {
         if let tabID = environment[CLISocket.tabIDEnvironmentKey].flatMap(UUID.init(uuidString:)),
            let path = CLISocket.resolvedPath(environment: environment) {
             let request = CLIRequest.notify(.init(tabID: tabID, title: title, body: body))
-            let response = try? CLISocket.send(request, to: path, timeout: 2, replyTimeout: 30)
-            if response?.ok == true { return }
+            do {
+                if try CLISocket.send(request, to: path, timeout: 2, replyTimeout: 30).ok { return }
+            } catch {
+                if let blocked = CLISocket.blockedMessage(for: error) { printError("plume: \(blocked)") }
+            }
         }
         writeToTerminal(CLICommandLine.osc777(title: title, body: body))
     }
@@ -149,13 +160,13 @@ enum NewTab {
     }
 }
 
-enum OpenMarkdown {
+enum OpenFile {
     /// Prints the tab's ID. An http(s) URL opens in a web tab instead.
     static func run(path: String, taskID: String?, select: Bool) -> Int32 {
         if let url = OpenWeb.webURL(path) { return OpenWeb.run(url: url, taskID: taskID, select: select) }
         let absolute = CLIPath.absolute(path)
-        guard MarkdownFileKind.isMarkdown(path: absolute) else {
-            printError("plume: not a markdown file: \(path) (expected .md, .markdown, .mdown or .mkd)")
+        guard FileTabContent(path: absolute) != nil else {
+            printError("plume: \(FileTabContent.refusal(of: path))")
             return CLIExitCode.failure
         }
         var isDirectory: ObjCBool = false

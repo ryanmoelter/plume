@@ -11,6 +11,7 @@ enum AccessibilityID {
     static let taskSubagentBadge = "task-subagent-badge"
     static let sidebarHomeRow = "sidebar-home-row"
     static let sidebarReviewsRow = "sidebar-reviews-row"
+    static let sidebarIssuesRow = "sidebar-issues-row"
     static let groupHeader = "group-header"
     static let groupHeaderNewTaskButton = "group-header-new-task-button"
     static let groupHeaderDisclosureButton = "group-header-disclosure-button"
@@ -38,6 +39,9 @@ enum AccessibilityID {
     static let sidebarIconSwatch = "sidebar-icon-swatch"
     static let sidebarSFSymbolsLink = "sidebar-sf-symbols-link"
     static let sidebarIconNameField = "sidebar-icon-name-field"
+    static let sidebarIconSuggestions = "sidebar-icon-suggestions"
+    static let sidebarIconNoMatch = "sidebar-icon-no-match"
+    static let sidebarIconSuggestionRow = "sidebar-icon-suggestion-row"
     static let sidebarIconClearButton = "sidebar-icon-clear-button"
     static let sidebarIconRevertButton = "sidebar-icon-revert-button"
     static let archivedTaskUnarchiveButton = "archived-task-unarchive-button"
@@ -61,6 +65,10 @@ enum AccessibilityID {
     static let taskPRLine = "task-pr-line"
     static let taskLinearIssueLine = "task-linear-issue-line"
     static let taskPinnedPullRequestLine = "task-pinned-pull-request-line"
+    static let taskLinkedPullRequestLine = "task-linked-pull-request-line"
+    static let taskLinkOverflowLine = "task-link-overflow-line"
+    static let taskRequestChip = "task-request-chip"
+    static let taskIssueChip = "task-issue-chip"
     static let keepAwakeLidApprovalButton = "keep-awake-lid-approval-button"
     static let keepAwakeLidInstallButton = "keep-awake-lid-install-button"
     static let keepAwakeLidUninstallButton = "keep-awake-lid-uninstall-button"
@@ -116,6 +124,7 @@ enum AccessibilityID {
     static let pullRequestDestinationPicker = "pull-request-destination-picker"
     static let settingsAboutReleaseNotesLink = "settings-about-release-notes-link"
     static let linearShowIssuesToggle = "linear-show-issues-toggle"
+    static let linearBareIssueChipsToggle = "linear-bare-issue-chips-toggle"
     static let linearStateColorsPicker = "linear-state-colors-picker"
     static let linearShowAddFormButton = "linear-show-add-form-button"
     static let linearCancelAddButton = "linear-cancel-add-button"
@@ -173,6 +182,8 @@ enum AccessibilityID {
     static let settingsProjectListRemoveButton = "settings-project-list-remove-button"
     static let settingsProjectListUseDefaultButton = "settings-project-list-use-default-button"
     static let settingsSummarizeTaskTitlesToggle = "settings-summarize-task-titles-toggle"
+    static let settingsRestoreTerminalOutputToggle = "settings-restore-terminal-output-toggle"
+    static let settingsRestoreTerminalOutputCaption = "settings-restore-terminal-output-caption"
     static let settingsTaskTitlesCaption = "settings-task-titles-caption"
     static let settingsImportCmuxButton = "settings-import-cmux-button"
     static let settingsImportOrcaButton = "settings-import-orca-button"
@@ -280,7 +291,7 @@ enum AccessibilityID {
     static let newTaskInvoke = "new-task-invoke"
     static let newTerminalTaskInvoke = "new-terminal-task-invoke"
     static let newAndroidDeviceTabMenuItem = "new-android-device-tab-menu-item"
-    /// Both show the markdown open palette.
+    /// Both show the open palette.
     static let newMarkdownTabMenuItem = "new-markdown-tab-menu-item"
     static let openMarkdownCommand = "open-markdown-command"
     /// `label` is the project root; `value` is "searching" or "ready".
@@ -300,6 +311,13 @@ enum AccessibilityID {
     static let markdownDiskBanner = "markdown-disk-banner"
     static let markdownReloadButton = "markdown-reload-button"
     static let markdownKeepMineButton = "markdown-keep-mine-button"
+    /// An image or video tab's content, labelled with the file name; `value` is its `FileMediaDocument.Phase` word.
+    static let fileMedia = "file-media"
+    /// Its image, and the badge shown while zoomed. `value` is the zoom, such as `43% fitted` or `150%`.
+    static let fileImageCanvas = "file-image-canvas"
+    static let fileImageZoomBadge = "file-image-zoom-badge"
+    static let fileMediaRevealButton = "file-media-reveal-button"
+    static let fileMediaOpenButton = "file-media-open-button"
     static let markdownRevealButton = "markdown-reveal-button"
     static let markdownShowHereButton = "markdown-show-here-button"
     static let markdownSaveMenuItem = "markdown-save-menu-item"
@@ -406,6 +424,7 @@ enum AccessibilityID {
     static let deviceOverviewButton = "device-overview-button"
     static let deviceRotateLeftButton = "device-rotate-left-button"
     static let deviceRotateRightButton = "device-rotate-right-button"
+    static let deviceTurnFailureNotice = "device-turn-failure-notice"
     static let deviceFoldPostureButton = "device-fold-posture-button"
     static let deviceVolumeDownButton = "device-volume-down-button"
     static let deviceVolumeUpButton = "device-volume-up-button"
@@ -475,6 +494,10 @@ enum AccessibilityID {
     static let composerMentionMenu = "composer-mention-menu"
     /// One per row; `label` is the issue identifier, `#123`, or the path.
     static let composerMentionRow = "composer-mention-row"
+    static let composerSlashMenu = "composer-slash-menu"
+    /// One per row; `label` is the command with its prefix, `/cd`.
+    static let composerSlashRow = "composer-slash-row"
+    static let composerCommandModeExitButton = "composer-command-mode-exit-button"
     static let composerModelControl = "composer-model-control"
     static let composerProviderOption = "composer.provider.option"
     static let composerEffortControl = "composer-effort-control"
@@ -513,6 +536,8 @@ enum AccessibilityID {
     static let statuslineUsageCredit = "statusline-usage-credit"
     static let statuslineCost = "statusline-cost"
     static let statuslineBranch = "statusline-branch"
+    static let quotaAlertToggle = "quota-alert-toggle"
+    static let quotaAlertCaption = "quota-alert-caption"
 
     // MARK: Chat start failure
 
@@ -700,6 +725,18 @@ enum AccessibilityID {
     static let infoPaneLinearAddButton = "info-pane-linear-add-button"
     static let infoPaneLinearLinkField = "info-pane-linear-link-field"
     static let infoPaneLinearLinkButton = "info-pane-linear-link-button"
+    static let infoPaneLinksToggle = "info-pane-links-toggle"
+    static let infoPaneLinksCount = "info-pane-links-count"
+    static let infoPaneLinksRequestChip = "info-pane-links-request-chip"
+    static let infoPaneLinksIndentLine = "info-pane-links-indent-line"
+    static let infoPaneLinksIssueChip = "info-pane-links-issue-chip"
+    static let infoPaneLinksStackLine = "info-pane-links-stack-line"
+    static let infoPaneLinksOtherToggle = "info-pane-links-other-toggle"
+    static let infoPaneLinksCapToggle = "info-pane-links-cap-toggle"
+    static let infoPaneLinksMentionedToggle = "info-pane-links-mentioned-toggle"
+    static let infoPaneLinksAddButton = "info-pane-links-add-button"
+    static let infoPaneLinksField = "info-pane-links-field"
+    static let infoPaneLinksSubmit = "info-pane-links-submit"
     static let infoPaneArtifactsToggle = "info-pane-artifacts-toggle"
     static let infoPaneArtifactRow = "info-pane-artifact-row"
     static let infoPaneStackToggle = "info-pane-stack-toggle"
@@ -727,6 +764,8 @@ enum AccessibilityID {
     static let messageRollbackButton = "message-rollback-button"
     static let messageForkButton = "message-fork-button"
     static let rewindFailureToast = "rewind-failure-toast"
+    static let chatErrorBanner = "chat-error-banner"
+    static let restartRefusalToast = "restart-refusal-toast"
     static let messageForkMarker = "message-fork-marker"
     /// A child session's reply that reached its parent, labelled with the message id.
     static let messageSentToParentTag = "message-sent-to-parent-tag"
@@ -759,6 +798,10 @@ enum AccessibilityID {
     /// A long user message's fold toggle, labelled with the message id.
     static let userMessageShowMore = "user-message-show-more"
     static let userMessageHide = "user-message-hide"
+    /// An image in a long user message, labelled with its place among them.
+    static let userMessageImage = "user-message-image"
+    /// The count of images a folded message has no room for. Opens it.
+    static let userMessageMoreImages = "user-message-more-images"
     /// A turn's row, labelled with its turn key: the id of the message that
     /// opened it, which the user sent or, after the agent paused, any other
     /// user-role input such as a task notification. A finished turn's
@@ -811,10 +854,18 @@ enum AccessibilityID {
 
     // MARK: Queued messages
 
+    /// The user's own message waiting its turn, labelled with its text.
+    static let queuedMessage = "queued-message"
     static let queuedMessageSendNowButton = "queued-message-send-now-button"
     static let queuedMessageEditButton = "queued-message-edit-button"
     static let queuedMessageRemoveButton = "queued-message-remove-button"
     static let deliveringMessage = "delivering-message"
+    /// Another agent's message, or a quota alert, waiting in Plume, labelled
+    /// with its text. Its value is `queued`, `held` or `held for plan`.
+    static let waitingAgentMessage = "waiting-agent-message"
+    /// The part of the chips' viewport that isn't faded. Its value names the
+    /// edges that are.
+    static let waitingMessagesFade = "waiting-messages-fade"
     /// A sent message the transcript does not carry yet, labelled with its
     /// row's message id.
     static let optimisticMessage = "optimistic-message"
@@ -854,6 +905,9 @@ enum AccessibilityID {
     static let reviewExpandAll = "review-expand-all"
     static let reviewCopyPathButton = "review-copy-path-button"
     static let reviewThread = "review-thread"
+    /// A changed image, labelled with its path; `value` gives each side's
+    /// pixel size or why it has none.
+    static let reviewImageDiff = "review-image-diff"
 
     // MARK: Pull request review
 

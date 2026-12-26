@@ -12,6 +12,7 @@ private let maxResponseBytes = 64 * 1024 * 1024
 /// Emulator input waits behind a pending paste, so a stalled call must not hold it for long.
 private let setClipboardTimeout: Duration = .seconds(2)
 private let shutDownTimeout: Duration = .seconds(3)
+private let rotationTimeout: Duration = .seconds(3)
 
 private struct BearerTokenInterceptor: ClientInterceptor {
     let token: String
@@ -145,12 +146,22 @@ public actor EmulatorConnection {
         inputContinuation.yield(InputEncoding.buttonEvent(button, phase: phase))
     }
 
+    /// Returns once the emulator has scheduled the turn, which `rotationZDegrees()` then follows.
     public func rotate(to rotation: EmulatorRotation) async throws {
         let client = try connectedClient()
         var model = Android_Emulation_Control_PhysicalModelValue()
         model.target = .rotation
         model.value.data = [0, 0, rotation.zDegrees]
-        _ = try await client.setPhysicalModel(model, options: callOptions())
+        _ = try await client.setPhysicalModel(model, options: callOptions(timeout: rotationTimeout))
+    }
+
+    /// Degrees about the z axis, in between quarter turns while the emulator is turning.
+    public func rotationZDegrees() async throws -> Float {
+        let client = try connectedClient()
+        var request = Android_Emulation_Control_PhysicalModelValue()
+        request.target = .rotation
+        let model = try await client.getPhysicalModel(request, options: callOptions(timeout: rotationTimeout))
+        return model.value.data.count > 2 ? model.value.data[2] : 0
     }
 
     public static let clipboardTextMaxBytes = 256 * 1024
@@ -246,10 +257,11 @@ public actor EmulatorConnection {
         }
     }
 
-    private func callOptions() -> CallOptions { Self.callOptions() }
+    private func callOptions(timeout: Duration? = nil) -> CallOptions { Self.callOptions(timeout: timeout) }
 
-    private nonisolated static func callOptions() -> CallOptions {
+    private nonisolated static func callOptions(timeout: Duration? = nil) -> CallOptions {
         var options = CallOptions.defaults
+        options.timeout = timeout
         options.maxResponseMessageBytes = maxResponseBytes
         return options
     }

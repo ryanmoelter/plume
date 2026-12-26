@@ -854,10 +854,10 @@ enum ChatTurnCollapse {
         var trailing: GroupPlace?
     }
 
-    /// A turn shown in two steps shows the text `hidden` would fold, and
-    /// gathers each run of the rest, which anything shown breaks, behind a
-    /// group row before the run's first block. An expanded group hides
-    /// nothing.
+    /// A turn shown in two steps shows the text and the notes from other
+    /// sessions and Plume that `hidden` would fold. It gathers each run of
+    /// the rest, which anything shown breaks, behind a group row before the
+    /// run's first block. An expanded group hides nothing.
     static func steps(
         of work: ArraySlice<ChatMessage>,
         hiding hidden: [String: IndexSet],
@@ -898,8 +898,7 @@ enum ChatTurnCollapse {
         for message in work {
             let hiddenHere = hidden[message.id] ?? []
             for (index, block) in message.blocks.enumerated() where ChatBlockSpacing.isRendered(block) {
-                let isText = if case .markdown = block { message.role == .assistant } else { false }
-                if hiddenHere.contains(index), !isText {
+                if hiddenHere.contains(index), !standsBetweenGroups(block, role: message.role) {
                     if run.isEmpty { reachedBeforeRun = reached }
                     run.append((message, index))
                 } else {
@@ -913,6 +912,16 @@ enum ChatTurnCollapse {
         if let first = run.first { steps.trailing = GroupPlace(messageID: first.message.id, block: first.index) }
         close()
         return steps
+    }
+
+    /// The agent's text, and a note Plume or another session sent it, which
+    /// explains what the agent does next.
+    private static func standsBetweenGroups(_ block: ChatBlock, role: ChatMessage.Role) -> Bool {
+        switch block {
+        case .markdown: role == .assistant
+        case .injected(let kind, _): kind.isSideSessionEvent
+        default: false
+        }
     }
 
     /// A run's start is its first block's time, a call's own or else its

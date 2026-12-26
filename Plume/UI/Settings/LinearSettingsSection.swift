@@ -16,6 +16,17 @@ struct LinearSettingsSection: View {
             Toggle("Show Linear issues", isOn: $settings.showsLinearIssues)
                 .plumeID(AccessibilityID.linearShowIssuesToggle, value: settings.showsLinearIssues ? "on" : "off")
 
+            Toggle(isOn: $settings.showsBareIssueIDsAsChips) {
+                Text("Show bare issue IDs as chips")
+                Text("Turns PLUME-123 in messages and drafts into an issue chip.")
+                    .foregroundStyle(.secondary)
+            }
+            .plumeID(
+                AccessibilityID.linearBareIssueChipsToggle,
+                value: settings.showsBareIssueIDsAsChips ? "on" : "off",
+                invoke: { settings.showsBareIssueIDsAsChips.toggle() }
+            )
+
             VStack(alignment: .leading, spacing: 10) {
                 Text("Workspaces")
                 ForEach(store.accounts.accounts) { account in

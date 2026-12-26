@@ -270,6 +270,246 @@ struct AgentPeerMessageTests {
         #expect(link?.direction == .from)
     }
 
+    // MARK: - `plume agent message`
+
+    private static let agentNote = ChildSessionFormats.messageFromAgentNote(
+        sender: .init(sessionID: "6F1C", title: "Fix login", name: nil), relation: .unrelated, canReply: true,
+        text: "Ready to merge.\n\n- one"
+    )
+
+    private func expectAgentsMessage(_ messages: [ChatMessage]) {
+        let result = pieces(messages)
+        #expect(kinds(result).first == "row")
+        #expect(recipients(result) == [AgentPeerLink(
+            direction: .from, peer: .unrelatedSession("6F1C"), name: "Fix login", event: "Message"
+        )])
+        #expect(recipients(result).first?.sitsAbove == true)
+        #expect(recipients(result).first?.relation() == "From another session")
+        #expect(result.contains { $0.wash == .agentBubble })
+        #expect(!result.contains { $0.wash == .bubble })
+        #expect(!result.contains { $0.copySource?.contains("system-reminder") == true })
+    }
+
+    @Test func anAgentsMessageReadsBackFromClaudesTranscript() throws {
+        expectAgentsMessage(try parsed(.object([
+            "type": .string("user"), "uuid": .string("u1"), "isSidechain": .bool(false),
+            "message": .object(["role": .string("user"), "content": .string(Self.agentNote)])
+        ])))
+    }
+
+    @Test func anAgentsMessageReadsBackFromCodexsItems() throws {
+        let store = CodexItemStore()
+        let tabID = UUID()
+        store.upsert(tabID: tabID, item: .object([
+            "id": .string("u"), "type": .string("userMessage"),
+            "content": .array([.object(["type": .string("text"), "text": .string(Self.agentNote)])])
+        ]), turnID: "one", lifecycle: .completed)
+        expectAgentsMessage(try #require(store.transcript(forTab: tabID)).messages)
+    }
+
+    /// Antigravity echoes nothing, so its live row is what Plume records and
+    /// its reloaded one is the wire text, in chunks.
+    @Test func anAgentsMessageDrawsTheSameLiveAndReloadedInAntigravity() throws {
+        let store = AntigravityItemStore()
+        let (live, reloaded) = (UUID(), UUID())
+        let turn = OutgoingTurn(parts: [.host(HostMessage(
+            display: [.text("Fix login sent a message")], wire: [.text(Self.agentNote)], origin: .outsideNotes([])
+        ))])
+        store.recordUserMessage(tabID: live, blocks: turn.transcriptBlocks)
+        for chunk in [Self.agentNote.prefix(40), Self.agentNote.dropFirst(40)] {
+            store.applySessionUpdate(tabID: reloaded, update: .object([
+                "sessionUpdate": .string("user_message_chunk"),
+                "content": .object(["type": .string("text"), "text": .string(String(chunk))])
+            ]))
+        }
+        for tabID in [live, reloaded] {
+            expectAgentsMessage(try #require(store.transcript(forTab: tabID)).messages)
+        }
+    }
+
+    // MARK: - Quota alerts
+
+    private static let quotaNote = ChildSessionFormats.quotaAlertNote(
+        [.init(windowID: "5h", label: "5h", percent: 90, resetsAt: Date(timeIntervalSince1970: 4200), threshold: 90)],
+        provider: "Claude", now: Date(timeIntervalSince1970: 0), timeZone: .gmt
+    )
+
+    /// One quiet line with no sender's row.
+    private func expectQuotaLine(_ messages: [ChatMessage], reading sentence: String? = nil) {
+        let result = pieces(messages)
+        #expect(result.count == 1)
+        #expect(recipients(result).isEmpty)
+        #expect(result.allSatisfy { $0.wash == ChatPiece.Wash.none })
+        guard case .injected(let content, _)? = messages.first?.blocks.first else {
+            Issue.record("expected an injected line")
+            return
+        }
+        let reset = QuotaFreshness.absoluteResetLabel(
+            resetsAt: Date(timeIntervalSince1970: 4200), now: Date(timeIntervalSince1970: 0), timeZone: .gmt
+        )
+        #expect(content.markerLabel == sentence ?? "5h quota at 90%, resets \(reset)")
+    }
+
+    @Test func aQuotaAlertIsOneLineInClaudesTranscript() throws {
+        expectQuotaLine(try parsed(.object([
+            "type": .string("user"), "uuid": .string("u1"), "isSidechain": .bool(false),
+            "message": .object(["role": .string("user"), "content": .string(Self.quotaNote)])
+        ])))
+    }
+
+    @Test func anAlertNamesTheDayOfALaterReset() {
+        func sentence(resetsIn seconds: TimeInterval) -> String {
+            ChildSessionFormats.summary(ofNotes: ChildSessionFormats.quotaAlertNote(
+                [.init(windowID: "7d", label: "7d", percent: 71, resetsAt: Date(timeIntervalSince1970: seconds), threshold: 70)],
+                provider: "Claude", now: Date(timeIntervalSince1970: 0), timeZone: .gmt
+            ))
+        }
+        let day = DateFormatter()
+        day.timeZone = .gmt
+        day.setLocalizedDateFormatFromTemplate("EEEE")
+        #expect(sentence(resetsIn: 3600).contains("7d quota at 71%, resets at "))
+        #expect(sentence(resetsIn: 86_400).contains(", resets \(day.string(from: Date(timeIntervalSince1970: 86_400))) at "))
+        #expect(!sentence(resetsIn: 86_400).contains("resets in"))
+    }
+
+    /// A transcript keeps the lines an earlier Plume wrote.
+    @Test func anAlertWithACountdownStillReadsAsAnAlert() throws {
+        let sentence = "5h quota at 90%, resets in 1h 10m"
+        let note = "<system-reminder>\nUsage now.\n</system-reminder>\n\(SideSessionEvent(kind: .quotaAlert, text: sentence).footer)"
+        expectQuotaLine(try parsed(.object([
+            "type": .string("user"), "uuid": .string("u1"), "isSidechain": .bool(false),
+            "message": .object(["role": .string("user"), "content": .string(note)])
+        ])), reading: sentence)
+    }
+
+    @Test func aQuotaAlertIsOneLineInCodex() throws {
+        let store = CodexItemStore()
+        let tabID = UUID()
+        store.upsert(tabID: tabID, item: .object([
+            "id": .string("u"), "type": .string("userMessage"),
+            "content": .array([.object(["type": .string("text"), "text": .string(Self.quotaNote)])])
+        ]), turnID: "one", lifecycle: .completed)
+        expectQuotaLine(try #require(store.transcript(forTab: tabID)).messages)
+    }
+
+    @Test func aQuotaAlertIsOneLineLiveAndReloadedInAntigravity() throws {
+        let store = AntigravityItemStore()
+        let (live, reloaded) = (UUID(), UUID())
+        let turn = OutgoingTurn(parts: [.host(HostMessage(
+            display: [.text("5h quota at 90%")], wire: [.text(Self.quotaNote)], origin: .outsideNotes([])
+        ))])
+        store.recordUserMessage(tabID: live, blocks: turn.transcriptBlocks)
+        store.applySessionUpdate(tabID: reloaded, update: .object([
+            "sessionUpdate": .string("user_message_chunk"),
+            "content": .object(["type": .string("text"), "text": .string(Self.quotaNote)])
+        ]))
+        for tabID in [live, reloaded] {
+            expectQuotaLine(try #require(store.transcript(forTab: tabID)).messages)
+        }
+    }
+
+    // MARK: - Merged turns
+
+    private enum Part: Sendable {
+        case typed(String), agent, quota
+
+        @MainActor var turnPart: QueuedMessage.Part {
+            switch self {
+            case .typed(let text): .user([.text(text)])
+            case .agent: .host(HostMessage(display: [.text("A message")], wire: [.text(agentNote)], origin: .outsideNotes([])))
+            case .quota: .host(HostMessage(display: [.text("An alert")], wire: [.text(quotaNote)], origin: .outsideNotes([])))
+            }
+        }
+
+        /// What the chat shows for it.
+        var drawn: String {
+            switch self {
+            case .typed(let text): text
+            case .agent: "message"
+            case .quota: "quota"
+            }
+        }
+    }
+
+    nonisolated private static let mergedTurns: [[Part]] = [
+        [.typed("Mine"), .agent],
+        [.typed("Mine"), .quota],
+        [.agent, .typed("Mine"), .quota],
+        [.typed("First"), .quota, .typed("Second\n\n<b>third</b>"), .agent],
+        [.quota, .agent],
+    ]
+
+    private func drawn(_ messages: [ChatMessage]) -> [String] {
+        messages.flatMap(\.blocks).map { block in
+            switch block {
+            case .markdown(let text): text
+            case .injected(.sideSessionEvent(let event), _): event.kind == .message ? "message" : "quota"
+            default: "\(block)"
+            }
+        }
+    }
+
+    @Test(arguments: mergedTurns)
+    private func aMergedTurnShowsEachPartApartWhereverItSits(parts: [Part]) throws {
+        let turn = OutgoingTurn(parts: parts.map(\.turnPart))
+        let wire = turn.wire.plainText
+        let expected = parts.map(\.drawn)
+
+        let antigravity = AntigravityItemStore()
+        let (live, reloaded) = (UUID(), UUID())
+        antigravity.recordUserMessage(tabID: live, blocks: turn.transcriptBlocks)
+        antigravity.applySessionUpdate(tabID: reloaded, update: .object([
+            "sessionUpdate": .string("user_message_chunk"),
+            "content": .object(["type": .string("text"), "text": .string(wire)])
+        ]))
+        #expect(drawn(try #require(antigravity.transcript(forTab: live)).messages) == expected)
+        #expect(drawn(try #require(antigravity.transcript(forTab: reloaded)).messages) == expected)
+
+        let codex = CodexItemStore()
+        codex.upsert(tabID: live, item: .object([
+            "id": .string("u"), "type": .string("userMessage"),
+            "content": .array([.object(["type": .string("text"), "text": .string(wire)])])
+        ]), turnID: "one", lifecycle: .completed)
+        #expect(drawn(try #require(codex.transcript(forTab: live)).messages) == expected)
+
+        let claude = try parsed(.object([
+            "type": .string("user"), "uuid": .string("u1"), "isSidechain": .bool(false),
+            "message": .object(["role": .string("user"), "content": .string(wire)])
+        ]))
+        #expect(drawn(claude) == expected)
+        #expect(!pieces(claude).contains { $0.copySource?.contains("system-reminder") == true })
+    }
+
+    @Test func theUsersTextAboveANoteKeepsItsOwnBubble() {
+        let event = SideSessionEvent(kind: .message, sessionID: "6F1C", name: "fix-login", text: "Hi")
+        let result = pieces([message("m", .user, [
+            .markdown("My question."),
+            .injected(.sideSessionEvent(event), text: event.footer),
+        ])])
+        #expect(result.first?.wash == .bubble)
+        #expect(result.map(\.segment) == result.map { _ in .single })
+        #expect(result[1].topInset == dimensions.messageSpacing)
+    }
+
+    @Test func theQuotaNoteSpeaksForPlumeAndOnlySuggests() {
+        #expect(Self.quotaNote.contains("Plume sent you this quota alert because this tab watches its Claude quota"))
+        #expect(Self.quotaNote.contains("the user did not write it"))
+        #expect(Self.quotaNote.contains("consider finishing or pausing cleanly and leaving a handoff"))
+    }
+
+    @Test func aBriefStillReadsAsItsPromptInAntigravity() {
+        let turn = OutgoingTurn(parts: [.host(HostMessage(display: [.text("Look")], wire: [.text("Task:\nLook")]))])
+        #expect(turn.transcriptBlocks == [.text("Look")])
+    }
+
+    @Test func aFooterWithoutTheUnrelatedMarkIsARelatedSessions() {
+        let old = SideSessionEvent.decoding(body: #"{"event":"message","session_id":"6F1C","text":"Hi","from_parent":false}"#)
+        #expect(!old.fromUnrelated)
+        #expect(!old.footer.contains("from_unrelated"))
+    }
+
+    // MARK: - Notes with no text
+
     @Test func aReceivedNoteWithNoTextIsOnlyItsRow() {
         for fromParent in [true, false] {
             let result = pieces([message("m", .user, [sideNote(fromParent: fromParent, text: "")])])
@@ -327,7 +567,7 @@ struct AgentPeerMessageTests {
     private static func preambleText() -> String {
         let child = ChildSessionFormats.Participant(sessionID: "6F1C", title: "Fix login", name: "fix-login")
         let notes = ChildSessionCoordinator.joined([
-            .init(childID: UUID(), text: ChildSessionFormats.messageRemovedNote(child: child, text: "Run the tests", .closed), kind: .message),
+            .init(childID: UUID(), text: ChildSessionFormats.messageRemovedNote(recipient: child, text: "Run the tests", .closed), kind: .message),
             .init(childID: UUID(), text: ChildSessionFormats.messageFromChildNote(child: child, text: "Ready to merge"), kind: .message),
         ])
         return [[UserContentBlock.text(notes)], [.text("What next?")]].mergedIntoOneTurn.plainText

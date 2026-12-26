@@ -271,15 +271,23 @@ enum TaskStore {
         if let tab = rowClickTab(of: task) { selectTab(tab, in: task) }
     }
 
-    // MARK: - Reviews surface
+    // MARK: - Pinned sidebar destinations
 
-    /// The one hidden task behind the sidebar's Reviews entry, created the
-    /// first time it is asked for, with its pinned queue tab first.
     @discardableResult
     static func reviewsSurface(in context: ModelContext) -> WorkTask {
-        let task = existingReviewsSurface(in: context) ?? {
-            let task = WorkTask(title: "Reviews", orderIndex: 0)
-            task.surfaceKind = .reviews
+        surface(.reviews, in: context)
+    }
+
+    @discardableResult
+    static func issuesSurface(in context: ModelContext) -> WorkTask {
+        surface(.issues, in: context)
+    }
+
+    private static func surface(_ kind: TaskSurfaceKind, in context: ModelContext) -> WorkTask {
+        let queueKind: TabKind = kind == .reviews ? .reviewQueue : .issueQueue
+        let task = existingSurface(kind, in: context) ?? {
+            let task = WorkTask(title: kind == .reviews ? "Reviews" : "Issues", orderIndex: 0)
+            task.surfaceKind = kind
             context.insert(task)
             return task
         }()
@@ -287,8 +295,8 @@ enum TaskStore {
             task.isArchived = false
             task.archivedAt = nil
         }
-        if !task.liveTabs.contains(where: { $0.kind == .reviewQueue }) {
-            let queue = TaskTab(kind: .reviewQueue, orderIndex: 0, task: task)
+        if !task.liveTabs.contains(where: { $0.kind == queueKind }) {
+            let queue = TaskTab(kind: queueKind, orderIndex: 0, task: task)
             context.insert(queue)
             let strip = task.tabs(inPane: 0).filter { $0.id != queue.id }
             task.tabs.append(queue)
@@ -322,11 +330,68 @@ enum TaskStore {
             tab.reviewTarget = target
             return tab
         }()
+        showBesideQueue(tab, in: surface)
+        return tab
+    }
+
+    @discardableResult
+    static func openIssueTab(for target: IssueTabTarget, in task: WorkTask, context: ModelContext) -> TaskTab {
+        let matches: (TaskTab) -> Bool = { $0.kind == .issue && $0.issueTarget == target }
+        let existing = task.isIssuesSurface
+            ? existingTab(in: context, matching: matches)
+            : task.orderedLiveTabs.first(where: matches)
+        let tab = existing ?? addTab(to: task, kind: .issue, selecting: false, in: context)
+        if tab.issueTarget?.identifier != target.identifier {
+            var updated = target
+            if let prior = tab.issueTarget?.lastStatus, prior.updatedAt > (updated.lastStatus?.updatedAt ?? .distantPast) {
+                updated.identifier = prior.identifier ?? updated.identifier
+                updated.lastStatus = prior
+            }
+            tab.issueTarget = updated
+        } else if let status = target.lastStatus {
+            rememberIssueTabStatus(status, in: tab)
+        }
+        if let owner = tab.task, owner.isIssuesSurface {
+            showBesideQueue(tab, in: owner)
+        } else if let owner = tab.task {
+            selectTab(tab, in: owner)
+        }
+        return tab
+    }
+
+    static func rememberIssueTabStatus(_ status: IssueTabTarget.Status, in tab: TaskTab) {
+        guard var target = tab.issueTarget else { return }
+        let identifier = status.identifier ?? target.identifier
+        if let prior = target.lastStatus {
+            if prior.updatedAt > status.updatedAt { return }
+            if identifier == target.identifier && prior.matchesAppearance(of: status) { return }
+        }
+        target.identifier = identifier
+        target.lastStatus = status
+        tab.issueTarget = target
+    }
+
+    /// The surface's own tab first, then the oldest task's, so the same
+    /// click always lands on the same tab.
+    static func existingTab(in context: ModelContext, matching: @escaping (TaskTab) -> Bool) -> TaskTab? {
+        let tasks = ((try? context.fetch(FetchDescriptor<WorkTask>())) ?? [])
+            .filter { $0.isLive && !$0.isArchived }
+            .sorted { lhs, rhs in
+                if lhs.isSurface != rhs.isSurface { return lhs.isSurface }
+                if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
+                return lhs.id.uuidString < rhs.id.uuidString
+            }
+        return tasks.lazy
+            .compactMap { $0.orderedLiveTabs.first(where: matching) }
+            .first
+    }
+
+    private static func showBesideQueue(_ tab: TaskTab, in surface: WorkTask) {
         var panes = paneStates(of: surface)
         if panes.count < 2 {
-            let reviews = panes[0].tabs.filter { !$0.isPinned }
-            take(reviews.map(\.id), from: &panes[0])
-            panes.append(PaneState(tabs: reviews, shown: tab.id))
+            let details = panes[0].tabs.filter { !$0.isPinned }
+            take(details.map(\.id), from: &panes[0])
+            panes.append(PaneState(tabs: details, shown: tab.id))
             setSplitFraction(splitFractionRange.lowerBound, in: surface)
         } else if let source = panes.firstIndex(where: { $0.tabs.contains { $0.id == tab.id } }), source != panes.count - 1 {
             panes[panes.count - 1].tabs += take([tab.id], from: &panes[source])
@@ -334,18 +399,20 @@ enum TaskStore {
         panes[panes.count - 1].shown = tab.id
         commit(panes, to: surface, focusing: tab.id)
         selectTab(tab, in: surface)
-        return tab
     }
 
     static func existingReviewsSurface(in context: ModelContext) -> WorkTask? {
-        let raw = TaskSurfaceKind.reviews.rawValue
+        existingSurface(.reviews, in: context)
+    }
+
+    static func existingSurface(_ kind: TaskSurfaceKind, in context: ModelContext) -> WorkTask? {
+        let raw = kind.rawValue
         let descriptor = FetchDescriptor<WorkTask>(predicate: #Predicate { $0.surfaceKindRaw == raw })
         return ((try? context.fetch(descriptor)) ?? []).first { $0.isLive }
     }
 
-    /// The Reviews surface holds its queue and the reviews opened from it.
     static func canAddTab(_ kind: TabKind, to task: WorkTask) -> Bool {
-        !task.isSurface || kind == .review
+        !task.isSurface || (task.isReviewsSurface && kind == .review) || (task.isIssuesSurface && kind == .issue)
     }
 
     /// The tasks a list of work shows: every one but a surface.
@@ -619,21 +686,21 @@ enum TaskStore {
         return tab
     }
 
-    /// The task's markdown tab for `path`, wherever it is, or a new one in
+    /// The task's file tab for `path`, wherever it is, or a new one in
     /// `pane` (the selected tab's pane when nil), just past the child-session
     /// group of the tab that pane shows. Selects it unless `selecting` is
     /// false.
     @discardableResult
-    static func openMarkdownTab(
+    static func openFileTab(
         path: String, in task: WorkTask, pane: Int? = nil, selecting: Bool = true, context: ModelContext
     ) -> TaskTab {
         let path = (path as NSString).standardizingPath
-        if let existing = markdownTab(path: path, in: task) {
+        if let existing = fileTab(path: path, in: task) {
             if selecting { selectTab(existing, in: task) }
             return existing
         }
         let previous = shownTab(inPane: pane, of: task)
-        let tab = addTab(to: task, kind: .markdown, pane: pane ?? previous?.paneIndex, selecting: false, in: context)
+        let tab = addTab(to: task, kind: .file, pane: pane ?? previous?.paneIndex, selecting: false, in: context)
         tab.markdownPath = path
         if let previous {
             var pane = task.tabs(inPane: tab.paneIndex).filter { $0.id != tab.id }
@@ -649,10 +716,10 @@ enum TaskStore {
 
     /// Compares resolved paths, so a file reached through a symlink finds
     /// the tab already open on it.
-    static func markdownTab(path: String, in task: WorkTask) -> TaskTab? {
+    static func fileTab(path: String, in task: WorkTask) -> TaskTab? {
         let path = resolvedPath(path)
         return task.orderedLiveTabs.first {
-            $0.kind == .markdown && $0.markdownPath.map(resolvedPath) == path
+            $0.kind == .file && $0.markdownPath.map(resolvedPath) == path
         }
     }
 
@@ -852,6 +919,7 @@ enum TaskStore {
     static func unarchive(_ task: WorkTask) {
         task.isArchived = false
         task.archivedAt = nil
+        UnreadPersistence().restoreTerminalMarks(task.tabs)
         for tab in task.tabs where tab.kind == .agent {
             StatusEngine.shared.restore(tabID: tab.id, taskID: task.id, lastStatus: tab.lastStatus)
             // Seeded before any watch below, so a fallback read racing in
@@ -908,9 +976,10 @@ enum TaskStore {
             among: (try? context.fetch(FetchDescriptor<WorkTask>())) ?? [],
             directories: .shared
         )
-        forgetTabs(of: task)
+        forgetTabs(of: task, capturingHistory: false)
         for tab in task.tabs {
             ChildSessionIndex.shared.forget(tab)
+            TerminalHistoryStore.shared.deleteHistory(tabID: tab.id)
         }
         // The row that took these watches is going away with the task, and a
         // deleted row is not guaranteed to run its own teardown. Another
@@ -971,6 +1040,9 @@ enum TaskStore {
                         deleteBranch: deleteBranch
                     )
                 } catch {
+                    // The task stays, so its tabs keep the marks the teardown
+                    // above cleared from memory.
+                    UnreadPersistence().restoreTerminalMarks(task.tabs)
                     onError(error.localizedDescription)
                     return
                 }
@@ -984,12 +1056,12 @@ enum TaskStore {
     /// Forgets every tab of a task that closes as a whole. A child whose
     /// parent is in another task closes as `closeTab` closes it; a parent
     /// closing with it drops its notes anyway.
-    private static func forgetTabs(of task: WorkTask) {
+    private static func forgetTabs(of task: WorkTask, capturingHistory: Bool = true) {
         for tab in task.tabs {
             if let parent = openParent(of: tab), parent.task?.id != task.id {
                 ChildSessionCoordinator.shared.childClosing(tab)
             }
-            forgetTab(tab)
+            forgetTab(tab, capturingHistory: capturingHistory)
         }
     }
 
@@ -997,8 +1069,15 @@ enum TaskStore {
     /// in-memory store keyed by tab id. Closing one tab, archiving its task and
     /// deleting its task all go through here, so none can drift into forgetting
     /// less than the others.
-    static func forgetTab(_ tab: TaskTab) {
+    ///
+    /// A terminal's output is captured first, since archiving keeps it and a
+    /// failed worktree removal keeps the task. A caller that deletes the tab
+    /// for good passes false and deletes the history itself.
+    static func forgetTab(_ tab: TaskTab, capturingHistory: Bool = true) {
         let tabID = tab.id
+        if capturingHistory {
+            TerminalHistoryStore.shared.captureBeforeClosing(SurfaceManager.shared.existingSession(for: tabID))
+        }
         if let taskID = tab.task?.id ?? StatusEngine.shared.taskID(forTab: tabID) {
             StatusEngine.shared.forget(tabID: tabID, taskID: taskID)
         }
@@ -1009,6 +1088,7 @@ enum TaskStore {
         DeviceSessionManager.shared.closeSession(for: tabID)
         DeviceLeaseCoordinator.shared.tabForgotten(tabID)
         VMManager.shared.tabForgotten(tabID)
+        QuotaWatchCoordinator.shared.unwatch(tab)
         ChildSessionCoordinator.shared.tabForgotten(tabID)
         TitleStore.shared.forget(tabID: tabID)
         TabDirectoryStore.shared.forget(tabID: tabID)
@@ -1046,6 +1126,7 @@ enum TaskStore {
         LinearStore.shared.forgetLinks(ownerID: tabID)
         MarkdownDocumentStore.shared.forget(tabID: tabID)
         WebTabStore.shared.forget(tabID: tabID)
+        FileMediaStore.shared.forget(tabID: tabID)
     }
 
     /// Deleting a group would cascade to its tasks, so move them to Ungrouped first.
@@ -1063,7 +1144,8 @@ enum TaskStore {
     static func closeTab(_ tab: TaskTab, in context: ModelContext) {
         guard !tab.isPinned else { return }
         ChildSessionCoordinator.shared.childClosing(tab)
-        forgetTab(tab)
+        forgetTab(tab, capturingHistory: false)
+        TerminalHistoryStore.shared.deleteHistory(tabID: tab.id)
         ChildSessionIndex.shared.forget(tab)
         guard let task = tab.task else {
             context.delete(tab)

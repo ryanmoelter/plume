@@ -12,6 +12,10 @@ nonisolated enum CLISocket {
     static let pathEnvironmentKey = "PLUME_SOCKET"
     static let tabIDEnvironmentKey = "PLUME_TAB_ID"
     static let taskIDEnvironmentKey = "PLUME_TASK_ID"
+    /// Set for a subagent, whose `PLUME_TAB_ID` names the tab hosting it.
+    static let subagentEnvironmentKey = "PLUME_SUBAGENT"
+    /// Codex sets it on every command it runs in its sandbox.
+    static let codexSandboxEnvironmentKey = "CODEX_SANDBOX"
 
     /// `sun_path` holds 104 bytes including the terminator.
     static let maxPathLength = 103
@@ -60,6 +64,9 @@ nonisolated enum CLISocket {
     enum ClientError: Error, Equatable, LocalizedError {
         /// Nothing is listening: the app isn't running, or this path is stale.
         case unreachable(String)
+        /// The system refused the connection itself, as a sandbox does, so
+        /// this says nothing about whether the app is running.
+        case notPermitted(String)
         case io(String)
         /// The request was written, but no reply came before the deadline.
         case noReply(String)
@@ -68,6 +75,8 @@ nonisolated enum CLISocket {
         var errorDescription: String? {
             switch self {
             case .unreachable(let detail): "Plume isn't running (\(detail))"
+            case .notPermitted(let detail):
+                CLISocket.blocked(detail) + "Run it again with permission to run outside the sandbox"
             case .io(let detail): detail
             case .noReply(let detail): "Plume did not answer (\(detail))"
             case .badResponse: "Plume sent an unreadable reply"
@@ -100,7 +109,9 @@ nonisolated enum CLISocket {
         var attempt = 0
         while true {
             let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-            guard fd >= 0 else { throw ClientError.io("socket: \(errnoText)") }
+            guard fd >= 0 else {
+                throw isPermissionFailure(errno) ? ClientError.notPermitted(errnoText) : ClientError.io("socket: \(errnoText)")
+            }
             var noSigpipe: Int32 = 1
             setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigpipe, socklen_t(MemoryLayout<Int32>.size))
             if let timeout {
@@ -117,11 +128,41 @@ nonisolated enum CLISocket {
             let code = errno
             let detail = errnoText
             close(fd)
+            if isPermissionFailure(code) { throw ClientError.notPermitted(detail) }
             let mayBeBusy = (code == ECONNREFUSED || code == EAGAIN) && socketFileExists(at: path)
             guard mayBeBusy, attempt < retry.attempts else { throw ClientError.unreachable(detail) }
             retry.pause(attempt)
             attempt += 1
         }
+    }
+
+    /// macOS's sandbox answers `EPERM`; file permissions answer `EACCES`.
+    static func isPermissionFailure(_ code: Int32) -> Bool {
+        code == EPERM || code == EACCES
+    }
+
+    /// The message for a blocked connection, or nil for any other error, for
+    /// a best-effort command that otherwise fails silently.
+    static func blockedMessage(for error: any Error) -> String? {
+        guard case ClientError.notPermitted = error else { return nil }
+        return error.localizedDescription
+    }
+
+    /// The message for a command that `tool` can stand in for. The tool may be
+    /// missing even in Codex, because a thread keeps the tools it started with.
+    static func blockedMessage(_ detail: String, tool: CodexAgentTool, environment: [String: String]) -> String {
+        guard environment[codexSandboxEnvironmentKey]?.isEmpty == false else {
+            return ClientError.notPermitted(detail).localizedDescription
+        }
+        return blocked(detail) + """
+            Call your \(tool.rawValue) tool instead, which works inside the sandbox. If you don't have it, this conversation \
+            can't get it, most likely because it started before Plume had the tool: run this command again with permission to \
+            run outside the sandbox, or ask the user to start a new conversation
+            """
+    }
+
+    private static func blocked(_ detail: String) -> String {
+        "the system blocked the connection to Plume (\(detail)), most likely because this command runs in a sandbox. "
     }
 
     struct Retry: Sendable {

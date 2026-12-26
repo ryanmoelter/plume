@@ -11,6 +11,9 @@ class MarkdownTextView: NSTextView {
 
     weak var markdownCoordinator: MarkdownTextCoordinator?
 
+    /// Animates chips changing. Nil draws every change at once.
+    weak var chipTransition: ComposerChipTransitioning?
+
     /// The metrics markdown is presented with, or nil in command mode, which
     /// draws no decorations and edits as plain text.
     var markdownMetrics: ComposerMarkdownMetrics? {
@@ -22,8 +25,19 @@ class MarkdownTextView: NSTextView {
     var bodyFont: NSFont?
 
     var referenceChips: [ComposerReferenceChip] = [] {
-        didSet { if referenceChips != oldValue { needsDisplay = true } }
+        didSet {
+            guard referenceChips != oldValue else { return }
+            needsDisplay = true
+            showSelectedChips()
+            if textLayoutManager?.delegate == nil { textLayoutManager?.delegate = self }
+        }
     }
+
+    /// Off only while a chip transition captures what a chip draws over its wash.
+    var drawsChipWashes = true
+
+    /// Whether a drag is still changing the selection.
+    private(set) var isDragSelecting = false
 
     private let referenceToolTips = ComposerReferenceToolTips()
 
@@ -48,6 +62,7 @@ class MarkdownTextView: NSTextView {
     override func setFrameSize(_ newSize: NSSize) {
         let widthChanged = newSize.width != frame.width
         super.setFrameSize(newSize)
+        if widthChanged { chipTransition?.finish() }
         guard widthChanged, laysOutWholeText else { return }
         needsFullLayout = true
         guard !inLiveResize else { return }
@@ -158,9 +173,11 @@ class MarkdownTextView: NSTextView {
         lastDecorationCost = debugDuration {
             decorations = markdownMetrics.map { self.decorations(metrics: $0, in: rect.union(visibleRect)) }
         }
-        if let decorations, let markdownMetrics {
-            ComposerDecorations.draw(decorations, in: rect, metrics: markdownMetrics)
+        if var decorations, let markdownMetrics {
+            decorations.referenceChips.removeAll { isSelected($0.range) }
+            ComposerDecorations.draw(decorations, in: rect, metrics: markdownMetrics, drawsChipWashes: drawsChipWashes)
         }
+        selectedChips.needsDisplay = true
         referenceToolTips.update(decorations?.referenceChips ?? [], in: self)
         guard let placeholderText, let font = self.font else { return }
         let attributes: [NSAttributedString.Key: Any] = [
@@ -169,6 +186,38 @@ class MarkdownTextView: NSTextView {
         ]
         let origin = NSPoint(x: textContainerInset.width + 5, y: textContainerInset.height)
         placeholderText.draw(at: origin, withAttributes: attributes)
+    }
+
+    // MARK: - Selected chips
+
+    private let selectedChips = SelectedChipsView()
+    private var selectedChipRanges: [NSRange] = []
+
+    private func isSelected(_ range: NSRange) -> Bool {
+        selectedRanges.contains { NSIntersectionRange($0.rangeValue, range).length > 0 }
+    }
+
+    /// Moves the chips the selection covers between this view's background
+    /// and `selectedChips`.
+    func showSelectedChips() {
+        let ranges = referenceChips.map(\.range).filter(isSelected)
+        guard ranges != selectedChipRanges else { return }
+        needsDisplay = true
+        guard !ranges.isEmpty else {
+            selectedChipRanges = []
+            return selectedChips.removeFromSuperview()
+        }
+        // TextKit 2's lowest view paints the selection, and the ones above it the text.
+        guard let selection = subviews.first(where: { $0 !== selectedChips }) else { return }
+        selectedChipRanges = ranges
+        selectedChips.frame = bounds
+        addSubview(selectedChips, positioned: .above, relativeTo: selection)
+    }
+
+    fileprivate func drawSelectedChips(in rect: NSRect) {
+        guard let markdownMetrics else { return }
+        let chips = decorations(metrics: markdownMetrics, in: rect.union(visibleRect)).referenceChips.filter { isSelected($0.range) }
+        ComposerDecorations.draw(.init(referenceChips: chips), in: rect, metrics: markdownMetrics, drawsChipWashes: drawsChipWashes)
     }
 
     // MARK: - Markdown editing
@@ -257,12 +306,15 @@ class MarkdownTextView: NSTextView {
     /// links it rather than replacing it.
     override func readSelection(from pasteboard: NSPasteboard) -> Bool {
         if editsMarkdown, let pasted = pasteboard.string(forType: .string),
-           let result = ComposerInlineFormatting.pasteLink(pasted, in: string, selection: selectedRange()) {
+           let result = ComposerInlineFormatting.pasteLink(pasted, in: string, selection: selectedRange(), nestsInLinks: nestsPastedLinks) {
             apply(result)
             return true
         }
         return readSelectionWithoutLinkPaste(from: pasteboard)
     }
+
+    /// Whether a URL pasted over part of a link makes a link inside it.
+    var nestsPastedLinks: Bool { true }
 
     /// What ⌘V does when it isn't linking selected text.
     func readSelectionWithoutLinkPaste(from pasteboard: NSPasteboard) -> Bool {
@@ -306,6 +358,12 @@ class MarkdownTextView: NSTextView {
     }
 
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting stillSelectingFlag: Bool) {
+        isDragSelecting = stillSelectingFlag
+        defer {
+            showSelectedChips()
+            chipTransition?.selectionDidChange(selectedRanges)
+            if !stillSelectingFlag { markdownCoordinator?.dragSelectionDidEnd() }
+        }
         guard editsMarkdown, !stillSelectingFlag, ranges.count == 1, let proposed = ranges.first?.rangeValue else {
             super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelectingFlag)
             return
@@ -349,6 +407,47 @@ class MarkdownTextView: NSTextView {
             scrollRangeToVisible(result.selection)
         }
         breakUndoCoalescing()
+    }
+}
+
+/// Draws the chips the selection covers. The selection paints over what
+/// `drawBackground` draws, in an opaque gray while the window isn't key.
+private final class SelectedChipsView: NSView {
+    init() {
+        super.init(frame: .zero)
+        autoresizingMask = [.width, .height]
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override var isFlipped: Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        (superview as? MarkdownTextView)?.drawSelectedChips(in: dirtyRect)
+    }
+}
+
+/// A titled chip's token is hidden, and still has characters a line can break
+/// at. The end of a chip that almost fits would wrap alone.
+extension MarkdownTextView: NSTextLayoutManagerDelegate {
+    func textLayoutManager(
+        _ textLayoutManager: NSTextLayoutManager,
+        shouldBreakLineBefore location: any NSTextLocation,
+        hyphenating: Bool
+    ) -> Bool {
+        guard !referenceChips.isEmpty, let contentManager = textLayoutManager.textContentManager else { return true }
+        return mayBreakLine(before: contentManager.offset(from: textLayoutManager.documentRange.location, to: location))
+    }
+
+    func mayBreakLine(before location: Int) -> Bool {
+        !referenceChips.contains {
+            $0.title != nil && location > $0.range.location && location < NSMaxRange($0.range)
+        }
     }
 }
 

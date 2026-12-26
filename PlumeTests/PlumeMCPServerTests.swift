@@ -298,7 +298,7 @@ struct PlumeMCPServerTests {
         let server = PlumeMCPServer(role: { .parent }) { call in
             calls.received.append(call)
             do {
-                try await Task.sleep(for: .seconds(60))
+                try await Task.sleep(for: .neverInATest)
                 return .success("answered")
             } catch {
                 return .failure("cancelled")

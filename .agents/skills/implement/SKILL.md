@@ -17,11 +17,17 @@ Use collaboration.spawn_agent, send_message, and list_agents in place of Agent, 
 
 Keep every prompt's checkout boundary, no-stash rule, foreground verification, unsigned-commit report, and distress-call instructions. A fresh reviewer reads the diff and requirements independently; if no built-in code-review command exists, perform that same correctness review through the reviewer agent. Keep the three-round limit and final review.
 
+### Claude reviews
+
+When the user requests Claude review, use the `claude-consult` skill in `consult` mode. Confirm the user has authorized sharing the relevant material with Anthropic. If the sandbox reports `no_credential`, check `claude auth status` with Keychain access before asking the user to sign in. Request the same access for the consultation if needed.
+
+Use a fresh call for each review. For a plan, provide the requirements and proposed steps before implementation. Ask Claude to identify missing constraints and verification gaps. For code, generate the diff yourself because consult mode cannot run Git. Provide the requirements, base, and diff without the implementer's reasoning. Check findings against the checkout and follow the same review rounds and user approval gates. If Claude is unavailable, tell the user which review remains outstanding.
+
 ### Worktrees and landing
 
-Use Codex create_worktree instead of wt, EnterWorktree, and ExitWorktree. Discover list_artifacts for an existing suitable checkout first. Default branch prefix is codex/. Tell each agent its actual checkout path; Codex subagents share the filesystem and do not automatically receive an isolated worktree. Create any required isolation before dispatch and explicitly choose its base.
+Check `git worktree list` for a suitable checkout first. Follow the host's worktree instructions. In Codex Desktop, use `git worktree add` with an explicit base and link the checkout with `attach_worktree`. Default branch prefix is codex/. Give each agent its absolute checkout path before dispatch. Codex subagents share the filesystem.
 
-Do not leave the current worktree to merge or clean another checkout. If landing requires work in the primary checkout, hand it to a coordinator already assigned there or ask the user to perform that step. Use archive_worktree for Codex-managed worktrees only after confirming all work landed and all verification agents stopped. Do not run the source's raw wt deletion recipe.
+Do not leave the current worktree to merge or clean another checkout. If landing requires work in the primary checkout, hand it to a coordinator already assigned there or ask the user to perform that step. Only archive a Codex-managed worktree when the host supports it, all work landed and all verification agents stopped. Do not run the source's raw wt deletion recipe.
 
 Use available PR tooling only when the user requests a PR; read the applicable PR-description skill first. Release-agent discovery uses available Codex chat coordination tools for user-owned chats, or collaboration tools for live subagents. Never create a new chat unless the user asks. Obtain authorization before messaging a separate user-owned chat.
 

@@ -21,7 +21,10 @@ nonisolated struct ArtifactChipTitles: Equatable {
     /// Every artifact link is a chip: the title a call gave it, else the
     /// author's label, else the link itself without its scheme.
     func title(forArtifact id: String, label: String?, destination: String) -> String {
-        if let named = titles[id] { return named }
+        titles[id] ?? Self.fallback(label: label, destination: destination)
+    }
+
+    static func fallback(label: String?, destination: String) -> String {
         if let label, !label.allSatisfy(\.isWhitespace) { return label }
         guard let schemeEnd = destination.range(of: "://") else { return destination }
         return String(destination[schemeEnd.upperBound...])

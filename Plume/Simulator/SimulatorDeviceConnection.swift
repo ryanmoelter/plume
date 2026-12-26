@@ -7,7 +7,7 @@ import os
 /// A booted iOS Simulator, captured and driven in-process through `Plume/Simulator`'s private
 /// CoreSimulator and SimulatorKit wrappers. Closing it never shuts the simulator down.
 ///
-/// `@unchecked Sendable`: `device`, `hid` and `endStream` are only touched under `lock`.
+/// `@unchecked Sendable`: `device`, `hid`, `endStream` and `interfaceRotation` are only touched under `lock`.
 nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked Sendable {
     /// A watch's Digital Crown turns this much for one wheel notch. Not measured against a real crown.
     static let crownDeltaPerNotch = 0.1
@@ -15,9 +15,11 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
     private let udid: String
     private let developerDirectory: String
     private let form: SimulatorForm?
+    private let turns = SimulatorTurnQueue()
     private let lock = NSLock()
     private var device: SimulatorDevice?
     private var hid: SimulatorHIDClient?
+    private var interfaceRotation: DeviceRotation = .portrait
     private var endStream: (id: UUID, end: @Sendable (any Error) -> Void)?
 
     init(udid: String, developerDirectory: String, form: SimulatorForm?) {
@@ -29,7 +31,7 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
     func connect() async throws -> DeviceConnectionInfo {
         let (udid, developerDirectory) = (udid, developerDirectory)
         let finish: @Sendable (any Error) -> Void = { [weak self] in self?.finishStream($0) }
-        let (device, hid, size) = try await Self.offMain {
+        let (device, hid, size, rotation) = try await Self.offMain {
             let device = try SimulatorDevice.find(udid: udid, developerDirectory: developerDirectory)
             guard device.isBooted else {
                 throw DeviceConnectionError(message: "\(device.name) isn't booted (\(device.stateString)).")
@@ -40,13 +42,13 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
             let native = device.nativeScreenSizes
             let size = SimulatorSurfaceSelector.select(from: native, nativeSizes: native)
                 .map { CGSize(width: native[$0].width, height: native[$0].height) }
-            return (device, hid, size)
+            return (device, hid, size, device.physicalRotation)
         }
         lock.withLock {
             self.device = device
             self.hid = hid
         }
-        return DeviceConnectionInfo(deviceSize: size)
+        return DeviceConnectionInfo(deviceSize: size, rotation: rotation)
     }
 
     /// Each stream gets its own display connection, so stopping an old stream can never
@@ -68,10 +70,11 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
             display.stop()
             self?.forgetStream(streamID)
         }
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             do {
                 try display.start(
-                    onFrame: { frame in
+                    onFrame: { [weak self] frame in
+                        self?.drewInterface(frame.interfaceRotation)
                         if let deviceFrame = Self.deviceFrame(frame, cache: buffers) { continuation.yield(deviceFrame) }
                     },
                     onEnded: end
@@ -91,13 +94,17 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
         lock.withLock { endStream?.end }?(error)
     }
 
+    private func drewInterface(_ rotation: DeviceRotation) {
+        lock.withLock { interfaceRotation = rotation }
+    }
+
     private func forgetStream(_ id: UUID) {
         lock.withLock { if endStream?.id == id { endStream = nil } }
     }
 
     /// Wraps one IOSurface, reused while the display keeps handing back the same one. Touched only
     /// from the display queue, which delivers frames one at a time.
-    private final class PixelBufferCache: @unchecked Sendable {
+    final class PixelBufferCache: @unchecked Sendable {
         var surface: IOSurfaceRef?
         var buffer: CVPixelBuffer?
 
@@ -114,13 +121,14 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
 
     /// The frame is the simulator's live framebuffer, which the guest keeps drawing into, so every
     /// frame is yielded even when its surface is the last one.
-    private static func deviceFrame(_ frame: SimulatorFrame, cache: PixelBufferCache) -> DeviceFrame? {
+    static func deviceFrame(_ frame: SimulatorFrame, cache: PixelBufferCache) -> DeviceFrame? {
         guard let owner = cache.buffer(for: frame.surface) else { return nil }
         return DeviceFrame(
             contents: .surface(frame.surface, owner: owner),
-            pixelSize: frame.pixelSize,
-            rotation: .portrait,
-            deviceSize: frame.pixelSize
+            pixelSize: frame.rotation.oriented(frame.pixelSize),
+            rotation: frame.rotation,
+            deviceSize: frame.pixelSize,
+            contentsRotation: frame.rotation
         )
     }
 
@@ -159,7 +167,7 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
     /// where relaunching SpringBoard does nothing. A watch has no such swipe.
     private func home(_ hid: SimulatorHIDClient) {
         switch form {
-        case .phone, .tablet: hid.swipeHome()
+        case .phone, .tablet: hid.swipeHome(interfaceRotation: lock.withLock { interfaceRotation })
         case .watch, nil: hid.launchSpringBoard()
         }
     }
@@ -170,7 +178,10 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
     }
 
     func rotate(to rotation: DeviceRotation) async throws {
-        throw DeviceConnectionError(message: "Rotating a simulator isn't supported yet.")
+        guard let device = lock.withLock({ device }) else {
+            throw DeviceConnectionError(message: "The simulator isn't connected.")
+        }
+        try await turns.run { try device.rotate(to: rotation) }
     }
 
     func autoRotate() async -> Bool? { nil }
@@ -198,6 +209,34 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
             DispatchQueue.global(qos: .userInitiated).async {
                 continuation.resume(with: Result(catching: work))
             }
+        }
+    }
+}
+
+/// Runs one connection's turns in order, off the main actor. A turn cancelled before it starts is
+/// skipped, so a caller that cancels each turn before asking for the next ends on the last one.
+nonisolated final class SimulatorTurnQueue: Sendable {
+    private let queue = DispatchQueue(label: "com.ryanmoelter.Plume.simulator-turns", qos: .userInitiated)
+    private let didQueue: @Sendable () -> Void
+
+    init(didQueue: @escaping @Sendable () -> Void = {}) {
+        self.didQueue = didQueue
+    }
+
+    func run(_ turn: @escaping @Sendable () throws -> Void) async throws {
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                queue.async {
+                    continuation.resume(with: Result {
+                        if cancelled.withLock({ $0 }) { throw CancellationError() }
+                        try turn()
+                    })
+                }
+                didQueue()
+            }
+        } onCancel: {
+            cancelled.withLock { $0 = true }
         }
     }
 }

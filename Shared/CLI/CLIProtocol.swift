@@ -19,6 +19,7 @@ nonisolated enum CLIRequest: Equatable, Sendable {
     case reserveDevice(ReserveDevice)
     case releaseDevice(ReleaseDevice)
     case extendDevice(ExtendDevice)
+    case rotateDevice(RotateDevice)
     case linkIssue(LinkIssue)
     case unlinkIssue(LinkIssue)
     case claimVM(ClaimVM)
@@ -29,6 +30,10 @@ nonisolated enum CLIRequest: Equatable, Sendable {
     case listVMs
     case resetVM(VMKey)
     case vmInstalled(VMInstalled)
+    case listAgents(ListAgents)
+    case messageAgent(MessageAgent)
+    case watchQuota(WatchQuota)
+    case unwatchQuota(UnwatchQuota)
 
     struct Notify: Codable, Equatable, Sendable {
         var tabID: UUID
@@ -48,8 +53,8 @@ nonisolated enum CLIRequest: Equatable, Sendable {
         var createdBranch: Bool? = nil
     }
 
-    /// Opens the markdown file at `path`, an absolute path, in a tab of the
-    /// task `taskID` names, or the task holding `tabID`, or selects the tab
+    /// Opens the markdown, image or video file at `path`, an absolute path,
+    /// in a tab of the task `taskID` names, or the task holding `tabID`, or selects the tab
     /// already open on it. `select` also selects the tab and shows its task.
     struct OpenMarkdown: Codable, Equatable, Sendable {
         var path: String
@@ -143,6 +148,14 @@ nonisolated enum CLIRequest: Equatable, Sendable {
         var ttl: TimeInterval
     }
 
+    /// Turns a booted simulator, named by `udid`, or a running emulator, named by `serial`, a
+    /// quarter turn. The claimant has checked the lease. No tab need show the device.
+    struct RotateDevice: Codable, Equatable, Sendable {
+        var udid: String?
+        var serial: String?
+        var clockwise: Bool
+    }
+
     /// Links `issue`, an identifier or issue URL, to a task named as `NewTab` names one, or
     /// unlinks it. The app validates `issue`.
     struct LinkIssue: Codable, Equatable, Sendable {
@@ -159,6 +172,8 @@ nonisolated enum CLIRequest: Equatable, Sendable {
         var worktree: String?
         var branch: String?
         var ttl: TimeInterval?
+        /// A `vm:<n>` key to claim that slot and no other.
+        var slot: String? = nil
     }
 
     struct VMKey: Codable, Equatable, Sendable {
@@ -202,6 +217,7 @@ nonisolated extension CLIRequest: Codable {
         case reserveDevice = "devices.reserve"
         case releaseDevice = "devices.release"
         case extendDevice = "devices.extend"
+        case rotateDevice = "devices.rotate"
         case linkIssue = "issue.link"
         case unlinkIssue = "issue.unlink"
         case claimVM = "vms.claim"
@@ -212,6 +228,10 @@ nonisolated extension CLIRequest: Codable {
         case listVMs = "vms.list"
         case resetVM = "vms.reset"
         case vmInstalled = "vms.installed"
+        case listAgents = "agent.list"
+        case messageAgent = "agent.message"
+        case watchQuota = "quota.watch"
+        case unwatchQuota = "quota.unwatch"
     }
 
     init(from decoder: any Decoder) throws {
@@ -236,6 +256,7 @@ nonisolated extension CLIRequest: Codable {
         case .reserveDevice: self = .reserveDevice(try container.decode(ReserveDevice.self, forKey: .params))
         case .releaseDevice: self = .releaseDevice(try container.decode(ReleaseDevice.self, forKey: .params))
         case .extendDevice: self = .extendDevice(try container.decode(ExtendDevice.self, forKey: .params))
+        case .rotateDevice: self = .rotateDevice(try container.decode(RotateDevice.self, forKey: .params))
         case .linkIssue: self = .linkIssue(try container.decode(LinkIssue.self, forKey: .params))
         case .unlinkIssue: self = .unlinkIssue(try container.decode(LinkIssue.self, forKey: .params))
         case .claimVM: self = .claimVM(try container.decode(ClaimVM.self, forKey: .params))
@@ -246,6 +267,10 @@ nonisolated extension CLIRequest: Codable {
         case .listVMs: self = .listVMs
         case .resetVM: self = .resetVM(try container.decode(VMKey.self, forKey: .params))
         case .vmInstalled: self = .vmInstalled(try container.decode(VMInstalled.self, forKey: .params))
+        case .listAgents: self = .listAgents(try container.decode(ListAgents.self, forKey: .params))
+        case .messageAgent: self = .messageAgent(try container.decode(MessageAgent.self, forKey: .params))
+        case .watchQuota: self = .watchQuota(try container.decode(WatchQuota.self, forKey: .params))
+        case .unwatchQuota: self = .unwatchQuota(try container.decode(UnwatchQuota.self, forKey: .params))
         }
     }
 
@@ -289,6 +314,9 @@ nonisolated extension CLIRequest: Codable {
         case .extendDevice(let params):
             try container.encode(Command.extendDevice, forKey: .command)
             try container.encode(params, forKey: .params)
+        case .rotateDevice(let params):
+            try container.encode(Command.rotateDevice, forKey: .command)
+            try container.encode(params, forKey: .params)
         case .linkIssue(let params):
             try container.encode(Command.linkIssue, forKey: .command)
             try container.encode(params, forKey: .params)
@@ -318,6 +346,18 @@ nonisolated extension CLIRequest: Codable {
         case .vmInstalled(let params):
             try container.encode(Command.vmInstalled, forKey: .command)
             try container.encode(params, forKey: .params)
+        case .listAgents(let params):
+            try container.encode(Command.listAgents, forKey: .command)
+            try container.encode(params, forKey: .params)
+        case .messageAgent(let params):
+            try container.encode(Command.messageAgent, forKey: .command)
+            try container.encode(params, forKey: .params)
+        case .watchQuota(let params):
+            try container.encode(Command.watchQuota, forKey: .command)
+            try container.encode(params, forKey: .params)
+        case .unwatchQuota(let params):
+            try container.encode(Command.unwatchQuota, forKey: .command)
+            try container.encode(params, forKey: .params)
         }
     }
 }
@@ -346,6 +386,17 @@ nonisolated struct CLIResponse: Codable, Equatable, Sendable {
     var poolFull: Bool?
     /// A `vms.*` command refused because another owner holds the lease.
     var conflict: Bool?
+    /// Every open agent tab, from `agent.list`.
+    var agents: [AgentListing]?
+    /// Whom `agent.message` reached, and how.
+    var agentReceipt: AgentMessageReceipt?
+    /// The calling tab's watch, from `quota.watch`.
+    var quotaWatch: QuotaWatchReport?
+    /// Whether `quota.unwatch` had a watch to end.
+    var endedQuotaWatch: Bool?
+
+    /// The way `devices.rotate` left the device held, such as `landscape`.
+    var orientation: String?
 
     static let success = CLIResponse(ok: true)
 

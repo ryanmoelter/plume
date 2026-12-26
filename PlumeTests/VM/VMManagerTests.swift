@@ -301,6 +301,102 @@ struct VMManagerTests {
         #expect(await handler.handle(.releaseVM(.init(key: "vm:1", owner: .label("a"), force: false))).ok)
     }
 
+    @Test func theSocketClaimsTheNamedSlotOrNone() async {
+        let handler = CLICommandHandler()
+        handler.vms = manager
+        func claim(_ owner: String, _ slot: String) async -> CLIResponse {
+            await handler.handle(.claimVM(.init(owner: .label(owner), worktree: nil, branch: nil, ttl: 60, slot: slot)))
+        }
+        #expect(await claim("a", "vm:2").vm?.key == "vm:2")
+
+        let held = await claim("b", "vm:2")
+        #expect(held.error == "vm:2 is leased by another owner, a")
+        #expect(held.conflict == true)
+        #expect(manager.slot(1)?.lease == nil)
+
+        #expect(await claim("b", "vm:9").error == "no VM slot vm:9; the slots are vm:1, vm:2")
+        #expect(manager.slot(1)?.lease == nil)
+    }
+
+    @Test func aNamedClaimWaitsForItsStoppingSlotWithoutHoldingUpOthers() async throws {
+        _ = try await manager.claim(owner: .label("a"), worktree: nil, branch: nil)
+        _ = try await manager.claim(owner: .label("b"), worktree: nil, branch: nil)
+        await settle { state(1) == .ready && state(2) == .ready }
+        backend.holdStop = true
+        try manager.release("vm:2", owner: .label("b"), force: false)
+        await settle { backend.isStopHeld(2) }
+
+        let first = Task { try await manager.claim(owner: .label("c"), worktree: nil, branch: nil, preferred: 2) }
+        let second = Task { try await manager.claim(owner: .label("d"), worktree: nil, branch: nil, preferred: 2) }
+        await settle()
+        #expect(manager.slot(2)?.lease == nil)
+        #expect(try await manager.claim(owner: .label("a"), worktree: nil, branch: nil).reused)
+
+        backend.holdStop = false
+        backend.finishStop(2)
+        let outcomes = [await first.result, await second.result]
+        #expect(outcomes.compactMap { try? $0.get().slot } == [2])
+        let holder = try #require(manager.slot(2)?.lease?.owner.description)
+        #expect(outcomes.compactMap { result -> VMManager.Failure? in
+            if case .failure(let error) = result { error as? VMManager.Failure } else { nil }
+        } == [.notOwner(key: "vm:2", holder: holder)])
+    }
+
+    /// Leaves `a` holding vm:1 and admission, `claimant` queued behind it for vm:2, and vm:2
+    /// released with its stop held.
+    private func releaseWhileANamedClaimIsQueued(
+        by claimant: DeviceLeaseOwner
+    ) async throws -> (first: Task<(slot: Int, reused: Bool), any Error>, named: Task<(slot: Int, reused: Bool), any Error>) {
+        _ = try await manager.claim(owner: .label("a"), worktree: nil, branch: nil)
+        _ = try await manager.claim(owner: .label("b"), worktree: nil, branch: nil)
+        await settle { state(1) == .ready && state(2) == .ready }
+        backend.holdBaseCheck = true
+        let first = Task { try await manager.claim(owner: .label("a"), worktree: nil, branch: nil) }
+        await settle { backend.isBaseCheckHeld }
+        backend.holdBaseCheck = false
+        let named = Task { try await manager.claim(owner: claimant, worktree: nil, branch: nil, preferred: 2) }
+        await settle()
+        backend.holdStop = true
+        try manager.release("vm:2", owner: .label("b"), force: false)
+        await settle { backend.isStopHeld(2) }
+        backend.finishBaseCheck()
+        return (first, named)
+    }
+
+    @Test func aSlotReleasedWhileItsNamedClaimIsQueuedIsClaimedOnceStopped() async throws {
+        let claims = try await releaseWhileANamedClaimIsQueued(by: .label("c"))
+        #expect(try await claims.first.value.reused)
+        await settle()
+        #expect(manager.slot(2)?.lease == nil)
+        #expect(try await manager.claim(owner: .label("a"), worktree: nil, branch: nil).reused)
+
+        backend.holdStop = false
+        backend.finishStop(2)
+        #expect(try await claims.named.value.slot == 2)
+        #expect(manager.slot(2)?.lease?.owner == .label("c"))
+    }
+
+    @Test func aTabClosedWhileItsNamedClaimWaitsLeavesNoLease() async throws {
+        let tabID = UUID()
+        let claims = try await releaseWhileANamedClaimIsQueued(by: .tab(id: tabID, app: "/app/cli.sock"))
+        _ = try await claims.first.value
+        await settle()
+        manager.tabForgotten(tabID)
+        backend.holdStop = false
+        backend.finishStop(2)
+        await #expect(throws: VMManager.Failure.ownerClosed) { try await claims.named.value }
+        #expect(manager.slot(2)?.lease == nil)
+        #expect(backend.calls.filter { $0.hasPrefix("start 2") }.count == 1)
+    }
+
+    @Test func aNamedSlotAnotherPlumeHoldsIsRefused() async {
+        backend.heldElsewhere = [2]
+        await #expect(throws: VMManager.Failure.heldElsewhere("vm:2")) {
+            try await manager.claim(owner: .label("a"), worktree: nil, branch: nil, preferred: 2)
+        }
+        #expect(manager.slot(1)?.lease == nil)
+    }
+
     @Test func aSlotAnotherPlumeHoldsIsSkipped() async throws {
         backend.heldElsewhere = [1]
         #expect(try await manager.claim(owner: .label("a"), worktree: nil, branch: nil).slot == 2)
@@ -676,7 +772,7 @@ struct VMManagerTests {
         await settle { backend.isDeleteHeld(2) }
         #expect(state(2) == .resetting)
         #expect(manager.runningCount == 0)
-        await #expect(throws: VMManager.Failure.slotTaken("vm:2")) {
+        await #expect(throws: VMManager.Failure.resetting("vm:2")) {
             try await manager.claim(owner: .label("a"), worktree: nil, branch: nil, preferred: 2)
         }
         backend.finishDelete(2)

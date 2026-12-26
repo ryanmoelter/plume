@@ -12,11 +12,14 @@ struct TaskRowView: View {
     /// set releases the watch it took rather than whatever the task points at
     /// now.
     @State private var watched = DirectoryWatchSet()
-    /// Indices of the detail lines under the pointer. A set, not one index,
+    /// IDs of the detail lines under the pointer. A set, not one line,
     /// so moving between two lines of a group never drops its hover when the
     /// exit lands after the enter.
-    @State private var hoveredLines: Set<Int> = []
+    @State private var hoveredLines: Set<String> = []
     @State private var isHoveringCapToggle = false
+    /// The last change to the row's lines, which their animations run to the end by.
+    @State private var lineChange = RowLineChange()
+    @State private var lineChangeBegan: Date?
     /// Whether the left button is down over the hovered group.
     @State private var isPressingGroup = false
     @State private var pressMonitor = AgentGroupPressMonitor()
@@ -67,26 +70,28 @@ struct TaskRowView: View {
     /// directory is one the row watches.
     private func agentGroups(
         for nested: [(item: TaskTab, depth: Int)],
-        links: [TaskRowDetails.LinkSet]
+        directories: [String?],
+        linkLines: [[TaskRowDetails.Line]],
+        pullRequestInLinks: [Bool]
     ) -> [TaskRowDetails.AgentGroup] {
         let tabs = nested.map(\.item)
-        let directories = task.agentTabDirectories(of: tabs)
         let titles = tabs.map { TitleStore.shared.chipTitle(for: $0) }
         let labels = TaskRowDetails.distinctLabels(titles)
         var groupsByDirectory: [String: TaskRowDetails.DirectoryGroup] = [:]
         return tabs.indices.map { index in
             let tab = tabs[index]
-            let workspace: TaskRowDetails.DirectoryGroup
+            var workspace: TaskRowDetails.DirectoryGroup
             if let directory = directories[index] {
                 workspace = groupsByDirectory[directory] ?? group(for: directory)
                 groupsByDirectory[directory] = workspace
             } else {
                 workspace = TaskRowDetails.DirectoryGroup(directory: nil)
             }
+            workspace.pullRequestInLinks = pullRequestInLinks[index]
             return TaskRowDetails.AgentGroup(
                 header: header(for: tab, title: titles[index], label: labels[index], depth: nested[index].depth),
                 workspace: workspace,
-                linkLines: linkLines(links[index], groups: [workspace])
+                linkLines: linkLines[index]
             )
         }
     }
@@ -126,55 +131,155 @@ struct TaskRowView: View {
         AppSettings.shared.showsLinearIssues && LinearStore.shared.isConfigured
     }
 
-    /// Each agent tab's working issues and pinned pull requests.
+    private var showsPullRequests: Bool {
+        AppSettings.shared.showsPullRequestStatus
+    }
+
+    /// Each watched directory's pull request and stack, as the links pair them.
+    private func checkouts() -> [String: SidebarLinkedWork.Checkout] {
+        var checkouts: [String: SidebarLinkedWork.Checkout] = [:]
+        for directory in directories {
+            let state = PullRequestStore.shared.state(for: directory)
+            let pullRequest = showsPullRequests ? InfoPaneFacts.branchPullRequest(directory: directory) : nil
+            checkouts[directory] = SidebarLinkedWork.Checkout(
+                directory: directory,
+                pullRequest: pullRequest,
+                stack: showsPullRequests ? InfoPaneFacts.stack(directory: directory, branch: pullRequest, showsPullRequests: true) : nil,
+                branch: branch(for: directory),
+                isLoading: state == nil || state == .loading
+                    || (showsPullRequests && StackStore.shared.awaitsStackPullRequests(for: directory))
+            )
+        }
+        return checkouts
+    }
+
+    private func pinnedDetail(_ reference: PullRequestReference) -> LinkedPullRequestStore.Detail? {
+        LinkedPullRequestStore.shared.detail(for: reference)
+    }
+
+    /// Each agent tab's working issues and pinned pull requests. The issues
+    /// its pull requests name come in where `SidebarLinkedWork.lines` pairs
+    /// them.
     private func linkSets(of nestedAgentTabs: [(item: TaskTab, depth: Int)]) -> [TaskRowDetails.LinkSet] {
-        let showsPins = AppSettings.shared.showsPullRequestStatus
+        func linkSet(_ links: () -> [LinkedLinearIssue], pinned: [PullRequestReference]) -> TaskRowDetails.LinkSet {
+            guard showsLinear else { return TaskRowDetails.LinkSet(pinned: pinned) }
+            return TaskRowDetails.LinkSet(issues: links().filter { $0.role == .working }, pinned: pinned)
+        }
         guard !nestedAgentTabs.isEmpty else {
-            return [TaskRowDetails.LinkSet(
-                issues: showsLinear ? LinearStore.shared.legacyLinks(for: task).filter { $0.role == .working } : [],
-                pinned: showsPins ? TaskStore.legacyPinnedPullRequests(of: task) : []
+            return [linkSet(
+                { LinearStore.shared.legacyLinks(for: task) },
+                pinned: showsPullRequests ? TaskStore.legacyPinnedPullRequests(of: task) : []
             )]
         }
-        return nestedAgentTabs.map { entry in
-            TaskRowDetails.LinkSet(
-                issues: showsLinear
-                    ? LinearStore.shared.links(for: entry.item, in: task).filter { $0.role == .working } : [],
-                pinned: showsPins ? TaskStore.pinnedPullRequests(of: entry.item) : []
+        return nestedAgentTabs.map { nested in
+            linkSet(
+                { LinearStore.shared.links(for: nested.item, in: task) },
+                pinned: showsPullRequests ? TaskStore.pinnedPullRequests(of: nested.item) : []
             )
         }
     }
 
-    private func linkLines(_ links: TaskRowDetails.LinkSet, groups: [TaskRowDetails.DirectoryGroup]) -> [TaskRowDetails.Line] {
-        TaskRowDetails.pinnedPullRequestLines(
-            links.pinned,
-            groups: groups,
-            details: { LinkedPullRequestStore.shared.detail(for: $0) }
+    private func linkedWork(
+        _ links: TaskRowDetails.LinkSet,
+        in scope: [String?],
+        checkouts: [String: SidebarLinkedWork.Checkout],
+        repositories: [String]
+    ) -> SidebarLinkedWork.Result {
+        let scoped = Set(scope.compactMap { $0 })
+        return SidebarLinkedWork.lines(
+            issues: links.issues,
+            states: { LinearStore.shared.state(for: $0) },
+            pinned: links.pinned,
+            details: pinnedDetail,
+            checkouts: directories.filter(scoped.contains).compactMap { checkouts[$0] },
+            otherCheckouts: directories.filter { !scoped.contains($0) }.compactMap { checkouts[$0] },
+            teamKeys: showsLinear ? LinearStore.shared.teamKeys(forRepositories: repositories) : []
         )
-            + TaskRowDetails.linearLines(links.issues, states: { LinearStore.shared.state(for: $0) })
     }
 
     private func detailLines(
         nestedAgentTabs: [(item: TaskTab, depth: Int)],
-        links: [TaskRowDetails.LinkSet]
-    ) -> [TaskRowDetails.Line] {
-        let tabIDs = nestedAgentTabs.map(\.item.id)
-        let parents = TaskRowDetails.parentIndices(
-            of: nestedAgentTabs.map(\.item),
-            topLevel: TaskStore.topLevelAgentTabs(of: task)
-        )
+        links: [TaskRowDetails.LinkSet],
+        checkouts: [String: SidebarLinkedWork.Checkout]
+    ) -> (lines: [TaskRowDetails.Line], issueIDs: Set<String>) {
+        let tabs = nestedAgentTabs.map(\.item)
+        let topLevel = TaskStore.topLevelAgentTabs(of: task)
+        let parents = TaskRowDetails.parentIndices(of: tabs, topLevel: topLevel)
         let placement = nestedAgentTabs.isEmpty
             ? (task: links.first ?? TaskRowDetails.LinkSet(), agents: [])
             : TaskRowDetails.linkPlacement(links, parents: parents, depths: nestedAgentTabs.map(\.depth))
         if nestedAgentTabs.count <= 1 {
-            let groups = directories.map(group(for:))
-            return TaskRowDetails.lines(groups: groups) + linkLines(placement.task, groups: groups)
+            let work = linkedWork(
+                placement.task,
+                in: directories,
+                checkouts: checkouts,
+                repositories: tabs.first.map(LinearStore.scopeRepositories(of:)) ?? task.tabRepositories
+            )
+            let groups = directories.map { directory in
+                var group = group(for: directory)
+                group.pullRequestInLinks = work.shownDirectories.contains(directory)
+                return group
+            }
+            return (TaskRowDetails.lines(groups: groups) + work.lines, work.issueIDs)
         }
-        let agents = agentGroups(for: nestedAgentTabs, links: placement.agents)
-        return TaskRowDetails.lines(
-            agents: agents,
-            taskLines: linkLines(placement.task, groups: agents.map(\.workspace)),
-            activity: Set(tabIDs.filter { TaskActivityRow.hasActivity(tabIDs: [$0]) })
+        let tabDirectories = task.agentTabDirectories(of: tabs)
+        let scopes = TaskRowDetails.checkoutScopes(
+            directories: tabDirectories,
+            parents: parents,
+            depths: nestedAgentTabs.map(\.depth)
         )
+        let (taskWork, agentWork) = TaskRowDetails.pairedWork(placement, sets: links, parents: parents) { links, agent in
+            linkedWork(
+                links,
+                in: [agent.map { scopes.agents[$0] } ?? scopes.task],
+                checkouts: checkouts,
+                repositories: (agent.map { [tabs[$0]] } ?? topLevel).flatMap(LinearStore.scopeRepositories(of:))
+            )
+        }
+        let agents = agentGroups(
+            for: nestedAgentTabs,
+            directories: tabDirectories,
+            linkLines: agentWork.map(\.lines),
+            pullRequestInLinks: TaskRowDetails.pullRequestInLinks(
+                directories: tabDirectories,
+                parents: parents,
+                task: taskWork.shownDirectories,
+                agents: agentWork.map(\.shownDirectories)
+            )
+        )
+        let lines = TaskRowDetails.lines(
+            agents: agents,
+            taskLines: taskWork.lines,
+            activity: Set(tabs.map(\.id).filter { TaskActivityRow.hasActivity(tabIDs: [$0]) })
+        )
+        return (lines, agentWork.reduce(taskWork.issueIDs) { $0.union($1.issueIDs) })
+    }
+
+    private func linkedLooks(_ lines: [TaskRowDetails.Line]) -> [LinkedLineLook] {
+        let reserves = TaskRowDetails.reservesForgeMark(lines)
+        return lines.indices.map { index in
+            LinkedLineLook(
+                stack: lines[index].stackPlace,
+                mark: TaskRowDetails.forgeMark(lines[index]),
+                reservesMark: reserves[index],
+                requestLead: TaskRowDetails.requestLead(lines[index], forgeForDirectory: PullRequestStore.shared.forge(for:))
+            )
+        }
+    }
+
+    private struct DrawnLine: Identifiable {
+        let id: String
+        let index: Int
+        let line: TaskRowDetails.Line
+    }
+
+    private func nextLineChange(to slots: [String]) -> RowLineChange {
+        lineChange.next(to: slots, elapsed: lineChangeBegan.map { Date.now.timeIntervalSince($0) })
+    }
+
+    /// Each line, and each chip row under one, so lines slide for both.
+    private func drawnRowIDs(_ lines: [DrawnLine]) -> [String] {
+        lines.flatMap { $0.line.hasChipRow ? [$0.id, "\($0.id) chips"] : [$0.id] }
     }
 
     /// The remote-control and device icons of a task with one agent tab. Its
@@ -237,24 +342,29 @@ struct TaskRowView: View {
         let agentTabIDs = nestedAgentTabs.map(\.item.id)
         let progress = sidebarProgress
         let hasSeveralAgents = agentTabIDs.count > 1
+        let checkouts = checkouts()
         let links = linkSets(of: nestedAgentTabs)
-        let working = Set(links.flatMap(\.issues).map(\.identifier))
+        let details = detailLines(nestedAgentTabs: nestedAgentTabs, links: links, checkouts: checkouts)
+        let working = Set(links.flatMap(\.issues).map(\.identifier)).union(details.issueIDs)
         let pinned = Self.distinct(links.flatMap(\.pinned))
-        let allLines = detailLines(nestedAgentTabs: nestedAgentTabs, links: links)
+        let allLines = details.lines
         let folded = AgentRowCap.fold(allLines, isExpanded: showsAllAgents, focusedTabID: focusedAgentTabID)
         let cap = folded.layout
         let rawLines = folded.lines
-        let lines = Array(rawLines.enumerated())
+        let lineIDs = TaskRowDetails.lineIDs(rawLines)
+        let lines = rawLines.indices.map { DrawnLine(id: lineIDs[$0], index: $0, line: rawLines[$0]) }
         let badgeLineCount = Self.badgeLineCount(of: rawLines)
         let icons = hasSeveralAgents ? taskAgentIcons(in: rawLines) : projectLineIcons(in: rawLines, agentTabIDs: agentTabIDs)
         let titleIcons = icons?.lineIndex == nil ? icons : nil
         let firstDrawnLine = rawLines.firstIndex(where: TaskRowDetails.isDrawn)
         let owners = TaskRowDetails.owningAgentLabels(rawLines)
         let wipeKeys = TaskRowDetails.wipeKeys(rawLines)
+        let looks = linkedLooks(rawLines)
         let nesting = TaskRowDetails.agentGroupNesting(rawLines)
         let focused = hasSeveralAgents && isSelected
             ? TaskRowDetails.focusedAgentGroup(rawLines, focusedTabID: task.selectedTabID) : nil
-        let hovered = hasSeveralAgents ? TaskRowDetails.hoveredAgentGroup(hoveredLines: hoveredLines, nesting: nesting) : nil
+        let hoveredIndices = Set(lineIDs.indices.filter { hoveredLines.contains(lineIDs[$0]) })
+        let hovered = hasSeveralAgents ? TaskRowDetails.hoveredAgentGroup(hoveredLines: hoveredIndices, nesting: nesting) : nil
         let groups = AgentGroupState(
             nesting: hasSeveralAgents ? nesting : rawLines.map { _ in [] },
             targets: TaskRowDetails.agentTabTargets(rawLines, nesting: nesting),
@@ -267,6 +377,16 @@ struct TaskRowView: View {
             rawLines,
             soleAgent: nestedAgentTabs.count == 1 ? TaskRowDetails.childMark(of: nestedAgentTabs[0].item) : nil
         )
+        let activityTabIDs = (hasSeveralAgents ? [] : agentTabIDs) + folded.hiddenTabIDs
+        let hasActivity = TaskActivityRow.hasActivity(tabIDs: activityTabIDs)
+        let slots = (titleMark?.starter == nil ? [] : ["starter"])
+            + (task.taskDescription.isEmpty ? [] : ["description"])
+            + drawnRowIDs(lines)
+            + (cap.toggleTitle == nil ? [] : ["toggle"])
+            + (progress?.sidebarStep == nil ? [] : ["progress"])
+            + (hasActivity ? ["activity"] : [])
+        let change = lineChange.current == slots || lineChange.current.isEmpty
+            ? lineChange : nextLineChange(to: slots)
         VStack(alignment: .leading, spacing: Self.lineSpacing) {
             // Above the title's line, so the task's badge stays beside the title.
             if let starter = titleMark?.starter {
@@ -280,6 +400,7 @@ struct TaskRowView: View {
                         )
                     )
                 }
+                .transition(.rowLine(change))
             }
             HStack(alignment: .top, spacing: 6) {
                 VStack(alignment: .leading, spacing: Self.lineSpacing) {
@@ -292,9 +413,13 @@ struct TaskRowView: View {
                         isDetachedChild: titleMark?.isDetached == true,
                         isInactive: isInactive
                     )
+                    .rowLineSlide()
                     descriptionLine
-                    ForEach(Array(lines.prefix(badgeLineCount)).filter { TaskRowDetails.isDrawn($0.element) }, id: \.offset) { index, line in
-                        groupedDetailLine(line, at: index, owner: owners[index], wipeKey: wipeKeys[index], icons: icons, groups: groups, firstDrawnLine: firstDrawnLine)
+                        .transition(.rowLine(change))
+                    ForEach(lines.prefix(badgeLineCount).filter { TaskRowDetails.isDrawn($0.line) }) { drawn in
+                        let index = drawn.index
+                        groupedDetailLine(drawn, look: looks[index], lineIDs: lineIDs, owner: owners[index], wipeKey: wipeKeys[index], icons: icons, groups: groups, firstDrawnLine: firstDrawnLine)
+                            .transition(.rowLine(change))
                     }
                 }
                 Spacer(minLength: 4)
@@ -305,16 +430,21 @@ struct TaskRowView: View {
                     delegatedWorkHidesUnread: false,
                     glyphWidth: hasSeveralAgents ? Self.badgeColumnWidth : nil
                 )
+                .rowLineSlide()
             }
             // On the line rather than the badge, which draws no view while blank.
             .plumeID(AccessibilityID.taskStatusBadge, label: TitleStore.shared.displayTitle(for: task), value: status.rawValue)
 
-            ForEach(Array(lines.dropFirst(badgeLineCount)).filter { TaskRowDetails.isDrawn($0.element) }, id: \.offset) { index, line in
-                groupedDetailLine(line, at: index, owner: owners[index], wipeKey: wipeKeys[index], icons: icons, groups: groups, firstDrawnLine: firstDrawnLine)
+            ForEach(lines.dropFirst(badgeLineCount).filter { TaskRowDetails.isDrawn($0.line) }) { drawn in
+                let index = drawn.index
+                groupedDetailLine(drawn, look: looks[index], lineIDs: lineIDs, owner: owners[index], wipeKey: wipeKeys[index], icons: icons, groups: groups, firstDrawnLine: firstDrawnLine)
+                    .transition(.rowLine(change))
             }
 
             if let title = cap.toggleTitle, let symbol = cap.toggleSymbol {
                 agentCapToggle(title: title, symbol: symbol)
+                    .rowLineSlide()
+                    .transition(.rowLine(change))
             }
 
             if let progress, let step = progress.sidebarStep {
@@ -325,13 +455,18 @@ struct TaskRowView: View {
                 .font(.caption)
                 .emphasis(.secondary)
                 .plumeID(AccessibilityID.taskProgress, label: step.text, value: progress.count)
+                .rowLineSlide()
+                .transition(.rowLine(change))
             }
 
             // A folded header's activity shows here until it unfolds.
-            TaskActivityRow(
-                tabIDs: (hasSeveralAgents ? [] : agentTabIDs) + folded.hiddenTabIDs
-            )
+            if hasActivity {
+                TaskActivityRow(tabIDs: activityTabIDs)
+                    .rowLineSlide()
+                    .transition(.rowLine(change))
+            }
         }
+        .rowLines(change)
         .agentGroupBars(isEnabled: hasSeveralAgents, style: barStyle(groups))
         .padding(.vertical, 2)
         .contentShape(.rect)
@@ -345,12 +480,8 @@ struct TaskRowView: View {
             progress: progress
         ))
         .plumeID(AccessibilityID.taskRow, label: TitleStore.shared.displayTitle(for: task), value: isSelected ? "selected" : nil, invoke: selectRow)
-        // Adding or closing an agent tab changes how many groups the row
-        // shows, so its height eases rather than snapping the rows below it.
-        .padding(.horizontal, AgentGroupBar.drawingOutset)
-        .animatedHeight(alignment: .top)
-        .padding(.horizontal, -AgentGroupBar.drawingOutset)
         .linearIssueWatch(working)
+        .stackWatches(directories: directories, fetchesPullRequests: showsPullRequests)
         .task(id: pinned) { LinkedPullRequestStore.shared.retain(pinned, owner: task.id) }
         .onChange(of: directories, initial: true) { _, current in
             watch(Set(current))
@@ -381,9 +512,17 @@ struct TaskRowView: View {
         .onChange(of: TaskRowDetails.headerCount(allLines) > AgentRowCap.limit) { _, isOverCap in
             if !isOverCap { showsAllAgents = false }
         }
-        // Hovered lines are indices, which a re-fold points at other lines.
-        .onChange(of: folded.hiddenTabIDs) { _, _ in
-            hoveredLines = []
+        .onChange(of: slots, initial: true) { old, new in
+            guard old != new else {
+                lineChange = RowLineChange(from: old, to: new)
+                return
+            }
+            lineChange = nextLineChange(to: new)
+            lineChangeBegan = .now
+        }
+        // A line that leaves under the pointer reports no exit.
+        .onChange(of: lineIDs) { _, ids in
+            hoveredLines.formIntersection(ids)
         }
         .onDisappear {
             watch([])
@@ -535,6 +674,7 @@ struct TaskRowView: View {
                 .truncationMode(.tail)
                 .help(task.taskDescription)
                 .plumeID(AccessibilityID.taskDescription, label: TitleStore.shared.displayTitle(for: task), value: task.taskDescription)
+                .rowLineSlide()
         }
     }
 
@@ -607,15 +747,20 @@ struct TaskRowView: View {
     /// still see the mouse.
     @ViewBuilder
     private func groupedDetailLine(
-        _ line: TaskRowDetails.Line,
-        at index: Int,
+        _ drawn: DrawnLine,
+        look: LinkedLineLook,
+        lineIDs: [String],
         owner: String?,
         wipeKey: String,
         icons: ProjectLineIcons?,
         groups: AgentGroupState,
         firstDrawnLine: Int?
     ) -> some View {
-        let member = detailLine(line, at: index, owner: owner, wipeKey: wipeKey, icons: icons, groups: groups)
+        let (line, index) = (drawn.line, drawn.index)
+        let member = detailLine(line, at: index, look: look, owner: owner, wipeKey: wipeKey, icons: icons, groups: groups)
+            .sidebarStackMember(look.stack, hasChipRow: line.hasChipRow, spacing: Self.lineSpacing) { offset in
+                lineIDs.indices.contains(index + offset) ? lineIDs[index + offset] : ""
+            }
             .animation(AgentGroupBar.fade, value: groups.isEmphasized(index))
             .agentGroupMember(groups.nesting[index])
             .sidebarSelectionWashMember(groups.isWashed(index), group: groups.washed)
@@ -633,9 +778,9 @@ struct TaskRowView: View {
                 }
                 .plumeHover { hovering in
                     if hovering {
-                        hoveredLines.insert(index)
+                        hoveredLines.insert(drawn.id)
                     } else {
-                        hoveredLines.remove(index)
+                        hoveredLines.remove(drawn.id)
                     }
                 }
                 .padding(.vertical, -Self.lineSpacing / 2)
@@ -772,6 +917,7 @@ struct TaskRowView: View {
     private func detailLine(
         _ line: TaskRowDetails.Line,
         at index: Int,
+        look: LinkedLineLook,
         owner: String?,
         wipeKey: String,
         icons: ProjectLineIcons?,
@@ -846,29 +992,29 @@ struct TaskRowView: View {
                 label: TaskRowDetails.controlLabel(line),
                 value: TaskRowDetails.controlValue(line, owner: owner)
             )
-        case .linearIssue(let identifier, let state):
-            LinearIssueLine(identifier: identifier, state: state, owner: owner)
-        case .linearOverflow(let count):
-            HStack(spacing: 4) {
-                LinearLogo(size: 10)
-                    .emphasis(.secondary)
-                Text("+\(count) more")
-                    .font(.caption)
-                    .emphasis(.secondary)
-            }
+        case .linearIssue(let identifier, let state, let requests, _):
+            LinearIssueLine(identifier: identifier, state: state, requests: requests, look: look, owner: owner)
+        case .linkedPullRequest(let item, let issues, _):
+            LinkedPullRequestLine(item: item, issues: issues, look: look, owner: owner)
+        case .linkOverflow(let count):
+            LinkOverflowLine(count: count, look: look)
         case .pinnedPullRequest(let reference, let detail):
-            PinnedPullRequestLine(reference: reference, detail: detail, owner: owner)
-        case .pinnedPullRequestOverflow(let count, _):
-            PinnedPullRequestOverflowLine(count: count)
+            PinnedPullRequestLine(reference: reference, detail: detail, look: look, owner: owner)
         case .activity(let tabID):
             TaskActivityRow(tabIDs: [tabID])
         case .pullRequest(let directory, let state):
             Group {
                 if case .pullRequest(let pullRequest) = state {
-                    PullRequestLine(summary: PullRequestSummary(
+                    let summary = PullRequestSummary(
                         pullRequest,
                         ignoredChecks: PullRequestStore.shared.ignoredPendingChecks(for: directory)
-                    ), titleKey: wipeKey, forge: PullRequestStore.shared.forge(for: directory))
+                    )
+                    PullRequestLine(
+                        summary: summary,
+                        numberLabel: (PullRequestStore.shared.forge(for: directory) ?? summary.forge).requestNumberLabel(summary.number),
+                        titleKey: wipeKey,
+                        look: look
+                    )
                 } else {
                     PullRequestChip(
                         state: state,

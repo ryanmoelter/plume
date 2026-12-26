@@ -9,7 +9,7 @@ import Testing
 /// under a clean buffer, raises the banner when it changes under edits, and
 /// ignores the watcher event its own save causes.
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.hangGuard)
 struct MarkdownDocumentTests {
     private let directory: URL
 

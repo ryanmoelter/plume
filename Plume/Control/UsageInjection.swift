@@ -11,18 +11,31 @@ enum UsageInjection {
         store: QuotaStore,
         settings: AppSettings,
         poller: ClaudeUsagePoller,
+        codex: CodexQuotaStore,
+        antigravity: AntigravityQuotaStore,
         now: Date = Date()
     ) throws -> InjectUsageResult {
         try params.validate()
+        let provider = try params.providerKind()
         // An animated insertion waits on the display cycle, which stops while
         // the display sleeps, so the row would show the old state.
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
-            inject(params, store: store, poller: poller, now: now)
+            let endsEveryInjection = params.provider == nil && !params.hasReadings
+            if provider == .claudeCode { inject(params, store: store, poller: poller, now: now) }
+            if provider == .codex || endsEveryInjection { inject(params, into: codex, now: now) }
+            if provider == .antigravity || endsEveryInjection { inject(params, into: antigravity, now: now) }
             if let alwaysShow = params.alwaysShow {
                 settings.alwaysShowsCreditAndFableQuota = alwaysShow
             }
+        }
+        switch provider {
+        case .claudeCode: break
+        case .codex:
+            return InjectUsageResult(codex.windows.map { ($0.durationMinutes, $0.utilization, $0.resetsAt) }, settings: settings)
+        case .antigravity:
+            return InjectUsageResult(antigravity.windows.map { ($0.durationMinutes, $0.utilization, $0.resetsAt) }, settings: settings)
         }
         return InjectUsageResult(store.snapshot, rejectedLimit: store.rejectedLimit(at: now), settings: settings, now: store.now)
     }
@@ -69,6 +82,64 @@ enum UsageInjection {
         )
     }
 
+    private static let fiveHourMinutes = 300
+    private static let sevenDayMinutes = 10_080
+
+    private typealias FakeWindow = (minutes: Int, percent: Int, resetsAt: Date?)
+
+    private static func windows(in params: InjectUsageParams, now: Date) -> [FakeWindow] {
+        [
+            (fiveHourMinutes, params.fiveHour, params.fiveHourResetsInHours),
+            (sevenDayMinutes, params.sevenDay, params.sevenDayResetsInHours)
+        ].compactMap { minutes, utilization, resetsInHours in
+            utilization.map {
+                (minutes, Int(($0 * 100).rounded()), resetsInHours.map { now.addingTimeInterval($0 * 3600) })
+            }
+        }
+    }
+
+    private static func inject(_ params: InjectUsageParams, into store: CodexQuotaStore, now: Date) {
+        guard params.hasReadings else { return store.endInjection() }
+        var shown = params.clearWindows == true ? [] : store.windows
+        for fake in windows(in: params, now: now) {
+            let index = shown.firstIndex { $0.durationMinutes == fake.minutes }
+            let current = index.map { shown[$0] }
+            let window = CodexQuotaWindow(
+                bucketID: current.map(\.bucketID) ?? "codex",
+                bucketName: current?.bucketName,
+                slot: current?.slot ?? (fake.minutes == fiveHourMinutes ? .primary : .secondary),
+                usedPercent: fake.percent,
+                durationMinutes: fake.minutes,
+                resetsAt: fake.resetsAt
+            )
+            if let index { shown[index] = window } else { shown.append(window) }
+        }
+        store.inject(windows: shown, at: now)
+    }
+
+    private static func inject(_ params: InjectUsageParams, into store: AntigravityQuotaStore, now: Date) {
+        guard params.hasReadings else { return store.endInjection() }
+        var shown = params.clearWindows == true ? [] : store.windows
+        for fake in windows(in: params, now: now) {
+            let index = shown.firstIndex { $0.durationMinutes == fake.minutes }
+            let current = index.map { shown[$0] }
+            let label = fake.minutes == fiveHourMinutes ? "5h" : "7d"
+            let window = AntigravityQuotaWindow(
+                id: current?.id ?? "injected-\(label)",
+                groupName: current?.groupName ?? "Gemini",
+                bucketName: current?.bucketName ?? label,
+                description: current?.description,
+                windowLabel: current?.windowLabel ?? label,
+                usedPercent: fake.percent,
+                remainingAmount: nil,
+                durationMinutes: fake.minutes,
+                resetsAt: fake.resetsAt
+            )
+            if let index { shown[index] = window } else { shown.append(window) }
+        }
+        store.inject(windows: shown, credits: store.credits, at: now)
+    }
+
     /// Brings every window's SwiftUI content, and so the control registry,
     /// up to date with a state change without waiting on the display cycle.
     /// A control the change inserts registers from `onAppear`, which SwiftUI
@@ -84,6 +155,23 @@ enum UsageInjection {
 }
 
 extension InjectUsageResult {
+    /// A provider that reports only windows.
+    init(_ windows: [(minutes: Int?, utilization: Double, resetsAt: Date?)], settings: AppSettings) {
+        let fiveHour = windows.first { $0.minutes == 300 }
+        let sevenDay = windows.first { $0.minutes == 10_080 }
+        self.init(
+            fiveHour: fiveHour?.utilization,
+            fiveHourResetsAt: fiveHour?.resetsAt?.timeIntervalSince1970,
+            sevenDay: sevenDay?.utilization,
+            sevenDayResetsAt: sevenDay?.resetsAt?.timeIntervalSince1970,
+            isUsingOverage: false,
+            hasWindows: !windows.isEmpty,
+            readsUsage: settings.readsClaudeUsage,
+            alwaysShow: settings.alwaysShowsCreditAndFableQuota,
+            shows: []
+        )
+    }
+
     init(_ snapshot: QuotaSnapshot?, rejectedLimit: RejectedLimit?, settings: AppSettings, now: Date) {
         let dollars = { (cents: Int?) in cents.map { Double($0) / 100 } }
         let epochSeconds = { (date: Date?) in date?.timeIntervalSince1970 }

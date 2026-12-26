@@ -52,6 +52,8 @@ struct ChatTabView: View, ThemedView {
     /// it; `floatingPanelHeight` falls back to the tab's last measurement.
     @State private var panelHeight: CGFloat?
     @State private var chatHeight: CGFloat = 0
+    /// The composer panel's alone, without the chips above it.
+    @State private var composerHeight: CGFloat = 0
     /// Set to pull a queued message back into the composer for editing, from
     /// the chip's own edit button. `ChatComposer` owns the actual draft/state
     /// sync (`editQueuedMessage(at:)`) since it also serves the Up-arrow
@@ -148,7 +150,7 @@ struct ChatTabView: View, ThemedView {
 
     private var contentBranch: ChatContentBranch {
         .pick(
-            forkFailedToStart: headlessSession?.startFailure?.remedy == .redoInstead,
+            forkFailedToStart: headlessSession?.startFailure?.replacesInheritedHistory == true,
             hasTranscriptMessages: !transcriptMessages.isEmpty,
             hasConversationMessages: !conversationMessages.isEmpty,
             hasPlan: hasPlan
@@ -350,7 +352,28 @@ struct ChatTabView: View, ThemedView {
 
     private var linkedLinearIssues: [LinkedLinearIssue] {
         guard showsLinear else { return [] }
-        return LinearStore.shared.links(for: tab, in: task)
+        return LinearPullRequestMatcher.adding(
+            shownRequests.linearRequests,
+            to: LinearStore.shared.links(for: tab, in: task),
+            teamKeys: LinearStore.shared.teamKeys(forRepositories: LinearStore.scopeRepositories(of: tab))
+        )
+    }
+
+    /// Every pull request the info pane shows.
+    private var shownRequests: InfoPaneFacts.ShownRequests {
+        let pullRequest = settings.showsPullRequestStatus ? InfoPaneFacts.branchPullRequest(directory: gitDirectory) : nil
+        let stack = InfoPaneFacts.stack(
+            directory: gitDirectory, branch: pullRequest, showsPullRequests: settings.showsPullRequestStatus
+        )
+        let linked = settings.showsPullRequestStatus
+            ? InfoPaneFacts.linkedPullRequests(
+                pinned: TaskStore.pinnedPullRequests(of: tab),
+                mentioned: LinkedPullRequestStore.shared.references(for: tab),
+                branchPullRequestURL: InfoPaneFacts.editedPullRequestURL(pullRequest, stack: stack),
+                detail: { LinkedPullRequestStore.shared.detail(for: $0) }
+            )
+            : []
+        return InfoPaneFacts.ShownRequests(branch: pullRequest, stack: stack, linked: linked)
     }
 
     private var linearActions: InfoPaneLinearActions {
@@ -443,15 +466,8 @@ struct ChatTabView: View, ThemedView {
                 isDirty: gitState?.isDirty ?? false
             )
         }
-        let pullRequest = settings.showsPullRequestStatus
-            ? InfoPaneFacts.pullRequest(
-                state: PullRequestStore.shared.state(for: gitDirectory),
-                forge: PullRequestStore.shared.forge(for: gitDirectory),
-                ignoredChecks: PullRequestStore.shared.ignoredPendingChecks(for: gitDirectory)
-            ) {
-                PullRequestStore.shared.checkRollup(for: gitDirectory, of: $0)
-            }
-            : nil
+        let requests = shownRequests
+        let (pullRequest, stack) = (requests.branch, requests.stack)
         let family = [tab] + [TaskStore.openParent(of: tab)].compactMap(\.self) + TaskStore.openChildren(of: tab)
         let relations = InfoPaneFacts.directRelations(of: tab.id, in: family, id: \.id, parentID: \.parentTabID)
         let workflowRuns: [WorkflowRun] = switch tab.provider {
@@ -460,17 +476,6 @@ struct ChatTabView: View, ThemedView {
         case .codex: []
         }
         let workflowTaskIDs = Set(workflowRuns.compactMap(\.taskID))
-        var stack = InfoPaneFacts.stack(
-            snapshot: StackStore.shared.snapshot(for: gitDirectory),
-            pullRequests: settings.showsPullRequestStatus ? StackStore.shared.pullRequests(for: gitDirectory) : nil,
-            currentPullRequest: pullRequest.flatMap { if case .pullRequest(let pull) = $0.state { pull } else { nil } },
-            currentPullRequestSource: PullRequestStore.shared.pullRequestSource(for: gitDirectory),
-            repository: StackStore.shared.lookupIdentity(for: gitDirectory),
-            commonDirectory: StackStore.shared.commonDirectory(for: gitDirectory),
-            pullRequestsFailed: settings.showsPullRequestStatus && StackStore.shared.pullRequestLookupFailed(for: gitDirectory),
-            forge: StackStore.shared.forge(for: gitDirectory)
-        )
-        stack?.ignoredChecks = PullRequestStore.shared.ignoredPendingChecks(for: gitDirectory)
         let nesting = InfoPaneFacts.nest(
             live: split.live,
             completed: split.completed,
@@ -499,14 +504,7 @@ struct ChatTabView: View, ThemedView {
             folderRestart: folderRestart,
             branch: branch,
             pullRequest: pullRequest,
-            linkedPullRequests: settings.showsPullRequestStatus
-                ? InfoPaneFacts.linkedPullRequests(
-                    pinned: TaskStore.pinnedPullRequests(of: tab),
-                    mentioned: LinkedPullRequestStore.shared.references(for: tab),
-                    branchPullRequestURL: InfoPaneFacts.editedPullRequestURL(pullRequest, stack: stack),
-                    detail: { LinkedPullRequestStore.shared.detail(for: $0) }
-                )
-                : [],
+            linkedPullRequests: requests.linked,
             canPinPullRequests: settings.showsPullRequestStatus,
             stack: stack,
             linear: InfoPaneFacts.linear(
@@ -869,12 +867,13 @@ struct ChatTabView: View, ThemedView {
                 HStack(alignment: .top) {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .textSelection(.enabled)
+                        .plumeID(AccessibilityID.chatErrorBanner, value: error)
                     if case let .trustDirectory(path) = headlessSession?.startFailure?.remedy {
                         TrustFolderActions(
                             path: path, layout: .inline,
                             onTrusted: relaunchAfterTrust, onOpenTerminal: openTerminalTab
                         )
-                    } else if headlessSession?.hasExited == true {
+                    } else if headlessSession?.hasExited == true, headlessSession?.startFailure?.remedy != .closeTab {
                         Button("Reconnect") { reconnectAgent() }
                             .plumeID(AccessibilityID.chatStartFailureRetry, invoke: reconnectAgent)
                     }
@@ -894,6 +893,8 @@ struct ChatTabView: View, ThemedView {
                 .listItemPadding(vertical: false)
             RewindFailureToast(tabID: tab.id)
                 .listItemPadding(vertical: false)
+            RestartRefusalToast(tabID: tab.id)
+                .listItemPadding(vertical: false)
             TurnRecoveryBanner(tabID: tab.id, onSwitchToManual: switchToManualMode)
                 .listItemPadding(vertical: false)
             if !commandRuns.isEmpty {
@@ -912,18 +913,26 @@ struct ChatTabView: View, ThemedView {
                 )
                 .listItemPadding(vertical: false)
             }
-            if let claudeSession, !claudeSession.deliveringMessages.isEmpty {
-                deliveringMessagesView(claudeSession)
+            VStack(spacing: 0) {
+                QueuedMessageStack(
+                    items: queuedMessageItems,
+                    maxHeight: QueuedMessageStack.maxHeight(
+                        inChatOfHeight: chatHeight, composerHeight: composerHeight
+                    ),
+                    bottomSpacing: dimensions.panelContentInset
+                )
+                .listItemPadding(bleed: true, vertical: false)
+                composerPanel(transcript: transcript)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
             }
-            if let headlessSession, !queuedProse(headlessSession).isEmpty {
-                queuedMessagesView(headlessSession)
-            }
-            composerPanel(transcript: transcript)
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: claudeSession?.turnRecovery.reason)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: claudeSession?.turnRecovery.autoContinueAt)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
             panelHeight = height
+            #if DEBUG
+            ComposerResizeProbe.shared.panelHeightDidChange()
+            #endif
             ChatPanelHeights.record(height, forTab: tab.id)
         }
         // A queued run is retired by the session taking its text off the
@@ -935,54 +944,82 @@ struct ChatTabView: View, ThemedView {
         }
     }
 
-    /// Each queued message is a message the user already wrote, waiting its
-    /// turn — floated at the same content column as the composer panel below
-    /// it, rather than the transcript's wider bleed column a sent bubble
-    /// sits in. Sharing the panel's edge instead of a sent message's is part
-    /// of what says "not sent yet".
-    private func queuedMessagesView(_ session: any AgentSession) -> some View {
-        VStack(spacing: 6) {
-            ForEach(queuedProse(session), id: \.offset) { index, message in
-                QueuedMessageChip(
-                    text: message.plainText,
-                    imageCount: message.count { if case .image = $0 { true } else { false } },
-                    onSendNow: { sendNowRequested = true },
-                    onEdit: session.canEditQueuedMessage(at: index) ? { editQueuedMessageIndex = index } : nil,
-                    onRemove: { session.removeQueuedMessage(at: index) }
-                )
+    /// The user's own messages keep to the composer panel's column, rather
+    /// than the wider bleed column a sent bubble sits in. Sharing the panel's
+    /// edge is part of what says "not sent yet".
+    private var queuedMessageItems: [QueuedMessageItem] {
+        (claudeSession.map(deliveringItems) ?? []) + (headlessSession.map(queuedItems) ?? []) + waitingItems
+    }
+
+    private func queuedItems(_ session: any AgentSession) -> [QueuedMessageItem] {
+        let ids = session.queuedMessageIDs
+        return queuedProse(session).map { index, message in
+            let id = ids[index]
+            let text = message.plainText
+            let isEditable = session.canEditQueuedMessage(at: index)
+            // Looked up on each click, since the queue moves on under a chip.
+            @MainActor func currentIndex() -> Int? { session.queuedMessageIDs.firstIndex(of: id) }
+            return QueuedMessageItem(
+                id: id.uuidString,
+                text: text,
+                voice: isEditable ? .user : .agent,
+                imageCount: message.count { if case .image = $0 { true } else { false } },
+                state: .queued,
+                control: .init(id: AccessibilityID.queuedMessage, label: text, value: "queued"),
+                removeHelp: ChildSessionCoordinator.shared.removalTellsSender(ofQueuedAt: index, in: tab)
+                    ? QueuedMessageItem.removeAndTellHelp : "Remove from queue",
+                onSendNow: session.supportsSendNow ? { sendNowRequested = true } : nil,
+                onEdit: isEditable ? { editQueuedMessageIndex = currentIndex() } : nil,
+                onRemove: {
+                    guard let index = currentIndex() else { return }
+                    ChildSessionCoordinator.shared.removeQueuedMessage(at: index, from: session)
+                }
+            )
+        }
+    }
+
+    /// What other agents and Plume left for this agent, until it can read it.
+    private var waitingItems: [QueuedMessageItem] {
+        let messages = ChildSessionCoordinator.shared.waitingMessages.byTab[tab.id] ?? []
+        guard !messages.isEmpty else { return [] }
+        let awaitsPlanAnswer = (headlessSession as? CodexSession).map { $0.planProposal != nil && !$0.isWorking } ?? false
+        return messages.map { message in
+            QueuedMessageItem(
+                message, awaitingPlanAnswer: awaitsPlanAnswer,
+                removalTellsSender: ChildSessionCoordinator.shared.removalTellsSender(ofWaiting: message.id, in: tab)
+            ) {
+                ChildSessionCoordinator.shared.removeWaitingMessages([message.id], from: tab)
             }
         }
-        .listItemPadding(vertical: false)
     }
 
     /// Sent into the running turn, but not yet in the transcript: the CLI
     /// shows the model a mid-turn message only at its next request.
-    private func chipState(_ state: DeliveringMessage.State) -> QueuedMessageChip.State {
-        switch state {
-        case .delivering: .delivering
-        case .withdrawing: .withdrawing
-        case .absorbed: .absorbed
-        }
-    }
-
-    private func deliveringMessagesView(_ session: HeadlessSession) -> some View {
-        VStack(spacing: 6) {
-            ForEach(Array(session.deliveringMessages.enumerated()), id: \.element.id) { index, message in
-                QueuedMessageChip(
-                    text: message.blocks.plainText,
-                    imageCount: message.blocks.count { if case .image = $0 { true } else { false } },
-                    state: chipState(message.state),
-                    onEdit: message.isEditable ? {
-                        session.withdrawDeliveringMessage(id: message.id) { blocks in
-                            if let blocks { withdrawnMessageToEdit = blocks }
-                        }
-                    } : nil,
-                    onRemove: { session.withdrawDeliveringMessage(id: message.id) }
-                )
-                .plumeID(AccessibilityID.deliveringMessage, label: "\(index)", value: message.blocks.plainText)
+    private func deliveringItems(_ session: HeadlessSession) -> [QueuedMessageItem] {
+        session.deliveringMessages.enumerated().map { index, message in
+            let state: QueuedMessageItem.State = switch message.state {
+            case .delivering: .delivering
+            case .withdrawing: .withdrawing
+            case .absorbed: .absorbed
             }
+            return QueuedMessageItem(
+                id: message.id,
+                text: message.blocks.plainText,
+                voice: message.isEditable ? .user : .agent,
+                imageCount: message.blocks.count { if case .image = $0 { true } else { false } },
+                state: state,
+                control: .init(
+                    id: AccessibilityID.deliveringMessage, label: "\(index)", value: message.blocks.plainText
+                ),
+                removeHelp: "Withdraw",
+                onEdit: message.isEditable ? {
+                    session.withdrawDeliveringMessage(id: message.id) { blocks in
+                        if let blocks { withdrawnMessageToEdit = blocks }
+                    }
+                } : nil,
+                onRemove: { session.discardDeliveringMessage(id: message.id) }
+            )
         }
-        .listItemPadding(vertical: false)
     }
 
     /// The queued messages the user actually wrote. A `!` command's output
@@ -1114,6 +1151,7 @@ struct ChatTabView: View, ThemedView {
         stage: StatuslineStage
     ) -> some View {
         let meters = stage.meters
+        let alertTab = QuotaWatchCoordinator.canWatch(tab) ? tab : nil
         return HStack(alignment: .top, spacing: dimensions.panelContentInset) {
             workspaceGroup(branchWidth: stage.branchWidth)
             // In every candidate, not just the widest: without it a row
@@ -1142,11 +1180,12 @@ struct ChatTabView: View, ThemedView {
                     antigravityWindows: tab.provider == .antigravity ? AntigravityQuotaStore.shared.windows : [],
                     antigravityCredits: tab.provider == .antigravity ? AntigravityQuotaStore.shared.credits : nil,
                     headlessSession: headlessSession as? HeadlessSession,
-                    compact: compactAction
+                    compact: compactAction,
+                    alertTab: alertTab
                 )
                 if meters == .wide, tab.provider == .codex,
                    CodexQuotaStore.shared.windows.contains(where: { $0.usedPercent > 0 }) {
-                    CodexQuotaStrip(windows: CodexQuotaStore.shared.windows)
+                    CodexQuotaStrip(windows: CodexQuotaStore.shared.windows, alertTab: alertTab)
                         .transition(.opacity)
                 }
                 if meters == .wide, tab.provider == .antigravity,
@@ -1154,13 +1193,14 @@ struct ChatTabView: View, ThemedView {
                     AntigravityQuotaStrip(
                         windows: AntigravityQuotaStore.shared.windows,
                         credits: AntigravityQuotaStore.shared.credits,
-                        receivedAt: AntigravityQuotaStore.shared.receivedAt
+                        receivedAt: AntigravityQuotaStore.shared.receivedAt,
+                        alertTab: alertTab
                     )
                     .transition(.opacity)
                 } else if meters == .wide, tab.provider == .antigravity,
                           AntigravityQuotaStore.shared.showsCreditsOnly,
                           let credits = AntigravityQuotaStore.shared.credits {
-                    AntigravityCreditsDash(credits: credits)
+                    AntigravityCreditsDash(credits: credits, alertTab: alertTab)
                         .transition(.opacity)
                 }
             }
@@ -1696,7 +1736,13 @@ struct ChatTabView: View, ThemedView {
         // padding makes the content taller than the viewport by the
         // composer's height, and the screen then scrolls with room to spare.
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if surfaceStage.mountsComposer { emptyStateComposer(isComposerEnabled: isComposerEnabled) }
+            if surfaceStage.mountsComposer {
+                VStack(spacing: dimensions.panelContentInset) {
+                    RestartRefusalToast(tabID: tab.id)
+                        .listItemPadding(vertical: false)
+                    emptyStateComposer(isComposerEnabled: isComposerEnabled)
+                }
+            }
         }
     }
 
@@ -1867,9 +1913,9 @@ struct ChatTabView: View, ThemedView {
                     .frame(maxWidth: 360)
             }
             HStack(spacing: 12) {
-                // A retry would re-run the same refused flags, so this
-                // offers to drop the empty fork tab instead.
-                if failure.remedy == .redoInstead {
+                // A retry can't start a fork that failed, so this offers to
+                // drop the empty fork tab instead.
+                if failure.replacesInheritedHistory {
                     Button("Close This Tab") {
                         TaskStore.closeTab(tab, in: modelContext)
                     }
@@ -2031,128 +2077,6 @@ struct ChatTabView: View, ThemedView {
         AgentLauncher.recordSessionID(sessionID, on: tab)
     }
 
-}
-
-/// One queued message, styled like the user bubble it's about to become.
-/// Its buttons are always visible rather than hover-revealed: reserving
-/// their width while they're invisible most of the time reads as a layout
-/// bug, and always showing them costs nothing here since a chip only ever
-/// holds three small icon buttons.
-private struct QueuedMessageChip: View, ThemedView {
-    @Environment(\.theme) var theme
-
-    enum State {
-        case queued
-        /// Sent into the running turn. Edit and remove withdraw it, which
-        /// only works until the model reads it.
-        case delivering
-        case withdrawing
-        /// The model read it before a withdrawal landed.
-        case absorbed
-    }
-
-    let text: String
-    var imageCount = 0
-    var state = State.queued
-    var onSendNow: () -> Void = {}
-    /// Nil for a message Plume wrote, which only the user's own text can replace.
-    var onEdit: (() -> Void)?
-    var onRemove: () -> Void = {}
-
-    var body: some View {
-        // `.firstTextBaseline` rather than `.top`: the clock glyph and the
-        // edit/remove icons are a different font size than the message text,
-        // so top-aligning their frames left the clock sitting visibly above
-        // the text's first line. Baseline alignment tracks that first line
-        // instead, which also reads right once the text wraps to several.
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: state == .queued ? "clock" : "arrow.up.circle")
-                .font(typography.caption.font)
-                .emphasis(.secondary)
-                .help(statusHelp)
-            if !text.isEmpty {
-                Text(text)
-                    .font(typography.body.font)
-                    .lineSpacing(typography.body.lineSpacing)
-                    .lineLimit(1 ... 4)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if imageCount > 0 {
-                Label(
-                    imageCount == 1 ? "1 image" : "\(imageCount) images",
-                    systemImage: "photo"
-                )
-                .font(typography.caption.font)
-                .emphasis(.secondary)
-            }
-            switch state {
-            case .queued: controls
-            case .delivering: editAndRemove(removeHelp: "Withdraw")
-            case .withdrawing: ProgressView().controlSize(.mini)
-            case .absorbed: EmptyView()
-            }
-        }
-        .padding(10)
-        .glassEffect(Glass.regular.tint(washColor), in: .rect(cornerRadius: 10))
-        .frame(maxWidth: dimensions.contentWidth, alignment: .trailing)
-        .frame(maxWidth: .infinity, alignment: .trailing)
-    }
-
-    private var statusHelp: String {
-        switch state {
-        case .queued: "Queued — not sent yet"
-        case .delivering: "Sent — Claude reads it after its current step"
-        case .withdrawing: "Withdrawing…"
-        case .absorbed: "Too late to withdraw — Claude already has it"
-        }
-    }
-
-    private var sendNowHelp: String {
-        guard let chord = AppSettings.shared.shortcutBindings[.sendNow] else { return "Send now" }
-        return "Send now (\(chord.displayName))"
-    }
-
-    private var controls: some View {
-        HStack(spacing: 4) {
-            Button(action: onSendNow) {
-                Image(systemName: "arrow.up.circle.fill")
-                    .emphasis(.secondary)
-            }
-            .buttonStyle(.plain)
-            .help(sendNowHelp)
-            .accessibilityLabel("Send now")
-            .plumeID(AccessibilityID.queuedMessageSendNowButton, invoke: onSendNow)
-            editAndRemove(removeHelp: "Remove from queue")
-        }
-    }
-
-    private func editAndRemove(removeHelp: String) -> some View {
-        HStack(spacing: 4) {
-            if let onEdit {
-                Button(action: onEdit) {
-                    Image(systemName: "pencil.circle.fill")
-                        .emphasis(.secondary)
-                }
-                .buttonStyle(.plain)
-                .help("Edit")
-                .plumeID(AccessibilityID.queuedMessageEditButton, label: text, invoke: onEdit)
-            }
-            Button(action: onRemove) {
-                Image(systemName: "xmark.circle.fill")
-                    .emphasis(.secondary)
-            }
-            .buttonStyle(.plain)
-            .help(removeHelp)
-            .plumeID(AccessibilityID.queuedMessageRemoveButton, label: text, invoke: onRemove)
-        }
-    }
-
-    /// `surfaceTint` is foreground at 10-15% opacity already (`EmphasisScale`),
-    /// so it tints the glass without a further cut the way `planTint` needs
-    /// on its near-opaque source.
-    private var washColor: Color {
-        colors.surfaceTint
-    }
 }
 
 /// A command-mode command still running, sitting where a queued message

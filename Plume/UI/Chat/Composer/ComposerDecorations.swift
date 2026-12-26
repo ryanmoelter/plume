@@ -63,7 +63,7 @@ enum ComposerDecorations {
         var checkboxes: [Checkbox] = []
     }
 
-    static func draw(_ decorations: Decorations, in dirtyRect: NSRect, metrics: ComposerMarkdownMetrics) {
+    static func draw(_ decorations: Decorations, in dirtyRect: NSRect, metrics: ComposerMarkdownMetrics, drawsChipWashes: Bool = true) {
         ComposerMarkdownMetrics.codeBackground.setFill()
         for box in decorations.codeBoxes where box.intersects(dirtyRect) {
             NSBezierPath(roundedRect: box, xRadius: metrics.codeBoxCornerRadius, yRadius: metrics.codeBoxCornerRadius).fill()
@@ -72,7 +72,8 @@ enum ComposerDecorations {
             NSBezierPath(roundedRect: chip, xRadius: metrics.chipCornerRadius, yRadius: metrics.chipCornerRadius).fill()
         }
         for chip in decorations.referenceChips {
-            drawReferenceChip(chip, in: dirtyRect, metrics: metrics)
+            if drawsChipWashes { drawChipWash(chip, in: dirtyRect, metrics: metrics) }
+            drawChipContents(chip, in: dirtyRect)
         }
 
         ComposerMarkdownMetrics.quoteBar.setFill()
@@ -104,7 +105,7 @@ enum ComposerDecorations {
         }
     }
 
-    private static func drawReferenceChip(_ chip: ReferenceChip, in dirtyRect: NSRect, metrics: ComposerMarkdownMetrics) {
+    private static func drawChipWash(_ chip: ReferenceChip, in dirtyRect: NSRect, metrics: ComposerMarkdownMetrics) {
         for rect in chip.rects where rect.intersects(dirtyRect) {
             let path = NSBezierPath(roundedRect: rect, xRadius: metrics.chipCornerRadius, yRadius: metrics.chipCornerRadius)
             ComposerMarkdownMetrics.codeBackground.setFill()
@@ -112,6 +113,9 @@ enum ComposerDecorations {
             chip.wash.setFill()
             path.fill()
         }
+    }
+
+    private static func drawChipContents(_ chip: ReferenceChip, in dirtyRect: NSRect) {
         if let brand = chip.brand, let brandRect = chip.brandRect, brandRect.intersects(dirtyRect),
            let logo = NSImage(named: brand.imageName) {
             let inset = brandRect.width * (1 - ReferenceChipMetrics.brandScale) / 2

@@ -102,6 +102,12 @@ struct WTInitTests {
         #expect(ShellIntegration.zsh().contains("    wt)\n"))
     }
 
+    @Test func rotateCompletesItsDirection() {
+        let script = ShellIntegration.zsh()
+        #expect(script.contains("'rotate:"))
+        #expect(script.contains("'2:direction:(left right)'"))
+    }
+
     @Test func noBareWtFunctionWithoutAliases() {
         let script = lines(ShellIntegration.zsh())
         #expect(!script.contains("wt() {"))

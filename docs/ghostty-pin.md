@@ -7,16 +7,20 @@ Plume embeds Ghostty's terminal via a prebuilt `GhosttyKit.xcframework`. libghos
 | | |
 |---|---|
 | Package | [`Lakr233/libghostty-spm`](https://github.com/Lakr233/libghostty-spm) |
-| Requirement | `.exact("1.5.2")` |
-| Package revision | `4a92e0102ba134b7f4bdd7a2d1c3b9cfa9614edd` |
+| Requirement | `.exact("2.2.2026120701")` |
+| Package revision | `54ceb7386c124b215b90793d21d7157bfac7e797` |
 | Product used | `GhosttyTerminal` (the Swift wrapper, not raw `GhosttyKit`) |
-| Underlying Ghostty | **1.3.1**, ref `332b2aefc6e72d363aa93ab6ecfc86eeeeb5ed28` |
-| Binary artifact | `GhosttyKit.xcframework.zip` from the package's `upstream.1.3.1-2` release |
-| Transitive dep | `Lakr233/MSDisplayLink` 2.2.0 |
+| Underlying Ghostty | upstream `main` at `e92100b9874c33aa8a1d6b27304a19758ca42e04` (after 1.3.1; its header marks APIs "available since 1.4.0") |
+| Binary artifact | `GhosttyKit.xcframework.zip` from the package's `upstream.e92100b9874c` release |
+| Transitive dep | `Lakr233/DisplayLink` 3.0.1 |
 
-The package version and the Ghostty version are **different numbers** — package 1.5.2 wraps Ghostty 1.3.1. Always record both.
+The package version and the Ghostty version are **different numbers**. Dated package versions (`<major.minor>.<UTC YYYYMMDD><NN>`) pin Ghostty to an upstream `main` commit rather than a release, and major.minor moves only for a breaking change to the package's own API. Always record both the package version and the Ghostty ref, which the checkout's `Ghostty.ref` file holds.
 
-Upstream deleted the `1.5.0` tag this pin originally used (PLUME-186); `1.5.2` is the nearest surviving tag with the same underlying Ghostty commit. **`1.6.20260922`, the newest tag as of 2026-09-25, was tried and rejected**: the package's `GhosttyKit` target is missing `linkerSettings` for `IOSurface`/`CoreVideo`/`Metal`/`QuartzCore`, so building for *testing* — where SwiftPM builds each library product as a standalone dynamic framework — fails with `Undefined symbol` for `CVDisplayLink*`, `IOSurface*`, `MTLCopyAllDevices`, and `kCAGravityTopLeft`. A plain `xcodebuild build` links fine because those symbols happen to already be pulled in elsewhere in that link step; only the test bundle's separate link of `GhosttyKit.framework` exposes the gap. Reproduced twice against a fully cleaned build. Re-check this when a newer tag appears.
+The package's manifest name is `GhosttyKit`, so its resource bundle is `GhosttyKit_GhosttyTerminal.bundle`. Its identity in `Package.resolved` is still `libghostty-spm`, taken from the URL. The bundle ships `shell-integration/` (bash and zsh only) and a compiled `terminfo/`, which gives shells `TERM=xterm-ghostty`.
+
+`TerminalSurface.readCells(_:columns:viewport:)` is public from this version on. It reads any cell range as plain text, scrollback included, without touching the selection; `TerminalSession.screenText()` and `newestOutput(lines:maxBytes:)` build on it. Terminal history also relies on three behaviors of this pin, so check them after a bump: a row past the end of the screen clamps to the last row, `TerminalView` exposes `foregroundPid` and `ttyName`, and shell integration sets the title when a command starts and ends.
+
+**The test-bundle link failure that kept Plume on `1.5.2` does not reproduce on this pin.** `1.6.20260922` failed to link `GhosttyKit.framework` when building for testing, with `Undefined symbol` for `CVDisplayLink*`, `IOSurface*`, `MTLCopyAllDevices` and `kCAGravityTopLeft`. This pin's `GhosttyKit` target still declares only `c++` and `Carbon` in `linkerSettings`, but the full `PlumeTests` run builds and links. If it comes back after a later bump, that missing `linkerSettings` entry is the first suspect.
 
 ## Why the wrapper
 
@@ -112,9 +116,14 @@ Because the theme may be declared in an included file, `themesDirectory(forConfi
 
 1. Check the package's tags and read its changelog for C-API-affecting changes.
 2. Bump the `exactVersion` in `project.pbxproj` (or via Xcode's package UI), then `xcodebuild -resolvePackageDependencies`.
-3. Update the table above — **both** the package version and the new underlying Ghostty version/ref, read from the package's `Ghostty.version` and `Ghostty.ref` files.
-4. Build, then run the terminal smoke checks: typing and shell interaction, the user's theme/font applying, resize/reflow, scrollback, a full-screen TUI (`vim`), copy/paste, and IME.
-5. Re-verify per-surface `command` / `workingDirectory` / `envVars` still reach the child process — agent launching depends on all three.
+3. Update the table above — **both** the package version and the new underlying Ghostty ref, read from the package's `Ghostty.ref` file, and the `upstream.<sha12>` asset `Package.swift` downloads.
+4. Build, then run the terminal smoke checks: typing and shell interaction, the user's theme/font applying, resize/reflow, scrollback, a full-screen TUI (`vim`), copy/paste, and IME. The debug control server's `terminal.paste` and `terminal.read` (`docs/control-server.md`) drive and read a terminal from outside the app, and `echo $GHOSTTY_SHELL_FEATURES` shows whether shell integration is on.
+5. ⌘-click a plain URL and an OSC 8 link in a running terminal, against a local page, and check that each opens. Also ⌘-click a path to a script and check that Finder selects it and nothing runs. The package refuses every link found in terminal text unless the host sets `TerminalViewState.onOpenURL`, and it fails silently; `TerminalLink` holds Plume's rules. The control server's `click modifiers='["command"]'` does this, but the pointer must land on a cell it wasn't on already, because Ghostty looks for a link only when the pointer changes cell.
+6. Diff the package's `TerminalViewState`, `TerminalView` and default configuration between the two versions, for other host callbacks or defaults that now need Plume to act. The 2.2 bump also made every terminal a drop destination, hidden ones included, which `TerminalSession.isOnScreen` undoes. Drop a file on a terminal and on a chat in front of one.
+7. Run the full `PlumeTests`, not only a build: a test build links each package product as its own framework and catches missing linker settings a plain build hides.
+8. Re-verify per-surface `command` / `workingDirectory` / `envVars` still reach the child process — agent launching depends on all three.
+
+If a checkout built with the old pin fails with `cannot find 'ghostty_…' in scope` inside the package, or says `ghostty.h` has been modified since the module file was built, Xcode is reusing the module it compiled from the old headers. Run `xcodebuild -scheme Plume -destination 'platform=macOS' clean` and build again. Don't delete the `ExplicitPrecompiledModules` folders by hand; the next build then fails on the missing files.
 
 If resolution fails with `already exists in file system` for the binary target, a half-downloaded artifact is cached. Remove the matching entry under `~/Library/Caches/org.swift.swiftpm/artifacts/` and retry. Don't delete the whole directory; it is shared with other projects.
 

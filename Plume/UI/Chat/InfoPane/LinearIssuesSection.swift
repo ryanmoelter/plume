@@ -223,7 +223,7 @@ private enum LinearIssueCategory {
 private extension InfoPaneFacts.LinearIssueFacts {
     var category: LinearIssueCategory? {
         guard role == .working else { return nil }
-        if !sources.isDisjoint(with: [.manual, .promoted, .branch]) { return .pinned }
+        if !sources.isDisjoint(with: [.manual, .promoted, .branch, .pullRequest]) { return .pinned }
         if sources.contains(.agentStarted) { return .started }
         if createdByAgent { return .created }
         return nil
@@ -234,14 +234,27 @@ private extension InfoPaneFacts.LinearIssueFacts {
 /// edge shows, with the actions menu below it. A mentioned issue opens its
 /// menu instead, so the menu takes the open mark's place. A working issue
 /// with no URL yet also opens its menu, and shows no mark.
-private struct IssueRow: View, ThemedView {
+struct IssueRow: View, ThemedView {
+    @Environment(\.openIssueTab) private var openIssueTab
     @Environment(\.theme) var theme
 
     let issue: InfoPaneFacts.LinearIssueFacts
     /// Marks a mentioned issue lingering among the working ones.
     let showsBubble: Bool
     let actions: InfoPaneLinearActions
+    /// Draws its mark under the status glyph.
+    var requestForge: ForgeKind?
+    /// Pull requests for this issue that no row beneath it shows.
+    var otherRequests: [String] = []
+    /// The collapse line's key while its pull requests show as rows
+    /// beneath it.
+    var lineBelowKey: String?
+    /// Where it sits in the stack, when it heads branches there.
+    var graphRow: InfoPaneFacts.StackFacts.GraphRow?
+    /// Nests it under a flipped pull request.
+    var indent: CGFloat = 0
 
+    @Environment(\.infoPaneRowsMovedAt) private var rowsMovedAt
     @State private var isHoveringMenu = false
     @State private var titleHeight: CGFloat?
 
@@ -250,13 +263,13 @@ private struct IssueRow: View, ThemedView {
     var body: some View {
         Button(action: activate) {
             HStack(alignment: .top, spacing: InfoPaneLayout.columnSpacing) {
-                InfoPaneIcon { icon }
+                if let graphRow { StackNode(graphRow: graphRow) { icon } } else { InfoPaneIcon { icon } }
                 VStack(alignment: .leading, spacing: 2) {
                     FadeWipeText(issue.title ?? issue.identifier) {
                         Text($0)
                             .lineLimit(1)
                             .truncationMode(.tail)
-                            .emphasis(showsBubble ? .secondary : .primary)
+                            .emphasis(showsBubble || issue.role == .mentioned ? .secondary : .primary)
                     }
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { titleHeight = $0 }
                     detailLine
@@ -266,6 +279,8 @@ private struct IssueRow: View, ThemedView {
                     .frame(width: InfoPaneLayout.iconColumnWidth)
                     .opacity(opensIssue ? 1 : 0)
             }
+            .overlay(alignment: .topLeading) { lineToChildren }
+            .padding(.leading, indent)
         }
         .buttonStyle(InfoPaneRowButtonStyle(suppressesWash: isHoveringMenu))
         .contextMenu { menuItems }
@@ -279,6 +294,14 @@ private struct IssueRow: View, ThemedView {
         .overlay(alignment: menuIsPrimary ? .topTrailing : .bottomTrailing) { actionsMenu }
     }
 
+    @ViewBuilder
+    private var lineToChildren: some View {
+        if let lineBelowKey {
+            ChildrenLine(key: lineBelowKey) { icon }
+                .padding(.bottom, -InfoPaneLayout.rowVerticalPadding)
+        }
+    }
+
     private var opensIssue: Bool { issue.role == .working && issue.url != nil }
 
     @ViewBuilder
@@ -287,8 +310,11 @@ private struct IssueRow: View, ThemedView {
             Image(systemName: "questionmark.bubble").emphasis(.secondary)
         } else if let type = issue.stateType {
             LinearIssueGlyph(stateType: type, progress: issue.startedProgress, colorHex: issue.stateColor, changeKey: issue.id)
+                .modifier(ForgeMarkBelow(forge: requestForge))
         } else {
-            Image(systemName: "circle.dotted").emphasis(.subtle)
+            Image(systemName: "circle.dotted")
+                .emphasis(.subtle)
+                .modifier(ForgeMarkBelow(forge: requestForge))
         }
     }
 
@@ -303,10 +329,13 @@ private struct IssueRow: View, ThemedView {
     }
 
     private var detailParts: [String] {
-        [issue.statusWord, issue.stateName, issue.assignee, issue.attribution].compactMap { $0 }
+        [issue.statusWord, issue.stateName].compactMap(\.self)
+            + otherRequests
+            + [issue.assignee, issue.attribution].compactMap(\.self)
     }
 
     private func activate() {
+        guard RowsMovedGuard.allowsActivation(rowsMovedAt: rowsMovedAt) else { return }
         if issue.role == .working, let url = issue.url {
             NSWorkspace.shared.open(url)
         } else {
@@ -339,6 +368,15 @@ private struct IssueRow: View, ThemedView {
     }
 
     private var menuEntries: [RowMenu.Entry] {
+        Self.menuEntries(issue: issue, showsBubble: showsBubble, actions: actions, openIssueTab: openIssueTab)
+    }
+
+    static func menuEntries(
+        issue: InfoPaneFacts.LinearIssueFacts,
+        showsBubble: Bool,
+        actions: InfoPaneLinearActions,
+        openIssueTab: ((IssueTabTarget) -> Void)?
+    ) -> [RowMenu.Entry] {
         let identifier = issue.identifier
         var entries: [RowMenu.Entry] = []
         if issue.role == .mentioned {
@@ -346,6 +384,12 @@ private struct IssueRow: View, ThemedView {
                 actions.promote(identifier)
             })
             entries.append(.divider)
+        }
+        if AppSettings.shared.labsIssuesEnabled, let openIssueTab, let url = issue.url,
+           let target = LinearStore.shared.issueTabTarget(identifier: identifier, url: url) {
+            entries.append(.action("Open Issue in Tab", "info-pane-linear-open-tab", isEnabled: true) {
+                openIssueTab(target)
+            })
         }
         entries.append(.action("Open in Linear", AccessibilityID.infoPaneLinearOpenButton, isEnabled: issue.url != nil) {
             if let url = issue.url { NSWorkspace.shared.open(url) }
@@ -361,7 +405,7 @@ private struct IssueRow: View, ThemedView {
         })
         if issue.role == .working {
             entries.append(.divider)
-            entries.append(.action("Unpin from Conversation", AccessibilityID.infoPaneLinearUnlinkButton, isEnabled: true) {
+            entries.append(.action("Unpin from Conversation", AccessibilityID.infoPaneLinearUnlinkButton, isEnabled: !issue.sources.contains(.pullRequest)) {
                 actions.unlink(identifier)
             })
         } else if showsBubble {

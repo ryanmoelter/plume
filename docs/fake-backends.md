@@ -1,6 +1,6 @@
 # Fake backends
 
-Plume talks to services it doesn't own: GitHub, Linear, the Claude and Codex CLIs, Android devices. A feature that depends on one should have a fake of it, so an agent can build, test and drive the feature with no account, no network and no risk of writing to real data. The fake GitHub backend in `docs/review.md` is the worked example. The on-device model behind turn summaries has one too, `PLUME_FAKE_TURN_SUMMARY` (the PLUME-624 section of `docs/chat-list.md`).
+Plume talks to services it doesn't own: GitHub, Linear, the Claude and Codex CLIs, Android devices. A feature that depends on one should have a fake of it, so an agent can build, test and drive the feature with no account, no network and no risk of writing to real data. The fake GitHub backend in `docs/review.md` is the worked example. The on-device model behind turn summaries has one too, `PLUME_FAKE_TURN_SUMMARY` (the PLUME-624 section of `docs/chat-list.md`). Account quota needs no service at all: `injectUsage` puts readings for Claude, Codex or Antigravity into the running app's stores (`docs/control-server.md`).
 
 ## The rule
 

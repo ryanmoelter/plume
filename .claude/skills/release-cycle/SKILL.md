@@ -60,7 +60,7 @@ Read CLAUDE.md at your worktree root first and follow it. Your assigned Linear i
 - NEVER run `git stash`. The stash ref is shared by every worktree, so a concurrent agent's pop takes your
   entry and you get theirs. Use `git worktree`-local means instead: commit a WIP, or copy files aside.
 - Verify with `xcodebuild -scheme Plume -destination 'platform=macOS' build` and
-  `xcodebuild -scheme Plume -destination 'platform=macOS' test -only-testing:PlumeTests`.
+  `xcodebuild -scheme Plume -destination 'platform=macOS' test -only-testing:PlumeTests -test-timeouts-enabled YES -default-test-execution-time-allowance 300`.
   Confirm test names scroll past. Two suites fail in ANY worktree for environmental reasons:
   `SessionJSONLReaderTests.encodingResolvesADirectoryClaudeCodeHasUsed` and `SurfaceCommandTests`.
   Report those as environmental (`docs/testing.md`); anything else is yours to fix. Add tests for pure logic.

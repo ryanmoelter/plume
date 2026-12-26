@@ -12,6 +12,10 @@ nonisolated enum ShellIntegration {
         var completion: String
     }
 
+    /// Any letter case, as a camera's `IMG_0001.HEIC` has.
+    private static let openableGlob =
+        "(#i)*.(\(FileTabContent.allCases.flatMap { $0.extensions.sorted() }.joined(separator: "|")))"
+
     static let commands: [Command] = [
         Command(name: "notify", summary: "Send a desktop notification for this tab", completion: """
             _arguments \\
@@ -21,7 +25,17 @@ nonisolated enum ShellIntegration {
               '1:title:' '2:body:'
             """),
         Command(name: "quota", summary: "Print the Claude 5h and 7d quota Plume last heard", completion: """
-            _arguments '--json[Print JSON]'
+            if (( CURRENT == 2 )); then
+              local -a quota_commands=('watch:Alert this agent as its quota runs down' 'unwatch:Stop those alerts')
+              _describe -t commands 'quota command' quota_commands
+              _arguments '--json[Print JSON]'
+            else
+              shift words
+              (( CURRENT-- ))
+              case $words[1] in
+                watch) _arguments '--at[Percentages to alert at, such as 70,90]:percentages:' '--quiet[Never start a turn]' ;;
+              esac
+            fi
             """),
         Command(name: "presence", summary: "Print whether the Mac is awake, asleep or locked", completion: """
             _arguments '--json[Print JSON]'
@@ -39,11 +53,11 @@ nonisolated enum ShellIntegration {
                 '--select[Select the new tab]'
             fi
             """),
-        Command(name: "open", summary: "Open a markdown file or a web page in a tab", completion: """
+        Command(name: "open", summary: "Open a markdown, image or video file, or a web page, in a tab", completion: """
             _arguments \\
               '--task[Task ID]:task ID:' \\
               '--select[Select the new tab]' \\
-              '1:markdown file:_files -g "*.(md|markdown|mdown|mkd)"'
+              '1:file:_files -g "\(openableGlob)"'
             """),
         Command(name: "issue", summary: "Link a Linear issue to this task", completion: """
             if (( CURRENT == 2 )); then
@@ -53,6 +67,19 @@ nonisolated enum ShellIntegration {
               shift words
               (( CURRENT-- ))
               _arguments '--task[Task ID]:task ID:' '1:issue identifier or URL:'
+            fi
+            """),
+        Command(name: "agent", summary: "List agents, or message one", completion: """
+            if (( CURRENT == 2 )); then
+              local -a agent_commands=('list:List the open agents' 'message:Message another agent')
+              _describe -t commands 'agent command' agent_commands
+            else
+              shift words
+              (( CURRENT-- ))
+              case $words[1] in
+                list) _arguments '--json[Print JSON]' ;;
+                message) _arguments '--quiet[Wait for its next turn instead of waking it]' '1:agent name or ID:' '2:message:' ;;
+              esac
             fi
             """),
         Command(name: "wt", summary: "Manage worktrees", completion: wtCompletion),
@@ -130,6 +157,7 @@ nonisolated enum ShellIntegration {
             'claim:claim a device, booting an emulator if none is free'
             'release:release a lease'
             'renew:extend a lease you hold'
+            'rotate:turn an emulator or simulator you hold a quarter turn'
             'installed:record which branch is installed on a device'
             'list:show devices and their leases'
             'ls:show devices and their leases'
@@ -163,6 +191,9 @@ nonisolated enum ShellIntegration {
               ;;
             renew)
               _arguments '--owner=[Lease owner]:owner:' '--ttl=[Lease length in seconds]:seconds:' '1:serial:compadd -a serials'
+              ;;
+            rotate)
+              _arguments '--owner=[Lease owner]:owner:' '1:serial:compadd -a serials' '2:direction:(left right)'
               ;;
             installed)
               _arguments '1:serial:compadd -a serials' '2:branch:'

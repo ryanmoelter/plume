@@ -26,6 +26,10 @@ enum ChatPieceEstimate {
             40
         case .image:
             200
+        case let .imageGroup(group):
+            group.isFolded
+                ? ChatImageGroupFrames(sizes: group.images.map { _ in nil }, width: width).foldedHeight
+                : CGFloat(group.images.count) * 200
         }
         let clipped = piece.collapsedTail?.lineLimit.map { min(base, CGFloat($0) * 22) } ?? base
         return max(1, clipped) + (piece.wash == .none ? 0 : 20)

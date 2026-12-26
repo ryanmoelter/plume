@@ -7,10 +7,8 @@ struct TaskDetailView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.openTaskTab) private var openTaskTab
 
-    /// Where the divider is while it is being dragged, written to the task
-    /// once on release rather than on every pointer move. Held here so the
-    /// strips follow the drag along with the content.
-    @State private var draggedFraction: Double?
+    /// Held here so the strips follow the drag along with the content.
+    @State private var dividerDrag = SplitDividerDrag()
     @State private var openingOwner = UUID()
     /// The task whose tab content is mounted. A switch changes the strip
     /// first, then unmounts the old content in the next turn and mounts the
@@ -31,7 +29,7 @@ struct TaskDetailView: View {
         }
         .background(WindowProbe { window in
             PullRequestOpening.shared.setWindow(window, for: openingOwner)
-            MarkdownTabOpening.shared.setWindow(window, for: openingOwner)
+            FileTabOpening.shared.setWindow(window, for: openingOwner)
             ContentReadiness.shared.setWindow(window.map(ObjectIdentifier.init), for: readinessOwner)
             WebTabOpening.shared.setWindow(window, for: openingOwner)
         })
@@ -51,9 +49,16 @@ struct TaskDetailView: View {
             contentRequest.taskID = nil
             contentTask = nil
             PullRequestOpening.shared.unregister(owner: openingOwner)
-            MarkdownTabOpening.shared.unregister(owner: openingOwner)
+            FileTabOpening.shared.unregister(owner: openingOwner)
             WebTabOpening.shared.unregister(owner: openingOwner)
         }
+        .environment(\.openIssueTab) { target in
+            guard AppSettings.shared.labsIssuesEnabled, !task.isReviewsSurface else { return }
+            let opened = TaskStore.openIssueTab(for: target, in: task, context: context)
+            if let owner = opened.task, owner.id != task.id { openTaskTab?(owner.id, opened.id) }
+        }
+        .onChange(of: task.id) { dividerDrag.clear() }
+        .background { SnapSpringClock(spring: dividerDrag.spring) }
         .navigationTitle(TitleStore.shared.displayTitle(for: task))
         .sheet(isPresented: openPullRequestPromptShown) {
             OpenPullRequestSheet(task: task)
@@ -62,15 +67,19 @@ struct TaskDetailView: View {
 
     private func registerPullRequestOpening() {
         if task.isSurface {
-            MarkdownTabOpening.shared.suspend(owner: openingOwner)
+            FileTabOpening.shared.suspend(owner: openingOwner)
             WebTabOpening.shared.suspend(owner: openingOwner)
         } else {
-            MarkdownTabOpening.shared.register(owner: openingOwner) { [task, context] path in
-                TaskStore.openMarkdownTab(path: path, in: task, context: context)
+            FileTabOpening.shared.register(owner: openingOwner) { [task, context] path in
+                TaskStore.openFileTab(path: path, in: task, context: context)
             }
             WebTabOpening.shared.register(owner: openingOwner) { [task, context] url, besideTab in
                 TaskStore.openWebTab(url: url, besideTab: besideTab, in: task, context: context)
             }
+        }
+        guard !task.isIssuesSurface else {
+            PullRequestOpening.shared.suspend(owner: openingOwner)
+            return
         }
         PullRequestOpening.shared.register(owner: openingOwner) { [task, context, openTaskTab] reference in
             guard task.isReviewsSurface else {
@@ -96,7 +105,9 @@ struct TaskDetailView: View {
             let panes = task.panes
             let shown = task.paneTabIDs(in: panes)
             let committed = layout(panes: panes.count, fraction: task.splitFraction, width: proxy.size.width)
-            let live = draggedFraction.map { layout(panes: panes.count, fraction: $0, width: proxy.size.width) } ?? committed
+            let drag = dividerDrag.taskID == task.id ? dividerDrag : nil
+            let live = (drag?.rawFraction.map { layout(panes: panes.count, fraction: $0, width: proxy.size.width) } ?? committed)
+                .movingDivider(by: drag?.offset ?? 0)
             VStack(spacing: 0) {
                 SwitchStripHost {
                     VStack(spacing: 0) {
@@ -134,7 +145,7 @@ struct TaskDetailView: View {
                             shown: outgoing?.shown ?? TabContentHold.shared.shown(for: task.id) ?? shown,
                             layout: outgoing?.layout ?? live,
                             committedLayout: outgoing?.layout ?? committed,
-                            draggedFraction: isOutgoing ? .constant(nil) : $draggedFraction
+                            dividerDrag: isOutgoing ? nil : dividerDrag
                         )
                         .environment(\.contentReadinessOwner, readinessOwner)
                     } else {

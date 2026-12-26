@@ -113,6 +113,33 @@ struct SwitchTransitionLedger {
     func isCurrent(_ token: Int) -> Bool { token == current }
 }
 
+struct SwitchLoadingIndicator: NSViewRepresentable {
+    static func makeSpinner() -> NSProgressIndicator {
+        let spinner = NSProgressIndicator()
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isIndeterminate = true
+        spinner.usesThreadedAnimation = true
+        spinner.isDisplayedWhenStopped = false
+        spinner.setAccessibilityElement(false)
+        spinner.sizeToFit()
+        spinner.wantsLayer = true
+        return spinner
+    }
+
+    func makeNSView(context: Context) -> NSProgressIndicator {
+        let spinner = Self.makeSpinner()
+        spinner.startAnimation(nil)
+        return spinner
+    }
+
+    func updateNSView(_ spinner: NSProgressIndicator, context: Context) {}
+
+    static func dismantleNSView(_ spinner: NSProgressIndicator, coordinator: ()) {
+        spinner.stopAnimation(nil)
+    }
+}
+
 /// The motion of a switch.
 enum SwitchTransitionStyle {
     /// Each half of a switch, out and in.
@@ -976,15 +1003,7 @@ final class SwitchOverlayView: NSView {
     func showIndicator(duration: CFTimeInterval) {
         if indicators.isEmpty {
             for band in backdropLayers.map(\.frame) {
-                let spinner = NSProgressIndicator()
-                spinner.style = .spinning
-                spinner.controlSize = .small
-                spinner.isIndeterminate = true
-                spinner.usesThreadedAnimation = true
-                spinner.isDisplayedWhenStopped = false
-                spinner.setAccessibilityElement(false)
-                spinner.sizeToFit()
-                spinner.wantsLayer = true
+                let spinner = SwitchLoadingIndicator.makeSpinner()
                 spinner.frame.origin = CGPoint(x: band.midX - spinner.frame.width / 2, y: band.midY - spinner.frame.height / 2)
                 addSubview(spinner)
                 spinner.startAnimation(nil)

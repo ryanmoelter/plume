@@ -8,10 +8,16 @@ nonisolated enum CLIInvocation: Equatable, Sendable {
     case notify(title: String, body: String)
     case presence(json: Bool)
     case quota(json: Bool)
+    /// `thresholds` nil means the defaults.
+    case quotaWatch(thresholds: [Int]?, quiet: Bool)
+    case quotaUnwatch
     case newTab(directory: String?, taskID: String?, select: Bool)
     /// `path` as typed, resolved against the working directory by the tool.
     case open(path: String, taskID: String?, select: Bool)
     case issue(IssueAction, issue: String, taskID: String?)
+    case agentList(json: Bool)
+    /// `to` is an agent's name or ID, as typed.
+    case agentMessage(to: String, text: String, quiet: Bool)
     /// `aliasNames` are the bare commands to define, in the order asked.
     case shellInit(aliasNames: [String])
     /// `plume wt …`, or any arguments when invoked as `wt`.
@@ -53,13 +59,23 @@ nonisolated enum CLICommandLine {
           notify <title> [body]     Send a desktop notification for this tab
           presence [--json]         Print whether the Mac is awake, asleep or locked
           quota [--json]            Print the Claude 5h and 7d quota Plume last heard
+          quota watch [--at 70,90] [--quiet]
+                                    Alert this agent as its quota runs down, waking
+                                    it if it is idle, until the shortest window
+                                    resets; --quiet never starts a turn
+          quota unwatch             Stop those alerts
           tab new [--cwd DIR] [--task ID] [--select]
                                     Open a terminal tab in this task, print its ID
-          open <file.md|URL> [--task ID] [--select]
-                                    Open a markdown file in an editor tab, or a web
-                                    page in a web tab beside this one, print its ID
+          open <file|URL> [--task ID] [--select]
+                                    Open a markdown, image or video file in a tab, or
+                                    a web page in a web tab beside this one, print
+                                    its ID
           issue link|unlink <ID|URL> [--task ID]
                                     Link a Linear issue to this task, or unlink it
+          agent list [--json]       List the open agents: id, name, status and task
+          agent message <name|id> <text> [--quiet]
+                                    Message another agent, waking it if it is idle;
+                                    --quiet waits for its next turn instead
           wt <command>              Manage worktrees (`plume wt help`)
           stack <command>           Manage stacked branches (`plume stack help`)
           devices <command>         Lease Android devices between agents (`plume devices help`)
@@ -82,7 +98,7 @@ nonisolated enum CLICommandLine {
         """
 
     static let tabUsage = "usage: plume tab new [--cwd DIR] [--task ID] [--select]"
-    static let openUsage = "usage: plume open <file.md|URL> [--task ID] [--select]"
+    static let openUsage = "usage: plume open <file|URL> [--task ID] [--select]"
     static let issueUsage = "usage: plume issue link|unlink <ID|URL> [--task ID]"
     static let initUsage = "usage: plume init zsh [--aliases] [--alias wt|stack]..."
 
@@ -116,6 +132,8 @@ nonisolated enum CLICommandLine {
             return try parseOpen(rest)
         case "issue":
             return try parseIssue(rest)
+        case "agent":
+            return try parseAgent(rest)
         case "init":
             return try parseInit(rest)
         case "wt":
@@ -171,14 +189,6 @@ nonisolated enum CLICommandLine {
             throw CLIUsageError(message: "a title is required", usage: notifyUsage)
         }
         return .notify(title: title, body: body ?? "")
-    }
-
-    static func parseQuota(_ arguments: [String]) throws -> CLIInvocation {
-        switch arguments {
-        case []: return .quota(json: false)
-        case ["--json"]: return .quota(json: true)
-        default: throw CLIUsageError(message: "unexpected argument '\(arguments[0])'", usage: "usage: plume quota [--json]")
-        }
     }
 
     static func parsePresence(_ arguments: [String]) throws -> CLIInvocation {

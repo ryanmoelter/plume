@@ -276,6 +276,7 @@ struct InlineMarkdownText: View, ThemedView {
     @Environment(\.theme) var theme
     @Environment(\.chatSelectionSpan) private var span
     @Environment(\.chatLinkDirectory) private var linkDirectory
+    @Environment(\.markdownLinkUnderlineColor) private var linkUnderlineColor
     @Environment(\.colorScheme) private var colorScheme
 
     let source: String
@@ -330,6 +331,12 @@ struct InlineMarkdownText: View, ThemedView {
     private func flat(_ attributed: AttributedString) -> AttributedString {
         var result = isUppercased ? attributed.uppercasedPreservingRuns() : attributed
         result.colorPrefix(accentedPrefix, colors.selection)
+        if let linkUnderlineColor {
+            for run in result.runs where run.link != nil {
+                result[run.range].foregroundColor = colors.foreground
+                result[run.range].underlineStyle = Text.LineStyle(color: linkUnderlineColor)
+            }
+        }
         return result
     }
 }
@@ -418,6 +425,7 @@ extension EnvironmentValues {
     /// Levels added to every heading, so a document nested under a title of
     /// its own keeps its headings below that title.
     @Entry var markdownHeadingDemotion = 0
+    @Entry var markdownLinkUnderlineColor: Color?
 }
 
 /// A GitHub task-list item, `[ ] text` or `[x] text`, drawn read-only.

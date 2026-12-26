@@ -135,7 +135,7 @@ struct ChildSessionSentReplyTests {
         childTurn(family, replyID: "msg_A")
         family.parent.submit(text: "next")
         #expect(sent(family) == ["msg_A"])
-        family.parent.onHostMessagesReturned?(written)
+        family.parent.onHostMessagesReturned?(written, .withdrawnByUser)
         #expect(sent(family).isEmpty)
 
         family.parent.handle(StreamJSONDecoder.decode(

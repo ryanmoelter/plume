@@ -56,6 +56,21 @@ final class TerminalSession {
     @ObservationIgnored var onBell: (() -> Void)?
     @ObservationIgnored var onDesktopNotification: ((DesktopNotification) -> Void)?
 
+    /// Fires when the title changes, once per main-queue turn with the newest
+    /// one. Ghostty's shell integration sets one as each command starts and
+    /// ends.
+    @ObservationIgnored var onTitleReport: (() -> Void)?
+
+    /// Set once, by the view that started this session's shell.
+    /// `TerminalHistoryStore.recordsHistory` decides it.
+    @ObservationIgnored var recordsHistory = false
+
+    /// The saved output this session's shell prints first, if any.
+    @ObservationIgnored var replay: TerminalReplay?
+    @ObservationIgnored var hasPrintedReplay = false
+    @ObservationIgnored let createdAt = ContinuousClock.now
+    @ObservationIgnored private var commandBoundaries = CommandBoundaries()
+
     /// The platform view presenting this session, held strongly.
     ///
     /// The view owns the Ghostty surface, which owns the PTY child, and
@@ -64,6 +79,19 @@ final class TerminalSession {
     /// takes the running process with it. Holding it here is what makes
     /// "views never destroy surfaces" true.
     @ObservationIgnored private var hostedView: TerminalView?
+
+    /// Whether the tab is on screen. AppKit finds a drop's destination by
+    /// registration, not visibility, so a hidden terminal that stays
+    /// registered takes the files dropped on the tab shown over it.
+    @ObservationIgnored var isOnScreen = false {
+        didSet {
+            state.isSurfaceVisible = isOnScreen
+            updateDropRegistration()
+        }
+    }
+
+    /// The types the wrapper registers, which it exposes nowhere else.
+    @ObservationIgnored private var dropTypes: [NSPasteboard.PasteboardType] = []
 
     @ObservationIgnored private var cancellables: Set<AnyCancellable> = []
 
@@ -74,6 +102,11 @@ final class TerminalSession {
         state.onClose = { [weak self] processAlive in
             self?.markExited(processAlive: processAlive)
         }
+        // Ghostty refuses every link found in the terminal while this is nil.
+        state.onOpenURL = { [weak self] link, kind in
+            guard let self else { return false }
+            return TerminalLink.open(link, kind: kind, directory: linkDirectory)
+        }
         // Read once, when the surface view is first made, so it must be set
         // before anything mounts this session.
         state.makePlatformView = { [weak self] in
@@ -82,7 +115,10 @@ final class TerminalSession {
         }
 
         state.$title
-            .sink { [weak self] in self?.title = $0 }
+            .sink { [weak self] in
+                self?.title = $0
+                self?.onTitleReport?()
+            }
             .store(in: &cancellables)
         state.$workingDirectory
             .sink { [weak self] in self?.workingDirectory = $0 }
@@ -149,6 +185,51 @@ final class TerminalSession {
         state.attachedPlatformView?.foregroundPid
     }
 
+    /// The screen as plain text: scrollback plus the active area, or only the
+    /// alternate screen while a full-screen program shows one. Nil before the
+    /// surface has a size.
+    func screenText() -> String? {
+        guard let grid else { return nil }
+        return text(inRows: 0...TerminalScreenTail.rowLimit, columns: grid.columns)
+    }
+
+    /// The end of the normal screen, holding at least `lines` lines or
+    /// `maxBytes` bytes when it has them. Nil before the surface has a size,
+    /// and while a full-screen program hides the normal screen.
+    func newestOutput(lines: Int, maxBytes: Int) -> String? {
+        guard let grid else { return nil }
+        let tail = TerminalScreenTail.read(
+            lines: lines,
+            maxBytes: maxBytes,
+            gridRows: grid.rows,
+            columns: grid.columns
+        ) { text(inRows: $0, columns: grid.columns) }
+        guard let tail else { return nil }
+        // The alternate screen has no scrollback, so more than a screenful
+        // is the normal one.
+        if tail.isWholeScreen, tail.lineCount <= grid.rows, isRunningRawProgram { return nil }
+        return tail.text
+    }
+
+    /// Whether the title just reported marks a command starting or ending.
+    func isAtCommandBoundary() -> Bool {
+        commandBoundaries.isBoundary(program: foregroundPid.flatMap(TerminalForeground.program(inFront:)))
+    }
+
+    private var isRunningRawProgram: Bool {
+        guard let foregroundPid, let tty = state.attachedPlatformView?.ttyName else { return false }
+        return TerminalForeground.program(inFront: foregroundPid) != nil && TerminalForeground.isRaw(tty: tty)
+    }
+
+    private var grid: (columns: Int, rows: Int)? {
+        guard let size = state.surfaceSize, size.columns > 0, size.rows > 0 else { return nil }
+        return (Int(size.columns), Int(size.rows))
+    }
+
+    private func text(inRows rows: ClosedRange<Int>, columns: Int) -> String? {
+        state.surface?.readCells(rows.lowerBound * columns ... (rows.upperBound + 1) * columns - 1, columns: columns)?.text
+    }
+
     /// Sends text and then presses Enter, for a composer outside the
     /// terminal.
     ///
@@ -172,6 +253,13 @@ final class TerminalSession {
         state.sendKey(.tab, modifiers: .shift)
     }
 
+    /// The folder a relative path in the output is read against. A shell
+    /// without Ghostty's integration never reports one, which leaves the
+    /// folder it started in.
+    var linkDirectory: String? {
+        workingDirectory ?? TabDirectoryStore.shared.directory(forTab: id) ?? state.configuration.workingDirectory
+    }
+
     /// Hands back the same view on every remount, so the surface it owns
     /// survives. A reused view may still be parented if SwiftUI mounted the
     /// new host before unmounting the old one; AppKit would reparent it
@@ -184,8 +272,18 @@ final class TerminalSession {
         }
         let view = TerminalView(frame: .zero)
         hostedView = view
+        dropTypes = view.registeredDraggedTypes
+        updateDropRegistration()
         Log.ghostty.info("Created hosted view for tab \(self.id, privacy: .public)")
         return view
+    }
+
+    private func updateDropRegistration() {
+        if isOnScreen {
+            hostedView?.registerForDraggedTypes(dropTypes)
+        } else {
+            hostedView?.unregisterDraggedTypes()
+        }
     }
 
     /// Releases the view, and so the surface and its process. Only

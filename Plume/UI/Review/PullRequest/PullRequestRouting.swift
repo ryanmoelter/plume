@@ -39,52 +39,62 @@ enum PullRequestRouting {
 /// carry a handler.
 @MainActor
 final class PullRequestOpening {
-    static let shared = PullRequestOpening()
+    static let shared = PullRequestOpening { (NSApp.keyWindow?.windowNumber, NSApp.mainWindow?.windowNumber) }
 
     private final class Entry {
         weak var window: NSWindow?
-        var handler: (PullRequestReference) -> Void
-
-        init(handler: @escaping (PullRequestReference) -> Void) {
-            self.handler = handler
-        }
+        var handler: ((PullRequestReference) -> Void)?
     }
 
+    private let activeWindowNumbers: () -> (key: Int?, main: Int?)
     private var entries: [UUID: Entry] = [:]
+
+    init(activeWindowNumbers: @escaping () -> (key: Int?, main: Int?)) {
+        self.activeWindowNumbers = activeWindowNumbers
+    }
 
     var isAvailable: Bool { target() != nil }
 
     func register(owner: UUID, handler: @escaping (PullRequestReference) -> Void) {
-        if let entry = entries[owner] {
-            entry.handler = handler
-        } else {
-            entries[owner] = Entry(handler: handler)
-        }
+        entry(for: owner).handler = handler
+    }
+
+    func suspend(owner: UUID) {
+        entries[owner]?.handler = nil
     }
 
     func setWindow(_ window: NSWindow?, for owner: UUID) {
-        entries[owner]?.window = window
+        if let window {
+            entry(for: owner).window = window
+        } else {
+            entries[owner]?.window = nil
+        }
     }
 
     func unregister(owner: UUID) {
         entries[owner] = nil
     }
 
-    /// False when no task is on screen in the key or main window, so the
-    /// caller falls back to the browser.
+    private func entry(for owner: UUID) -> Entry {
+        if let entry = entries[owner] { return entry }
+        let entry = Entry()
+        entries[owner] = entry
+        return entry
+    }
+
+    /// False when neither the key nor the main window can open the link in Plume.
     @discardableResult
     func open(_ reference: PullRequestReference) -> Bool {
-        guard let entry = target() else { return false }
-        entry.handler(reference)
+        guard let handler = target() else { return false }
+        handler(reference)
         return true
     }
 
-    private func target() -> Entry? {
-        let windows = entries.mapValues { $0.window?.windowNumber }
-        guard let owner = Self.owner(
-            among: windows, keyWindow: NSApp.keyWindow?.windowNumber, mainWindow: NSApp.mainWindow?.windowNumber
-        ) else { return nil }
-        return entries[owner]
+    private func target() -> ((PullRequestReference) -> Void)? {
+        let windows = entries.filter { $0.value.handler != nil }.mapValues { $0.window?.windowNumber }
+        let active = activeWindowNumbers()
+        guard let owner = Self.owner(among: windows, keyWindow: active.key, mainWindow: active.main) else { return nil }
+        return entries[owner]?.handler
     }
 
     /// The owner whose window is the key window, else the main window.

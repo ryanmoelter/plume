@@ -125,6 +125,11 @@ final class FakeControlBackend: ControlBackend {
         return TextResult(text: "", rows: nil)
     }
 
+    func composerHistory(redo: Bool) throws -> TextResult {
+        try record(redo ? "composerRedo" : "composerUndo")
+        return TextResult(text: "", rows: nil)
+    }
+
     func clickSpan(_ params: ClickSpanParams) async throws -> ClickResult {
         try record("clickSpan")
         return ClickResult(rect: Rect(.zero), windowNumber: 0)
@@ -321,6 +326,7 @@ struct AppendTurnRefusalTests {
         let seeds = AppendTurnTarget.seedPaths(in: ["PLUME_SEED_TRANSCRIPT_PATH": "/tmp/a.jsonl,,/tmp/b.jsonl"])
         #expect(seeds == ["/tmp/a.jsonl", "/tmp/b.jsonl"])
         #expect(AppendTurnTarget.refusal(path: "/tmp/b.jsonl", seedPaths: seeds, hasLiveProcess: true) == nil)
+        #expect(AppendTurnTarget.seedPaths(in: ["PLUME_SEED_CHILD_TRANSCRIPT_PATH": "/tmp/c.jsonl"]) == ["/tmp/c.jsonl"])
         #expect(AppendTurnTarget.refusal(path: "/tmp/c.jsonl", seedPaths: seeds, hasLiveProcess: false) == nil)
         #expect(AppendTurnTarget.refusal(path: "/tmp/c.jsonl", seedPaths: seeds, hasLiveProcess: true) != nil)
         #expect(AppendTurnTarget.refusal(path: "/tmp/c.jsonl", seedPaths: [], hasLiveProcess: true) != nil)

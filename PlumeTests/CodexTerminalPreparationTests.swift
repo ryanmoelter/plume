@@ -3,21 +3,24 @@ import Testing
 @testable import Plume
 
 @MainActor
+@Suite(.hangGuard)
 struct CodexTerminalPreparationTests {
     @MainActor
     private final class Harness {
         var client: CodexAppServerClient!
         var requests: [(String, JSONValue)] = []
         var config: JSONValue
+        let answers: Bool
 
-        init(config: JSONValue) {
+        init(config: JSONValue, answers: Bool = true) {
             self.config = config
+            self.answers = answers
             client = CodexAppServerClient { [weak self] line in
                 guard let self, let data = line.data(using: .utf8),
                       let request = try? JSONDecoder().decode(JSONValue.self, from: data),
                       let method = request["method"]?.stringValue else { return false }
                 requests.append((method, request["params"] ?? .null))
-                guard let id = request["id"] else { return true }
+                guard answers, let id = request["id"] else { return true }
                 let response: JSONValue = .object(["id": id, "result": method == "config/read" ? .object(["config": config]) : .object([:])])
                 let text = String(decoding: try! JSONEncoder().encode(response), as: UTF8.self)
                 Task { @MainActor in self.client.receive(text) }
@@ -31,10 +34,20 @@ struct CodexTerminalPreparationTests {
             "ZDOTDIR": .string("/custom/zsh"), "KEEP": .string("retained")
         ])])])
         let harness = Harness(config: config)
-        let result = try await CodexTerminalPreparation.configuration(directory: "/project", environment: [:], client: harness.client)
+        let result = try await CodexTerminalPreparation.configuration(directory: "/project", environment: [:], client: harness.client, scheduler: ManualTimeoutScheduler())
         #expect(result == config)
         #expect(harness.requests.map(\.0) == ["initialize", "initialized", "config/read"])
         #expect(harness.requests.last?.1 == .object(["cwd": .string("/project"), "includeLayers": .bool(false)]))
+    }
+
+    @Test func aServerThatNeverAnswersEndsAtTheTimeout() async throws {
+        let harness = Harness(config: .object([:]), answers: false)
+        let scheduler = ManualTimeoutScheduler()
+        let reading = Task {
+            try await CodexTerminalPreparation.configuration(directory: nil, environment: [:], client: harness.client, scheduler: scheduler)
+        }
+        try await scheduler.advanceOnceScheduled(by: CodexTerminalPreparation.configurationTimeout)
+        await #expect(throws: CodexAppServerClient.Failure.notRunning) { try await reading.value }
     }
 
     @Test func unavailableOptionalConfigurationFallsBackWithoutShellOverrides() async throws {

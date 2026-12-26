@@ -238,11 +238,13 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
             onDetachedChange: { jumpButton.isDetached = $0 }
         )
         .onChange(of: messages, initial: true) { previous, current in
-            // Codex deltas change the transcript directly. Coalesce growth of
-            // a live row while showing new rows and turn endings immediately.
-            if status == .working, !shownPieces.isEmpty, session is CodexSession,
+            // Codex and Antigravity deltas change the transcript directly.
+            // Coalesce in-place updates to live rows while showing new rows
+            // and turn endings immediately.
+            if status == .working, !shownPieces.isEmpty,
+               (session is CodexSession || session is AntigravitySession),
                previous.count == current.count, previous.last?.id == current.last?.id,
-               current.last?.isLive == true {
+               current.last?.isLive == true || (previous.last == current.last && current.contains(where: \.isLive)) {
                 scheduleStreamRebuild()
             } else {
                 rebuildPieces()
@@ -298,7 +300,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     /// long message from its foot leaves its title in view.
     private func toggleAgentMessage(_ key: String) {
         if expandedAgentMessages.contains(key) {
-            commands.hold(pieceID: ChatPieceSplitter.agentMessageToggleID(key), overridingFollow: false)
+            commands.toggle(rowID: ChatPieceSplitter.agentMessageToggleID(key), turnKey: nil, isExpanding: false)
         } else if let tail = pieces.last(where: { $0.agentMessageKey == key && $0.collapsedTail != nil }) {
             commands.hold(pieceID: tail.id, overridingFollow: true)
         }
@@ -308,7 +310,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
 
     private func toggleUserMessage(_ messageID: String) {
         if expandedUserMessages.contains(messageID) {
-            commands.hold(pieceID: ChatPieceSplitter.userMessageToggleID(messageID), overridingFollow: false)
+            commands.toggle(rowID: ChatPieceSplitter.userMessageToggleID(messageID), turnKey: nil, isExpanding: false)
         } else if let tail = pieces.last(where: { $0.messageID == messageID && $0.collapsedTail != nil }) {
             commands.hold(pieceID: tail.id, overridingFollow: false)
         }
@@ -412,7 +414,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     /// no team keys, so a bare mention stays plain text until something else
     /// rebuilds. Read here so SwiftUI tracks it and rebuilds once it changes.
     private var linearTeamKeys: Set<String> {
-        LinearStore.shared.teamKeys
+        AppSettings.shared.bareIssueTeamKeys(LinearStore.shared.teamKeys)
     }
 
     private func rebuildPieces() {
@@ -465,7 +467,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
                 dimensions: dimensions,
                 referenceRevision: revision,
                 linkBase: linkDirectory,
-                teamKeys: LinearStore.shared.teamKeys,
+                teamKeys: linearTeamKeys,
                 referenceTitle: { store.title(for: $0) },
                 linearIssueURL: linearIssueURL
             )
@@ -481,7 +483,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
                 dimensions: dimensions,
                 referenceRevision: revision,
                 linkBase: linkDirectory,
-                teamKeys: LinearStore.shared.teamKeys,
+                teamKeys: linearTeamKeys,
                 referenceTitle: { store.title(for: $0) },
                 linearIssueURL: linearIssueURL
             ), from: commands)
@@ -625,16 +627,8 @@ private struct LiveMessageObserver: View {
 
     var body: some View {
         let session = tabID.flatMap { AgentSessionManager.shared.existingSession(for: $0) }
-        // Antigravity streams directly into AntigravityItemStore rather than
-        // exposing a trailing `streamingText` value. Reading its revision here
-        // keeps this tiny observer invalidated without making ChatMessageList
-        // depend on the store or duplicating rows.
-        let antigravityRevision = if let tabID, session is AntigravitySession {
-            AntigravityItemStore.shared.revision(forTab: tabID)
-        } else { -1 }
         Color.clear
             .onChange(of: ChatStreamHandoff.LiveMessage(session: session)) { onChange() }
-            .onChange(of: antigravityRevision) { onChange() }
     }
 }
 

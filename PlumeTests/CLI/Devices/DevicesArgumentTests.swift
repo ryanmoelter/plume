@@ -142,6 +142,82 @@ struct DevicesArgumentTests {
         #expect(run.simulators.state(udid) == "Booted")
     }
 
+    @Test func parsesRotate() throws {
+        #expect(try Devices.parse(["rotate", "emulator-5554", "left"]) == .rotate(serial: "emulator-5554", clockwise: false, owner: nil))
+        #expect(try Devices.parse(["rotate", Self.udid.lowercased(), "right", "--owner=ci"])
+            == .simulator(.rotate(udid: Self.udid, clockwise: true, owner: "ci")))
+        for arguments in [
+            ["rotate"], ["rotate", Self.udid], ["rotate", Self.udid, "up"], ["rotate", Self.udid, "left", "right"],
+            ["rotate", Self.udid, "left", "--force"], ["rotate", "vm:1", "left"],
+        ] {
+            #expect(throws: Devices.UsageError.self, "\(arguments)") { try Devices.parse(arguments) }
+        }
+    }
+
+    @Test func rotatingAsksTheAppForADeviceYouHold() throws {
+        let run = try Run()
+        let socket = ["PLUME_SOCKET": "/app/cli.sock"]
+        run.app.reply = { _ in
+            var response = CLIResponse.success
+            response.orientation = "landscape"
+            return response
+        }
+        // A claim also asks the app for its VMs, to count them.
+        func rotations() -> [(request: CLIRequest, socket: String)] {
+            run.app.sent.filter { if case .rotateDevice = $0.request { true } else { false } }
+        }
+        let phone = run.simulators.add(1)
+        run.env.connect("emulator-5554", avd: "Pixel_8")
+
+        let unleased = run(["rotate", phone, "left"], environment: socket)
+        #expect(unleased.code == 1)
+        #expect(unleased.console.stderr.contains("not leased; claim it first"))
+
+        #expect(run(["claim", "--kind=simulator", phone]).code == 0)
+        #expect(run(["claim", "emulator-5554"]).code == 0)
+        #expect(run(["rotate", phone, "left", "--owner=other"], environment: socket).code == 2)
+        #expect(run(["rotate", "emulator-5554", "left", "--owner=other"], environment: socket).code == 2)
+        #expect(rotations().isEmpty)
+
+        #expect(run(["rotate", phone, "left"], environment: socket).console.stdout == "landscape\n")
+        #expect(run(["rotate", "emulator-5554", "right"], environment: socket).code == 0)
+        #expect(rotations().map(\.request) == [
+            .rotateDevice(.init(udid: phone, clockwise: false)), .rotateDevice(.init(serial: "emulator-5554", clockwise: true)),
+        ])
+        #expect(rotations().map(\.socket) == ["/app/cli.sock", "/app/cli.sock"])
+    }
+
+    @Test func rotatingRefusesWhatDoesNotTurn() throws {
+        let run = try Run()
+        let socket = ["PLUME_SOCKET": "/app/cli.sock"]
+        let watch = run.simulators.add(1, name: "Apple Watch Series 11 (46mm)", runtime: "watchOS 26.2", state: "Booted")
+        run.env.connect("R5")
+        #expect(run(["claim", "--kind=simulator", watch]).code == 0)
+        #expect(run(["claim", "R5"]).code == 0)
+        #expect(run(["rotate", watch, "left"], environment: socket).console.stderr.contains("doesn't rotate"))
+        #expect(run(["rotate", "R5", "left"], environment: socket).console.stderr.contains("R5 is a physical device, which turns by its own sensor"))
+        #expect(run.app.sent.isEmpty)
+    }
+
+    @Test func rotatingWithoutASocketAsksForARunningPlume() throws {
+        let run = try Run()
+        let phone = run.simulators.add(1)
+        #expect(run(["claim", "--kind=simulator", phone, "--owner=ci"]).code == 0)
+        let refused = run(["rotate", phone, "left", "--owner=ci"], environment: ["PLUME_TAB_ID": UUID().uuidString])
+        #expect(refused.code == 1)
+        #expect(refused.console.stderr.contains("rotating needs a running Plume"))
+    }
+
+    @Test func rotatingExplainsAnOlderPlume() throws {
+        let run = try Run()
+        let phone = run.simulators.add(1)
+        #expect(run(["claim", "--kind=simulator", phone]).code == 0)
+        run.app.reply = { _ in .failure("bad request: unknown command devices.rotate") }
+        let refused = run(["rotate", phone, "left"], environment: ["PLUME_SOCKET": "/app/cli.sock"])
+        #expect(refused.code == 1)
+        #expect(refused.console.stderr.contains("the running Plume can't rotate a device; update it"))
+    }
+
     @Test func listingSimulatorsNeverRunsADB() throws {
         let run = try Run()
         run.env.adbFailure = "adb is gone"

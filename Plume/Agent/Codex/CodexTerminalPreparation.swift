@@ -7,14 +7,19 @@ enum CodexTerminalPreparation {
         case invalidEnvironmentOverride
     }
 
-    static func configuration(directory: String?, environment: [String: String], client injected: CodexAppServerClient? = nil) async throws -> JSONValue {
+    static let configurationTimeout: Duration = .seconds(15)
+
+    static func configuration(
+        directory: String?,
+        environment: [String: String],
+        client injected: CodexAppServerClient? = nil,
+        scheduler: any TimeoutScheduler = DispatchTimeoutScheduler()
+    ) async throws -> JSONValue {
         let client = injected ?? CodexAppServerClient()
-        let timeout = Task {
-            try? await Task.sleep(for: .seconds(15))
-            guard !Task.isCancelled else { return }
-            client.stop()
+        let cancelTimeout = scheduler.schedule(after: configurationTimeout) {
+            Task { @MainActor in client.stop() }
         }
-        defer { timeout.cancel(); client.stop() }
+        defer { cancelTimeout(); client.stop() }
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
             try client.start(workingDirectory: directory, environment: environment)

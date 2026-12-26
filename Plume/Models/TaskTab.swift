@@ -108,8 +108,9 @@ final class TaskTab {
 
     /// What a `.review` tab shows, read through `reviewTarget`.
     var reviewTargetRaw: String? = nil
+    var issueTargetRaw: Data? = nil
 
-    /// The file a `.markdown` tab edits.
+    /// The file a `.file` tab shows, markdown or media.
     var markdownPath: String? = nil
 
     /// The page a `.web` tab last committed, so a relaunch reopens it.
@@ -118,6 +119,10 @@ final class TaskTab {
     /// A chat tab's unread mark: the ID of the conversation's latest message
     /// when the mark was set. Nil reads as read. `UnreadPersistence` owns it.
     var unreadMessageID: String? = nil
+
+    /// A terminal tab's unread mark, which has no message to pin it to.
+    /// `UnreadPersistence` owns it.
+    var terminalUnread: Bool = false
 
     /// The tab's status as of `StatusPersistence`'s last debounced snapshot.
     /// Read back at launch through `TaskStatus.afterRelaunch`.
@@ -151,6 +156,9 @@ final class TaskTab {
     /// A child session's replies that reached its parent, read through
     /// `RepliesSentToParent`.
     var repliesSentToParentRaw: String = ""
+    /// JSON for the tab's `QuotaWatch`, or empty while it watches nothing.
+    /// `QuotaWatchCoordinator` owns it.
+    var quotaWatchJSON: String = ""
     /// The tab's Linear issue links and pinned pull requests, as `TaskIntegrations`.
     var integrationsData: Data? = nil
 
@@ -185,10 +193,10 @@ final class TaskTab {
         set { kindRaw = newValue.rawValue }
     }
 
-    /// The Reviews surface's queue tab, which stays first in its pane-0 strip
-    /// and is never closed, dragged or moved. `TaskStore` enforces it.
+    /// A surface's queue stays first in its pane. `TaskStore` enforces it.
     var isPinned: Bool {
-        kind == .reviewQueue && task?.isReviewsSurface == true
+        (kind == .reviewQueue && task?.isReviewsSurface == true)
+            || (kind == .issueQueue && task?.isIssuesSurface == true)
     }
 
     var lastStatus: TaskStatus {
@@ -293,6 +301,11 @@ final class TaskTab {
         set { modelRaw = newValue?.id }
     }
 
+    var issueTarget: IssueTabTarget? {
+        get { issueTargetRaw.flatMap { try? JSONDecoder().decode(IssueTabTarget.self, from: $0) } }
+        set { issueTargetRaw = newValue.flatMap { try? JSONEncoder().encode($0) } }
+    }
+
     var reviewTarget: ReviewTarget {
         get { ReviewTarget(rawValue: reviewTargetRaw) }
         set { reviewTargetRaw = newValue.rawValue }
@@ -344,6 +357,11 @@ final class TaskTab {
         set { permissionModeRaw = newValue?.id }
     }
 
+    /// Nil unless this is a file tab.
+    var fileContent: FileTabContent? {
+        kind == .file ? FileTabContent.shown(for: markdownPath) : nil
+    }
+
     var displayTitle: String {
         if let title, !title.isEmpty { return title }
         switch kind {
@@ -354,8 +372,10 @@ final class TaskTab {
         case .review:
             return reviewTarget.pullRequest.map { "#\($0.number)" } ?? "Review"
         case .reviewQueue: return "Reviews"
-        case .markdown:
-            return markdownPath.map { ($0 as NSString).lastPathComponent } ?? "Markdown"
+        case .file:
+            return markdownPath.map { ($0 as NSString).lastPathComponent } ?? "File"
+        case .issueQueue: return "Issues"
+        case .issue: return issueTarget?.identifier ?? "Issue"
         case .web:
             return webURL.flatMap { URL(string: $0)?.host() } ?? "Web"
         }

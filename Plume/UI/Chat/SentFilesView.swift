@@ -78,7 +78,7 @@ private struct SentFileImage: View, ThemedView {
                     .contentShape(.rect)
                     .frame(maxWidth: .infinity, maxHeight: maxHeight, alignment: .topLeading)
                     .onTapGesture { SentFileActions.open(file) }
-                    .help("Open \(file.lastPathComponent)")
+                    .help("\(file.lastPathComponent)\nOpen in a tab, or ⌘-click to open in the image viewer")
                     .contextMenu { SentFileActions.menu(for: file) }
                     .plumeID(
                         AccessibilityID.sentFileImage,
@@ -202,17 +202,12 @@ private nonisolated struct SentFileFacts: Equatable {
 
 @MainActor
 private enum SentFileActions {
-    /// Off the main actor: `NSWorkspace` blocks while Launch Services starts
-    /// the handler.
     static func open(_ file: URL) {
-        Task.detached(priority: .userInitiated) {
-            guard FileManager.default.fileExists(atPath: file.path) else { return }
-            NSWorkspace.shared.open(file)
-        }
+        ChatLinkOpener.openSentFile(file, commandHeld: NSEvent.modifierFlags.contains(.command))
     }
 
     static func reveal(_ file: URL) {
-        ChatLinkOpener.open(.file(file))
+        ChatLinkOpener.open(.file(file), allowsPlume: false)
     }
 
     /// The icon for the file's type rather than the file itself, which would

@@ -1,0 +1,273 @@
+import AppKit
+import EmulatorControl
+import IOSurface
+import os
+import Testing
+
+@testable import Plume
+
+struct DeviceRotationTests {
+    @Test func aWideDeviceIsNamedForWhatItsScreenShows() {
+        let wide = CGSize(width: 2560, height: 1600)
+        for rotation in DeviceRotation.allCases {
+            let shown = rotation.oriented(wide)
+            #expect(rotation.orientationName(naturalSize: wide).hasSuffix("landscape") == (shown.width > shown.height))
+            #expect(rotation.orientationName(naturalSize: CGSize(width: 1080, height: 2400)) == rotation.orientationName)
+            #expect(rotation.orientationName(naturalSize: nil) == rotation.orientationName)
+        }
+        #expect(DeviceRotation.portrait.orientationName(naturalSize: wide) == "landscape")
+        #expect(DeviceRotation.reverseLandscape.orientationName(naturalSize: wide) == "portrait")
+        #expect(Set(DeviceRotation.allCases.map { $0.orientationName(naturalSize: wide) }).count == 4)
+    }
+
+    @Test func fourTurnsEitherWayVisitEveryOrientation() {
+        #expect(DeviceRotation.portrait.rotated(clockwise: false) == .landscape)
+        #expect(DeviceRotation.portrait.rotated(clockwise: true) == .reverseLandscape)
+        for clockwise in [true, false] {
+            let turns = sequence(first: DeviceRotation.portrait) { $0.rotated(clockwise: clockwise) }.prefix(5)
+            #expect(Set(turns.map(\.orientationName)).count == 4)
+            #expect(turns.map { $0 }.last == .portrait)
+        }
+    }
+
+    @Test func onlyAQuarterTurnSwapsTheSides() {
+        let phone = CGSize(width: 1206, height: 2622)
+        let turned = CGSize(width: 2622, height: 1206)
+        #expect(DeviceRotation.portrait.oriented(phone) == phone)
+        #expect(DeviceRotation.reversePortrait.oriented(phone) == phone)
+        #expect(DeviceRotation.landscape.oriented(phone) == turned)
+        #expect(DeviceRotation.reverseLandscape.oriented(phone) == turned)
+    }
+
+    @Test func deviceOrientationsRoundTrip() {
+        for rotation in DeviceRotation.allCases {
+            #expect(DeviceRotation(deviceOrientation: UInt64(rotation.deviceOrientation)) == rotation)
+        }
+        for unknownOrFlat: UInt64 in [0, 5, 6, 99] {
+            #expect(DeviceRotation(deviceOrientation: unknownOrFlat) == nil)
+        }
+    }
+
+    /// UIKit's `UIInterfaceOrientation.landscapeLeft` is `UIDeviceOrientation.landscapeRight`.
+    @Test func interfaceLandscapesAreNamedTheOtherWayRound() {
+        #expect(DeviceRotation(interfaceOrientation: 1) == .portrait)
+        #expect(DeviceRotation(interfaceOrientation: 2) == .reversePortrait)
+        #expect(DeviceRotation(interfaceOrientation: 3) == DeviceRotation(deviceOrientation: 4))
+        #expect(DeviceRotation(interfaceOrientation: 4) == DeviceRotation(deviceOrientation: 3))
+        #expect(DeviceRotation(interfaceOrientation: 0) == nil)
+    }
+
+    /// The Home swipe must start at the natural edge its Indigo edge value names.
+    @Test func theInterfaceBottomMatchesItsTouchEdge() {
+        for (rotation, edge, start) in [
+            (DeviceRotation.portrait, SimulatorTouchEdge.bottom, CGPoint(x: 0.5, y: 1)),
+            (.landscape, .left, CGPoint(x: 0, y: 0.5)),
+            (.reversePortrait, .top, CGPoint(x: 0.5, y: 0)),
+            (.reverseLandscape, .right, CGPoint(x: 1, y: 0.5)),
+        ] {
+            #expect(SimulatorTouchEdge(bottomOf: rotation) == edge)
+            #expect(DeviceCoordinateMapper.naturalPoint(for: CGPoint(x: 0.5, y: 1), rotation: rotation) == start)
+        }
+        #expect([SimulatorTouchEdge.none, .top, .left, .bottom, .right].map(\.rawValue) == [0, 1, 2, 3, 4])
+    }
+
+    @Test func theOrientationMessageCarriesTheDeviceOrientation() {
+        let body = SimulatorOrientationMessage.body(.reverseLandscape)
+        func word(_ offset: Int) -> UInt32 { body.withUnsafeBytes { $0.load(fromByteOffset: offset, as: UInt32.self) } }
+        #expect(body.count == 108)
+        #expect(word(0x18) == 0x20032)
+        #expect(word(0x48) == 4)
+        #expect(word(0x4C) == 4)
+    }
+}
+
+struct EmulatorTurnTests {
+    /// Reads the next of `angles` each time, then keeps the last.
+    private actor Emulator {
+        private(set) var target: EmulatorRotation?
+        private var angles: [Float]
+        private(set) var reads = 0
+        init(_ angles: [Float]) { self.angles = angles }
+        func turn(to rotation: EmulatorRotation) { target = rotation }
+        func read() -> Float {
+            reads += 1
+            return angles.count > 1 ? angles.removeFirst() : angles[0]
+        }
+    }
+
+    @Test func aTurnReturnsOnlyOnceTheEmulatorIsThere() async throws {
+        // 80 already rounds to landscape.
+        let emulator = Emulator([0, 40, 80, 90])
+        try await EmulatorTurn.run(to: .landscape, timeLimit: .seconds(120), set: { await emulator.turn(to: $0) }, zDegrees: { await emulator.read() })
+        #expect(await emulator.target == .landscape)
+        #expect(await emulator.reads == 4)
+    }
+
+    @Test func anEmulatorThatNeverTurnsFails() async {
+        let emulator = Emulator([0])
+        await #expect(throws: DeviceConnectionError.self) {
+            try await EmulatorTurn.run(
+                to: .landscape, timeLimit: .milliseconds(60), set: { await emulator.turn(to: $0) }, zDegrees: { await emulator.read() })
+        }
+    }
+
+    @Test func anUnansweredCallSaysSo() async throws {
+        struct RPCFailure: Error, CustomStringConvertible { let description = "unavailable" }
+        await #expect(performing: { try await EmulatorTurn.answer { throw RPCFailure() } }, throws: {
+            $0.localizedDescription == "The emulator didn't answer: unavailable"
+        })
+        await #expect(performing: { try await EmulatorTurn.answer { throw DeviceConnectionError(message: "stuck") } }, throws: {
+            $0.localizedDescription == "stuck"
+        })
+        await #expect(throws: CancellationError.self) { try await EmulatorTurn.answer { throw CancellationError() } }
+    }
+
+    @Test(arguments: [(EmulatorRotation.reverseLandscape, Float(270)), (.reversePortrait, -180), (.portrait, 359.9)])
+    func theSameAngleCountsHoweverItIsWritten(rotation: EmulatorRotation, degrees: Float) async throws {
+        try await EmulatorTurn.run(to: rotation, timeLimit: .zero, set: { _ in }, zDegrees: { degrees })
+    }
+
+    @Test func anglesReadAsTheNearestQuarterTurn() {
+        for (degrees, rotation) in [
+            (Float(0), EmulatorRotation.portrait), (44, .portrait), (46, .landscape), (90, .landscape), (180, .reversePortrait),
+            (-180, .reversePortrait), (-90, .reverseLandscape), (270, .reverseLandscape), (450, .landscape), (.nan, .portrait),
+        ] {
+            #expect(EmulatorRotation(zDegrees: degrees) == rotation, "\(degrees)")
+        }
+    }
+}
+
+struct SimulatorFrameRotationTests {
+    @Test func aQuarterTurnSwapsTheFramesSidesButNotTheTouchSpace() throws {
+        let natural = CGSize(width: 60, height: 120)
+        let surface = try #require(IOSurfaceCreate([
+            kIOSurfaceWidth: 60, kIOSurfaceHeight: 120, kIOSurfaceBytesPerElement: 4, kIOSurfacePixelFormat: kCVPixelFormatType_32BGRA,
+        ] as CFDictionary))
+        for (rotation, size) in [(DeviceRotation.portrait, natural), (.landscape, CGSize(width: 120, height: 60))] {
+            let frame = SimulatorFrame(surface: surface, pixelSize: natural, rotation: rotation, interfaceRotation: .portrait)
+            let shown = try #require(SimulatorDeviceConnection.deviceFrame(frame, cache: .init()))
+            #expect(shown.pixelSize == size)
+            #expect(shown.deviceSize == natural)
+            #expect(shown.rotation == rotation)
+            #expect(shown.contentsRotation == rotation)
+        }
+    }
+
+    @Test func theDeviceCountsFromTheInterfaceUntilItIsFirstTurned() {
+        var orientation = SimulatorDisplayOrientation()
+        orientation.update(interface: .landscape)
+        #expect(orientation.rotation == .landscape)
+        orientation.update(physical: .portrait)
+        #expect(orientation.rotation == .portrait)
+    }
+
+    /// Home swipes from the interface's edge, so a late turn of the interface alone must count.
+    @Test func anInterfaceThatTurnsAfterTheDeviceIsAChange() {
+        var orientation = SimulatorDisplayOrientation(physical: .portrait)
+        let deviceTurned = orientation.update(physical: .landscape, interface: .portrait)
+        #expect(deviceTurned)
+        let interfaceTurned = orientation.update(physical: .landscape, interface: .landscape)
+        #expect(interfaceTurned)
+        #expect(orientation.interface == .landscape)
+        let again = orientation.update(physical: .landscape, interface: .landscape)
+        #expect(!again)
+    }
+
+    @Test func anUnreadableOrientationKeepsTheLast() {
+        var orientation = SimulatorDisplayOrientation(physical: .landscape)
+        orientation.update(interface: .landscape)
+        let unread = orientation.update(physical: nil, interface: nil)
+        #expect(!unread)
+        #expect(orientation.rotation == .landscape)
+        #expect(orientation.interface == .landscape)
+    }
+}
+
+struct SimulatorTurnQueueTests {
+    @Test func turnsRunInOrderAndSkipTheReplacedOne() async throws {
+        let queued = OSAllocatedUnfairLock(initialState: 0)
+        let turns = SimulatorTurnQueue(didQueue: { queued.withLock { $0 += 1 } })
+        func waitUntilQueued(_ count: Int) async throws {
+            while queued.withLock({ $0 }) < count { try await Task.sleep(for: .milliseconds(1)) }
+        }
+        let ran = OSAllocatedUnfairLock(initialState: [Int]())
+        let gate = DispatchSemaphore(value: 0)
+        let (started, start) = AsyncStream.makeStream(of: Void.self)
+        let first = Task {
+            try await turns.run {
+                start.finish()
+                gate.wait()
+                ran.withLock { $0.append(1) }
+            }
+        }
+        for await _ in started {}
+        let second = Task { try await turns.run { ran.withLock { $0.append(2) } } }
+        try await waitUntilQueued(2)
+        second.cancel()
+        let third = Task { try await turns.run { ran.withLock { $0.append(3) } } }
+        try await waitUntilQueued(3)
+        // Time for a queue that ran turns side by side to start one.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(ran.withLock { $0 }.isEmpty)
+        gate.signal()
+
+        try await first.value
+        try await third.value
+        await #expect(throws: CancellationError.self) { try await second.value }
+        #expect(ran.withLock { $0 } == [1, 3])
+    }
+}
+
+/// Draws a frame whose natural corners are red, green, blue and yellow, clockwise from the top left,
+/// and reads the corners the view shows.
+@MainActor
+struct DeviceSurfaceRotationTests {
+    private static let corners = [(1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0)].map {
+        NSColor(srgbRed: $0.0, green: $0.1, blue: $0.2, alpha: 1)
+    }
+
+    @Test(arguments: [
+        (DeviceRotation.portrait, [0, 1, 2, 3]),
+        (.landscape, [1, 2, 3, 0]),
+        (.reversePortrait, [2, 3, 0, 1]),
+        (.reverseLandscape, [3, 0, 1, 2]),
+    ])
+    func aTurnedFrameShowsItsCornersTurned(rotation: DeviceRotation, expected: [Int]) throws {
+        let natural = CGSize(width: 60, height: 120)
+        let view = DeviceSurfaceView(frame: CGRect(origin: .zero, size: rotation.oriented(natural)))
+        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        view.present(DeviceFrame(
+            contents: .image(try Self.image(natural)), pixelSize: rotation.oriented(natural), rotation: rotation,
+            deviceSize: natural, contentsRotation: rotation
+        ))
+        let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+
+        let (width, height) = (bitmap.pixelsWide, bitmap.pixelsHigh)
+        let points = [(5, 5), (width - 6, 5), (width - 6, height - 6), (5, height - 6)]
+        let shown = points.map { point in bitmap.colorAt(x: point.0, y: point.1).flatMap(Self.corner) }
+        #expect(shown == expected)
+    }
+
+    private static func corner(_ color: NSColor) -> Int? {
+        func channels(_ color: NSColor) -> [Bool]? {
+            color.usingColorSpace(.sRGB).map { [$0.redComponent, $0.greenComponent, $0.blueComponent].map { $0 > 0.6 } }
+        }
+        return corners.firstIndex { channels($0) == channels(color) }
+    }
+
+    private static func image(_ size: CGSize) throws -> CGImage {
+        let context = try #require(CGContext(
+            data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let half = CGSize(width: size.width / 2, height: size.height / 2)
+        // Core Graphics puts the origin at the bottom left.
+        for (color, origin) in zip(corners, [CGPoint(x: 0, y: half.height), CGPoint(x: half.width, y: half.height), CGPoint(x: half.width, y: 0), .zero]) {
+            context.setFillColor(color.cgColor)
+            context.fill(CGRect(origin: origin, size: half))
+        }
+        return try #require(context.makeImage())
+    }
+}

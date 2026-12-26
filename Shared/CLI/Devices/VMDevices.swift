@@ -4,7 +4,7 @@ import Foundation
 /// socket and nothing touches the registry or adb. `docs/vm-testing.md` is the reference.
 nonisolated extension Devices {
     enum VMCommand: Equatable {
-        case claim(worktree: String?, owner: String?, ttl: TimeInterval, json: Bool)
+        case claim(worktree: String?, owner: String?, ttl: TimeInterval, json: Bool, slot: String? = nil)
         case release(key: String, owner: String?, force: Bool)
         case releaseMine(owner: String?)
         case renew(key: String, owner: String?, ttl: TimeInterval)
@@ -35,6 +35,8 @@ nonisolated extension Devices {
         let response: CLIResponse
         do {
             response = try app.send(request, to: socket)
+        } catch let error as CLISocket.ClientError where CLISocket.blockedMessage(for: error) != nil {
+            throw error
         } catch {
             throw CLIFailure("VMs need a running Plume, and none answered at \(socket): \(describe(error))")
         }
@@ -55,13 +57,31 @@ nonisolated extension Devices {
         let socket = try vmSocket(environment: environment)
         let log: (String) -> Void = { console.printError("==> \($0)") }
         switch command {
-        case .claim(let worktreeFlag, let ownerFlag, let ttl, let json):
+        case .claim(let worktreeFlag, let ownerFlag, let ttl, let json, let wanted):
             let claimant = try claimant(ownerFlag: ownerFlag, environment: environment, devices: devices)
             let worktree = worktreeFlag.map { CLIPath.resolved(CLIPath.absolute($0)) } ?? claimant.worktree
             let response = try sendVM(
-                .claimVM(.init(owner: claimant.owner, worktree: worktree, branch: claimant.branch, ttl: ttl)), socket: socket, app: app
+                .claimVM(.init(owner: claimant.owner, worktree: worktree, branch: claimant.branch, ttl: ttl, slot: wanted)),
+                socket: socket, app: app
             )
             guard let claimed = response.vm else { throw CLIFailure("Plume named no VM slot") }
+            // A Plume older than named slots ignores the name and takes any free one.
+            if let wanted, claimed.key != wanted {
+                let refusal = "the running Plume can't claim a named slot; update it, or claim without \(wanted)"
+                if response.created != false {
+                    do {
+                        _ = try sendVM(.releaseVM(.init(key: claimed.key, owner: claimant.owner, force: false)), socket: socket, app: app)
+                    } catch {
+                        let ownerArgument = ownerFlag.map { " --owner=\($0)" } ?? ""
+                        throw CLIFailure(
+                            "\(refusal). It leased \(claimed.key) instead, and releasing that failed (\(describe(error))); "
+                                + "run 'plume devices release \(claimed.key)\(ownerArgument)'"
+                        )
+                    }
+                }
+                guard response.created == false else { throw CLIFailure(refusal) }
+                throw CLIFailure("\(refusal). You already hold \(claimed.key), and its lease was renewed for \(Int(ttl))s")
+            }
             let reused = response.created == false
             if claimed.state != .ready { log("\(reused ? "renewed" : "claimed") \(claimed.key); booting \(claimed.clone)") }
             let ready = try waitForVM(
@@ -173,13 +193,19 @@ nonisolated extension Devices {
     }
 
     /// Releases every VM `owner` holds, trying each even after one fails. None when no app
-    /// answers, so `release --mine` still releases the devices.
+    /// answers, so `release --mine` still releases the devices. A blocked socket is a failure,
+    /// because the app behind it may still lease a VM to `owner`.
     static func releaseVMs(
         ownedBy owner: DeviceLeaseOwner, environment: [String: String], app: any DeviceAppClient
     ) -> (released: [String], failures: [String]) {
         guard let socket = CLISocket.resolvedPath(environment: environment) else { return ([], []) }
-        let held = vmRowsIfAnswering(environment: environment, app: app).filter { $0.owner == owner }
-        return releaseVMs(held, owner: owner, socket: socket, app: app)
+        let rows: [VMLeaseInfo]
+        do {
+            rows = try listedVMs(socket: socket, app: app)
+        } catch {
+            return ([], CLISocket.blockedMessage(for: error).map { ["VMs: \($0)"] } ?? [])
+        }
+        return releaseVMs(rows.filter { $0.owner == owner }, owner: owner, socket: socket, app: app)
     }
 
     static func releaseVMs(
@@ -199,11 +225,22 @@ nonisolated extension Devices {
     }
 
     /// The app's VM rows, or none when no app answers: a plain `list` still shows the devices.
-    static func vmRowsIfAnswering(environment: [String: String], app: any DeviceAppClient) -> [VMLeaseInfo] {
-        guard let socket = CLISocket.resolvedPath(environment: environment),
-              let response = try? app.send(.listVMs, to: socket), response.ok
-        else { return [] }
-        return response.vms ?? []
+    static func vmRowsIfAnswering(
+        environment: [String: String], app: any DeviceAppClient, console: any CLIConsole
+    ) -> [VMLeaseInfo] {
+        guard let socket = CLISocket.resolvedPath(environment: environment) else { return [] }
+        do {
+            return try listedVMs(socket: socket, app: app)
+        } catch {
+            if let blocked = CLISocket.blockedMessage(for: error) { console.printError("\(programName): \(blocked)") }
+            return []
+        }
+    }
+
+    /// None when the app refuses, as it does with VMs turned off.
+    private static func listedVMs(socket: String, app: any DeviceAppClient) throws -> [VMLeaseInfo] {
+        let response = try app.send(.listVMs, to: socket)
+        return response.ok ? response.vms ?? [] : []
     }
 
     static func vmListLine(_ slot: VMLeaseInfo, now: Date, color: Bool) -> String {

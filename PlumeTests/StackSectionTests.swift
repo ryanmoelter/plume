@@ -54,6 +54,7 @@ private func names(_ rows: [InfoPaneFacts.StackFacts.GraphRow]) -> [String] {
         case .fold(let rows): "[" + rows.map(\.name).joined(separator: ",") + "]"
         case .foldHeader(let rows): "^[" + rows.map(\.name).joined(separator: ",") + "]"
         case .trunk(let name): "(\(name))"
+        case .issue(let id, let rows, let isExpanded): id + (isExpanded ? "" : "[" + rows.map(\.name).joined(separator: ",") + "]")
         }
     }
 }
@@ -392,6 +393,35 @@ struct StackFactsTests {
             == ["^[five,four]", "five", "four", "three", "two", "side", "one", "(main)"])
         #expect(names(try fixtureFacts(current: "side").layout(openedBranches: ["four"]))
             == ["^[five,four,three]", "five", "four", "three", "two", "side", "one", "(main)"])
+    }
+
+    @Test func branchesForOneIssueGatherUnderIt() throws {
+        let facts = try fixtureFacts(current: "one")
+        let issueIDs = ["four": "P-1", "three": "P-1", "two": "P-2", "side": "P-1"]
+        let rows = facts.layout(openedBranches: [], issueIDs: issueIDs)
+        #expect(names(rows) == ["five", "P-1[four,three]", "P-2[two]", "P-1[side]", "one", "(main)"])
+        #expect(rows.map(\.lane) == [1, 1, 1, 2, 1, 0])
+        #expect(rows.map(\.parentID) == ["issue:P-1:four", "issue:P-2:two", "branch:one", "branch:one", "trunk:main", nil])
+        #expect(Set(rows.map(\.id)).count == rows.count)
+    }
+
+    @Test func anExpandedIssuesBranchesFollowOneLaneRight() throws {
+        let issueIDs = ["four": "P-1", "three": "P-1"]
+        let rows = try fixtureFacts(current: "one").layout(openedBranches: [], issueIDs: issueIDs, expandedIssues: ["P-1"])
+        #expect(names(rows) == ["five", "P-1", "four", "three", "two", "side", "one", "(main)"])
+        #expect(rows.map(\.lane) == [1, 1, 2, 2, 1, 2, 1, 0])
+        #expect(rows.map(\.parentID) == [
+            "issue:P-1:four", "branch:two", "branch:three", nil, "branch:one", "branch:one", "trunk:main", nil,
+        ])
+        #expect(rows[1].lastBranchID == "branch:three")
+        #expect(rows.compactMap(\.issueID) == ["P-1", "P-1"])
+    }
+
+    @Test func aForkSplitsAnIssuesBranches() throws {
+        let issueIDs = ["two": "P-1", "side": "P-2", "one": "P-1"]
+        let rows = try fixtureFacts(current: "one").layout(openedBranches: ["four"], issueIDs: issueIDs)
+        #expect(names(rows).suffix(4) == ["P-1[two]", "P-2[side]", "P-1[one]", "(main)"])
+        #expect(rows.suffix(4).map(\.parentID) == ["issue:P-1:one", "issue:P-1:one", "trunk:main", nil])
     }
 
     @Test func siblingForksEachHangFromTheirParent() throws {
@@ -946,6 +976,36 @@ struct StackStoreTests {
         store.reset()
     }
 
+    @Test func aStackAwaitsItsPullRequestsUntilTheLookupAnswers() async {
+        let store = StackStore(load: { _, _ in Self.load }, client: { _, _ in StallingForgeClient() }, pollScheduler: ManualTimeoutScheduler())
+        store.configuration = { ProjectsConfiguration() }
+        store.watch("/repo", fetchesPullRequests: true)
+        for _ in 0..<1000 where store.snapshot(for: "/repo") == nil { await Task.yield() }
+        #expect(store.awaitsStackPullRequests(for: "/repo"))
+        store.reset()
+
+        let answered = StackStore(load: { _, _ in Self.load }, client: { _, _ in nil }, pollScheduler: ManualTimeoutScheduler())
+        answered.configuration = { ProjectsConfiguration() }
+        answered.watch("/repo", fetchesPullRequests: true)
+        await answered.settle()
+        #expect(!answered.awaitsStackPullRequests(for: "/repo"))
+        answered.reset()
+    }
+
+    @Test func oneOrNoPushedBranchDecidesWhetherAStackAwaits() async {
+        for (pushed, branches, awaits) in [(["d"], nil, true), ([], nil, false), (["d"], ["d"], false)] as [(Set<String>, Set<String>?, Bool)] {
+            var load = Self.load
+            load.snapshot?.pushed = pushed
+            if let branches { load.snapshot?.branches = Self.load.snapshot?.branches.filter { branches.contains($0.key) } ?? [:] }
+            let store = StackStore(load: { [load] _, _ in load }, client: { _, _ in StallingForgeClient() }, pollScheduler: ManualTimeoutScheduler())
+            store.configuration = { ProjectsConfiguration() }
+            store.watch("/repo", fetchesPullRequests: true)
+            for _ in 0..<1000 where store.snapshot(for: "/repo") == nil { await Task.yield() }
+            #expect(store.awaitsStackPullRequests(for: "/repo") == awaits)
+            store.reset()
+        }
+    }
+
     @Test func withNothingPushedTheForgeIsNeverAsked() async {
         var load = Self.load
         load.snapshot?.pushed = []
@@ -1015,6 +1075,88 @@ struct StackStoreTests {
         await store.settle()
         #expect(await client.calls == callsWhenFailing + 1)
         #expect(store.pullRequestLookupFailed(for: "/repo") == false)
+        store.reset()
+    }
+
+    private static let worktrees = (0..<15).map { "/repo-\($0)" }
+
+    /// A store whose every directory is a worktree of one clone, on the same stack.
+    private func worktreeStore(client: SwitchableForgeClient, now: @escaping () -> Date = Date.init) -> StackStore {
+        var load = Self.load
+        load.commonDirectory = "/repo/.git"
+        let store = StackStore(
+            load: { [load] _, _ in load }, client: { _, _ in client }, pollScheduler: ManualTimeoutScheduler(), now: now
+        )
+        store.configuration = { ProjectsConfiguration() }
+        return store
+    }
+
+    @Test func worktreesOfOneCloneShareEachPollsLookup() async {
+        let client = SwitchableForgeClient()
+        let store = worktreeStore(client: client)
+        for directory in Self.worktrees { store.watch(directory, fetchesPullRequests: true) }
+        await store.settle()
+        #expect(await client.calls == 1)
+        #expect(Self.worktrees.allSatisfy { store.pullRequests(for: $0)?.isEmpty == false })
+
+        store.pollForges()
+        await store.settle()
+        #expect(await client.calls == 2)
+
+        await client.setFails(true)
+        store.pollForges()
+        await store.settle()
+        #expect(await client.calls == 3)
+        #expect(Self.worktrees.allSatisfy(store.pullRequestLookupFailed(for:)))
+
+        await client.setFails(false)
+        store.pollStacks()
+        await store.settle()
+        #expect(await client.calls == 4)
+        #expect(!Self.worktrees.contains(where: store.pullRequestLookupFailed(for:)))
+        store.reset()
+    }
+
+    @Test func aNewWatchReusesAnAnswerUntilThePollInterval() async {
+        let client = SwitchableForgeClient()
+        var date = Date(timeIntervalSinceReferenceDate: 0)
+        let store = worktreeStore(client: client, now: { date })
+        store.watch("/repo-0", fetchesPullRequests: true)
+        await store.settle()
+        store.release("/repo-0")
+
+        date += StackStore.forgePollInterval - 1
+        store.watch("/repo-0", fetchesPullRequests: true)
+        store.watch("/repo-1", fetchesPullRequests: true)
+        await store.settle()
+        #expect(await client.calls == 1)
+        #expect(store.pullRequests(for: "/repo-1")?.isEmpty == false)
+        store.release("/repo-0")
+        store.release("/repo-1")
+
+        date += 1
+        store.watch("/repo-0", fetchesPullRequests: true)
+        await store.settle()
+        #expect(await client.calls == 2)
+        store.reset()
+    }
+
+    @Test func twoClonesOfOneOriginAreLookedUpApart() async {
+        let client = SwitchableForgeClient()
+        let store = StackStore(
+            load: { directory, _ in
+                var load = Self.load
+                load.commonDirectory = "\(directory)/.git"
+                return load
+            },
+            client: { _, _ in client },
+            pollScheduler: ManualTimeoutScheduler()
+        )
+        store.configuration = { ProjectsConfiguration() }
+        store.watch("/one", fetchesPullRequests: true)
+        store.watch("/two", fetchesPullRequests: true)
+        await store.settle()
+        #expect(await client.calls == 2)
         store.reset()
     }
 
@@ -1168,5 +1310,12 @@ private final class LoadSequence: Sendable {
 
     func next() -> StackLoad {
         loads.withLock { loads in loads.count > 1 ? loads.removeFirst() : loads[0] }
+    }
+}
+
+nonisolated private struct StallingForgeClient: ForgeClient {
+    func fetchPullRequests(forBranches branches: [String], in repository: String) async throws -> [String: PullRequest?] {
+        try await Task.sleep(for: .seconds(3600))
+        return [:]
     }
 }

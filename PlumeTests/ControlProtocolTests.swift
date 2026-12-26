@@ -57,6 +57,11 @@ struct ControlProtocolTests {
         #expect(span.occurrence == 0)
         guard case .click(let click) = try decode(lines[3]).command else { Issue.record("not click"); return }
         #expect(click.clickCount == 1)
+        #expect(click.modifiers.isEmpty)
+        guard case .click(let held) = try decode(#"{"id":"c","command":"click","x":1,"y":2,"modifiers":["command"]}"#).command else {
+            Issue.record("not click"); return
+        }
+        #expect(held.modifiers == ["command"])
         guard case .hierarchy(let hierarchy) = try decode(lines[5]).command else { Issue.record("not hierarchy"); return }
         #expect(hierarchy.format == .json)
         #expect(hierarchy.textLimit == 0)
@@ -118,6 +123,21 @@ struct ControlProtocolTests {
         #expect(undo == MarkdownTabParams(tabID: nil, label: "a.md", maxLength: nil))
         guard case .redoMarkdown = try decode(#"{"id":"2","command":"markdown.redo"}"#).command
         else { Issue.record("not markdown.redo"); return }
+    }
+
+    @Test func fileZoomDecodesAPercentAndAFit() throws {
+        guard case .zoomFile(let zoomed) = try decode(#"{"id":"1","command":"file.zoom","label":"a.png","percent":150}"#).command,
+              case .zoomFile(let fitted) = try decode(#"{"id":"2","command":"file.zoom","animated":true}"#).command
+        else { Issue.record("not file.zoom"); return }
+        #expect(zoomed == FileZoomParams(label: "a.png", percent: 150))
+        #expect(fitted == FileZoomParams(animated: true))
+    }
+
+    @Test func composerUndoAndRedoDecode() throws {
+        guard case .undoComposer = try decode(#"{"id":"1","command":"composer.undo"}"#).command
+        else { Issue.record("not composer.undo"); return }
+        guard case .redoComposer = try decode(#"{"id":"2","command":"composer.redo"}"#).command
+        else { Issue.record("not composer.redo"); return }
     }
 
     @Test func markdownAlertDecodesAReadAndAPress() throws {

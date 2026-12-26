@@ -29,11 +29,15 @@ final class AgentCLIAvailability {
     @discardableResult
     func refresh() async -> Set<AgentProviderKind> {
         if let pending { return await pending.value }
-        let task = Task { await probe() }
+        // The task publishes the snapshot itself: callers sharing it can
+        // resume in any order, and each reads `providers` next.
+        let task = Task {
+            let result = await probe()
+            providers = result
+            pending = nil
+            return result
+        }
         pending = task
-        let result = await task.value
-        providers = result
-        pending = nil
-        return result
+        return await task.value
     }
 }

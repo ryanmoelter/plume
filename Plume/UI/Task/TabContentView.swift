@@ -1,5 +1,6 @@
 import AppKit
 import GhosttyTerminal
+import SwiftData
 import SwiftUI
 
 /// Hosts every tab's terminal at once, showing each pane's selected tab.
@@ -16,7 +17,7 @@ struct TabContentView: View {
     /// resize of a terminal is a SIGWINCH and a redraw.
     let layout: SplitLayout
     let committedLayout: SplitLayout
-    @Binding var draggedFraction: Double?
+    let dividerDrag: SplitDividerDrag?
     @Environment(\.colorScheme) private var colorScheme
 
     @State private var dropSide: TaskStore.SplitSide?
@@ -40,14 +41,16 @@ struct TabContentView: View {
                     pane(for: tab, size: proxy.size)
                 }
                 if let dividerX = layout.dividerX {
-                    SplitDivider(x: dividerX) { x in
-                        draggedFraction = layout.fraction(forDividerAt: x)
+                    SplitDivider(x: dividerX) { start in
+                        dividerDrag?.begin(taskID: task.id, atDividerX: start)
+                    } onChanged: { x, velocity in
+                        dividerDrag?.move(toDividerX: x, velocity: velocity, in: layout)
                     } onEnded: {
-                        if let draggedFraction { TaskStore.setSplitFraction(draggedFraction, in: task) }
-                        draggedFraction = nil
+                        dividerDrag?.end(in: task, layout: layout)
+                    } onCancelled: {
+                        dividerDrag?.cancel()
                     } onReset: {
-                        draggedFraction = nil
-                        TaskStore.setSplitFraction(0.5, in: task)
+                        dividerDrag?.resetToEven(in: task)
                     }
                     .frame(height: proxy.size.height)
                     .offset(x: dividerX - SplitDivider.hitWidth / 2)
@@ -55,9 +58,12 @@ struct TabContentView: View {
                 if let dropSide {
                     dropHighlight(side: dropSide, size: proxy.size)
                 }
-                if let draggedTab {
+                // A row dragged from the sidebar opens nothing here, but the
+                // catcher still has to keep it off the terminals.
+                if drag.item != nil {
                     SplitDropCatcher(
                         update: { x in
+                            guard let draggedTab else { return false }
                             let side = layout.side(forX: x)
                             let accepts = TaskStore.canOpenInSplit(draggedTab, side: side, in: task)
                             dropSide = accepts ? side : nil
@@ -169,6 +175,15 @@ struct TabContentView: View {
             } else {
                 ReviewLabOffPlaceholder()
             }
+        case .issueQueue, .issue:
+            if !isVisible {
+                Color.clear
+            } else if AppSettings.shared.labsIssuesEnabled {
+                IssueTabHost(task: task, tab: tab)
+            } else {
+                ContentUnavailableView("Issues is off", systemImage: "checklist",
+                                       description: Text("Turn on Issues in Settings → Labs to view this tab."))
+            }
         case .reviewQueue:
             // Unmounted while hidden, which also stops it polling.
             if !isVisible {
@@ -178,12 +193,14 @@ struct TabContentView: View {
             } else {
                 ReviewLabOffPlaceholder()
             }
-        case .markdown:
-            // The document keeps its views, so a hidden tab unmounts.
-            if isVisible {
+        case .file:
+            // The document or media outlives its view, so a hidden tab unmounts.
+            if !isVisible {
+                Color.clear
+            } else if tab.fileContent == .markdown {
                 MarkdownEditorTabView(task: task, tab: tab, isVisible: isVisible, isFocused: isFocused)
             } else {
-                Color.clear
+                FileMediaTabView(tab: tab, isVisible: isVisible, isFocused: isFocused)
             }
         case .web:
             // The page keeps its web view, so a hidden tab unmounts.
@@ -196,17 +213,54 @@ struct TabContentView: View {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var startIssueSession: ((LinearIssue) -> Void)?
+    @Entry var openIssueTab: ((IssueTabTarget) -> Void)?
+}
+
+private struct IssueTabHost: View {
+    let task: WorkTask
+    let tab: TaskTab
+    @Environment(IssuesState.self) private var state
+    @Environment(\.startIssueSession) private var startSession
+    @Environment(\.openIssueTab) private var openTab
+
+    var body: some View {
+        if tab.kind == .issueQueue {
+            IssuesView(state: state, selectedIssue: shownIssue, openIssue: open)
+        } else if let target = tab.issueTarget {
+            IssueTabView(state: state, target: target, startSession: { startSession?($0) }, openIssue: open)
+        } else {
+            ContentUnavailableView("Issue unavailable", systemImage: "checklist")
+        }
+    }
+
+    private var shownIssue: IssueTabTarget? {
+        let shown = task.paneTabIDs
+        return task.liveTabs.first { $0.kind == .issue && shown.contains($0.id) }?.issueTarget
+    }
+
+    private func open(_ account: LinearAccount, _ row: LinearBrowserIssue) {
+        openTab?(state.tabTarget(for: row, in: account))
+    }
+}
+
 /// The line between two panes, with a wider invisible grip to drag it by.
 private struct SplitDivider: View {
     static let hitWidth: CGFloat = 9
 
     let x: CGFloat
-    let onChanged: (CGFloat) -> Void
+    /// Where the divider is drawn when the drag starts.
+    let onBegan: (CGFloat) -> Void
+    /// The divider's position and the pointer's velocity, in points per second.
+    let onChanged: (CGFloat, CGFloat) -> Void
     let onEnded: () -> Void
+    let onCancelled: () -> Void
     let onReset: () -> Void
 
     @State private var isHovering = false
     @State private var dragStartX: CGFloat?
+    @GestureState private var isDragging = false
 
     var body: some View {
         ZStack {
@@ -221,24 +275,42 @@ private struct SplitDivider: View {
             // Measured in the content's space, not the divider's own: the
             // divider moves with the drag, so a local translation feeds back.
             DragGesture(minimumDistance: 3, coordinateSpace: .named(TabContentView.coordinateSpace))
+                .updating($isDragging) { _, dragging, _ in dragging = true }
                 .onChanged { value in
+                    if dragStartX == nil {
+                        SplitDividerCursor.shared.set(.drag, held: true)
+                        onBegan(x)
+                    }
                     let start = dragStartX ?? x
                     dragStartX = start
-                    onChanged(start + value.translation.width)
+                    onChanged(start + value.translation.width, value.velocity.width)
                 }
                 .onEnded { _ in
                     dragStartX = nil
+                    SplitDividerCursor.shared.set(.drag, held: false)
                     onEnded()
                 }
         )
         .simultaneousGesture(TapGesture(count: 2).onEnded(onReset))
+        // A cancelled gesture resets its state without calling onEnded.
+        .onChange(of: isDragging) { _, dragging in
+            guard !dragging, dragStartX != nil else { return }
+            dragStartX = nil
+            SplitDividerCursor.shared.set(.drag, held: false)
+            onCancelled()
+        }
         .plumeHover { hovering in
             guard hovering != isHovering else { return }
             isHovering = hovering
-            if hovering { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+            SplitDividerCursor.shared.set(.hover, held: hovering)
         }
         .onDisappear {
-            if isHovering { NSCursor.pop() }
+            if isHovering { SplitDividerCursor.shared.set(.hover, held: false) }
+            if dragStartX != nil {
+                dragStartX = nil
+                SplitDividerCursor.shared.set(.drag, held: false)
+                onCancelled()
+            }
         }
         .plumeID(AccessibilityID.splitDivider, invoke: onReset)
     }
@@ -315,17 +387,33 @@ private struct HeadlessAgentTabContent: View {
         let reaper = OrphanedAgentReaper.shared
         reaper.start()
         guard reaper.hasFinished else { return }
-        guard AgentAutoResume.shouldResume(
+        guard let directory = TabDirectoryStore.shared.directory(for: tab), canResume else { return }
+        guard !FileManager.default.fileExists(atPath: directory) else { return resume() }
+        // With no folder left, the launch starts nothing and reports which one is missing.
+        let sessionID = tab.agentSessionID
+        Task {
+            guard await AgentLauncher.hasNoFolderToResumeFrom(tab),
+                  !tab.isDeleted, tab.task != nil, tab.agentSessionID == sessionID,
+                  !hasResumed, canResume
+            else { return }
+            resume()
+        }
+    }
+
+    private func resume() {
+        hasResumed = true
+        AgentLauncher.launch(message: nil, task: task, tab: tab, resumeSessionID: tab.agentSessionID, isOpening: true)
+    }
+
+    /// Whether anything but a missing folder stops a resume.
+    private var canResume: Bool {
+        AgentAutoResume.shouldResume(
             agentSessionID: tab.agentSessionID,
             workingDirectoryPath: TabDirectoryStore.shared.directory(for: tab),
             hasExistingSurfaceSession: AgentSessionManager.shared.existingSession(for: tab.id) != nil,
             isSessionWrittenElsewhere: isSessionWrittenElsewhere(),
-
-            directoryExists: { FileManager.default.fileExists(atPath: $0) }
-        ) else { return }
-
-        hasResumed = true
-        AgentLauncher.launch(message: nil, task: task, tab: tab, resumeSessionID: tab.agentSessionID)
+            directoryExists: { _ in true }
+        )
     }
 
     /// True when an agent orphaned by a previous run is still appending to
@@ -393,19 +481,55 @@ private struct TerminalTabHost: View {
                 Color.clear
             }
         }
-        .onAppear {
+        .task {
             guard session == nil else { return }
             // Options are read once at creation, so this places a new tab and
             // never moves a live one.
             // A tab opened to run a command already has its surface.
-            session = SurfaceManager.shared.existingSession(for: tab.id) ?? SurfaceManager.shared.session(
-                for: tab.id,
-                options: TerminalSurfaceOptions(
-                    workingDirectory: TabDirectoryStore.shared.startingDirectory(for: tab, in: task),
-                    envVars: LoginShellCommand.plumeEnvironment(taskID: task.id, tabID: tab.id),
-                    command: LoginShellCommand.loginShell()
-                )
-            )
+            if let existing = SurfaceManager.shared.existingSession(for: tab.id) {
+                session = existing
+                return
+            }
+            guard TerminalHistoryStore.recordsHistory(kind: tab.kind) else {
+                session = SurfaceManager.shared.session(for: tab.id, options: shellOptions(replaying: nil))
+                return
+            }
+            let closeCount = SurfaceManager.shared.closeCount(for: tab.id)
+            var replay: TerminalReplay?
+            // Recording would replace saved output that never reached the screen.
+            var recordsHistory = true
+            do {
+                replay = try await TerminalHistoryStore.shared.makeReplay(for: tab.id)
+            } catch {
+                recordsHistory = false
+            }
+            // The wait lets another mount of this tab get here first, or the
+            // tab close or its task archive.
+            if let existing = SurfaceManager.shared.existingSession(for: tab.id) {
+                session = existing
+            } else if !Task.isCancelled, SurfaceManager.shared.closeCount(for: tab.id) == closeCount,
+                      TerminalHistoryStore.canStartShell(in: tab) {
+                let created = SurfaceManager.shared.session(for: tab.id, options: shellOptions(replaying: replay))
+                created.recordsHistory = recordsHistory
+                created.replay = replay
+                session = created
+                return
+            }
+            replay?.discard()
         }
+    }
+
+    private func shellOptions(replaying replay: TerminalReplay?) -> TerminalSurfaceOptions {
+        var environment = LoginShellCommand.plumeEnvironment(taskID: task.id, tabID: tab.id)
+        var command = LoginShellCommand.loginShell()
+        if let replay {
+            environment[LoginShellCommand.restoreHistoryEnvironmentKey] = replay.copy.path
+            command = LoginShellCommand.replayingLoginShell(integration: GhosttyRuntime.shared.shellIntegration)
+        }
+        return TerminalSurfaceOptions(
+            workingDirectory: TabDirectoryStore.shared.startingDirectory(for: tab, in: task),
+            envVars: environment,
+            command: command
+        )
     }
 }

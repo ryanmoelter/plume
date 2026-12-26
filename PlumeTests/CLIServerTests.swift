@@ -364,6 +364,38 @@ struct CLIServerTests {
         }
     }
 
+    /// What a sandbox does, though it answers EPERM rather than EACCES.
+    @Test func aBlockedConnectIsNotAnAbsentApp() throws {
+        let path = temporarySocketPath()
+        let directory = (path as NSString).deletingLastPathComponent
+        #expect(mkdir(directory, 0o700) == 0)
+        let listener = try bindWithoutListening(at: path)
+        #expect(listen(listener, 1) == 0)
+        #expect(chmod(directory, 0) == 0)
+        defer {
+            chmod(directory, 0o700)
+            close(listener)
+            removeDirectory(of: path)
+        }
+
+        let error = #expect(throws: CLISocket.ClientError.self) { try CLISocket.send(.ping, to: path) }
+        #expect(error == .notPermitted("Permission denied"))
+        let message = try #require(error.flatMap(CLISocket.blockedMessage(for:)))
+        #expect(message.contains("blocked the connection to Plume"))
+        #expect(message.contains("outside the sandbox"))
+        #expect(!message.contains("isn't running"))
+
+        let console = BufferConsole()
+        #expect(!SocketPlumeAppClient(socketPath: path, console: console).openSettings(section: nil))
+        #expect(console.stderr.contains("outside the sandbox"))
+    }
+
+    @Test(arguments: [(EPERM, true), (EACCES, true), (ENOENT, false), (ECONNREFUSED, false)])
+    func onlyAPermissionErrorCountsAsBlocked(code: Int32, isBlocked: Bool) {
+        #expect(CLISocket.isPermissionFailure(code) == isBlocked)
+        #expect(CLISocket.blockedMessage(for: CLISocket.ClientError.unreachable("gone")) == nil)
+    }
+
     @Test func aRefusedConnectIsRetriedWhileTheSocketFileExists() async throws {
         let path = temporarySocketPath()
         defer { removeDirectory(of: path) }

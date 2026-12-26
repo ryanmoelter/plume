@@ -11,6 +11,7 @@ protocol ControlBackend {
     func invoke(_ target: ControlTarget) async throws -> InvokeResult
     func setValue(_ target: ControlTarget, value: String) throws
     func readText(_ target: ControlTarget) throws -> TextResult
+    func composerHistory(redo: Bool) throws -> TextResult
     func clickSpan(_ params: ClickSpanParams) async throws -> ClickResult
     func click(_ params: ClickParams) async throws -> ClickResult
     func pointerDrag(_ params: PointerDragParams) async throws -> ClickResult
@@ -112,6 +113,10 @@ enum ControlDispatcher {
                 result = .childSessionList(
                     try ControlChildSessionCommands.list(params, in: try ControlTabCommands.frontmostContext())
                 )
+            case .readTerminal(let params):
+                result = .terminal(try ControlTerminalCommands.read(params, in: try ControlTabCommands.frontmostContext()))
+            case .pasteTerminal(let params):
+                result = .terminal(try ControlTerminalCommands.paste(params, in: try ControlTabCommands.frontmostContext()))
             case .startChildSession(let params):
                 result = .childSession(
                     try await ControlChildSessionCommands.start(params, in: try ControlTabCommands.frontmostContext())
@@ -158,6 +163,10 @@ enum ControlDispatcher {
                 result = .childSession(
                     try ControlChildSessionCommands.takeHeld(params, in: try ControlTabCommands.frontmostContext())
                 )
+            case .waitAgentMessage(let params):
+                result = .childSession(
+                    try ControlChildSessionCommands.waitAgentMessage(params, in: try ControlTabCommands.frontmostContext())
+                )
             case .injectUsage(let params):
                 result = .injectUsage(try await backend.injectUsage(params))
             case .injectTurnEnd(let params):
@@ -185,6 +194,10 @@ enum ControlDispatcher {
             case .markdownAlert(let params): result = .markdownAlert(try await ControlMarkdownCommands.alert(params))
             case .undoMarkdown(let params): result = .markdown(try ControlMarkdownCommands.undo(params, redo: false))
             case .redoMarkdown(let params): result = .markdown(try ControlMarkdownCommands.undo(params, redo: true))
+            case .zoomFile(let params): result = .markdown(try ControlMarkdownCommands.zoom(params))
+            case .openReview(let params): result = .tab(try ControlReviewCommands.open(params))
+            case .undoComposer: result = .text(try backend.composerHistory(redo: false))
+            case .redoComposer: result = .text(try backend.composerHistory(redo: true))
             case .openWeb(let params): result = .web(try ControlWebCommands.open(params))
             case .webState(let params): result = .web(try ControlWebCommands.state(params))
             }

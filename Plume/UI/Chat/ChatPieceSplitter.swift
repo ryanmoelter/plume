@@ -312,8 +312,8 @@ enum ChatPieceSplitter {
             let isNote = context.isNote(block)
             let leading = if result.isEmpty {
                 context.leadingInset
-            } else if previousWasNote, !isNote {
-                // The user's own words after the notes open their own bubble.
+            } else if previousWasNote != isNote {
+                // The notes and the user's own words draw apart.
                 ChatBlockSpacing.rowTopInset(
                     previous: previousBlockKind,
                     current: ChatBlockSpacing.kind(of: block),
@@ -378,6 +378,46 @@ enum ChatPieceSplitter {
         return folded(result, in: context)
     }
 
+    /// The pieces a folded user message shows: its first lines, faded at the
+    /// last of the text, and its images, so the reader can tell it has some.
+    private static func foldedBody(_ pieces: [ChatPiece], lineCounts: [Int]) -> [ChatPiece] {
+        let cut = UserMessageCollapse.cut(lineCounts: lineCounts)
+        var tailLineLimit = cut.tailLineLimit
+        var body = Array(pieces[..<cut.count])
+        var trailingImages: [ChatPiece] = []
+        func trimImages() {
+            while let last = body.last, last.content.isImage { trailingImages.insert(body.removeLast(), at: 0) }
+        }
+        trimImages()
+        if body.contains(where: { $0.id != body.last?.id && !$0.content.isImage }), body.last?.copySource?.hasPrefix("#") == true {
+            body.removeLast()
+            tailLineLimit = nil
+            trimImages()
+        }
+        markCollapsedTail(&body, lineCounts: lineCounts, lineLimit: tailLineLimit)
+        return body + trailingImages + pieces[cut.count...].filter(\.content.isImage)
+    }
+
+    /// Joins the images next to each other into one piece, under the first
+    /// one's id.
+    private static func groupingImages(in pieces: [ChatPiece], isFolded: Bool) -> [ChatPiece] {
+        var result: [ChatPiece] = []
+        for var piece in pieces {
+            guard case .image(let image) = piece.content else {
+                result.append(piece)
+                continue
+            }
+            if let last = result.last, case .imageGroup(var group) = last.content {
+                group.images.append(image)
+                result[result.count - 1].content = .imageGroup(group)
+            } else {
+                piece.content = .imageGroup(ChatImageGroup(images: [image], isFolded: isFolded))
+                result.append(piece)
+            }
+        }
+        return result
+    }
+
     /// The user's own message, cut to `UserMessageCollapse.lineLimit` lines
     /// behind a toggle row when it runs longer. The toggle row carries the
     /// footer in both states, so the copy button still copies every line and
@@ -390,9 +430,10 @@ enum ChatPieceSplitter {
               !pieces.contains(where: { $0.agentMessageKey != nil })
         else { return pieces }
         let width = context.dimensions.contentWidth
-        let lineCounts = pieces.map { UserMessageCollapse.estimatedLines($0.copySource ?? "", width: width) }
+        let isExpanded = context.isExpandedUserMessage
+        var body = groupingImages(in: pieces, isFolded: !isExpanded)
+        let lineCounts = body.map { UserMessageCollapse.estimatedLines($0.copySource ?? "", width: width) }
         guard UserMessageCollapse.isCollapsible(lineCounts: lineCounts) else { return pieces }
-        var body = pieces
         let footerIndex = body.lastIndex { $0.messageCopySource != nil }
         let copySource = footerIndex.flatMap { body[$0].messageCopySource }
         let timestamp = footerIndex.flatMap { body[$0].timestamp }
@@ -400,16 +441,8 @@ enum ChatPieceSplitter {
             body[footerIndex].messageCopySource = nil
             body[footerIndex].timestamp = nil
         }
-        let isExpanded = context.isExpandedUserMessage
         if !isExpanded {
-            let cut = UserMessageCollapse.cut(lineCounts: lineCounts)
-            body.removeSubrange(cut.count...)
-            var tailLineLimit = cut.tailLineLimit
-            if body.count > 1, body[body.count - 1].copySource?.hasPrefix("#") == true {
-                body.removeLast()
-                tailLineLimit = nil
-            }
-            markCollapsedTail(&body, lineCounts: lineCounts, lineLimit: tailLineLimit)
+            body = foldedBody(body, lineCounts: lineCounts)
         }
         var toggle = ChatPiece(
             id: userMessageToggleID(message.id),

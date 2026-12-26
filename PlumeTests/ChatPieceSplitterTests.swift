@@ -308,6 +308,8 @@ struct ChatPieceSplitterTests {
 
     // MARK: - Folding the user's own message
 
+    private let image = ChatImage(mediaType: "image/png", base64: "aW1hZ2U=")
+
     private func lines(_ count: Int) -> String {
         (1...count).map { "Line \($0)." }.joined(separator: "\n\n")
     }
@@ -361,22 +363,47 @@ struct ChatPieceSplitterTests {
         #expect(Tail.fade(upperLines: 0, lastLines: 1, lineLimit: nil) == [Tail()])
     }
 
-    /// Nine lines, a screenshot, then a five-line paragraph: the fold ends
-    /// on the image, which takes the fade whole rather than the lower half of
-    /// a split one.
-    @Test func anImageEndingTheFoldTakesTheWholeFade() {
-        let image = ChatImage(mediaType: "image/png", base64: "aW1hZ2U=")
+    /// Nine lines, a screenshot, then a five-line paragraph: the fold ends on
+    /// the image, which stays while the text above it takes the fade.
+    @Test func anImageEndingTheFoldLeavesTheFadeToTheText() {
         let paragraph = (1...5).map { "Line \($0)." }.joined(separator: "\n")
         let result = userPieces([.markdown(lines(9)), .image(image), .markdown(paragraph)])
-        let tails = result.filter { $0.collapsedTail != nil }
-        #expect(tails.map(\.kindName) == ["image"])
-        #expect(tails.first?.collapsedTail == ChatPiece.CollapsedTail())
-        #expect(result.last?.content == .userMessageToggle(isExpanded: false))
+        #expect(result.map(\.id) == (0..<9).map { "u/0/\($0)" } + ["u/1", "u/toggle"])
+        #expect(result.filter { $0.collapsedTail != nil }.map(\.id) == ["u/0/7", "u/0/8"])
+    }
+
+    @Test func aFoldKeepsTheImagesBelowItsText() {
+        let folded = userPieces([.markdown(lines(20)), .image(image), .image(image)])
+        #expect(folded.map(\.id) == (0..<10).map { "u/0/\($0)" } + ["u/1", "u/toggle"])
+        #expect(folded.filter { $0.collapsedTail != nil }.map(\.id) == ["u/0/8", "u/0/9"])
+        #expect(folded.allSatisfy { $0.wash == .bubble })
+        #expect(folded.map(\.segment) == [.first] + Array(repeating: .middle, count: 10) + [.last])
+
+        let open = userPieces([.markdown(lines(20)), .image(image), .image(image)], expanded: true)
+        #expect(open.map(\.id) == (0..<20).map { "u/0/\($0)" } + ["u/1", "u/toggle"])
+    }
+
+    @Test func aFoldKeepsImagesBetweenHiddenTextAndAboveIt() {
+        let result = userPieces([.image(image), .markdown(lines(20)), .image(image), .markdown(lines(5))])
+        #expect(result.map(\.id) == ["u/0"] + (0..<10).map { "u/1/\($0)" } + ["u/2", "u/toggle"])
+        #expect(result.filter { $0.collapsedTail != nil }.map(\.id) == ["u/1/8", "u/1/9"])
+    }
+
+    /// A heading never ends a fold, but with only an image above it, it is
+    /// the only text there is to show.
+    @Test func aHeadingEndingTheFoldGoesUnlessItIsTheOnlyText() {
+        let heading = "# " + String(repeating: "word ", count: 400)
+        let alone = userPieces([.image(image), .markdown(heading)])
+        #expect(alone.map(\.kindName) == ["imageGroup", "markdown.heading", "userMessageToggle"])
+        #expect(alone[1].collapsedTail?.lineLimit == UserMessageCollapse.lineLimit)
+
+        let last = userPieces([.markdown(lines(9)), .markdown("# Next"), .image(image), .markdown(lines(9))])
+        #expect(last.map(\.id) == (0..<9).map { "u/0/\($0)" } + ["u/2", "u/toggle"])
+        #expect(last.filter { $0.collapsedTail != nil }.map(\.id) == ["u/0/7", "u/0/8"])
     }
 
     /// An image above a one-line last piece takes none of the fade.
     @Test func anImageAboveAOneLineTailKeepsTheFadeOffIt() {
-        let image = ChatImage(mediaType: "image/png", base64: "aW1hZ2U=")
         let result = userPieces([.markdown(lines(9)), .image(image), .markdown(lines(5))])
         let tails = result.filter { $0.collapsedTail != nil }
         #expect(tails.map(\.kindName) == ["markdown.paragraph"])

@@ -84,19 +84,20 @@ final class FakeMentionSources: MentionSources {
         await waitUntil { self.heldFiles.count >= count }
     }
 
+    /// The parked call for `text`. Two queries' calls can park in either order.
+    func heldFile(for text: String) -> Call? {
+        heldFiles.first { $0.query.text == text }
+    }
+
     func waitForHeldPullRequests(_ count: Int) async {
         await waitUntil { self.heldPullRequests.count >= count }
     }
 
     private func waitUntil(_ condition: () -> Bool) async {
-        while !condition() {
-            await withCheckedContinuation { continuation in
-                didHold = {
-                    self.didHold = nil
-                    continuation.resume()
-                }
-            }
+        while !condition(), !Task.isCancelled {
+            await waitForCallback { resume in didHold = resume }
         }
+        didHold = nil
     }
 }
 
@@ -149,22 +150,11 @@ extension MentionAutocompleteController {
     /// Returns once the current query has every source's answer, or at once
     /// if it already has.
     func settled() async {
-        while query != nil, isLoading {
-            await withCheckedContinuation { continuation in
-                didSettle = {
-                    self.didSettle = nil
-                    continuation.resume()
-                }
-            }
-        }
+        await waitForObservedCondition { query == nil || !isLoading }
     }
 
     func discarded() async {
-        await withCheckedContinuation { continuation in
-            didDiscard = {
-                self.didDiscard = nil
-                continuation.resume()
-            }
-        }
+        await waitForCallback { resume in didDiscard = resume }
+        didDiscard = nil
     }
 }

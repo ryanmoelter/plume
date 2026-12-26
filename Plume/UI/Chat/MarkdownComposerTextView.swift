@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import os
 
 /// A WYSIWYM-styled multiline text editor for the chat composer.
 ///
@@ -82,6 +83,8 @@ struct MarkdownComposerTextView: NSViewRepresentable {
     /// Where references in the draft are looked up. Nil draws no chips.
     var referenceResolver: ComposerReferenceResolver?
     var referencePalette: ReferenceChipPalette?
+    /// Read in the caller's body, like `accentTint`.
+    var bareIssueTeamKeys: Set<String> = AppSettings.shared.bareIssueTeamKeys(LinearStore.shared.teamKeys)
     /// The mention token being searched, drawn in the accent color. Nil
     /// while no mention menu is open.
     var activeMention: NSRange?
@@ -109,6 +112,7 @@ struct MarkdownComposerTextView: NSViewRepresentable {
         context.coordinator.isActive = context.environment.appearsActive
         context.coordinator.referenceResolver = referenceResolver
         context.coordinator.referencePalette = referencePalette
+        context.coordinator.bareIssueTeamKeys = bareIssueTeamKeys
         context.coordinator.activeMention = activeMention
         context.coordinator.apply(text: text, fontSize: fontSize, to: textView)
         view.setVerticalInset(verticalInset)
@@ -120,6 +124,7 @@ struct MarkdownComposerTextView: NSViewRepresentable {
         context.coordinator.isUpdatingView = true
         defer { context.coordinator.isUpdatingView = false }
         let textView = view.composerTextView
+        view.chipTransition.fieldEdge = context.environment.composerFieldEdge
         context.coordinator.onSend = onSend
         context.coordinator.placeholder = placeholder
         context.coordinator.onTextChange = onTextChange
@@ -149,6 +154,8 @@ struct MarkdownComposerTextView: NSViewRepresentable {
         context.coordinator.isActive = context.environment.appearsActive
         let referencesChanged = context.coordinator.referenceResolver != referenceResolver
             || context.coordinator.referencePalette != referencePalette
+            || context.coordinator.bareIssueTeamKeys != bareIssueTeamKeys
+        context.coordinator.bareIssueTeamKeys = bareIssueTeamKeys
         context.coordinator.referenceResolver = referenceResolver
         context.coordinator.referencePalette = referencePalette
         let mentionChanged = context.coordinator.activeMention != activeMention
@@ -176,6 +183,10 @@ struct MarkdownComposerTextView: NSViewRepresentable {
                 window.makeFirstResponder(textView)
             }
         }
+    }
+
+    static func dismantleNSView(_ view: ScrollableComposerTextView, coordinator: Coordinator) {
+        coordinator.linkSource.release()
     }
 
     func makeCoordinator() -> Coordinator {
@@ -212,14 +223,23 @@ struct MarkdownComposerTextView: NSViewRepresentable {
                 referenceLookup?.cancel()
                 pendingReferences = []
                 attemptedReferences = []
+                parsedReferences = nil
+                linkSource.release()
+                linkSource.tabID = referenceResolver?.tabID
             }
         }
         var referencePalette: ReferenceChipPalette?
+        var bareIssueTeamKeys: Set<String> = [] {
+            didSet {
+                if oldValue != bareIssueTeamKeys { parsedReferences = nil }
+            }
+        }
         var referenceLookupDelay: Duration = .milliseconds(150)
         private var attemptedReferences: Set<MentionReference.Kind> = []
         /// What the running lookup was started for.
         private var pendingReferences: [MentionReference.Kind] = []
-        private var parsedReferences: (text: String, references: [MentionReference])?
+        private var parsedReferences: (text: String, references: [MentionReference], links: [ComposerLink])?
+        let linkSource = ComposerLinkSource()
         private var referenceLookup: Task<Void, Never>?
         /// True inside `makeNSView`/`updateNSView`. Selection and focus
         /// changes made there reach the caller on the next main-queue turn,
@@ -242,6 +262,7 @@ struct MarkdownComposerTextView: NSViewRepresentable {
             self.onCaretChange = onCaretChange
             super.init()
             self.placeholder = placeholder
+            linkSource.onTitlesChange = { [weak self] in self?.restyle() }
         }
 
         override func contentDidReflow() {
@@ -250,24 +271,47 @@ struct MarkdownComposerTextView: NSViewRepresentable {
 
         override func referenceChips(in text: String, caret: NSRange) -> [ComposerReferenceChip] {
             guard !isCommandMode, let referenceResolver, let referencePalette else { return [] }
+            let parsed = parsedChipSources(in: text, directory: referenceResolver.directory)
+            let textTint = ThemeChrome.accentNSColor(isActive: isActive)
             let found = ComposerReferenceChip.chips(
-                for: references(in: text),
+                for: parsed.references,
                 caret: caret,
                 palette: referencePalette,
-                textTint: ThemeChrome.accentNSColor(isActive: isActive),
+                textTint: textTint,
                 directory: referenceResolver.directory,
-                resolution: referenceResolver.cached
+                resolution: referenceResolver.cached,
+                hasFailed: attemptedReferences.contains
             )
             lookUp(found.misses.filter { !attemptedReferences.contains($0) }, with: referenceResolver)
-            return found.chips
+            let finished = parsed.links.filter { !ComposerReferenceChip.isBeingEdited($0.range, selection: caret) }
+            linkSource.want(Set(finished.map(\.target)), after: referenceLookupDelay)
+            let linked = ComposerReferenceChip.chips(
+                for: parsed.links,
+                excluding: parsed.references,
+                caret: caret,
+                palette: referencePalette,
+                textTint: textTint,
+                directory: referenceResolver.directory,
+                artifactTitle: ChatPieceCache.artifactTitles(forTab: referenceResolver.tabID).titles.title,
+                title: linkSource.store.title,
+                hasNoResult: linkSource.store.hasNoResult,
+                icon: linkSource.store.icon
+            )
+            return (found.chips + linked).sorted { $0.range.location < $1.range.location }
         }
 
         /// Parsed once per text, since every caret move asks again.
-        private func references(in text: String) -> [MentionReference] {
-            if let parsedReferences, parsedReferences.text == text { return parsedReferences.references }
-            let references = MentionReference.references(in: text)
-            parsedReferences = (text, references)
-            return references
+        private func parsedChipSources(in text: String, directory: String?) -> (references: [MentionReference], links: [ComposerLink]) {
+            if let parsedReferences, parsedReferences.text == text {
+                return (parsedReferences.references, parsedReferences.links)
+            }
+            var links = linkSource.links(in: text, directory: directory, teamKeys: bareIssueTeamKeys)
+            let mayReference = text.contains { $0 == "@" || $0 == "#" || $0 == "!" }
+            let markup = mayReference || !links.isEmpty ? MentionMarkup.whole(text) : .none
+            links = ComposerLink.outsideCode(links, markup: markup)
+            let references = mayReference ? MentionReference.references(in: text, markup: markup) : []
+            parsedReferences = (text, references, links)
+            return (references, links)
         }
 
         /// Each reference is looked up once per composer, after typing
@@ -281,18 +325,18 @@ struct MarkdownComposerTextView: NSViewRepresentable {
             referenceLookup = Task { [weak self] in
                 try? await Task.sleep(for: delay)
                 guard let self else { return }
-                var found = false
+                var answered = false
                 for kind in kinds where !attemptedReferences.contains(kind) {
                     guard !Task.isCancelled else { break }
-                    let resolution = await resolver.resolve(kind)
+                    _ = await resolver.resolve(kind)
                     // A cancelled lookup can answer nil for want of an answer,
                     // so only a live one marks the reference as tried.
                     guard !Task.isCancelled else { break }
                     attemptedReferences.insert(kind)
-                    if resolution != nil { found = true }
+                    answered = true
                 }
                 if !Task.isCancelled { pendingReferences = [] }
-                if found { restyle() }
+                if answered { restyle() }
             }
         }
 
@@ -378,6 +422,18 @@ final class ComposerNSTextView: MarkdownTextView {
 
     var onPageScroll: ((_ up: Bool) -> Void)?
 
+    /// AppKit rounds the height up to a whole point past the text while the
+    /// composer is between pixels, as it is while its height eases. The text
+    /// would then scroll by the difference and flash its scroller.
+    override func setFrameSize(_ newSize: NSSize) {
+        var size = newSize
+        if let textHeight = textLayoutManager?.usageBoundsForTextContainer.height, let clipView = enclosingScrollView?.contentView {
+            let needed = max(textHeight + textContainerInset.height * 2, clipView.bounds.height)
+            if size.height > needed, size.height - needed <= 1 { size.height = needed }
+        }
+        super.setFrameSize(size)
+    }
+
     override func scrollPageUp(_ sender: Any?) {
         if let onPageScroll { onPageScroll(true) } else { super.scrollPageUp(sender) }
     }
@@ -417,6 +473,8 @@ final class ComposerNSTextView: MarkdownTextView {
         return true
     }
 
+    override var nestsPastedLinks: Bool { false }
+
     /// Images are intercepted before `NSTextView` turns them into an
     /// attachment inside the text storage — the composer's `String` binding
     /// has no way to carry one.
@@ -439,6 +497,43 @@ final class ComposerNSTextView: MarkdownTextView {
     /// Called on Delete with nothing left to delete, so command mode can be
     /// backspaced out of the way the `!` that started it was typed.
     var onDeleteBackwardWhenEmpty: (() -> Void)?
+
+    override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?) -> Bool {
+        chipTransition?.finish()
+        guard super.shouldChangeText(in: affectedCharRange, replacementString: replacementString) else { return false }
+        if let replacementString {
+            chipTransition?.prepare(
+                edit: .init(range: affectedCharRange, replacementLength: (replacementString as NSString).length),
+                replacement: replacementString,
+                in: self
+            )
+        }
+        return true
+    }
+
+    // MARK: - Spelling under titled chips
+
+    override var referenceChips: [ComposerReferenceChip] {
+        didSet {
+            guard referenceChips != oldValue else { return }
+            clearSpellingUnderTitledChips(in: NSRange(location: 0, length: (string as NSString).length))
+        }
+    }
+
+    /// A marker on a titled chip's hidden characters draws as a dot under
+    /// its title.
+    override func setSpellingState(_ value: Int, range: NSRange) {
+        super.setSpellingState(value, range: range)
+        if value != 0 { clearSpellingUnderTitledChips(in: range) }
+    }
+
+    private func clearSpellingUnderTitledChips(in range: NSRange) {
+        let length = (string as NSString).length
+        for chip in referenceChips where chip.title != nil && NSMaxRange(chip.range) <= length {
+            let hidden = NSIntersectionRange(chip.range, range)
+            if hidden.length > 0 { super.setSpellingState(0, range: hidden) }
+        }
+    }
 
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
@@ -580,6 +675,8 @@ extension ComposerAutocompleteHandler {
 final class ScrollableComposerTextView: NSView {
     let composerTextView = ComposerNSTextView()
     private let scrollView = NSScrollView()
+    private let chipTransitionOverlay = ComposerChipTransitionOverlay()
+    private(set) lazy var chipTransition = ComposerChipTransitionController(textView: composerTextView, overlay: chipTransitionOverlay)
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -618,8 +715,13 @@ final class ScrollableComposerTextView: NSView {
         // be asked for by name before a dropped file reaches the overrides.
         composerTextView.registerForDraggedTypes([.fileURL, .png, .tiff, .string])
 
+        let clipView = ComposerClipView()
+        clipView.drawsBackground = false
+        clipView.highestOrigin = { [weak self] in self?.highestScrollOrigin(clipHeight: $0) }
+        clipView.didHoldScroll = { [weak self] in self?.scrollWasHeld(from: $0) }
+        scrollView.contentView = clipView
         scrollView.documentView = composerTextView
-        scrollView.hasVerticalScroller = true
+        scrollView.hasVerticalScroller = false
         scrollView.hasHorizontalScroller = false
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
@@ -634,6 +736,12 @@ final class ScrollableComposerTextView: NSView {
             name: NSView.boundsDidChangeNotification,
             object: scrollView.contentView
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(textDidResize),
+            name: NSView.frameDidChangeNotification,
+            object: composerTextView
+        )
 
         addSubview(scrollView)
         scrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -643,10 +751,39 @@ final class ScrollableComposerTextView: NSView {
             scrollView.topAnchor.constraint(equalTo: topAnchor),
             scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+        addSubview(chipTransitionOverlay)
+        composerTextView.chipTransition = chipTransition
+        chipTransition.wholeTextHeight = { [weak self] in self?.wholeTextHeight }
+        chipTransition.maxHeight = { [weak self] in self?.maxContentHeight ?? .infinity }
     }
 
+    override func layout() {
+        super.layout()
+        if followsCaretUnresized, fitsContent { followsCaretUnresized = false }
+        updateScroller()
+        chipTransitionOverlay.frame = chipTransition.overlayFrame(over: convert(scrollView.contentView.frame, from: scrollView))
+        chipTransition.finishIfScrolledOrResized()
+    }
+
+    private var backingScale: CGFloat?
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        let scale = window?.backingScaleFactor
+        defer { backingScale = scale }
+        guard scale != backingScale else { return }
+        chipTransition.finish()
+    }
+
+    private weak var shownWindow: NSWindow?
+
+    /// SwiftUI can re-add the composer to a container in the same window,
+    /// which reaches here and `viewDidChangeBackingProperties` with nothing
+    /// changed, so only a new window or scale ends a chip transition.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if window !== shownWindow { chipTransition.finish() }
+        shownWindow = window
         NotificationCenter.default.removeObserver(self, name: NSWindow.didResizeNotification, object: nil)
         guard let window else { return }
         NotificationCenter.default.addObserver(
@@ -662,8 +799,15 @@ final class ScrollableComposerTextView: NSView {
     }
 
     @objc private func clipViewDidScroll(_ notification: Notification) {
+        chipTransition.finishIfScrolledOrResized()
         guard composerTextView.markdownMetrics != nil else { return }
         composerTextView.setNeedsDisplay(composerTextView.visibleRect)
+    }
+
+    /// The text can lay out after this view has, so `updateScroller` needs
+    /// another turn.
+    @objc private func textDidResize(_ notification: Notification) {
+        needsLayout = true
     }
 
     func setVerticalInset(_ inset: CGFloat) {
@@ -716,6 +860,142 @@ final class ScrollableComposerTextView: NSView {
         return NSRange(location: 0, length: end)
     }
 
+    private var maxContentHeight: CGFloat {
+        let font = composerTextView.bodyFont ?? composerTextView.font ?? .systemFont(ofSize: NSFont.systemFontSize)
+        let insets = composerTextView.textContainerInset.height * 2
+        return max(
+            font.boundingRectForFont.height * MarkdownComposerTextView.maxLines + insets,
+            (window?.frame.height ?? 0) / 3
+        )
+    }
+
+    /// How far the text may scroll while the composer is shorter than its
+    /// text needs. AppKit scrolls to the caret as soon as a line is added,
+    /// before SwiftUI resizes the composer to fit it. Nil leaves the scroll
+    /// to AppKit.
+    private func highestScrollOrigin(clipHeight: CGFloat) -> CGFloat? {
+        guard !followsCaretUnresized else { return nil }
+        let settled = contentHeight(forWidth: bounds.width)
+        guard clipHeight < settled - Self.heightTolerance else { return nil }
+        return settled < maxContentHeight ? 0 : max(0, composerTextView.frame.height - settled)
+    }
+
+    private static let heightTolerance: CGFloat = 0.5
+
+    /// The text grows before the composer does. A scroller shown in between
+    /// flashes, and one that takes up width rewraps the text, so the scroller
+    /// waits until the composer is as tall as it will get.
+    private func updateScroller() {
+        guard fitsContent || followsCaretUnresized else { return }
+        hideNarrowingScroller()
+        let scrolls = laidOutTextHeight > bounds.height + Self.heightTolerance
+        if scrollView.hasVerticalScroller != scrolls { scrollView.hasVerticalScroller = scrolls }
+    }
+
+    /// What `hideNarrowingScroller` last ran for. The chips leave out their
+    /// title limits, which hiding the scroller can change.
+    private struct UnnarrowedText: Equatable {
+        let measurement: MeasurementKey?
+        let textVersion: Int
+        let chips: [ComposerChipTransition.Chip]
+    }
+
+    private var unnarrowedText: UnnarrowedText?
+
+    /// A scroller that takes up width can rewrap text the composer would
+    /// otherwise fit, and then the taller text keeps the scroller. Once per
+    /// edit, chip change and width, since hiding it relays the text out.
+    private func hideNarrowingScroller() {
+        guard contentHeight(forWidth: bounds.width) < maxContentHeight else {
+            unnarrowedText = nil
+            return
+        }
+        guard scrollView.hasVerticalScroller, scrollView.contentView.frame.width < bounds.width - Self.heightTolerance else { return }
+        let text = UnnarrowedText(
+            measurement: cachedKey,
+            textVersion: composerTextView.textVersion,
+            chips: composerTextView.referenceChips.map { .init(range: $0.range, title: $0.title, titleWidthLimit: nil, brand: $0.brand) }
+        )
+        guard text != unnarrowedText else { return }
+        unnarrowedText = text
+        scrollView.hasVerticalScroller = false
+        scrollView.tile()
+        if let layoutManager = composerTextView.textLayoutManager { layoutManager.ensureLayout(for: layoutManager.documentRange) }
+    }
+
+    /// The text view's own frame shrinks to this a turn after the text does.
+    private var laidOutTextHeight: CGFloat {
+        let usage = composerTextView.textLayoutManager?.usageBoundsForTextContainer.height ?? 0
+        return usage + composerTextView.textContainerInset.height * 2
+    }
+
+    /// Fires on the main queue.
+    var resizeCheckScheduler: any TimeoutScheduler = DispatchTimeoutScheduler(queue: .main)
+    static let resizeCheckInterval: Duration = .milliseconds(50)
+    /// Two, so a stalled main thread can't use up the wait before SwiftUI
+    /// has had a turn.
+    static let resizeChecksBeforeGivingUp = 2
+
+    /// Set when the composer never grew to fit its text, which lets the text
+    /// scroll to a caret the held scroll would leave hidden.
+    private var followsCaretUnresized = false
+    private var isCheckingResize = false
+    /// Whether a scroll held since the last check was to the selection. A
+    /// taller window holds one the user made, which may be far from it.
+    private var heldScrollToSelection = false
+
+    /// The height the composer rests at, or nil when that doesn't show all
+    /// of its text.
+    private var wholeTextHeight: CGFloat? {
+        let height = contentHeight(forWidth: bounds.width)
+        return height < maxContentHeight ? height : nil
+    }
+
+    private var fitsContent: Bool {
+        bounds.height >= contentHeight(forWidth: bounds.width) - Self.heightTolerance
+    }
+
+    private func scrollWasHeld(from proposedBounds: NSRect) {
+        guard !fitsContent else { return }
+        if !heldScrollToSelection { heldScrollToSelection = showsSelection(in: proposedBounds) }
+        guard !isCheckingResize else { return }
+        isCheckingResize = true
+        checkResize(remaining: Self.resizeChecksBeforeGivingUp)
+    }
+
+    private func showsSelection(in rect: NSRect) -> Bool {
+        guard let layoutManager = composerTextView.textLayoutManager,
+              let selection = layoutManager.textSelections.first?.textRanges.first
+        else { return true }
+        let shown = rect.offsetBy(dx: 0, dy: -composerTextView.textContainerOrigin.y).insetBy(dx: 0, dy: -1)
+        var showsAll = true
+        // Stops at the first line out of view, since going on would lay out
+        // all of a long selection.
+        layoutManager.enumerateTextSegments(in: selection, type: .selection, options: .rangeNotRequired) { _, segment, _, _ in
+            showsAll = segment.minY >= shown.minY && segment.maxY <= shown.maxY
+            return showsAll
+        }
+        return showsAll
+    }
+
+    private func checkResize(remaining: Int) {
+        _ = resizeCheckScheduler.schedule(after: Self.resizeCheckInterval) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if remaining > 1, !self.fitsContent { return self.checkResize(remaining: remaining - 1) }
+                self.isCheckingResize = false
+                if !self.fitsContent {
+                    self.followsCaretUnresized = true
+                    self.updateScroller()
+                }
+                if self.heldScrollToSelection {
+                    self.heldScrollToSelection = false
+                    self.composerTextView.scrollRangeToVisible(self.composerTextView.selectedRange())
+                }
+            }
+        }
+    }
+
     /// The height for `width`, clamped between `minLines` and `maxHeight`.
     ///
     /// `NSLayoutManager.usedRect` only reflects wrapping done at the text
@@ -730,7 +1010,7 @@ final class ScrollableComposerTextView: NSView {
         let inset = composerTextView.textContainerInset
         let insets = inset.height * 2
         let minHeight = lineHeight * MarkdownComposerTextView.minLines + insets
-        let maxHeight = max(lineHeight * MarkdownComposerTextView.maxLines + insets, (window?.frame.height ?? 0) / 3)
+        let maxHeight = maxContentHeight
 
         guard let storage = composerTextView.textStorage else { return minHeight }
 
@@ -740,6 +1020,7 @@ final class ScrollableComposerTextView: NSView {
         if measuringLayoutManager.textContainers.isEmpty {
             measuringLayoutManager.addTextContainer(measuringContainer)
             measuringStorage.addLayoutManager(measuringLayoutManager)
+            measuringLayoutManager.delegate = self
             measuringContainer.lineFragmentPadding =
                 composerTextView.textContainer?.lineFragmentPadding ?? 0
         }
@@ -759,5 +1040,26 @@ final class ScrollableComposerTextView: NSView {
         cachedKey = key
         cachedHeight = height
         return height
+    }
+}
+
+extension ScrollableComposerTextView: NSLayoutManagerDelegate {
+    func layoutManager(_ layoutManager: NSLayoutManager, shouldBreakLineByWordBeforeCharacterAt charIndex: Int) -> Bool {
+        composerTextView.mayBreakLine(before: charIndex)
+    }
+}
+
+private final class ComposerClipView: NSClipView {
+    var highestOrigin: ((_ clipHeight: CGFloat) -> CGFloat?)?
+    var didHoldScroll: ((_ proposedBounds: NSRect) -> Void)?
+
+    override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
+        var bounds = super.constrainBoundsRect(proposedBounds)
+        if bounds.minY > 0, let highest = highestOrigin?(bounds.height), highest < bounds.minY {
+            let proposed = bounds
+            bounds.origin.y = highest
+            didHoldScroll?(proposed)
+        }
+        return bounds
     }
 }

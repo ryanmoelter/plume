@@ -269,6 +269,26 @@ struct InfoPaneFactsTests {
         #expect(facts(enabled: true, configured: true).collapsedSections.isEmpty)
     }
 
+    @Test func linksReplaceBothSectionsOnlyWhenBothWouldShow() {
+        var facts = InfoPaneFacts(tabID: UUID(), canPinPullRequests: true)
+        #expect(facts.sections == [.pullRequests])
+        facts.linear = .init(main: [], mentioned: [])
+        #expect(facts.sections == [.links])
+        #expect(facts.collapsedSections.isEmpty)
+        facts.canPinPullRequests = false
+        #expect(facts.sections == [.linearIssues])
+    }
+
+    @Test func collapsedFormMarksLinksForEitherHalf() {
+        let issues = InfoPaneFacts.linearIssues(links: [link("PLUME-1")], state: { _ in nil })
+        var facts = InfoPaneFacts(tabID: UUID(), canPinPullRequests: true, linear: .init(main: issues, mentioned: []))
+        #expect(facts.collapsedSections == [.links])
+        facts.linear = .init(main: [], mentioned: [])
+        let open = PullRequest(number: 7, state: .open, isDraft: false)
+        facts.pullRequest = .init(state: .pullRequest(open), checkRollup: .success)
+        #expect(facts.collapsedSections == [.links])
+    }
+
     @Test func collapsedFormMarksLinearOnlyWithWorkingIssues() {
         let issues = InfoPaneFacts.linearIssues(links: [link("PLUME-1")], state: { _ in nil })
         let facts = InfoPaneFacts(tabID: UUID(), linear: .init(main: issues, mentioned: []))

@@ -54,13 +54,14 @@ struct TaskCommands {
     /// The Review lab, carried here because a `Commands` body re-evaluates
     /// for a changed focused value and never for a changed `@Observable`.
     let isReviewEnabled: Bool
+    let isIssuesEnabled: Bool
     /// The Web tabs lab.
     let isWebTabsEnabled: Bool
     let promptOpenPullRequest: () -> Void
     /// Nil unless the selected tab shows a pull request.
     let showPullRequestMode: ((ReviewMode) -> Void)?
     /// Nil where tabs can't be added.
-    let openMarkdownFile: (() -> Void)?
+    let openFile: (() -> Void)?
     /// Nil unless the selected tab is a markdown tab that needs saving.
     let saveSelectedTab: (() -> Void)?
 }
@@ -70,7 +71,7 @@ struct TaskCommandsKey: FocusedValueKey {
 }
 
 /// Send-now in the focused chat tab's composer. Nil unless that tab is a
-/// headless one with something to send.
+/// headless one that supports Send Now and has something to send.
 struct SendNowActionKey: FocusedValueKey {
     typealias Value = () -> Void
 }
@@ -230,10 +231,10 @@ struct PlumeCommands: Commands {
 
             Divider()
 
-            Button("Open…") { task?.openMarkdownFile?() }
+            Button("Open…") { task?.openFile?() }
                 .keyboardShortcut(PlumeShortcuts.open)
                 .plumeID(AccessibilityID.openMarkdownCommand)
-                .disabled(task?.openMarkdownFile == nil)
+                .disabled(task?.openFile == nil)
         }
 
         // A terminal keeps these chords; see `PlumeShortcuts`.
@@ -355,6 +356,14 @@ struct PlumeCommands: Commands {
                 .keyboardShortcut(shortcut(for: .nextProvider))
                 .plumeID(AccessibilityID.nextProviderCommand)
                 .disabled(modelCycle?.nextProvider == nil)
+
+            if task?.isIssuesEnabled == true {
+                Button("New Issues Tab") {
+                    guard AppSettings.shared.labsIssuesEnabled else { return }
+                    task?.addTab?(.issueQueue)
+                }
+                .plumeID("new-issues-tab-command")
+            }
 
             if task?.isWebTabsEnabled == true {
                 Divider()

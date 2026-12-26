@@ -46,6 +46,8 @@ Then add a section at the top of `CHANGELOG.md` headed `## <MARKETING_VERSION> (
 
 Cover only this release. The update window shows every section a user skipped, so there is no recap of earlier releases. A stable release that follows betas covers the whole release, because a stable install never sees the beta sections.
 
+If macOS gained SF Symbols since the last release, run `scripts/update-symbol-names.sh` on the newest macOS available and commit `Plume/Resources/Symbols/symbol-names.txt`. It holds the names the sidebar's icon name field suggests. Minor macOS releases add symbols too. The app hides the names that the running macOS can't draw, so a list newer than a user's Mac is safe.
+
 ### 2. Build, test, install
 
 Merge to `main` first — see the note above the steps. The Release build and everything after it happen on `main`, so the tag names a commit that stays reachable.
@@ -53,7 +55,8 @@ Merge to `main` first — see the note above the steps. The Release build and ev
 ```
 git checkout main && git merge --no-ff ryanm/release-<version>
 xcodebuild -scheme Plume -configuration Release -destination 'platform=macOS' clean build
-xcodebuild -scheme Plume -destination 'platform=macOS' test -only-testing:PlumeTests
+xcodebuild -scheme Plume -destination 'platform=macOS' test -only-testing:PlumeTests \
+  -test-timeouts-enabled YES -default-test-execution-time-allowance 300
 scripts/install-release.sh
 ```
 

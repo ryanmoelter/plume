@@ -23,6 +23,7 @@ struct MentionAutocompleteView: View, ThemedView {
             status: isLoading ? "Searching" : nil,
             row: row
         )
+        .announcesSelection(candidates.indices.contains(selectedIndex) ? Self.label(for: candidates[selectedIndex]) : nil)
         .plumeID(AccessibilityID.composerMentionMenu)
     }
 

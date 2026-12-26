@@ -12,6 +12,12 @@ final class AntigravitySession: AgentSession {
     let itemStore: AntigravityItemStore
     let catalogStore: AntigravityCatalogStore
     let subagentStore: AntigravitySubagentStore
+    let brainBaseDirectory: URL
+
+    nonisolated static var defaultBrainBaseDirectory: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".gemini/antigravity-cli/brain", isDirectory: true)
+    }
 
     @ObservationIgnored var titleContextProvider: ((UUID) -> (transport: AgentTransport, userTaskName: String?)?)?
 
@@ -51,6 +57,7 @@ final class AntigravitySession: AgentSession {
 
     private(set) var queue: [QueuedMessage] = []
     var queuedMessages: [[UserContentBlock]] { queue.map(\.display) }
+    var queuedMessageIDs: [UUID] { queue.map(\.id) }
     private(set) var withdrawnQueuedMessages: [[UserContentBlock]] = []
 
     var mcpServer: PlumeMCPServer?
@@ -63,7 +70,7 @@ final class AntigravitySession: AgentSession {
     private var activeHostsDelivered = false
     private var turnBaselineMessageIDs: Set<String> = []
     @ObservationIgnored var onTurnFinished: ((AgentTurnOutcome) -> Void)?
-    @ObservationIgnored var onHostMessagesReturned: (([HostMessage]) -> Void)?
+    @ObservationIgnored var onHostMessagesReturned: (([HostMessage], HostMessageReturn) -> Void)?
     @ObservationIgnored var onHostMessagesWritten: (([HostMessage]) -> Void)?
     @ObservationIgnored var userMessagePreamble: (() -> HostMessage?)?
 
@@ -73,6 +80,7 @@ final class AntigravitySession: AgentSession {
     func settleSentMessages(against transcript: [ChatMessage]) {}
 
     let supportsPlanApproval = true
+    let supportsSendNow = false
 
     private(set) var latestPlanMarkdown: String?
     private(set) var latestPlanFilePath: String?
@@ -114,6 +122,7 @@ final class AntigravitySession: AgentSession {
 
     @ObservationIgnored private var handshakeTask: Task<Void, Never>?
     @ObservationIgnored private var activePromptTask: Task<Void, Never>?
+    @ObservationIgnored private var brainPlanDiscoveryTask: Task<Void, Never>?
 
     init(
         tabID: UUID,
@@ -121,7 +130,8 @@ final class AntigravitySession: AgentSession {
         client: ACPClient? = nil,
         itemStore: AntigravityItemStore = .shared,
         catalogStore: AntigravityCatalogStore = .shared,
-        subagentStore: AntigravitySubagentStore = .shared
+        subagentStore: AntigravitySubagentStore = .shared,
+        brainBaseDirectory: URL = AntigravitySession.defaultBrainBaseDirectory
     ) {
         let resolvedClient = client ?? ACPClient.makeDefaultClient()
         self.tabID = tabID
@@ -130,6 +140,7 @@ final class AntigravitySession: AgentSession {
         self.itemStore = itemStore
         self.catalogStore = catalogStore
         self.subagentStore = subagentStore
+        self.brainBaseDirectory = brainBaseDirectory
         self.availableModels = catalogStore.models(for: tabID)
         self.availableEfforts = catalogStore.efforts(for: tabID)
         self.availableModes = catalogStore.modes(for: tabID)
@@ -184,7 +195,7 @@ final class AntigravitySession: AgentSession {
         do {
             try client.start(
                 workingDirectory: workingDirectory,
-                environment: ACPCommand.environment(taskID: taskID, tabID: cliTabID ?? tabID)
+                environment: ACPCommand.environment(taskID: taskID, tabID: cliTabID ?? tabID, isSubagent: cliTabID.map { $0 != tabID } ?? false)
             )
         } catch {
             Log.agent.error("Antigravity launch failed: \(error.localizedDescription, privacy: .public)")
@@ -270,6 +281,7 @@ final class AntigravitySession: AgentSession {
 
             sessionID = resolvedID
             onSessionID(resolvedID)
+            scheduleBrainPlanDiscoveryIfNeeded(for: resolvedID)
 
             if !workingDirectory.isEmpty {
                 TabDirectoryStore.shared.setDirectory(workingDirectory, forTab: tabID)
@@ -390,6 +402,8 @@ final class AntigravitySession: AgentSession {
                     if case .server = failure {
                         itemStore.discardReplayAndClear(tabID: tabID)
                         subagentStore.discardReplayAndClear(tabID: tabID)
+                        latestPlanMarkdown = nil
+                        latestPlanFilePath = nil
                         Log.agent.error("Antigravity session/load failed (\(failure.localizedDescription, privacy: .public)); falling back to session/new")
                     } else {
                         itemStore.restoreReplay(tabID: tabID)
@@ -418,11 +432,15 @@ final class AntigravitySession: AgentSession {
                     guard case .server = failure else { throw failure }
                     itemStore.discardReplayAndClear(tabID: tabID)
                     subagentStore.discardReplayAndClear(tabID: tabID)
+                    latestPlanMarkdown = nil
+                    latestPlanFilePath = nil
                     Log.agent.error("Antigravity session/resume failed (\(failure.localizedDescription, privacy: .public)); falling back to session/new")
                 }
             } else {
                 itemStore.discardReplayAndClear(tabID: tabID)
                 subagentStore.discardReplayAndClear(tabID: tabID)
+                latestPlanMarkdown = nil
+                latestPlanFilePath = nil
             }
         }
 
@@ -450,6 +468,8 @@ final class AntigravitySession: AgentSession {
         handshakeTask = nil
         activePromptTask?.cancel()
         activePromptTask = nil
+        brainPlanDiscoveryTask?.cancel()
+        brainPlanDiscoveryTask = nil
         promptSequence += 1
 
         mcpServer?.cancelAllCalls()
@@ -519,7 +539,7 @@ final class AntigravitySession: AgentSession {
     }
 
     @discardableResult
-    func removeQueuedMessage(at index: Int) -> [UserContentBlock]? {
+    func removeQueuedMessage(at index: Int, _ reason: HostMessageReturn) -> [UserContentBlock]? {
         guard queue.indices.contains(index) else { return nil }
         let removed = queue.remove(at: index)
         if queue.isEmpty {
@@ -528,8 +548,21 @@ final class AntigravitySession: AgentSession {
         }
         withdrawnQueuedMessages.append(removed.display)
         if !isWorking, !hasPendingParentBrief { workingSince = nil }
-        if !removed.parts.hosts.isEmpty { onHostMessagesReturned?(removed.parts.hosts) }
+        if !removed.parts.hosts.isEmpty { onHostMessagesReturned?(removed.parts.hosts, reason) }
         return removed.parts.userBlocks
+    }
+
+    /// Changes the queued host messages, dropping those `rewrite` returns nil
+    /// for. One left unable to start a turn goes back to the host.
+    func rewriteUnreadHostMessages(_ rewrite: (HostMessage) -> HostMessage?) {
+        let held = queue.rewriteHostMessages(rewrite)
+        if !held.isEmpty { onHostMessagesReturned?(held, .undelivered) }
+    }
+
+    /// The user stopped the agent, so nothing they didn't ask for may run next.
+    private func returnUnaskedMessages() {
+        let unasked = queue.takeUnasked()
+        if !unasked.isEmpty { onHostMessagesReturned?(unasked, .undelivered) }
     }
 
     func canEditQueuedMessage(at index: Int) -> Bool {
@@ -565,8 +598,9 @@ final class AntigravitySession: AgentSession {
         if turn.userBlocks != nil, let preamble = userMessagePreamble?() {
             turn.preamble = [preamble]
         }
-        if turn.display.hasContent {
-            itemStore.recordUserMessage(tabID: tabID, blocks: turn.display)
+        let shown = turn.transcriptBlocks
+        if shown.hasContent {
+            itemStore.recordUserMessage(tabID: tabID, blocks: shown)
         }
         if turn.userBlocks != nil {
             recordFallbackTitleIfNeeded(from: turn.display.plainText)
@@ -632,9 +666,9 @@ final class AntigravitySession: AgentSession {
 
         let stopReason = response.stopReason ?? "end_turn"
         let reply = lastAssistantReplySinceTurnStart()
-        let userTurnFollows = stopReason == "cancelled"
+        let askedTurnFollows = stopReason == "cancelled"
             && (sendsQueueAsOneTurn || hasPendingPlanFeedback)
-            && queue.contains { $0.parts.userBlocks != nil }
+            && queue.contains(where: \.parts.areAskedFor)
         let outcome: AgentTurnOutcome
         switch stopReason {
         case "end_turn":
@@ -642,7 +676,7 @@ final class AntigravitySession: AgentSession {
                 text: reply.text,
                 isError: false,
                 wasInterrupted: false,
-                userTurnFollows: false,
+                askedTurnFollows: false,
                 replyID: reply.id
             )
             StatusEngine.shared.setStatus(.awaitingReply, taskID: taskID, tabID: tabID)
@@ -654,7 +688,7 @@ final class AntigravitySession: AgentSession {
                 text: reply.text,
                 isError: false,
                 wasInterrupted: true,
-                userTurnFollows: userTurnFollows,
+                askedTurnFollows: askedTurnFollows,
                 replyID: reply.id
             )
             StatusEngine.shared.setStatus(.interrupted, taskID: taskID, tabID: tabID)
@@ -664,6 +698,7 @@ final class AntigravitySession: AgentSession {
                 flushQueue()
             } else {
                 queuePaused = true
+                returnUnaskedMessages()
             }
         case "error":
             let errorText = response.errorMessage ?? "Antigravity stopped with an error."
@@ -672,7 +707,7 @@ final class AntigravitySession: AgentSession {
                 text: errorText,
                 isError: true,
                 wasInterrupted: false,
-                userTurnFollows: false,
+                askedTurnFollows: false,
                 replyID: nil
             )
             queuePaused = true
@@ -683,7 +718,7 @@ final class AntigravitySession: AgentSession {
                 text: reply.text,
                 isError: false,
                 wasInterrupted: false,
-                userTurnFollows: false,
+                askedTurnFollows: false,
                 replyID: reply.id
             )
             queuePaused = true
@@ -708,6 +743,7 @@ final class AntigravitySession: AgentSession {
         if isCancellation {
             text = reply.text
             StatusEngine.shared.setStatus(.interrupted, taskID: taskID, tabID: tabID)
+            returnUnaskedMessages()
         } else {
             let message = errorMessage(error)
             lastError = message
@@ -722,7 +758,7 @@ final class AntigravitySession: AgentSession {
             activeHostsDelivered = false
             turnBaselineMessageIDs = []
             if !undelivered.isEmpty {
-                onHostMessagesReturned?(undelivered)
+                onHostMessagesReturned?(undelivered, .undelivered)
             }
             onTurnFinished?(AgentTurnOutcome(
                 text: text,
@@ -731,7 +767,7 @@ final class AntigravitySession: AgentSession {
                 isHostDriven: false,
                 isParentDriven: false,
                 exitedMidTurn: false,
-                userTurnFollows: false,
+                askedTurnFollows: false,
                 replyID: isCancellation ? reply.id : nil
             ))
             return
@@ -741,7 +777,7 @@ final class AntigravitySession: AgentSession {
             text: text,
             isError: !isCancellation,
             wasInterrupted: isCancellation,
-            userTurnFollows: false,
+            askedTurnFollows: false,
             replyID: isCancellation ? reply.id : nil
         )
         onTurnFinished?(outcome)
@@ -1235,6 +1271,10 @@ final class AntigravitySession: AgentSession {
         case "tool_call",
              "tool_call_update":
             itemStore.applySessionUpdate(tabID: tabID, update: update)
+            if let detectedPlanPath = itemStore.planFilePath(forTab: tabID),
+               detectedPlanPath != latestPlanFilePath {
+                latestPlanFilePath = detectedPlanPath
+            }
             subagentStore.receiveToolCall(tabID: tabID, update: update)
 
         case "available_commands_update":
@@ -1453,6 +1493,8 @@ final class AntigravitySession: AgentSession {
         handshakeTask = nil
         activePromptTask?.cancel()
         activePromptTask = nil
+        brainPlanDiscoveryTask?.cancel()
+        brainPlanDiscoveryTask = nil
         promptSequence += 1
 
         mcpServer?.cancelAllCalls()
@@ -1500,7 +1542,7 @@ final class AntigravitySession: AgentSession {
                 isHostDriven: true,
                 isParentDriven: activeHosts.contains(where: \.isFromParent),
                 exitedMidTurn: true,
-                userTurnFollows: false,
+                askedTurnFollows: false,
                 replyID: nil
             )
             activeHosts = []
@@ -1546,7 +1588,7 @@ final class AntigravitySession: AgentSession {
         text: String?,
         isError: Bool,
         wasInterrupted: Bool,
-        userTurnFollows: Bool,
+        askedTurnFollows: Bool,
         replyID: String?
     ) -> AgentTurnOutcome {
         let hasText = text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
@@ -1557,7 +1599,7 @@ final class AntigravitySession: AgentSession {
             isHostDriven: !activeHosts.isEmpty,
             isParentDriven: activeHosts.contains(where: \.isFromParent),
             exitedMidTurn: false,
-            userTurnFollows: userTurnFollows,
+            askedTurnFollows: askedTurnFollows,
             replyID: (!isError && hasText) ? replyID : nil
         )
         activeHosts = []
@@ -1590,11 +1632,94 @@ final class AntigravitySession: AgentSession {
             }
         }
         if !returned.isEmpty {
-            onHostMessagesReturned?(returned)
+            onHostMessagesReturned?(returned, .undelivered)
         }
     }
 
     // MARK: - Helpers
+
+    private func scheduleBrainPlanDiscoveryIfNeeded(for sessionID: String) {
+        guard latestPlanFilePath == nil, itemStore.planFilePath(forTab: tabID) == nil else {
+            return
+        }
+        brainPlanDiscoveryTask?.cancel()
+        let baseDirectory = brainBaseDirectory
+        brainPlanDiscoveryTask = Task { [weak self] in
+            let discovered = await Task.detached(priority: .utility) {
+                Self.discoverBrainPlanFile(sessionID: sessionID, in: baseDirectory)
+            }.value
+            guard let self, !Task.isCancelled, !self.hasExited, self.sessionID == sessionID else {
+                return
+            }
+            self.brainPlanDiscoveryTask = nil
+            guard let discovered else { return }
+            guard self.latestPlanFilePath == nil,
+                  self.itemStore.planFilePath(forTab: self.tabID) == nil
+            else { return }
+            self.latestPlanFilePath = discovered
+            self.itemStore.setPlanFilePathIfUnset(discovered, forTab: self.tabID)
+        }
+    }
+
+    /// Scans `<brainBaseDirectory>/<sessionID>/` for a plan markdown artifact.
+    /// Runs off the main actor. Ignores subdirectories (`scratch/`, `.system_generated/`),
+    /// hidden files, non-`.md` files, and `walkthrough.md`. Prefers filenames containing
+    /// `"plan"` (case-insensitive), breaking ties by most recent modification date.
+    nonisolated static func discoverBrainPlanFile(
+        sessionID: String,
+        in brainBaseDirectory: URL
+    ) -> String? {
+        let trimmed = sessionID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed != ".",
+              trimmed != "..",
+              !trimmed.contains("/"),
+              !trimmed.contains("\\")
+        else { return nil }
+
+        let sessionDirectory = brainBaseDirectory.appendingPathComponent(trimmed, isDirectory: true)
+        guard let urls = try? FileManager.default.contentsOfDirectory(
+            at: sessionDirectory,
+            includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else { return nil }
+
+        struct Candidate {
+            let path: String
+            let fileName: String
+            let hasPlanName: Bool
+            let modifiedAt: Date
+        }
+
+        let candidates: [Candidate] = urls.compactMap { url in
+            let fileName = url.lastPathComponent
+            guard !fileName.isEmpty, !fileName.hasPrefix(".") else { return nil }
+            let lowered = fileName.lowercased()
+            guard lowered.hasSuffix(".md"), lowered != "walkthrough.md" else { return nil }
+            guard let values = try? url.resourceValues(
+                forKeys: [.isRegularFileKey, .isDirectoryKey, .contentModificationDateKey]
+            ),
+                  values.isDirectory != true,
+                  values.isRegularFile == true
+            else { return nil }
+            return Candidate(
+                path: url.path,
+                fileName: fileName,
+                hasPlanName: lowered.contains("plan"),
+                modifiedAt: values.contentModificationDate ?? .distantPast
+            )
+        }
+
+        return candidates.max { lhs, rhs in
+            if lhs.hasPlanName != rhs.hasPlanName {
+                return !lhs.hasPlanName && rhs.hasPlanName
+            }
+            if lhs.modifiedAt != rhs.modifiedAt {
+                return lhs.modifiedAt < rhs.modifiedAt
+            }
+            return lhs.fileName > rhs.fileName
+        }?.path
+    }
 
     private func recordFallbackTitleIfNeeded(from text: String) {
         guard TitleStore.shared.title(forTab: tabID) == nil else { return }

@@ -27,6 +27,13 @@ struct StatusSymbolTests {
         #expect(Set(names).count == names.count, "\(names)")
     }
 
+    @Test func aQuotaAlertHasItsOwnGlyph() {
+        let name = InjectedContent.sideSessionEvent(.init(kind: .quotaAlert, text: "")).markerSymbol
+        #expect(NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil)
+        #expect(!StatusSymbol.allCases.map(\.name).contains(name))
+        #expect(!name.hasPrefix("gauge"))
+    }
+
     /// Some symbols are strokes with nothing to fill, so `filled` returns them
     /// unchanged rather than naming a symbol that does not exist — which would
     /// draw nothing at all.

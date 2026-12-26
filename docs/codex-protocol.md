@@ -64,6 +64,27 @@ A turn is `turn/start`, ended by a `turn/completed` notification.
 `turn/interrupt` is a request, never a signal. `turn/steer` amends a turn
 already in flight, which stream-json has no equivalent of.
 
+A turn that fails sends `error` with `willRetry: false`, then its
+`turn/completed` with status `failed`. The turn is still active in between, and
+Codex adds a `turn/start` that arrives then to it and answers with its ID. So
+`CodexSession` keeps the tab working until the completion. If none comes within
+10 seconds, the session ends the turn itself and ignores a later completion.
+Codex also sends a final `error` for a request it rejected, such as a
+`thread/compact/start`. That one carries an ID that is no turn's, and no
+`turn/completed` follows. This order was read from the source of codex-cli
+0.177, not measured.
+
+Codex reads a steered message in the turn's next model request. If the turn has
+no further request to make, the message causes one, and that reply becomes the
+turn's last `agentMessage`. So `CodexSession.steerAfterToolCall` steers a quota
+alert only while a tool item that Codex runs itself is open
+(`CodexItemStore.isLocalToolCall`), and otherwise keeps it until a tool item
+opens or the turn ends. The tool item can still close before Codex reads the
+alert. If the alert's `userMessage` item then comes after a finished
+`agentMessage` with no tool item between them, the session keeps the earlier
+reply as the turn's report. That order was read from recorded items, not
+measured against a live app-server.
+
 ## What the server asks the client
 
 Server requests are the `can_use_tool` analogue, and every one of them **must
@@ -111,14 +132,90 @@ Plume also registers `plume_start_session`, `plume_dismiss_task`,
 `plume_send_message` from this set and can address their own parent. See [Child sessions](child-sessions.md)
 for launch settings, approvals, cards and reports.
 
+### Messaging and quota tools
+
+Codex's Workspace and Read Only sandboxes block the `plume` command's socket, so
+Plume registers four more tools that do what the blocked commands do.
+`CodexAgentTools` parses the call, and `CLICommandHandler` does the work.
+
+| Tool | Command | Arguments |
+|---|---|---|
+| `plume_list_agents` | `plume agent list` | none |
+| `plume_message_agent` | `plume agent message` | `to`, `text`, `quiet` |
+| `plume_watch_quota` | `plume quota watch` | `at` (whole percentages), `quiet` |
+| `plume_unwatch_quota` | `plume quota unwatch` | none |
+
+The caller is always the tab the thread belongs to. No argument names it.
+
+**Only a message can ask the user.** Listing agents, watching the quota and
+ending the watch always run, in every profile, policy and plan mode.
+`CodexAgentTools.messageGate` decides for a message, from the sender's settings:
+
+| Sender | Message |
+|---|---|
+| Full Access, `approvalPolicy` `on-request`, `never` or granular | sent |
+| Full Access, any other policy | card |
+| Any other profile, policy `never`, or granular with `sandbox_approval` off | refused |
+| Workspace, not in plan mode, `approvalsReviewer` `auto_review`, policy `on-request` or granular with `sandbox_approval` on | sent, unless the recipient has more access |
+| Anything else: Read Only, a custom profile, plan mode, policy `untrusted`, reviewer `user` or unknown | card |
+
+- **Codex does not review these messages.** Its automatic reviewer never sees a
+  client's dynamic tools. Plume reads `approvalsReviewer` only as the user's
+  choice not to approve each action, and never sets it. To be asked about every
+  message from Workspace, the user sets `approvals_reviewer = "user"` in Codex's
+  configuration.
+- **The stricter settings win.** The gate judges the running turn's settings and
+  the selected ones.
+- **Running settings belong to one turn.** `CodexSession.TurnSettings` holds what
+  a `turn/start` asked for together with the turn ID Codex answered it with, and
+  a tool call is judged by them only if its own `turnId` matches. They don't
+  count if Codex had named that turn before Plume sent the start: the start was
+  then added to a turn that runs under other settings. For every other turn, and
+  until the answer arrives, the running settings are unknown, so a message asks,
+  or is refused under policy `never`.
+- **The answer normally comes first.** In 8 turns measured on codex-cli 0.177.4,
+  it arrived 0.5 to 17 ms before `turn/started`, and the model's first output
+  came more than a second later. A tool call handled before the answer would show
+  a card.
+- **One case is not detected.** If another client's turn starts after Plume wrote
+  its `turn/start` and Codex adds Plume's input to that turn, the answer names
+  it, and nothing in the protocol tells it from a new turn.
+- **The policy and the reviewer** come from the `thread/start` or `thread/resume`
+  response, then from each `thread/settings/updated`. A missing value asks.
+- **A recipient with more access brings the card back**, with a sentence that
+  says why. `RecipientAccess` takes the least restricted of the modes the
+  recipient runs in, has selected and would relaunch in. Claude Code's bypass and
+  Codex's Full Access count as more access. An Antigravity agent, a custom Codex
+  profile and a mode Plume doesn't recognize count as unknown, and ask too.
+- **Plume sends in the same step as the check**, so the recipient can't change in
+  between. It can still change mode while the message waits in its queue.
+
+The recipient's own permissions are what limit it. The note only tells it that
+the text is another agent's and gives no permission.
+
+The card names the recipient and shows the whole message. The message goes to
+that agent even if its name changes before the user answers. If the message can
+reach nobody, the call fails at once without a card: no single open agent
+matches, the agent runs in a terminal or has no conversation to resume, or the
+sender named itself. Policy `never` still refuses first.
+
+A denied message returns "The user declined to send this message." If the user
+typed a reason, "The user's reason: <reason>" follows. The child-session tools do
+the same.
+
+A Plume subagent gets only the list and message tools. Both act as the agent that
+started it, as its `plume` commands do.
+
+### Dispatch
+
 Codex asks for each tool through `item/tool/call`. Plume checks the root
 thread and active turn before dispatching. An unknown tool or invalid
 arguments produce a failed tool result. Native subagent threads and
 remote-control attachments do not run Plume's tool.
 
 Codex stores the registration with its thread. Resuming a thread created
-with the tool keeps it available. The 0.153.4 protocol only accepts dynamic
-tool definitions on `thread/start`. A thread created without the tool cannot
+with the tool keeps it available. The protocol only accepts dynamic tool
+definitions on `thread/start`, still true in 0.177.4. A thread created without the tool cannot
 gain it through `thread/resume`.
 
 ## History

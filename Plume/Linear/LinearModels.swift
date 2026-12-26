@@ -13,6 +13,13 @@ nonisolated enum LinearStateType: Sendable, Equatable, Hashable, Codable {
     case duplicate
     case other(String)
 
+    var isFinished: Bool {
+        switch self {
+        case .completed, .canceled, .duplicate: true
+        case .triage, .backlog, .unstarted, .started, .other: false
+        }
+    }
+
     init(rawValue: String) {
         switch rawValue.lowercased() {
         case "triage": self = .triage
@@ -136,6 +143,8 @@ nonisolated struct LinearAccount: Sendable, Equatable, Hashable, Codable, Identi
     /// The workspace's URL slug, `plume-term` in `linear.app/plume-term/…`.
     let urlKey: String
     let viewerName: String
+    /// Accounts saved before Plume requested the viewer ID acquire it on the next key change.
+    var viewerID: String? = nil
 
     var id: String { orgID }
 }
@@ -324,6 +333,8 @@ nonisolated enum LinearLinkSource: Sendable, Equatable, Hashable, Comparable {
     case branch
     case promoted
     case agentStarted
+    /// Named by a pull request the info pane shows.
+    case pullRequest
     case agent
     /// Named in the conversation's prose, by URL or by identifier.
     case conversation

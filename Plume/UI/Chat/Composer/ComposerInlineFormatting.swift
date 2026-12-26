@@ -195,7 +195,17 @@ nonisolated enum ComposerInlineFormatting {
     /// Pasting a URL over selected text links the text to it, with the caret
     /// after the link. Nil when the paste is not a lone URL, the selection
     /// spans lines or is itself a URL, or it touches code.
-    static func pasteLink(_ pasted: String, in text: String, selection: NSRange) -> ComposerMarkdownEditing.Result? {
+    ///
+    /// Unless `nestsInLinks`, a selection of a link's whole label gives that
+    /// link the new target, and any other selection that touches a link's
+    /// text is nil. A whole image can still be linked, since a link may hold
+    /// one.
+    static func pasteLink(
+        _ pasted: String,
+        in text: String,
+        selection: NSRange,
+        nestsInLinks: Bool = true
+    ) -> ComposerMarkdownEditing.Result? {
         let ns = text as NSString
         guard selection.length > 0, NSMaxRange(selection) <= ns.length else { return nil }
         let url = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -203,11 +213,54 @@ nonisolated enum ComposerInlineFormatting {
         guard isLinkTarget(url), !isLinkTarget(label), !label.contains(where: \.isNewline),
               !touchesCode(selection, in: text)
         else { return nil }
+        if !nestsInLinks {
+            let line = ns.lineRange(for: selection)
+            let lineText = ns.substring(with: line)
+            let selected = NSRange(location: selection.location - line.location, length: selection.length)
+            let links = pasteTargets(in: lineText as NSString)
+            if let link = links.first(where: { $0.label == selected && !$0.isImage }) {
+                let destination = NSRange(location: link.destination.location + line.location, length: link.destination.length)
+                return .init(
+                    text: ns.replacingCharacters(in: destination, with: url),
+                    selection: NSRange(location: line.location + NSMaxRange(link.whole) + (url as NSString).length - destination.length, length: 0)
+                )
+            }
+            let touchesLink = links.contains { link in
+                link.isImage
+                    ? ComposerReferenceChip.isBeingEdited(link.whole, selection: selected)
+                    : NSIntersectionRange(link.whole, selected).length > 0
+            }
+            let touchesBareLink = MarkdownHighlighter.bareLinkRanges(in: lineText)
+                .contains { NSIntersectionRange($0.range, selected).length > 0 }
+            if touchesLink || touchesBareLink { return nil }
+        }
         let link = "[\(label)](\(url))"
         return .init(
             text: ns.replacingCharacters(in: selection, with: link),
             selection: NSRange(location: selection.location + (link as NSString).length, length: 0)
         )
+    }
+
+    /// Wider than what the composer styles as a link: the label may hold code
+    /// or one level of brackets, the destination balanced parentheses, and a
+    /// quoted title may follow it.
+    private static let pasteTargetPattern = try! NSRegularExpression(
+        pattern: #"(!?)\[((?:[^\[\]\\\n]|\\.|\[(?:[^\[\]\\\n]|\\.)*\])+)\]"#
+            + #"\((<(?:[^<>\\\n]|\\.)*>|(?:[^()\s]|\((?:[^()\s]|\([^()\s]*\))*\))+)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'))?\)"#
+    )
+
+    /// The links and images in `line`, outside its code spans.
+    private static func pasteTargets(in line: NSString) -> [MarkdownHighlighter.LinkRange] {
+        let full = NSRange(location: 0, length: line.length)
+        let codeSpans = codePattern.matches(in: line as String, range: full).map(\.range)
+        return pasteTargetPattern.matches(in: line as String, range: full).compactMap { match in
+            let label = match.range(at: 2)
+            let isCode = codeSpans.contains { code in
+                NSIntersectionRange(code, match.range).length > 0 && NSUnionRange(code, label) != label
+            }
+            guard !isCode else { return nil }
+            return .init(whole: match.range, label: label, destination: match.range(at: 3), isImage: match.range(at: 1).length > 0)
+        }
     }
 
     private static func isLinkTarget(_ candidate: String) -> Bool {

@@ -111,6 +111,13 @@ nonisolated enum PullRequestRowContent {
             ?? PullRequestChipContent.open
     }
 
+    /// The glyphs `leadingWithoutChecks` did not take.
+    static func trailingWithChecks(_ pull: PullRequestSummary) -> [PullRequestGlyph] {
+        guard pull.state == .open else { return [] }
+        let leading = leadingWithoutChecks(pull)
+        return openGlyphs(pull).filter { $0 != leading }
+    }
+
     /// Nil for a finished pull request, whose review no longer matters, and
     /// for one nobody was asked to review.
     static func reviewStatus(_ pull: PullRequestSummary) -> String? {
@@ -135,6 +142,11 @@ nonisolated enum PullRequestRowContent {
             reviewStatus(pull),
         ].compactMap { $0 }
         return text + " " + facts.joined(separator: ", ")
+    }
+
+    /// The same over its address, for a line that may truncate the title.
+    static func tooltip(_ pull: PullRequestSummary?, number: Int, forge: ForgeKind?, url: String?) -> String {
+        [tooltip(pull, number: number, forgeName: PullRequestMenuEntries.forgeName(forge)), url].compactMap { $0 }.joined(separator: "\n")
     }
 
     static func stateWord(_ pull: PullRequestSummary) -> String {

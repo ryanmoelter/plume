@@ -235,7 +235,7 @@ struct ImporterTests {
         let url = FileManager.default.temporaryDirectory.appending(path: "ImporterTests-\(UUID().uuidString).md")
         try Data("notes\n".utf8).write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
-        let tab = TaskStore.openMarkdownTab(path: url.path, in: original, context: context)
+        let tab = TaskStore.openFileTab(path: url.path, in: original, context: context)
         let store = MarkdownDocumentStore.shared
         let document = store.document(for: tab.id, path: url.path)
         defer { store.forget(tabID: tab.id) }

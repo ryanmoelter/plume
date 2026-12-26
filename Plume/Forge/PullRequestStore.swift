@@ -134,11 +134,14 @@ final class PullRequestStore {
             // A fixture outlives its row: the lazy `List` releases whatever
             // scrolls out of view, and dropping the seeded state there would
             // blank the row when it came back.
-            if !fixtureDirectories.contains(directory) { states.removeValue(forKey: directory) }
+            if !fixtureDirectories.contains(directory) {
+                states.removeValue(forKey: directory)
+                pullRequestSources.removeValue(forKey: directory)
+            }
 #else
             states.removeValue(forKey: directory)
-#endif
             pullRequestSources.removeValue(forKey: directory)
+#endif
         } else {
             watches[directory] = existing
         }
@@ -346,9 +349,15 @@ final class PullRequestStore {
     /// Force-publishes `state` for `directory` with no network call, for the
     /// DEBUG sidebar fixture catalog. Bypasses `watch(_:)` entirely, so a
     /// fixture directory needs no real git repository underneath it.
-    func seedFixture(directory: String, state: PullRequestFetchState) {
+    func seedFixture(directory: String, state: PullRequestFetchState, branch: String? = nil) {
         fixtureDirectories.insert(directory)
         states[directory] = state
+        if let branch, case .pullRequest(let pullRequest) = state {
+            let forge = ForgeKind.sniffing(originURL: pullRequest.url)
+            pullRequestSources[directory] = PullRequestSource(
+                branch: branch, repository: ForgeIdentity(originURL: pullRequest.url, forge: forge)
+            )
+        }
     }
 #endif
 }
@@ -372,7 +381,7 @@ extension PullRequestStore {
 }
 
 /// The repository a pull request lookup asked.
-nonisolated struct ForgeIdentity: Equatable, Sendable {
+nonisolated struct ForgeIdentity: Hashable, Sendable {
     var originURL: String?
     var forge: ForgeKind
 }

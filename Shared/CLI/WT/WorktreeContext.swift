@@ -172,7 +172,7 @@ nonisolated final class WorktreeContext: WTContext {
         let settings = settingsSource.load().settings(forRepository: layoutRoot)
         let nerdFontMode = settingsSource.nerdFontMode()
         let tabs = PlumeTabOpener(
-            client: SocketPlumeAppClient(socketPath: CLISocket.resolvedPath(environment: environment)),
+            client: SocketPlumeAppClient(socketPath: CLISocket.resolvedPath(environment: environment), console: console),
             environment: environment,
             console: console
         )

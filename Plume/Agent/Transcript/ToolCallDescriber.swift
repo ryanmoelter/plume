@@ -53,6 +53,7 @@ nonisolated enum ToolCallDescriber {
         case "NotebookEdit": return notebookEdit(input)
         case "LSP": return lsp(input)
         default:
+            if let tool = CodexAgentTool(rawValue: name) { return codexAgentTool(tool, input) }
             guard name.hasPrefix("mcp__") else { return nil }
             return mcp(name: name, input: input)
         }
@@ -185,6 +186,34 @@ nonisolated enum ToolCallDescriber {
             description: summary, isModelWritten: true,
             specifics: recipient.map { "To \($0)" }, specificsStyle: .prose
         )
+    }
+
+    private static func codexAgentTool(_ tool: CodexAgentTool, _ input: [String: JSONValue]) -> ToolCallLines {
+        let quiet = input["quiet"]?.boolValue == true ? "Quiet" : nil
+        switch tool {
+        case .listAgents:
+            return plain("List the agents open in Plume")
+        case .messageAgent:
+            let recipient = text(input["to"]).flatMap { UUID(uuidString: $0) == nil ? $0 : nil }
+            return ToolCallLines(
+                description: "Message \(recipient ?? "another agent")", specifics: text(input["text"]), specificsStyle: .prose
+            )
+        case .watchQuota:
+            let levels = input["at"]?.arrayValue?.compactMap(wholeNumber).map { "\($0)%" }.joined(separator: ", ").nonEmpty
+            return ToolCallLines(
+                description: "Watch the quota",
+                specifics: [levels.map { "At \($0)" }, quiet].compactMap(\.self).joined(separator: " · ").nonEmpty,
+                specificsStyle: .prose
+            )
+        case .unwatchQuota:
+            return plain("Stop watching the quota")
+        }
+    }
+
+    /// `intValue` traps on a number too large for an `Int`.
+    private static func wholeNumber(_ value: JSONValue) -> Int? {
+        guard case .number(let number) = value else { return nil }
+        return Int(exactly: number)
     }
 
     private static func skill(_ input: [String: JSONValue]) -> ToolCallLines? {

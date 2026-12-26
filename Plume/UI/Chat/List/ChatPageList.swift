@@ -65,7 +65,7 @@ struct ChatPageList: View, ThemedView {
     /// Read here, not just inside `rebuildPieces()`, so SwiftUI tracks it and
     /// rebuilds once Linear's team catalog finishes loading.
     private var linearTeamKeys: Set<String> {
-        LinearStore.shared.teamKeys
+        AppSettings.shared.bareIssueTeamKeys(LinearStore.shared.teamKeys)
     }
 
     private func rebuildPieces() {
@@ -99,7 +99,7 @@ struct ChatPageList: View, ThemedView {
     /// Holds the reader on the row that changes least, as the main list does.
     private func toggleAgentMessage(_ key: String) {
         if expandedAgentMessages.contains(key) {
-            commands.hold(pieceID: ChatPieceSplitter.agentMessageToggleID(key), overridingFollow: false)
+            commands.toggle(rowID: ChatPieceSplitter.agentMessageToggleID(key), turnKey: nil, isExpanding: false)
         } else if let tail = pieces.last(where: { $0.agentMessageKey == key && $0.collapsedTail != nil }) {
             commands.hold(pieceID: tail.id, overridingFollow: true)
         }
@@ -109,7 +109,7 @@ struct ChatPageList: View, ThemedView {
 
     private func toggleUserMessage(_ messageID: String) {
         if expandedUserMessages.contains(messageID) {
-            commands.hold(pieceID: ChatPieceSplitter.userMessageToggleID(messageID), overridingFollow: false)
+            commands.toggle(rowID: ChatPieceSplitter.userMessageToggleID(messageID), turnKey: nil, isExpanding: false)
         } else if let tail = pieces.last(where: { $0.messageID == messageID && $0.collapsedTail != nil }) {
             commands.hold(pieceID: tail.id, overridingFollow: false)
         }

@@ -87,7 +87,7 @@ struct ControlScrollTests {
         content.addSubview(recorder)
         let window = makeWindow(content: content, at: CGPoint(x: 300, y: 200))
         defer { window.close() }
-        let frontmost = NSWorkspace.shared.frontmostApplication
+        let wasActive = NSApp.isActive
 
         let result = try await InProcessControlBackend().scroll(
             ScrollParams(x: 200, y: 100, dx: 0, dy: 90, windowNumber: window.windowNumber, steps: 3)
@@ -98,7 +98,7 @@ struct ControlScrollTests {
         #expect(recorder.events.map(\.deltaY) == [0, 30, 30, 30, 0])
         // Top-left (200, 100) in a 300-point-tall content view.
         #expect(recorder.events.allSatisfy { $0.location == CGPoint(x: 200, y: 200) }, "\(recorder.events.map(\.location))")
-        #expect(NSWorkspace.shared.frontmostApplication == frontmost)
+        #expect(wasActive || !NSApp.isActive)
 
         recorder.events.removeAll()
         _ = try await InProcessControlBackend().scroll(

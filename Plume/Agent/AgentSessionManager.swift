@@ -105,10 +105,12 @@ final class AgentSessionManager {
 
     /// A deliberate close, so a turn it cuts short is not offered again
     /// after a relaunch. Quitting goes through `closeAll`, which keeps it.
-    func closeSession(for tabID: UUID) {
+    /// `keepsCutOffTurn` is for replacing a session that never launched, so
+    /// the one that does can still find the turn.
+    func closeSession(for tabID: UUID, keepsCutOffTurn: Bool = false) {
         sessions.removeValue(forKey: tabID)?.stop()
         codexThreadClaims.removeValue(forKey: tabID)
-        TurnInFlightMarkers.shared.record(nil, tabID: tabID)
+        if !keepsCutOffTurn { TurnInFlightMarkers.shared.record(nil, tabID: tabID) }
     }
 
     func closeAll() {
@@ -130,6 +132,13 @@ final class AgentSessionManager {
     }
 
     var activeSessionCount: Int { sessions.count }
+
+#if DEBUG
+    /// Holds a session whose transport a test supplies.
+    func debugHold(_ session: any AgentSession) {
+        sessions[session.tabID] = session
+    }
+#endif
 
     /// Pids of every agent this app currently owns. A `claude` process that
     /// looks like Plume's but is absent here outlived a previous run.

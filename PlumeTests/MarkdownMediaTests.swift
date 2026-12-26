@@ -632,7 +632,7 @@ struct MarkdownMediaTests {
         #expect(RemoteMediaStore.decodedImage(file) == nil)
     }
 
-    private static func blankPNG(width: UInt32, height: UInt32) throws -> Data {
+    static func blankPNG(width: UInt32, height: UInt32) throws -> Data {
         func chunk(_ type: String, _ body: [UInt8]) -> [UInt8] {
             let typed = Array(type.utf8) + body
             return bigEndian(UInt32(body.count)) + typed + bigEndian(crc32(typed))

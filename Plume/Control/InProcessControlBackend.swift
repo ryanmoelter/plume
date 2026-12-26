@@ -68,6 +68,17 @@ final class InProcessControlBackend: ControlBackend {
 
     // MARK: Text
 
+    /// Edit ▸ Undo and Redo need a key window, which a driven instance
+    /// never has, so this reaches the composer's undo manager directly.
+    func composerHistory(redo: Bool) throws -> TextResult {
+        guard let manager = try composerTextView().undoManager else { throw ControlError.notFound("an undo manager") }
+        guard redo ? manager.canRedo : manager.canUndo else {
+            throw ControlError.badParams(redo ? "nothing to redo" : "nothing to undo")
+        }
+        if redo { manager.redo() } else { manager.undo() }
+        return try readText(.composer)
+    }
+
     func readText(_ target: ControlTarget) throws -> TextResult {
         switch target {
         case .composer:
@@ -145,15 +156,16 @@ final class InProcessControlBackend: ControlBackend {
         let point = WindowGeometry.appKitPoint(fromTopLeft: CGPoint(x: params.x, y: params.y), contentHeight: contentHeight(of: window))
         let view = SyntheticClick.hitView(at: point, in: window)
         let hold = params.holdMs.map { Duration.milliseconds($0) } ?? SyntheticClick.releaseDelay
+        let modifiers = MenuShortcut.appKitFlags(try Self.eventModifiers(named: params.modifiers))
         var latency: SwitchLatencyMeasurement?
         if params.measure {
             let activity = ControlActivity.begin(reason: "Measuring a click")
             defer { ProcessInfo.processInfo.endActivity(activity) }
             latency = await SwitchLatencyProbe.measureClick(timeout: params.timeout) {
-                await SyntheticClick.perform(at: point, in: window, clickCount: params.clickCount, hold: hold)
+                await SyntheticClick.perform(at: point, in: window, clickCount: params.clickCount, modifiers: modifiers, hold: hold)
             }
         } else {
-            await SyntheticClick.perform(at: point, in: window, clickCount: params.clickCount, hold: hold)
+            await SyntheticClick.perform(at: point, in: window, clickCount: params.clickCount, modifiers: modifiers, hold: hold)
         }
         var result = ClickResult(
             rect: Rect(CGRect(x: params.x, y: params.y, width: 0, height: 0)), windowNumber: window.windowNumber,
@@ -339,11 +351,16 @@ final class InProcessControlBackend: ControlBackend {
     func key(_ params: KeyParams) async throws -> KeyResult {
         let shortcut = try Self.shortcut(from: params)
         let window = try window(for: params.windowNumber)
-        let item = Self.menuItem(matching: shortcut)
-        let code = try await SyntheticKey.perform(shortcut, in: window)
+        let item = NSApp.mainMenu.flatMap { Self.menuItem(matching: shortcut, in: $0) }
+        // A disabled item leaves the chord to the focused view, and an inactive
+        // app's text input takes only the plain event.
+        let isMenuChord = item.map { $0.isEnabled || NSApp.isActive } ?? false
+        // Read before the press, whose action can change or replace the item.
+        let handledBy = item.map(Self.path(of:)), handledByEnabled = item?.isEnabled
+        let code = try await SyntheticKey.perform(shortcut, isMenuChord: isMenuChord, in: window)
         return KeyResult(
             chord: Self.chordName(shortcut, typed: params.key), keyCode: Int(code), windowNumber: window.windowNumber,
-            handledBy: item.map(Self.path(of:)), handledByEnabled: item?.isEnabled,
+            handledBy: handledBy, handledByEnabled: handledByEnabled,
             firstResponder: window.firstResponder.map { String(describing: type(of: $0)) }
         )
     }
@@ -390,9 +407,7 @@ final class InProcessControlBackend: ControlBackend {
         guard let main = NSApp.mainMenu else { throw ControlError.notFound("main menu") }
         var items: [MenuItemDescription] = []
         func visit(_ menu: NSMenu) {
-            // AppKit recomputes enabled state only when a menu opens, which a
-            // hidden instance never does, so every item would read disabled.
-            menu.update()
+            Self.refresh(menu)
             for item in menu.items {
                 if !item.isSeparatorItem {
                     items.append(
@@ -411,14 +426,27 @@ final class InProcessControlBackend: ControlBackend {
         return MenuResult(items: items)
     }
 
+    /// Brings a main menu's items up to date with the app. SwiftUI writes an
+    /// item's enabled state only when AppKit asks its menu delegate to update,
+    /// which it does when a menu opens and before matching a key press.
+    private static func refresh(_ menu: NSMenu) {
+        menu.delegate?.menuNeedsUpdate?(menu)
+        menu.update()
+    }
+
     static func shortcut(from params: KeyParams) throws -> MenuShortcut {
         guard let key = SyntheticKey.character(named: params.key) ?? (params.key.count == 1 ? params.key.first : nil) else {
             let names = SyntheticKey.named.map(\.name).joined(separator: ", ")
             throw ControlError.badParams("key must be a single character or one of \(names), got \"\(params.key)\"")
         }
-        var modifiers: EventModifiers = []
+        var modifiers = try eventModifiers(named: params.modifiers)
         if key.isUppercase, key.isLetter { modifiers.insert(.shift) }
-        for name in params.modifiers {
+        return MenuShortcut(key, modifiers: modifiers)
+    }
+
+    private static func eventModifiers(named names: [String]) throws -> EventModifiers {
+        var modifiers: EventModifiers = []
+        for name in names {
             switch name {
             case "command", "cmd": modifiers.insert(.command)
             case "shift": modifiers.insert(.shift)
@@ -427,7 +455,7 @@ final class InProcessControlBackend: ControlBackend {
             default: throw ControlError.badParams("unknown modifier \"\(name)\"")
             }
         }
-        return MenuShortcut(key, modifiers: modifiers)
+        return modifiers
     }
 
     /// A named key reads by its name, since its character is a private-use
@@ -441,17 +469,21 @@ final class InProcessControlBackend: ControlBackend {
     /// modifier mask rather than by title. Enabled state is reported
     /// separately: `performKeyEquivalent` re-validates as it dispatches, so an
     /// item can answer a chord that reads disabled here.
-    private static func menuItem(matching shortcut: MenuShortcut) -> NSMenuItem? {
-        guard let main = NSApp.mainMenu else { return nil }
+    static func menuItem(matching shortcut: MenuShortcut, in main: NSMenu) -> NSMenuItem? {
         let wanted = MenuShortcut.appKitFlags(shortcut.modifiers)
         func search(_ menu: NSMenu) -> NSMenuItem? {
-            menu.update()
+            refresh(menu)
             for item in menu.items {
-                if item.keyEquivalent.lowercased() == shortcut.menuItemKeyEquivalent.lowercased(),
-                   MenuShortcut.deviceIndependentFlags(item.keyEquivalentModifierMask) == wanted {
+                let key = item.keyEquivalent
+                // An uppercase key equivalent implies Shift, as in Services.
+                let mask = item.keyEquivalentModifierMask.union(key == key.lowercased() ? [] : .shift)
+                // A Globe chord, like Start Dictation's, is not the bare key.
+                if !mask.contains(.function), key.lowercased() == shortcut.menuItemKeyEquivalent.lowercased(),
+                   MenuShortcut.deviceIndependentFlags(mask) == wanted {
                     return item
                 }
-                if let submenu = item.submenu, let found = search(submenu) { return found }
+                // A service can share a chord with one of the app's own items.
+                if let submenu = item.submenu, submenu !== NSApp.servicesMenu, let found = search(submenu) { return found }
             }
             return nil
         }
@@ -760,7 +792,7 @@ final class InProcessControlBackend: ControlBackend {
 
     func injectUsage(_ params: InjectUsageParams) async throws -> InjectUsageResult {
         let result = try UsageInjection.apply(
-            params, store: .shared, settings: .shared, poller: .shared
+            params, store: .shared, settings: .shared, poller: .shared, codex: .shared, antigravity: .shared
         )
         await UsageInjection.settle(NSApp.windows)
         return result

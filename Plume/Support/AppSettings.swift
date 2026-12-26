@@ -23,6 +23,7 @@ final class AppSettings {
         static let escapeInterruptsTurn = "escapeInterruptsTurn"
         static let autoContinuesStoppedReplies = "autoContinuesStoppedReplies"
         static let summarizesTaskTitles = "summarizesTaskTitles"
+        static let restoresTerminalOutput = "restoresTerminalOutput"
         static let keepsPlumeShortcutsOnMac = "keepsPlumeShortcutsOnMac"
         static let recentRemoteDeviceModels = "recentRemoteDeviceModels"
         static let queuedMessageDeliveryRaw = "queuedMessageDeliveryRaw"
@@ -48,6 +49,7 @@ final class AppSettings {
         static let usesExtendedPalette = "usesExtendedPalette"
         static let showsPullRequestStatus = "showsPullRequestStatus"
         static let showsLinearIssues = "showsLinearIssues"
+        static let showsBareIssueIDsAsChips = "showsBareIssueIDsAsChips"
         static let linearStateColorsRaw = "linearStateColorsRaw"
         static let didMigrateToExtendedPalette = "didMigrateToExtendedPalette"
         static let sidebarShowsTaskColorBar = "sidebarShowsTaskColorBar"
@@ -68,6 +70,7 @@ final class AppSettings {
         static let infoPaneSubagentsExpanded = "infoPaneSubagentsExpanded"
         static let infoPaneWorkflowsExpanded = "infoPaneWorkflowsExpanded"
         static let infoPaneLinearExpanded = "infoPaneLinearExpanded"
+        static let infoPaneLinksExpanded = "infoPaneLinksExpanded"
         static let infoPaneBackgroundTasksExpanded = "infoPaneBackgroundTasksExpanded"
         static let infoPaneArtifactsExpanded = "infoPaneArtifactsExpanded"
         static let infoPaneSessionsExpanded = "infoPaneSessionsExpanded"
@@ -75,6 +78,7 @@ final class AppSettings {
         static let infoPaneLinkedPullRequestsExpanded = "infoPaneLinkedPullRequestsExpanded"
         static let infoPaneFoldersExpanded = "infoPaneFoldersExpanded"
         static let infoPaneStackExpanded = "infoPaneStackExpanded"
+        static let infoPaneOtherWorkExpanded = "infoPaneOtherWorkExpanded"
         static let openedStackFolds = "openedStackFolds"
         /// The retired Settings ▸ Integrations list, read only to migrate it.
         static let legacyIgnoredPendingChecks = "ignoredPendingChecks"
@@ -90,6 +94,7 @@ final class AppSettings {
         static let labsReviewEnabled = "labsReviewEnabled"
         static let labsWebTabsEnabled = "labsWebTabsEnabled"
         static let turnSummaryMode = "PlumeTurnSummaryMode"
+        static let labsIssuesEnabled = "labsIssuesEnabled"
         static let keepsAwakeForRemoteControl = "keepsAwakeForRemoteControl"
         static let keepsAwakeForRemoteControlOnBattery = "keepsAwakeForRemoteControlOnBattery"
         static let showsKeepAwakeDebugReadout = "showsKeepAwakeDebugReadout"
@@ -177,6 +182,9 @@ final class AppSettings {
         self.summarizesTaskTitles = defaults.object(forKey: Key.summarizesTaskTitles) == nil
             ? true
             : defaults.bool(forKey: Key.summarizesTaskTitles)
+        self.restoresTerminalOutput = defaults.object(forKey: Key.restoresTerminalOutput) == nil
+            ? true
+            : defaults.bool(forKey: Key.restoresTerminalOutput)
         self.keepsPlumeShortcutsOnMac = defaults.object(forKey: Key.keepsPlumeShortcutsOnMac) == nil
             ? true
             : defaults.bool(forKey: Key.keepsPlumeShortcutsOnMac)
@@ -248,6 +256,7 @@ final class AppSettings {
         self.showsLinearIssues = defaults.object(forKey: Key.showsLinearIssues) == nil
             ? true
             : defaults.bool(forKey: Key.showsLinearIssues)
+        self.showsBareIssueIDsAsChips = defaults.object(forKey: Key.showsBareIssueIDsAsChips) as? Bool ?? true
 
         self.sidebarShowsTaskColorBar = defaults.object(forKey: Key.sidebarShowsTaskColorBar) == nil
             ? true
@@ -282,6 +291,9 @@ final class AppSettings {
         self.infoPaneLinearExpanded = defaults.object(forKey: Key.infoPaneLinearExpanded) == nil
             ? true
             : defaults.bool(forKey: Key.infoPaneLinearExpanded)
+        self.infoPaneLinksExpanded = defaults.object(forKey: Key.infoPaneLinksExpanded) == nil
+            ? true
+            : defaults.bool(forKey: Key.infoPaneLinksExpanded)
         self.infoPaneBackgroundTasksExpanded = defaults.object(forKey: Key.infoPaneBackgroundTasksExpanded) == nil
             ? true
             : defaults.bool(forKey: Key.infoPaneBackgroundTasksExpanded)
@@ -303,6 +315,9 @@ final class AppSettings {
         self.infoPaneStackExpanded = defaults.object(forKey: Key.infoPaneStackExpanded) == nil
             ? true
             : defaults.bool(forKey: Key.infoPaneStackExpanded)
+        self.infoPaneOtherWorkExpanded = defaults.object(forKey: Key.infoPaneOtherWorkExpanded) == nil
+            ? true
+            : defaults.bool(forKey: Key.infoPaneOtherWorkExpanded)
         self.openedStackFolds = (defaults.array(forKey: Key.openedStackFolds) as? [[String: String]] ?? [])
             .compactMap(OpenedStackFold.init(plist:))
 
@@ -333,9 +348,11 @@ final class AppSettings {
         self.keepsAwakeWithLidClosed = defaults.bool(forKey: Key.keepsAwakeWithLidClosed)
         self.labsVMsEnabled = defaults.bool(forKey: Key.labsVMsEnabled)
         self.labsReviewEnabled = defaults.bool(forKey: Key.labsReviewEnabled)
+        self.labsIssuesEnabled = defaults.bool(forKey: Key.labsIssuesEnabled)
         self.labsWebTabsEnabled = defaults.bool(forKey: Key.labsWebTabsEnabled)
         #if DEBUG
         // Set in init, so the forced value never reaches the defaults.
+        if ProcessInfo.processInfo.environment["PLUME_LABS_ISSUES"] == "1" { self.labsIssuesEnabled = true }
         if ProcessInfo.processInfo.environment["PLUME_LABS_REVIEW"] == "1" { self.labsReviewEnabled = true }
         if ProcessInfo.processInfo.environment["PLUME_LABS_WEB_TABS"] == "1" { self.labsWebTabsEnabled = true }
         #endif
@@ -522,6 +539,14 @@ final class AppSettings {
     var summarizesTaskTitles: Bool {
         didSet {
             defaults.set(summarizesTaskTitles, forKey: Key.summarizesTaskTitles)
+        }
+    }
+
+    /// Whether terminal tabs save their output and show it again after a
+    /// relaunch (`TerminalHistoryStore`).
+    var restoresTerminalOutput: Bool {
+        didSet {
+            defaults.set(restoresTerminalOutput, forKey: Key.restoresTerminalOutput)
         }
     }
 
@@ -782,6 +807,17 @@ final class AppSettings {
         }
     }
 
+    var showsBareIssueIDsAsChips: Bool {
+        didSet {
+            defaults.set(showsBareIssueIDsAsChips, forKey: Key.showsBareIssueIDsAsChips)
+        }
+    }
+
+    /// The team keys whose bare `PLUME-123` becomes a chip.
+    func bareIssueTeamKeys(_ teamKeys: Set<String>) -> Set<String> {
+        showsBareIssueIDsAsChips ? teamKeys : []
+    }
+
     /// Runs once. The theme palette holds twice as many colors with the
     /// extended palette, so Linear matching moves onto it whatever was stored,
     /// and an extended-palette choice stored while testing it is cleared.
@@ -917,6 +953,12 @@ final class AppSettings {
         }
     }
 
+    var infoPaneLinksExpanded: Bool {
+        didSet {
+            defaults.set(infoPaneLinksExpanded, forKey: Key.infoPaneLinksExpanded)
+        }
+    }
+
     /// Whether the info pane lists its background tasks when there is more
     /// than one; a single task always shows as its own row.
     var infoPaneBackgroundTasksExpanded: Bool {
@@ -958,6 +1000,13 @@ final class AppSettings {
     var infoPaneStackExpanded: Bool {
         didSet {
             defaults.set(infoPaneStackExpanded, forKey: Key.infoPaneStackExpanded)
+        }
+    }
+
+    /// The Work section's subsection for work beside the stack.
+    var infoPaneOtherWorkExpanded: Bool {
+        didSet {
+            defaults.set(infoPaneOtherWorkExpanded, forKey: Key.infoPaneOtherWorkExpanded)
         }
     }
 
@@ -1045,6 +1094,10 @@ final class AppSettings {
         didSet {
             defaults.set(labsVMsEnabled, forKey: Key.labsVMsEnabled)
         }
+    }
+
+    var labsIssuesEnabled: Bool {
+        didSet { defaults.set(labsIssuesEnabled, forKey: Key.labsIssuesEnabled) }
     }
 
     /// Labs: review tabs, for a task's changes and GitHub pull requests.

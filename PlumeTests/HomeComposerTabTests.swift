@@ -133,6 +133,112 @@ struct HomeComposerTabTests {
         ))
     }
 
+    private func makeIssue(in workspace: String) -> LinearIssue {
+        LinearIssue(
+            identifier: "DROID-1", title: "Fix the upload", url: "https://linear.app/\(workspace)/issue/DROID-1",
+            stateName: "Todo", stateType: .unstarted, stateColor: "#ffffff", assigneeName: nil, teamKey: "DROID"
+        )
+    }
+
+    @Test func startingFromAnIssueInsertsAtTheCaretAndPreservesTheDraft() {
+        let home = HomeComposerTab(id: UUID())
+        let drafts = DraftStore()
+        let mentions = resolver()
+        let issue = makeIssue(in: "selected")
+        let image = ChatImage(mediaType: "image/png", base64: "AA==")
+        let leading = "🪶 Fix "
+        let text = leading + "after release"
+        drafts.setDraft(text, forTab: home.tab.id)
+        drafts.attach([image], toTab: home.tab.id)
+        home.rememberCaret(leading.utf16.count, in: text)
+
+        home.compose(mentioning: issue, drafts: drafts, mentions: mentions)
+
+        let draft = drafts.draft(forTab: home.tab.id)
+        #expect(draft == "🪶 Fix @DROID-1 after release")
+        #expect(home.caretLocation(in: draft) == "🪶 Fix @DROID-1 ".utf16.count)
+        #expect(home.model.focusRequests == 1)
+        #expect(drafts.attachments(forTab: home.tab.id) == [image])
+        #expect(mentions.expandingReferences(in: draft, tabID: home.tab.id) == "🪶 Fix [DROID-1](\(issue.url)) after release")
+    }
+
+    @Test(arguments: ["[the docs](https://example.com)", "https://example.com", "`tool --flag`"])
+    func startingFromAnIssueInsertsAfterInlineMarkup(_ markup: String) {
+        let home = HomeComposerTab(id: UUID())
+        let drafts = DraftStore()
+        let mentions = resolver()
+        let issue = makeIssue(in: "selected")
+        let text = "Use \(markup) first"
+        drafts.setDraft(text, forTab: home.tab.id)
+        home.rememberCaret("Use ".utf16.count + markup.utf16.count / 2, in: text)
+
+        home.compose(mentioning: issue, drafts: drafts, mentions: mentions)
+
+        let draft = drafts.draft(forTab: home.tab.id)
+        #expect(draft == "Use \(markup) @DROID-1 first")
+        #expect(home.caretLocation(in: draft) == "Use \(markup) @DROID-1 ".utf16.count)
+        #expect(mentions.expandingReferences(in: draft, tabID: home.tab.id) == "Use \(markup) [DROID-1](\(issue.url)) first")
+    }
+
+    @Test(arguments: [#"Read @"My "#, #"Read @"My Notes.md""#])
+    func startingFromAnIssuePreservesAQuotedFileMention(_ beforeCaret: String) {
+        let home = HomeComposerTab(id: UUID())
+        let drafts = DraftStore()
+        let mentions = resolver()
+        let issue = makeIssue(in: "selected")
+        let text = #"Read @"My Notes.md" first"#
+        drafts.setDraft(text, forTab: home.tab.id)
+        home.rememberCaret(beforeCaret.utf16.count, in: text)
+        mentions.remember(
+            ResolvedMention(target: "My Notes.md", title: nil, state: .file(isDirectory: false)),
+            for: .file(path: "My Notes.md", isDirectory: false),
+            tabID: home.tab.id
+        )
+
+        home.compose(mentioning: issue, drafts: drafts, mentions: mentions)
+
+        let draft = drafts.draft(forTab: home.tab.id)
+        #expect(draft == #"Read @"My Notes.md" @DROID-1 first"#)
+        #expect(home.caretLocation(in: draft) == #"Read @"My Notes.md" @DROID-1 "#.utf16.count)
+        #expect(mentions.expandingReferences(in: draft, tabID: home.tab.id) == "Read [My Notes.md](<My Notes.md>) [DROID-1](\(issue.url)) first")
+    }
+
+    @Test(arguments: ["", "\n```\nNext paragraph"])
+    func startingFromAnIssueInsertsOnItsOwnLineBeforeACodeBlock(_ suffix: String) {
+        let home = HomeComposerTab(id: UUID())
+        let drafts = DraftStore()
+        let mentions = resolver()
+        let issue = makeIssue(in: "selected")
+        let code = "```sh\ntool --flag" + suffix
+        let text = "Run this\n" + code
+        drafts.setDraft(text, forTab: home.tab.id)
+        home.rememberCaret("Run this\n```sh\ntool".utf16.count, in: text)
+
+        home.compose(mentioning: issue, drafts: drafts, mentions: mentions)
+
+        let draft = drafts.draft(forTab: home.tab.id)
+        #expect(draft == "Run this\n@DROID-1 \n" + code)
+        #expect(home.caretLocation(in: draft) == "Run this\n@DROID-1 ".utf16.count)
+        #expect(mentions.expandingReferences(in: draft, tabID: home.tab.id) == "Run this\n[DROID-1](\(issue.url)) \n" + code)
+    }
+
+    @Test func startingFromAnotherWorkspacePreservesAnExistingMentionWithTheSameIdentifier() {
+        let home = HomeComposerTab(id: UUID())
+        let drafts = DraftStore()
+        let mentions = resolver()
+        let first = makeIssue(in: "first")
+        let second = makeIssue(in: "second")
+        drafts.setDraft("Compare", forTab: home.tab.id)
+
+        home.compose(mentioning: first, drafts: drafts, mentions: mentions)
+        home.compose(mentioning: second, drafts: drafts, mentions: mentions)
+
+        let draft = drafts.draft(forTab: home.tab.id)
+        #expect(draft == "Compare @DROID-1 [DROID-1](\(second.url)) ")
+        #expect(mentions.expandingReferences(in: draft, tabID: home.tab.id) == "Compare [DROID-1](\(first.url)) [DROID-1](\(second.url)) ")
+        #expect(home.caretLocation(in: draft) == draft.utf16.count)
+    }
+
     @Test func theSendCarriesExpandedTextImagesAndChoicesIntoThePlan() throws {
         let home = HomeComposerTab(id: UUID())
         choosing(on: home.tab)

@@ -52,6 +52,8 @@ protocol AgentSession: AnyObject, Observable {
     var hasReportedModeAndModel: Bool { get }
 
     var queuedMessages: [[UserContentBlock]] { get }
+    /// One per entry of `queuedMessages`, stable while the entry waits.
+    var queuedMessageIDs: [UUID] { get }
     /// Every message `removeQueuedMessage` took off the queue, oldest first,
     /// so whoever queued one can tell it never went to the agent.
     var withdrawnQueuedMessages: [[UserContentBlock]] { get }
@@ -64,6 +66,10 @@ protocol AgentSession: AnyObject, Observable {
     /// dock outright — a CLI without the concept never produces one, and an
     /// approval control that cannot fire reads as broken.
     var supportsPlanApproval: Bool { get }
+    /// Whether user-facing Send Now controls are available for this session.
+    /// False hides the queued-message Send now button and disables the menu
+    /// command and shortcut.
+    var supportsSendNow: Bool { get }
     var supportsSteering: Bool { get }
     var canSteer: Bool { get }
     var isSteering: Bool { get }
@@ -74,7 +80,8 @@ protocol AgentSession: AnyObject, Observable {
     func submit(text: String)
     func steer(blocks: [UserContentBlock]) async -> Bool
     func steer(text: String) async -> Bool
-    @discardableResult func removeQueuedMessage(at index: Int) -> [UserContentBlock]?
+    /// `reason` goes with the host messages it hands back.
+    @discardableResult func removeQueuedMessage(at index: Int, _ reason: HostMessageReturn) -> [UserContentBlock]?
     func canEditQueuedMessage(at index: Int) -> Bool
     /// Sends every queued message and `blocks`, last, as one message. With no
     /// turn running it starts a turn. Mid-turn, Claude Code joins it to the
@@ -93,6 +100,11 @@ protocol AgentSession: AnyObject, Observable {
 }
 
 extension AgentSession {
+    /// Takes a message off the queue for the user.
+    @discardableResult func removeQueuedMessage(at index: Int) -> [UserContentBlock]? {
+        removeQueuedMessage(at: index, .withdrawnByUser)
+    }
+
     func canEditQueuedMessage(at index: Int) -> Bool {
         queuedMessages.indices.contains(index)
     }
@@ -101,6 +113,7 @@ extension AgentSession {
         guard !hasExited, let session = self as? HeadlessSession else { return false }
         return session.remoteControl.isOnOrConnecting
     }
+    var supportsSendNow: Bool { true }
     var supportsSteering: Bool { false }
     var canSteer: Bool { false }
     var isSteering: Bool { false }

@@ -20,9 +20,11 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 60
     env:
+      # PlumeAllTests also builds PlumeUITests, so they can't stop compiling
+      # unnoticed. Every test step names PlumeTests, so they never run here.
       XCODEBUILD_FLAGS: >-
         -project Plume.xcodeproj
-        -scheme Plume
+        -scheme PlumeAllTests
         -destination platform=macOS
         -derivedDataPath .build/DerivedData
         -clonedSourcePackagesDirPath .build/SourcePackages
@@ -76,7 +78,7 @@ jobs:
 
       - name: Run PlumeTests
         env:
-          WATCHDOG_MINUTES: "10"
+          WATCHDOG_MINUTES: "20"
           WATCHDOG_LABEL: full
           # Swift Testing's default width keeps far more tests in flight than
           # a 3-core runner can serve, and a test resuming after a wait queues
@@ -90,6 +92,7 @@ jobs:
           scripts/ci/run-with-watchdog.sh \
             xcodebuild test-without-building $XCODEBUILD_FLAGS \
               -only-testing:PlumeTests \
+              -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
               -resultBundlePath .build/Tests.xcresult
 
       - name: Summarize failures

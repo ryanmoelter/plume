@@ -39,6 +39,17 @@ struct LabsSettingsPane: View {
                 )
             }
             Section {
+                Toggle(isOn: $settings.labsIssuesEnabled) {
+                    Text("Issues")
+                    Text("Browse and edit Linear issues in the sidebar or in a task tab.")
+                }
+                .plumeID(
+                    "labs-issues-toggle",
+                    value: String(settings.labsIssuesEnabled),
+                    setValue: { settings.labsIssuesEnabled = ($0 == "true" || $0 == "1") }
+                )
+            }
+            Section {
                 Toggle(isOn: $settings.labsWebTabsEnabled) {
                     Text("Web tabs")
                     Text("Open Claude artifacts and other web pages in a tab beside the chat. Google sign-in doesn't work there.")

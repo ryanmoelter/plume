@@ -5,6 +5,8 @@ nonisolated enum SimulatorForm: String, Codable, Sendable, CaseIterable {
     case tablet
     case watch
 
+    var rotates: Bool { self == .phone || self == .tablet }
+
     /// From the device type, `com.apple.CoreSimulator.SimDeviceType.iPhone-16`, else the name.
     static func classify(deviceType: String?, name: String) -> SimulatorForm? {
         let text = (deviceType ?? "") + " " + name

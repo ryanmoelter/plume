@@ -51,6 +51,7 @@ struct ChatComposer: View, ThemedView {
     @Environment(\.chatFontSize) private var fontSize
     @Environment(\.theme) var theme
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reducesMotion
     @State private var settings = AppSettings.shared
     @State private var drafts = DraftStore.shared
     @State private var commandMemory = SlashCommandMemory.shared
@@ -106,13 +107,50 @@ struct ChatComposer: View, ThemedView {
         (hasSendableText || !attachedImages.isEmpty) && handOff?.isReady != false
     }
 
+    private var supportsSendNow: Bool {
+        Self.supportsSendNow(
+            provider: tab.provider,
+            sessionSupportsSendNow: headlessSession?.supportsSendNow
+        )
+    }
+
+    static func supportsSendNow(
+        provider: AgentProviderKind,
+        sessionSupportsSendNow: Bool?
+    ) -> Bool {
+        provider.supportsSendNow && sessionSupportsSendNow != false
+    }
+
+    static func canRunSendNowCommand(
+        isVisible: Bool,
+        isFocused: Bool,
+        transport: AgentTransport,
+        provider: AgentProviderKind,
+        sessionSupportsSendNow: Bool?,
+        canSend: Bool,
+        hasQueuedMessages: Bool
+    ) -> Bool {
+        guard isVisible, isFocused, transport == .headless else { return false }
+        guard supportsSendNow(provider: provider, sessionSupportsSendNow: sessionSupportsSendNow) else {
+            return false
+        }
+        return canSend || hasQueuedMessages
+    }
+
     /// What the Send Now menu command runs. Only the visible composer of the
     /// focused pane publishes one, so the command never acts on a hidden tab.
     /// Home's composer publishes it too, and sends through its hand-off.
     private var sendNowCommand: (() -> Void)? {
-        guard isVisible, isFocused, tab.transport == .headless else { return nil }
         let hasQueue = !(headlessSession?.queuedMessages.isEmpty ?? true)
-        guard canSend || hasQueue else { return nil }
+        guard Self.canRunSendNowCommand(
+            isVisible: isVisible,
+            isFocused: isFocused,
+            transport: tab.transport,
+            provider: tab.provider,
+            sessionSupportsSendNow: headlessSession?.supportsSendNow,
+            canSend: canSend,
+            hasQueuedMessages: hasQueue
+        ) else { return nil }
         return sendNow
     }
 
@@ -405,6 +443,7 @@ struct ChatComposer: View, ThemedView {
                 ZStack(alignment: .bottom) {
                     if let panel = suggestionPanel ?? closingSuggestionPanel {
                         suggestionPanelView(panel)
+                            .plumeControlsHidden(suggestionPanel == nil)
                             .padding(.bottom, dimensions.panelContentInset)
                     }
                 }
@@ -416,7 +455,11 @@ struct ChatComposer: View, ThemedView {
                 )
             }
 
-            VStack(spacing: 0) {
+            ComposerFieldStack(
+                animation: ComposerHeightMotion.editAnimation(reducesMotion: reducesMotion, animatesChatMotion: settings.animateChatMotion),
+                crossfadeAnimation: ComposerHeightMotion.crossfadeAnimation(reducesMotion: reducesMotion, animatesChatMotion: settings.animateChatMotion),
+                growsUp: opensUp
+            ) {
                 if let aboveField {
                     aboveField
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -443,6 +486,7 @@ struct ChatComposer: View, ThemedView {
                     commandModeChip
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
+            } field: {
                 MarkdownComposerTextView(
                     text: message,
                     placeholder: composerPlaceholder,
@@ -463,6 +507,7 @@ struct ChatComposer: View, ThemedView {
                     onCaretChange: { location in
                         caretLocation = location
                         let text = drafts.draft(forTab: tab.id)
+                        handOff?.rememberCaret(location, text)
                         updateCommandCompletion(text: text, caretLocation: location)
                         updateMentions(text: text, caretLocation: location)
                     },
@@ -492,7 +537,7 @@ struct ChatComposer: View, ThemedView {
                 // comes from its own `textContainerInset`, not from here.
                 .padding(.horizontal, -Self.lineFragmentPadding)
                 .plumeID(AccessibilityID.composerField)
-
+            } controls: {
                 HStack(spacing: dimensions.panelContentInset) {
                     if !isCommandMode {
                         mentionButton
@@ -524,15 +569,12 @@ struct ChatComposer: View, ThemedView {
                 // jumping to where the reveal will end.
                 withAnimation(textAreaTop == 0 ? nil : Self.suggestionPanelAnimation) { textAreaTop = top }
             }
-            // Anchored to the edge the panel is pinned by: easing the height
-            // from the centre splits the change across both edges and drags
-            // the controls row with it.
-            .animatedHeight(.snappy(duration: 0.2), alignment: opensUp ? .bottom : .top)
 
             if !opensUp {
                 ZStack(alignment: .top) {
                     if let panel = suggestionPanel ?? closingSuggestionPanel {
                         suggestionPanelView(panel)
+                            .plumeControlsHidden(suggestionPanel == nil)
                             .padding(.top, dimensions.panelContentInset)
                     }
                 }
@@ -568,6 +610,9 @@ struct ChatComposer: View, ThemedView {
                 topTrailingRadius: hasContentAbove ? 0 : dimensions.panelCornerRadius
             ))
         }
+        #if DEBUG
+        .composerResizeProbe(.panel)
+        #endif
         .coordinateSpace(.named(Self.rootSpace))
         .onChange(of: isVisible, initial: true) { _, visible in
             if !visible { inputFocused = false }
@@ -588,8 +633,9 @@ struct ChatComposer: View, ThemedView {
         }
         .onChange(of: sendNowRequested.wrappedValue) { _, requested in
             guard requested else { return }
-            sendNow()
             sendNowRequested.wrappedValue = false
+            guard supportsSendNow else { return }
+            sendNow()
         }
         .focusedSceneValue(\.sendNowAction, sendNowCommand)
         .focusedSceneValue(\.modelCycleCommands, modelCycleCommands)
@@ -623,10 +669,7 @@ struct ChatComposer: View, ThemedView {
             }
             let draft = drafts.draft(forTab: tab.id)
             hasSendableText = sendableText(draft)
-            // A composer mounting with an existing draft — returning from
-            // another task — should pick up editing where it left off,
-            // rather than at offset 0.
-            pendingCaretLocation = (draft as NSString).length
+            pendingCaretLocation = handOff?.recallCaret(draft) ?? draft.utf16.count
         }
     }
 
@@ -755,19 +798,22 @@ struct ChatComposer: View, ThemedView {
                 .font(typography.caption.font)
             Text("bash command")
                 .font(typography.caption.font)
-            Button {
-                drafts.setCommandMode(false, forTab: tab.id)
-            } label: {
+            Button(action: leaveCommandMode) {
                 Image(systemName: "xmark.circle.fill")
                     .font(typography.caption.font)
             }
             .buttonStyle(.plain)
             .help("Leave command mode")
             .accessibilityLabel("Leave command mode")
+            .plumeID(AccessibilityID.composerCommandModeExitButton, invoke: leaveCommandMode)
         }
         .emphasis(.secondary)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.bottom, dimensions.panelContentInset)
+    }
+
+    private func leaveCommandMode() {
+        drafts.setCommandMode(false, forTab: tab.id)
     }
 
     private var steerButton: some View {
@@ -898,6 +944,7 @@ struct ChatComposer: View, ThemedView {
     /// command in the draft stays put: each runs on its own, so neither can
     /// ride along as prose.
     private func sendNow() {
+        guard supportsSendNow else { return }
         guard let headlessSession, headlessSession.isSteering != true,
               headlessSession.isWorking || !headlessSession.queuedMessages.isEmpty
         else {
@@ -925,7 +972,7 @@ struct ChatComposer: View, ThemedView {
             return
         }
         var messages: [[UserContentBlock]] = []
-        while let queued = headlessSession.removeQueuedMessage(at: 0) { messages.append(queued) }
+        while let queued = headlessSession.removeQueuedMessage(at: 0, .undelivered) { messages.append(queued) }
         let merged = (messages + [draftBlocks]).mergedIntoOneTurn
         if !merged.isEmpty { dispatch(merged) }
     }

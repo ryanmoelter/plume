@@ -41,11 +41,22 @@ final class CLICommandHandler {
     var vms: VMManager = .shared
     var physicalDiscovery: PhysicalDeviceDiscovery = .shared
     var remoteDevices = RemoteDeviceDefaults()
+    var agentCoordinator: ChildSessionCoordinator = .shared
+    var quotaWatches: QuotaWatchCoordinator = .shared
     var webTabsEnabled: () -> Bool = { AppSettings.shared.labsWebTabsEnabled }
     var clock: () -> Date = Date.init
     /// Device tabs a claim opened and the user hasn't changed, with the device each opened on.
     private var claimOpenedDeviceTabs: [UUID: DeviceTarget] = [:]
     var simulatorCatalog: () async -> SimulatorCatalog.Listing = { await SimulatorCatalog.list() }
+
+    var rotateSimulator: (_ udid: String, _ clockwise: Bool) async throws -> DeviceRotation = SimulatorCatalog.rotate
+    var rotateEmulator: (_ serial: String, _ clockwise: Bool) async throws -> String = { serial, clockwise in
+        let running = await Task.detached { EmulatorScanner.scanAll(directories: EmulatorScanner.runningDirectories()) }.value
+        guard let emulator = running.first(where: { $0.adbSerial == serial }) else {
+            throw DeviceConnectionError(message: "no running emulator is \(serial)")
+        }
+        return try await EmulatorDeviceConnection.rotate(emulator, clockwise: clockwise)
+    }
 
     /// What `devices.reserve` falls back on, and how it starts a reservation, so tests reserve
     /// nothing.
@@ -151,10 +162,20 @@ final class CLICommandHandler {
             return await releaseDevice(params)
         case .extendDevice(let params):
             return await extendDevice(params)
+        case .rotateDevice(let params):
+            return await rotateDevice(params)
         case .linkIssue(let params):
             return linkIssue(params, action: .link)
         case .unlinkIssue(let params):
             return linkIssue(params, action: .unlink)
+        case .listAgents(let params):
+            return listAgents(params)
+        case .watchQuota(let params):
+            return watchQuota(params)
+        case .unwatchQuota(let params):
+            return unwatchQuota(params)
+        case .messageAgent(let params):
+            return messageAgent(params)
         case .claimVM, .vmStatus, .releaseVM, .evictIdleVM, .renewVM, .listVMs, .resetVM, .vmInstalled:
             return await handleVM(request)
         }
@@ -167,7 +188,13 @@ final class CLICommandHandler {
             var response = CLIResponse.success
             switch request {
             case .claimVM(let params):
-                let claimed = try await vms.claim(owner: params.owner, worktree: params.worktree, branch: params.branch, ttl: params.ttl)
+                let preferred = try params.slot.map { key in
+                    guard let number = VMPaths.slot(fromKey: key) else { throw VMManager.Failure.unknownKey(key) }
+                    return number
+                }
+                let claimed = try await vms.claim(
+                    owner: params.owner, worktree: params.worktree, branch: params.branch, ttl: params.ttl, preferred: preferred
+                )
                 if !claimed.reused, let callerTabID = params.owner.tabID { showVMTab(slot: claimed.slot, besideTab: callerTabID) }
                 response.vm = vms.info(claimed.slot)
                 response.created = !claimed.reused
@@ -429,6 +456,22 @@ final class CLICommandHandler {
         }
     }
 
+    private func rotateDevice(_ params: CLIRequest.RotateDevice) async -> CLIResponse {
+        do {
+            let orientation: String
+            switch (params.udid, params.serial) {
+            case (let udid?, nil): orientation = try await rotateSimulator(udid, params.clockwise).orientationName
+            case (nil, let serial?): orientation = try await rotateEmulator(serial, params.clockwise)
+            default: return .failure("devices.rotate needs a udid for a simulator or a serial for an emulator")
+            }
+            var response = CLIResponse.success
+            response.orientation = orientation
+            return response
+        } catch {
+            return .failure(Devices.describe(error))
+        }
+    }
+
     /// A Wi-Fi serial becomes the `wifi:` identifier a picked tab persists, so a tab already
     /// showing the phone is found.
     private func deviceTarget(_ params: CLIRequest.ShowDevice) async -> DeviceTarget? {
@@ -513,7 +556,7 @@ final class CLICommandHandler {
             guard let task = tasks.first(where: { $0.id == id }) else { continue }
             guard !task.isSurface else { return }
             let store = MarkdownDocumentStore.shared
-            guard !task.tabs.contains(where: { $0.kind == .markdown && store.needsSave(tabID: $0.id) }) else { return }
+            guard !task.tabs.contains(where: { $0.fileContent == .markdown && store.needsSave(tabID: $0.id) }) else { return }
             TaskStore.delete(task, in: registration.context)
             return
         }
@@ -624,7 +667,7 @@ final class CLICommandHandler {
     /// Unless asked to select it, the tab opens behind the user's selection.
     private func openMarkdown(_ params: CLIRequest.OpenMarkdown) -> CLIResponse {
         guard params.path.hasPrefix("/") else { return .failure("path must be absolute: \(params.path)") }
-        guard MarkdownFileKind.isMarkdown(path: params.path) else { return .failure("not a markdown file: \(params.path)") }
+        guard FileTabContent(path: params.path) != nil else { return .failure(FileTabContent.refusal(of: params.path)) }
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: params.path, isDirectory: &isDirectory), !isDirectory.boolValue else {
             return .failure("no such file: \(params.path)")
@@ -640,14 +683,14 @@ final class CLICommandHandler {
         guard let (task, context) = found else {
             return .failure("no Plume task for \((params.taskID ?? params.tabID)?.uuidString ?? "")")
         }
-        guard TaskStore.canAddTab(.markdown, to: task) else {
-            return .failure("task \(task.id.uuidString) takes no markdown tabs")
+        guard TaskStore.canAddTab(.file, to: task) else {
+            return .failure("task \(task.id.uuidString) takes no file tabs")
         }
         guard !task.isArchived else {
             return .failure("task \(task.id.uuidString) is archived")
         }
-        let existed = TaskStore.markdownTab(path: params.path, in: task) != nil
-        let tab = TaskStore.openMarkdownTab(path: params.path, in: task, selecting: params.select, context: context)
+        let existed = TaskStore.fileTab(path: params.path, in: task) != nil
+        let tab = TaskStore.openFileTab(path: params.path, in: task, selecting: params.select, context: context)
         if params.select { frontmostFirst.first { $0.context === context }?.reveal(task.id) }
         var response = CLIResponse.success
         response.tabID = tab.id

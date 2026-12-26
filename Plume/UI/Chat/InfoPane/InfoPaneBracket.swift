@@ -174,18 +174,24 @@ enum InfoPaneSectionIcon: View {
     case symbol(String)
     case linear
     case brand(String)
+    /// Linear's logo, with the forge's beside it once a forge is known.
+    case linearAndForge(ForgeKind?)
 
     var body: some View {
         switch self {
         case .symbol(let name):
             Image(systemName: name)
         case .linear:
-            LinearLogo(size: InfoPaneLayout.headerLogoSize)
+            LinearLogo()
         case .brand(let imageName):
-            Image(imageName)
-                .resizable()
-                .scaledToFit()
-                .frame(width: InfoPaneLayout.headerLogoSize, height: InfoPaneLayout.headerLogoSize)
+            CircleSizedMark(imageName: imageName)
+        case .linearAndForge(let forge):
+            HStack(spacing: 3) {
+                LinearLogo()
+                if let imageName = forge?.markImageName {
+                    CircleSizedMark(imageName: imageName)
+                }
+            }
         }
     }
 }

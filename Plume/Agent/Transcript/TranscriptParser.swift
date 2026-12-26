@@ -494,21 +494,28 @@ nonisolated enum TranscriptParser {
             case .commandCaveat: break
             default: lastSlashCommand = nil
             }
-            let split = (kind == .systemNote || kind.isSideSessionEvent) && !isMeta
+            if !isMeta, kind == .userMessage || kind == .systemNote || kind.isSideSessionEvent,
+               let blocks = InjectedContent.blocksSplittingSessionNotes(text, textBlocks: {
+                   Self.userTextBlocks($0, kind: InjectedContent.classify(text: $0, isMeta: false), isMeta: false)
+               }) {
+                return blocks
+            }
+            return Self.userTextBlocks(text, kind: kind, isMeta: isMeta)
+        }
+
+        /// Text that holds no session's note.
+        private static func userTextBlocks(_ text: String, kind: InjectedContent, isMeta: Bool) -> [ChatBlock] {
+            let split = kind == .systemNote && !isMeta
                 ? InjectedContent.splittingLeadingSystemReminders(text)
                 : (reminders: [], rest: "")
-            let hasEvents = split.reminders.contains { $0.hasPrefix("<\(SideSessionEvent.tag)") }
-            if split.rest.isEmpty && !hasEvents {
+            if split.rest.isEmpty {
                 return [kind.isUserProse ? .markdown(kind.bodyText(text)) : .injected(kind, text: text)]
             }
             let restKind = InjectedContent.classify(text: split.rest, isMeta: false)
             let restBlock: ChatBlock = restKind.isUserProse
                 ? .markdown(restKind.bodyText(split.rest))
                 : .injected(restKind, text: split.rest)
-            let leading = hasEvents
-                ? InjectedContent.classifyingLeading(split.reminders).map { ChatBlock.injected($0.kind, text: $0.text) }
-                : split.reminders.map { ChatBlock.injected(.systemNote, text: $0) }
-            return leading + (split.rest.isEmpty ? [] : [restBlock])
+            return split.reminders.map { .injected(.systemNote, text: $0) } + [restBlock]
         }
 
         private mutating func flushPendingAssistant() {

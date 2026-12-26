@@ -25,7 +25,7 @@ nonisolated enum LinearIssueLookup: Sendable, Equatable {
 nonisolated enum LinearQuery {
     static let chunkSize = 50
 
-    static let viewerQuery = "query { viewer { name displayName } organization { id name urlKey } }"
+    static let viewerQuery = "query { viewer { id name displayName } organization { id name urlKey } }"
 
     static let maxCatalogPages = 20
 
@@ -148,13 +148,13 @@ nonisolated enum LinearQuery {
     }
 
     private struct ViewerPayload: Decodable {
-        struct Viewer: Decodable { let name: String?; let displayName: String? }
+        struct Viewer: Decodable { let id: String?; let name: String?; let displayName: String? }
         struct Organization: Decodable { let id: String; let name: String; let urlKey: String }
         let viewer: Viewer
         let organization: Organization
     }
 
-    private struct PageInfo: Decodable {
+    struct PageInfo: Decodable {
         let hasNextPage: Bool
         let endCursor: String?
         var next: String? { hasNextPage ? endCursor : nil }
@@ -202,7 +202,7 @@ nonisolated enum LinearQuery {
         let workflowStates: States
     }
 
-    private struct IssueNode: Decodable {
+    struct IssueNode: Decodable {
         struct State: Decodable {
             let id: String
             let name: String
@@ -342,6 +342,13 @@ nonisolated enum LinearQuery {
         }
     }
 
+    static func decodePayload<Payload: Decodable>(_ type: Payload.Type, from data: Data) throws -> Payload {
+        let envelope = try decodeEnvelope(type, from: data)
+        try check(envelope.errors, now: Date())
+        guard let payload = envelope.data else { throw LinearError.failed("Linear returned no data.") }
+        return payload
+    }
+
     static func decodeViewer(_ data: Data, now: Date = Date()) throws -> LinearAccount {
         let envelope = try decodeEnvelope(ViewerPayload.self, from: data)
         try check(envelope.errors, now: now)
@@ -351,7 +358,8 @@ nonisolated enum LinearQuery {
             orgID: payload.organization.id,
             orgName: payload.organization.name,
             urlKey: payload.organization.urlKey,
-            viewerName: name
+            viewerName: name,
+            viewerID: payload.viewer.id
         )
     }
 
@@ -516,9 +524,10 @@ nonisolated struct LinearGraphQLClient: LinearClient {
 
     /// A non-2xx response is decoded too when it carries GraphQL errors, so
     /// their codes and messages win over the bare status.
-    private func send<Result>(
+    func send<Result>(
         _ query: String,
         cursor: String? = nil,
+        isMutation: Bool = false,
         decode: (Data) throws -> Result
     ) async throws -> Result {
         guard let key = apiKey(), !key.isEmpty else { throw LinearError.unauthorized }
@@ -541,6 +550,10 @@ nonisolated struct LinearGraphQLClient: LinearClient {
             throw LinearError.failed("Linear sent no HTTP response.")
         }
         if let rateLimit = Self.rateLimit(from: http) { onRateLimit(rateLimit) }
+        // A read-only key still works for sync after a rejected edit.
+        if isMutation && http.statusCode == 403 {
+            throw LinearError.failed("Linear denied this change. Check the API key’s write permissions and team access.")
+        }
         do {
             if (200..<300).contains(http.statusCode) { return try decode(data) }
             guard LinearQuery.hasErrors(data) else { throw Self.statusError(http, message: nil) }

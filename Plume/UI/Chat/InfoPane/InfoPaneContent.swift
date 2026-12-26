@@ -35,11 +35,14 @@ struct InfoPaneContent: View, ThemedView {
     @Binding var showsPinnedPullRequests: Bool
     @Binding var showsEditedPullRequests: Bool
     @Binding var showsMentionedPullRequests: Bool
+    @Binding var showsMentionedLinks: Bool
+    @Binding var expandedLinkIssues: Set<String>
 
     @State private var settings = AppSettings.shared
     @State private var isFolderDropTargeted = false
 
     var body: some View {
+        let linkedWork = linkedWork
         VStack(alignment: .leading, spacing: 0) {
             InfoPaneHeader(button: headerButton) {
                 Text("Info")
@@ -48,7 +51,7 @@ struct InfoPaneContent: View, ThemedView {
             }
             .padding(.bottom, InfoPaneLayout.rowVerticalPadding)
             ForEach(facts.sections, id: \.self) { section in
-                self.section(section)
+                self.section(section, linkedWork: linkedWork)
             }
             #if DEBUG
             if let headless = remoteControlSession as? HeadlessSession, !headless.toolNames.isEmpty {
@@ -59,6 +62,9 @@ struct InfoPaneContent: View, ThemedView {
         // A subagent that stops working drops its activity line, so the rows
         // below move with that row as it closes up.
         .animation(InfoPaneLayout.sectionAnimation, value: facts.workingSubagentIDs)
+        // Here rather than on the Links section, so the sections below move
+        // with its rows.
+        .animation(InfoPaneLayout.sectionAnimation, value: linkedWork?.placement)
         .animation(reduceMotion ? nil : InfoPaneLayout.sectionAnimation, value: facts.turnProgress)
         .font(typography.caption.font)
         .environment(\.infoPaneRowWash, .paneWidth)
@@ -79,8 +85,19 @@ struct InfoPaneContent: View, ThemedView {
         )
     }
 
+    /// Nil unless the Links section shows.
+    private var linkedWork: InfoPaneLinkedWork? {
+        guard facts.sections.contains(.links), let linear = facts.linear else { return nil }
+        return InfoPaneLinkedWork(
+            linear: linear,
+            items: InfoPanePullRequestItem.items(branch: facts.pullRequest, linked: facts.linkedPullRequests),
+            stack: facts.stack,
+            branchForge: facts.pullRequest?.forge
+        )
+    }
+
     @ViewBuilder
-    private func section(_ section: InfoPaneSection) -> some View {
+    private func section(_ section: InfoPaneSection, linkedWork: InfoPaneLinkedWork?) -> some View {
         switch section {
         case .parentSession: parentSession
         case .childSessions: childSessions
@@ -124,6 +141,18 @@ struct InfoPaneContent: View, ThemedView {
                 showsCreated: $showsCreatedLinearIssues,
                 showsMentioned: $showsMentionedLinearIssues
             )
+        case .links:
+            if let linkedWork {
+                LinksSection(
+                    work: linkedWork,
+                    references: facts.linkedPullRequests.map(\.reference),
+                    canPinPullRequests: facts.canPinPullRequests,
+                    linearActions: linearActions,
+                    pullRequestActions: pullRequestActions,
+                    showsMentioned: $showsMentionedLinks,
+                    expandedIssues: $expandedLinkIssues
+                )
+            }
         }
     }
 
@@ -600,33 +629,15 @@ struct InfoPaneCollapsedIcons: View, ThemedView {
                 Text("\(facts.artifacts.count)")
             }
             .emphasis(.secondary)
-        case .pullRequests:
-            if let pullRequest = facts.collapsedPullRequest, pullRequest.hasPullRequest {
-                PullRequestChip(
-                    state: pullRequest.state,
-                    emphasis: .secondary,
-                    forge: pullRequest.forge,
-                    checkRollup: { pullRequest.checkRollup ?? $0.checkRollup() },
-                    showsNumber: false,
-                    font: typography.caption.font,
-                    fontSize: typography.caption.size,
-                    imageScale: .medium
-                )
-            } else if facts.stack != nil {
-                Image(systemName: StackGraphLayout.symbol)
-                    .emphasis(.secondary)
-                    .help("This branch is in a stack")
-            }
+        case .pullRequests: pullRequestIcon
+        case .links:
+            if (facts.linear?.workingCount ?? 0) > 0 { linearIcon }
+            pullRequestIcon
         case .branch:
             Image(systemName: "tree")
                 .emphasis(.secondary)
                 .help("In a worktree")
-        case .linearIssues:
-            HStack(spacing: 2) {
-                LinearLogo()
-                Text("\(facts.linear?.workingCount ?? 0)")
-            }
-            .emphasis(.secondary)
+        case .linearIssues: linearIcon
         case .remoteControl:
             Image(systemName: StatusSymbol.remoteControl.name)
                 .foregroundStyle(colors.attention)
@@ -634,6 +645,35 @@ struct InfoPaneCollapsedIcons: View, ThemedView {
         case .folder, .sideChat, .parentSession:
             EmptyView()
         }
+    }
+
+    @ViewBuilder
+    private var pullRequestIcon: some View {
+        if let pullRequest = facts.collapsedPullRequest, pullRequest.hasPullRequest {
+            PullRequestChip(
+                state: pullRequest.state,
+                emphasis: .secondary,
+                forge: pullRequest.forge,
+                checkRollup: { pullRequest.checkRollup ?? $0.checkRollup() },
+                showsNumber: false,
+                font: typography.caption.font,
+                fontSize: typography.caption.size,
+                imageScale: .medium
+            )
+        } else if facts.stack != nil {
+            Image(systemName: StackGraphLayout.symbol)
+                .emphasis(.secondary)
+                .help("This branch is in a stack")
+        }
+    }
+
+    private var linearIcon: some View {
+        HStack(spacing: 2) {
+            LinearLogo()
+            Text("\(facts.linear?.workingCount ?? 0)")
+        }
+        .emphasis(.secondary)
+        .help(facts.linear?.workingCount == 1 ? "1 Linear issue" : "\(facts.linear?.workingCount ?? 0) Linear issues")
     }
 }
 
@@ -706,6 +746,11 @@ private struct NestedTaskGlyphs: View {
     }
 }
 
+extension EnvironmentValues {
+    /// True while an indent line over the rows is hovered.
+    @Entry var infoPaneSuppressesRowWash = false
+}
+
 /// A clickable pane row: insets that give its hover wash and click target
 /// room, pulled back out so the row's icon and text stay on the pane's
 /// columns.
@@ -726,13 +771,14 @@ struct InfoPaneRowButtonStyle: ButtonStyle {
         @Environment(\.infoPaneRowWash) private var wash
         @Environment(\.colorScheme) private var colorScheme
         @Environment(\.appearsActive) private var appearsActive
+        @Environment(\.infoPaneSuppressesRowWash) private var paneSuppressesWash
         @State private var isHovering = false
         let configuration: ButtonStyleConfiguration
         let suppressesWash: Bool
         let isSelected: Bool
 
         var body: some View {
-            let showsWash = isEnabled && !suppressesWash && (isHovering || configuration.isPressed)
+            let showsWash = isEnabled && !suppressesWash && !paneSuppressesWash && (isHovering || configuration.isPressed)
             let fill = isSelected
                 ? SidebarSelectionFill.wash(for: colorScheme, isActive: appearsActive)
                 : showsWash ? colors.surfaceTint : Color.clear

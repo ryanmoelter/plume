@@ -2,7 +2,7 @@
 # Runs this worktree's debug build, or its UI tests, inside one of Plume's macOS VMs.
 # docs/vm-testing.md is the reference.
 # Usage: plume-vm <command> [args]
-#   claim [--worktree=PATH]   lease a VM (the worktree defaults to this one); prints vm:<n>
+#   claim [vm:<n>] [--worktree=PATH]  lease a VM, or that slot (the worktree defaults to this one)
 #   release [vm:<n>]          release your VM, or that one, and drop its tunnel
 #   list                      list the VM slots
 #   reset vm:<n>              delete a free slot's clone
@@ -24,6 +24,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source "$ROOT/scripts/vm/lib.sh"
 
 DERIVED_DATA="$ROOT/build/vm-dd"
+# The Plume scheme leaves PlumeUITests out.
+TEST_SCHEME=PlumeAllTests
 DEFAULT_TESTS=(PlumeUITests PlumeTests/SurfaceCommandTests PlumeTests/TerminalShortcutReclaimTests PlumeTests/ControlHierarchyTests)
 CONTROL="$ROOT/scripts/debug/plume-control.py"
 
@@ -216,8 +218,6 @@ cmd_launch() {
   cat <<MSG
 $VM_KEY is running $(basename "$app") on $branch. Drive it with:
   scripts/debug/plume-control.py --socket "$CONTROL_SOCKET" hierarchy
-Right after launch, menu chords read disabled until a tab chip is invoked. Run this once before sending chords:
-  scripts/debug/plume-control.py --socket "$CONTROL_SOCKET" invoke target='{"id":"tab-chip","index":0}'
 MSG
 }
 
@@ -319,9 +319,10 @@ cmd_test() {
 
   if [[ $skip_build -eq 0 ]]; then
     log "Building for testing"
-    (cd "$ROOT" && xcodebuild -scheme Plume -destination 'platform=macOS' -derivedDataPath "$DERIVED_DATA" build-for-testing)
+    (cd "$ROOT" && xcodebuild -scheme "$TEST_SCHEME" -destination 'platform=macOS' -derivedDataPath "$DERIVED_DATA" build-for-testing)
   fi
-  [[ -d "$DERIVED_DATA/Build/Products" ]] || die "no build products in $DERIVED_DATA; run without --skip-build"
+  compgen -G "$DERIVED_DATA/Build/Products/${TEST_SCHEME}_*.xctestrun" >/dev/null \
+    || die "no $TEST_SCHEME test products in $DERIVED_DATA; run without --skip-build"
 
   cmd_prepare
   log "Copying the products into the share"
@@ -334,7 +335,7 @@ cmd_test() {
   mkdir -p "$SHARE/results"
   for t in "${only[@]}"; do only_args+=" -only-testing:$(q "$t")"; done
   log "Running ${only[*]} in $VM_KEY"
-  guest "xctestrun=\$(ls \"\$HOME\"/PlumeVM/Products/*.xctestrun | head -1) && xcodebuild test-without-building -xctestrun \"\$xctestrun\" -destination 'platform=macOS'$only_args -resultBundlePath $(q "$GUEST_SHARE/results/$stamp.xcresult")" || status=$?
+  guest "xctestrun=\$(ls \"\$HOME\"/PlumeVM/Products/${TEST_SCHEME}_*.xctestrun | head -1) && xcodebuild test-without-building -xctestrun \"\$xctestrun\" -destination 'platform=macOS'$only_args -resultBundlePath $(q "$GUEST_SHARE/results/$stamp.xcresult")" || status=$?
 
   local result="$SHARE/results/$stamp.xcresult"
   echo "xcresult: $result"

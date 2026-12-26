@@ -30,6 +30,14 @@ struct ChildSessionWakePolicyTests {
         #expect(policy.isEmpty)
     }
 
+    @Test func nothingWakesAParentWhosePlanWaitsForAnAnswer() {
+        var policy = ChildSessionWakePolicy()
+        let planWaits = ChildSessionWakePolicy.Activity(parentAwaitsPlanAnswer: true)
+        #expect(policy.noteArrived(note(childA, "a"), wakes: true, planWaits) == nil)
+        #expect(policy.parentTurnFinished(interrupted: false, planWaits) == nil)
+        #expect(policy.userWillSend().all == [note(childA, "a")])
+    }
+
     @Test func notesAFailedWakeCouldNotDeliverWaitForTheUser() {
         var policy = ChildSessionWakePolicy()
         let due = policy.noteArrived(note(childA, "a"), wakes: true, idle) ?? []
@@ -148,7 +156,7 @@ struct ChildSessionWakePolicyTests {
         let taken = policy.userWillSend()
         #expect(policy.isEmpty)
 
-        #expect(policy.userMessageWithdrawn(taken, parentWorking) == nil)
+        #expect(policy.notesPutBack(taken, parentWorking) == nil)
         #expect(policy.parentTurnFinished(interrupted: false, idle) == [note(childA, "held"), message(childB, "wake")])
     }
 
@@ -158,7 +166,7 @@ struct ChildSessionWakePolicyTests {
         let taken = policy.userWillSend()
         _ = policy.noteArrived(note(childA, "new"), wakes: true, parentWorking)
 
-        _ = policy.userMessageWithdrawn(taken, parentWorking)
+        _ = policy.notesPutBack(taken, parentWorking)
 
         #expect(policy.parentTurnFinished(interrupted: false, idle) == [note(childA, "new")])
     }
@@ -171,6 +179,21 @@ struct ChildSessionWakePolicyTests {
         #expect(policy.childrenChanged(idle) == nil)
         #expect(policy.userWillSend().all == [note(childA, "a")])
         #expect(policy.noteArrived(note(childB, "b"), wakes: true, idle) == [note(childB, "b")])
+    }
+
+    @Test func onlyTheUserOrTheParentEndsAnInterrupt() {
+        var policy = ChildSessionWakePolicy()
+        _ = policy.parentTurnFinished(interrupted: true, idle)
+        let outside = ChildSessionWakePolicy.Note(childID: nil, text: "alert", kind: .fromOutside, quotaWindows: ["5h"])
+        #expect(policy.noteArrived(outside, wakes: true, idle) == nil)
+        #expect(policy.isInterrupted)
+        #expect(policy.takeHeldFromOutside().isEmpty)
+
+        policy.parentPutToWork()
+        #expect(!policy.isInterrupted)
+        #expect(policy.parentTurnFinished(interrupted: false, idle) == [outside])
+        policy.parentCouldNotReach()
+        #expect(policy.noteArrived(outside, wakes: true, idle) == nil)
     }
 
     @Test func thereIsNoCapOnWakes() {
@@ -277,7 +300,7 @@ struct ChildSessionWakePolicyTests {
         var policy = ChildSessionWakePolicy()
         _ = policy.noteArrived(message(childA, "ready"), wakes: true, .init(parentIsWorking: true, now: start))
         let taken = policy.userWillSend()
-        #expect(policy.userMessageWithdrawn(taken, working(after: 60)) == nil)
+        #expect(policy.notesPutBack(taken, working(after: 60)) == nil)
         #expect(policy.childrenChanged(working(after: 61)) == nil)
         #expect(policy.childrenChanged(working(after: 62)) == [message(childA, "ready")])
     }

@@ -42,6 +42,9 @@ struct InfoPaneFacts: Equatable {
         /// The repository's checks ignored while pending, which the check
         /// list marks.
         var ignoredChecks: Set<String> = []
+        /// The branch the pull request was looked up for, which lags the
+        /// checked-out one after a switch.
+        var headBranch: String?
 
         var summary: PullRequestSummary? {
             guard case .pullRequest(let pullRequest) = state else { return nil }
@@ -182,10 +185,14 @@ struct InfoPaneFacts: Equatable {
         if !liveSubagents.isEmpty || !completedSubagents.isEmpty { sections.append(.subagents) }
         if !workflows.isEmpty { sections.append(.workflows) }
         if !backgroundTasks.isEmpty { sections.append(.backgroundTasks) }
-        if pullRequest?.hasPullRequest == true || !linkedPullRequests.isEmpty || canPinPullRequests || stack != nil {
-            sections.append(.pullRequests)
+        let showsPullRequests = pullRequest?.hasPullRequest == true || !linkedPullRequests.isEmpty
+            || canPinPullRequests || stack != nil
+        switch (showsPullRequests, linear != nil) {
+        case (true, true): sections.append(.links)
+        case (true, false): sections.append(.pullRequests)
+        case (false, true): sections.append(.linearIssues)
+        case (false, false): break
         }
-        if linear != nil { sections.append(.linearIssues) }
         if planTitle != nil { sections.append(.plan) }
         if !artifacts.isEmpty { sections.append(.artifacts) }
         if sideChatCount > 0 { sections.append(.sideChat) }
@@ -194,6 +201,9 @@ struct InfoPaneFacts: Equatable {
         if branch != nil { sections.append(.branch) }
         return sections
     }
+
+    private var marksLinear: Bool { (linear?.workingCount ?? 0) > 0 }
+    private var marksPullRequest: Bool { pullRequest?.hasPullRequest == true || stack != nil }
 
     /// What the collapsed form draws an icon for. Where the conversation runs
     /// rarely changes, so the row only marks a worktree.
@@ -204,9 +214,10 @@ struct InfoPaneFacts: Equatable {
             case .workflows: workflows.contains { !$0.isFinished }
             case .childSessions: true
             case .branch: branch?.isWorktree == true
-            case .linearIssues: (linear?.workingCount ?? 0) > 0
+            case .linearIssues: marksLinear
             case .remoteControl: remoteControl == .on
-            case .pullRequests: pullRequest?.hasPullRequest == true || stack != nil
+            case .pullRequests: marksPullRequest
+            case .links: marksLinear || marksPullRequest
             case .folder, .sideChat, .parentSession: false
             case .backgroundTasks, .plan, .artifacts, .progress: true
             }
@@ -350,6 +361,7 @@ extension InfoPaneFacts {
         state: PullRequestFetchState?,
         forge: ForgeKind? = nil,
         ignoredChecks: Set<String> = [],
+        headBranch: String? = nil,
         checkRollup: (PullRequest) -> CheckRollup
     ) -> PullRequestFacts? {
         guard let state else { return nil }
@@ -361,7 +373,8 @@ extension InfoPaneFacts {
                 state: state,
                 checkRollup: checkRollup(pullRequest),
                 forge: forge,
-                ignoredChecks: ignoredChecks
+                ignoredChecks: ignoredChecks,
+                headBranch: headBranch
             )
         default:
             return PullRequestFacts(state: state, checkRollup: nil, forge: forge)
@@ -388,6 +401,25 @@ extension InfoPaneFacts {
 }
 
 extension InfoPaneFacts {
+    /// Every pull request the pane shows, by how it got there.
+    struct ShownRequests: Equatable {
+        var branch: PullRequestFacts?
+        var stack: StackFacts?
+        var linked: [LinkedPullRequestFacts] = []
+
+        var linearRequests: [LinearPullRequestMatcher.Request] {
+            var requests: [LinearPullRequestMatcher.Request] = []
+            if case .pullRequest(let pull) = branch?.state {
+                requests.append(.init(branch: branch?.headBranch, title: pull.title))
+            }
+            requests += (stack?.rows ?? []).map { .init(branch: $0.name, title: $0.pullRequest?.title) }
+            requests += linked.map {
+                .init(branch: $0.pullRequest?.headBranch, title: $0.pullRequest?.title, isMentioned: $0.role == .mentioned)
+            }
+            return requests
+        }
+    }
+
     /// The pull request the linked ones leave out because the Edited row
     /// shows it. A stack shows pins beside it instead, so a pin of the
     /// current row's pull request keeps its Unpin action.
@@ -534,6 +566,9 @@ enum InfoPaneSection: Equatable {
     /// The branch's stack or its own pull request, then pinned and
     /// mentioned ones.
     case pullRequests
+    /// Linear issues with their pull requests under them. Takes the place of
+    /// `linearIssues` and `pullRequests` when both would show.
+    case links
 }
 
 enum InfoPaneLayout {
@@ -545,9 +580,19 @@ enum InfoPaneLayout {
     /// icons starts on one edge.
     static let iconColumnWidth: CGFloat = 16
     static let columnSpacing: CGFloat = 6
+    /// Puts a nested row's icon under the start of its parent's text.
+    static let nestedIndent = iconColumnWidth / 2 + columnSpacing
+    /// A checks row lines up with the chips under it, and with the child
+    /// rows they expand into.
+    static func checksIndent(aboveChips: Bool) -> CGFloat {
+        aboveChips ? iconColumnWidth + columnSpacing : nestedIndent
+    }
     /// Above and below every row, so a clickable row's hover wash has room
     /// and plain rows keep the same rhythm.
     static let rowVerticalPadding: CGFloat = 5
+    /// Below an expanded issue's last row, half the usual space between two
+    /// rows, so its indent line doesn't seem to reach the next issue.
+    static let expandedIssueSpacing: CGFloat = rowVerticalPadding
     static let sectionAnimation: Animation = .snappy(duration: 0.22)
     static let panePadding: CGFloat = 12
     /// Above and below a section, and above a subgroup, which always ends
@@ -558,7 +603,6 @@ enum InfoPaneLayout {
     static let nestedBarX: CGFloat = sectionBarX + 2.5
     static let bracketCornerRadius: CGFloat = 4
     static let nestedBracketCornerRadius: CGFloat = 3
-    static let headerLogoSize: CGFloat = 10
 
     static func clampedPaneWidth(_ width: CGFloat) -> CGFloat {
         min(max(width, minimumPaneWidth), maximumPaneWidth)

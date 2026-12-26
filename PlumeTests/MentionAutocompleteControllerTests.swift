@@ -6,6 +6,7 @@ import Testing
 /// query asks, what a superseded or dismissed query leaves behind, and when
 /// the menu owns the composer's keys.
 @MainActor
+@Suite(.hangGuard)
 struct MentionAutocompleteControllerTests {
     private let sources = FakeMentionSources()
     private let sleep = RecordingSleep()
@@ -99,7 +100,7 @@ struct MentionAutocompleteControllerTests {
         #expect(controller.query?.sources.contains(.mergeRequests) == true)
     }
 
-    @Test func aSupersededQuerysResultsAreDropped() async {
+    @Test func aSupersededQuerysResultsAreDropped() async throws {
         sources.holdsFiles = true
         let controller = makeController()
         defer { sources.releaseAll() }
@@ -107,8 +108,8 @@ struct MentionAutocompleteControllerTests {
         type("@src/a", into: controller)
         type("@src/ab", into: controller)
         await sources.waitForHeldFiles(2)
-        let stale = sources.heldFiles[0]
-        let current = sources.heldFiles[1]
+        let stale = try #require(sources.heldFile(for: "src/a"))
+        let current = try #require(sources.heldFile(for: "src/ab"))
 
         current.release([MentionFixtures.ranked(.file(MentionFixtures.file("src/abc.swift")))])
         await controller.settled()
@@ -209,7 +210,7 @@ struct MentionAutocompleteControllerTests {
 
         type("@dro", into: controller)
         await sources.waitForHeldPullRequests(2)
-        for _ in 0..<1_000 where controller.candidates.count < 2 { await Task.yield() }
+        await waitForObservedCondition { controller.candidates.count >= 2 }
         #expect(controller.candidates[controller.selectedIndex] == .file(MentionFixtures.file("dro.txt")))
         controller.moveSelection(by: 1)
         #expect(controller.candidates[controller.selectedIndex] == .file(second))

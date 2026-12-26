@@ -126,6 +126,7 @@ struct ChatPiece: Identifiable, Equatable {
         case turnSummary([String])
         case notice(ChatNotice)
         case image(ChatImage)
+        case imageGroup(ChatImageGroup)
         case working
         case waitingOnSubagents
 
@@ -139,6 +140,21 @@ struct ChatPiece: Identifiable, Equatable {
         var isFoldSummary: Bool {
             switch self {
             case .turnToggle, .turnGroup: true
+            default: false
+            }
+        }
+
+        /// Whether the message this row toggles is open, nil for any other row.
+        var isExpandedMessage: Bool? {
+            switch self {
+            case .agentMessageToggle(let isExpanded), .userMessageToggle(let isExpanded): isExpanded
+            default: nil
+            }
+        }
+
+        var isImage: Bool {
+            switch self {
+            case .image, .imageGroup: true
             default: false
             }
         }
@@ -201,6 +217,7 @@ struct ChatPiece: Identifiable, Equatable {
         case .turnSummary: "turnSummary"
         case .notice: "notice"
         case .image: "image"
+        case .imageGroup: "imageGroup"
         case .working: "working"
         case .waitingOnSubagents: "waitingOnSubagents"
         }

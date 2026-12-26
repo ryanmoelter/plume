@@ -78,10 +78,11 @@ nonisolated enum AppendTurnTarget {
         return "appendTurn writes only to a PLUME_SEED_TRANSCRIPT_PATH fixture or a transcript no agent process is writing, and an agent process backs this tab"
     }
 
-    /// The paths `SmokeHarness` seeds from `PLUME_SEED_TRANSCRIPT_PATH`.
+    /// The paths `SmokeHarness` seeds.
     static func seedPaths(in environment: [String: String]) -> [String] {
-        guard let paths = environment["PLUME_SEED_TRANSCRIPT_PATH"] else { return [] }
-        return paths.split(separator: ",").map { NSString(string: String($0)).expandingTildeInPath }
+        let paths = (environment["PLUME_SEED_TRANSCRIPT_PATH"] ?? "").split(separator: ",").map(String.init)
+            + [environment["PLUME_SEED_CHILD_TRANSCRIPT_PATH"]].compactMap(\.self)
+        return paths.map { NSString(string: $0).expandingTildeInPath }
     }
 
     /// Case-insensitive, as the volume is.
@@ -115,24 +116,34 @@ nonisolated enum AppendTurnTarget {
 /// A prompt, and optionally its reply, shaped like the rows Claude Code
 /// writes, chained onto the transcript's last message.
 nonisolated struct SyntheticTurn {
-    let promptUUID = UUID().uuidString
+    let promptUUID: String
     let replyUUID: String?
     let lines: [String]
 
     var lastUUID: String { replyUUID ?? promptUUID }
 
     init(parentUUID: String?, index: Int, withReply: Bool, now: Date = Date()) {
-        replyUUID = withReply ? UUID().uuidString : nil
+        self.init(
+            parentUUID: parentUUID, prompt: "Synthetic prompt \(index + 1)",
+            reply: withReply ? "Synthetic reply \(index + 1), with **some** `markdown`." : nil, now: now
+        )
+    }
+
+    init(
+        parentUUID: String?, prompt: String, promptUUID: String = UUID().uuidString, reply: String? = nil, now: Date = Date()
+    ) {
+        self.promptUUID = promptUUID
+        replyUUID = reply != nil ? UUID().uuidString : nil
         let timestamp = ISO8601DateFormatter.withFractionalSeconds.string(from: now)
         var rows: [[String: Any]] = [[
             "parentUuid": parentUUID ?? NSNull(),
             "isSidechain": false,
             "type": "user",
-            "message": ["role": "user", "content": [["type": "text", "text": "Synthetic prompt \(index + 1)"]]],
+            "message": ["role": "user", "content": [["type": "text", "text": prompt]]],
             "uuid": promptUUID,
             "timestamp": timestamp,
         ]]
-        if let replyUUID {
+        if let replyUUID, let reply {
             rows.append([
                 "parentUuid": promptUUID,
                 "isSidechain": false,
@@ -142,7 +153,7 @@ nonisolated struct SyntheticTurn {
                     "type": "message",
                     "role": "assistant",
                     "model": "synthetic",
-                    "content": [["type": "text", "text": "Synthetic reply \(index + 1), with **some** `markdown`."]],
+                    "content": [["type": "text", "text": reply]],
                     "stop_reason": "end_turn",
                 ],
                 "uuid": replyUUID,

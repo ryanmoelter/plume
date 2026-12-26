@@ -99,6 +99,8 @@ final class WorkTask {
 
     var isSurface: Bool { surfaceKindRaw != nil }
 
+    var isIssuesSurface: Bool { surfaceKind == .issues }
+
     var isReviewsSurface: Bool { surfaceKind == .reviews }
 
     /// The tasks the sidebar lists: not archived, and no surface.
@@ -218,4 +220,5 @@ final class WorkTask {
 /// Which sidebar entry a surface task backs.
 nonisolated enum TaskSurfaceKind: String {
     case reviews
+    case issues
 }

@@ -13,6 +13,8 @@ struct UsageInjectionTests {
         let settings: AppSettings
         let store = QuotaStore()
         let poller: ClaudeUsagePoller
+        let codex = CodexQuotaStore()
+        let antigravity = AntigravityQuotaStore()
         let cleanup: () -> Void
 
         init() throws {
@@ -24,7 +26,9 @@ struct UsageInjectionTests {
         }
 
         func inject(_ params: InjectUsageParams, now: Date = Date()) throws -> InjectUsageResult {
-            try UsageInjection.apply(params, store: store, settings: settings, poller: poller, now: now)
+            try UsageInjection.apply(
+                params, store: store, settings: settings, poller: poller, codex: codex, antigravity: antigravity, now: now
+            )
         }
     }
 

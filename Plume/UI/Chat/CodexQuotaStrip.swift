@@ -14,6 +14,7 @@ struct CodexQuotaStrip: View, ThemedView {
     var sidebar = false
     /// False inside a control that opens its own popover for every meter.
     var isInteractive = true
+    var alertTab: TaskTab?
 
     private var visibleWindows: [CodexQuotaWindow] { windows.filter { $0.usedPercent > 0 } }
 
@@ -59,7 +60,7 @@ struct CodexQuotaStrip: View, ThemedView {
         .plumeID(sidebar ? "sidebar.codex-quota" : "statusline.codex-quota")
         .onAppear { clock.startTicking() }
         .popover(isPresented: $showingDetails) {
-            QuotaDetailsPopover(summaries: visibleWindows.map(summary))
+            QuotaDetailsPopover(summaries: visibleWindows.map(summary), alertTab: alertTab)
                 .environment(\.theme, theme)
         }
     }

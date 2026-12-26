@@ -34,7 +34,7 @@ struct HomeDestinationStoreTests {
         let folder = scratchFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let file = folder.appending(path: "home-destination.json")
-        let store = HomeDestinationStore(file: file, writeDelay: .seconds(60))
+        let store = HomeDestinationStore(file: file, writeDelay: .neverInATest)
 
         store.save(destination)
         store.flush()

@@ -119,7 +119,7 @@ struct TabStatusRestoreTests {
         try context.save()
 
         let engine = StatusEngine(backgroundTasks: BackgroundTaskTracker())
-        let persistence = StatusPersistence(context: context, engine: engine, debounce: .seconds(60))
+        let persistence = StatusPersistence(context: context, engine: engine, debounce: .neverInATest)
         engine.setStatus(.permissionNeeded, taskID: task.id, tabID: tab.id)
         #expect(tab.lastStatus == .notStarted)
         persistence.flush()
@@ -142,7 +142,7 @@ struct TabStatusRestoreTests {
         try context.save()
 
         let engine = StatusEngine(backgroundTasks: BackgroundTaskTracker())
-        let persistence = StatusPersistence(context: context, engine: engine, debounce: .seconds(60))
+        let persistence = StatusPersistence(context: context, engine: engine, debounce: .neverInATest)
         task.lastOpenedAt = Date(timeIntervalSince1970: 100)
         #expect(context.hasChanges)
         persistence.flush()

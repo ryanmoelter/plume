@@ -5,10 +5,13 @@ How to run Plume's tests, read their failures, and write new ones.
 ## Running tests
 
 ```
-xcodebuild -scheme Plume -destination 'platform=macOS' test -only-testing:PlumeTests
+xcodebuild -scheme Plume -destination 'platform=macOS' test -only-testing:PlumeTests \
+  -test-timeouts-enabled YES -default-test-execution-time-allowance 300
 ```
 
-`PlumeUITests` launches the app, so a full `test` run is slow. Prefer `-only-testing:PlumeTests` while iterating.
+The last two flags end a hung test as a failure that names it. Without them, a hang in a suite with no `.timeLimit` stalls the run forever. xcodebuild ends the hang by killing the test host, so the run loses the results of the other tests in flight. Fix the hang and run again before trusting the counts.
+
+The `Plume` scheme runs only `PlumeTests`. `PlumeUITests` launches the app and asks for UI automation, which takes over the Mac, so only the `PlumeAllTests` scheme includes it. Run it in a VM (below), never on a Mac someone is using. If you must run it on a host, name it: `-scheme PlumeAllTests -only-testing:PlumeUITests`. With no filter, `PlumeAllTests` runs both targets.
 
 `-only-testing` with a name that matches no Swift Testing test prints `** TEST SUCCEEDED **` having run nothing, and `-parallel-testing-enabled NO` silently skips Swift Testing suites entirely. Both read as a pass. Confirm the test name appears in the output before believing a green run.
 
@@ -28,7 +31,8 @@ Swift Testing's `#expect` cannot wrap a throwing call. `allSatisfy(\.isHexDigit)
 
 Some tests depend on the machine that runs them, so a fresh clone fails them for environmental reasons. Check a failure against `main` before believing a regression. If any other test fails on a clean `main`, that is a real failure.
 
-- **`SurfaceCommandTests` needs a real GUI session.** It spawns real `NSWindow`s and PTYs, so it fails from a headless shell.
+- **`SurfaceCommandTests` and `TerminalShortcutReclaimTests` need a real GUI session.** They spawn real `NSWindow`s and PTYs, so they fail from a headless shell. ghostty also can't create a surface while the display is asleep, and then the tests that need one fail with a message that says so.
+- **`ControlHierarchyTests.aClickFiresATapGestureInAHostedView` can fail on a stalled main thread.** SwiftUI drops a tap held too long (0.6 s still fires, 0.9 s doesn't), so a stall between the synthetic press and its release cancels the tap. Run it alone before believing a failure.
 - **The corpus tests run on an anonymized sample everywhere, and on your own `~/.claude` too.** `RealTranscriptCorpusTests`, `RealPlanCorpusTests`, `TranscriptFoldCorpusTests`, `ChatPieceCacheCorpusTests` and `SessionJSONLReaderTests.encodingResolvesADirectoryClaudeCodeHasUsed` take a `ClaudeCorpus`: `fixtures` is the checked-in sample under `PlumeTests/Fixtures/Corpus`, laid out like `~/.claude`, and `thisMac` is your own, offered only where it holds files. So CI and a fresh clone run the sample alone, and your machine also parses every transcript you have, so its run time and coverage vary with your history. The encoding test checks this checkout only where Claude Code has run in it; a worktree or a fresh clone has no transcript directory to match. More than one directory can legitimately record the same `cwd`, because an agent working in a worktree still stamps the parent repository's path, so the test asserts the encoded name is *among* the owning directories rather than the only one.
 
 ## Snapshot tests
@@ -86,8 +90,11 @@ A full run starves everything a wall clock assumes is free. Swift Testing runs e
 
 - **A timeout that is part of the behavior goes through `TimeoutScheduler`.** The product takes `scheduler: any TimeoutScheduler = DispatchTimeoutScheduler()`, and the test passes a `ManualTimeoutScheduler`. That fires only on `advance(by:)`, so a test can advance to just short of the timeout, assert nothing fired yet, then cross it. `waitUntilScheduled()` waits for the code to arm its timeout. A scheduler the test never advances means the timeout never fires, so only the event under test can end the wait. `AgentProcess`, `SleepHelperVersionQuery`, `StackStore`'s polls and `TranscriptStore`'s carried-subagent expiry are examples.
 - **A test that waits for something to happen awaits that event**: a callback such as `TranscriptStore.didRead`, an `AsyncStream` fed from a closure, `waitForObservedCondition` on observable state, or a line a child process prints. It sets no deadline of its own.
-- **A child process that must outlive a step waits on a file the test creates**, never on `sleep N`. A shell loop that also exits once its scratch directory is gone cleans up after a failed test.
-- **The hang guard is `@Suite(.hangGuard)`**, a five-minute `.timeLimit`. It ends a wait whose event never comes. The limit only cancels the test, so every wait must end on cancellation. `AsyncStream` iteration and `waitForObservedCondition` do. A continuation of your own needs `withTaskCancellationHandler`.
+- **A child process that must outlive a step waits on a file the test creates**, or runs `sleep 600`, which outlasts the hang guard, when the test also kills it. A shorter sleep can end by itself, which fails a check that the child is running and passes a check that it was killed. `isGone` checks for the kill and cleans up a survivor. A shell loop that also exits once its scratch directory is gone cleans up after a failed test.
+- **The hang guard is `@Suite(.hangGuard)`**, a five-minute `.timeLimit`. It ends a wait whose event never comes. At the limit Swift Testing cancels the test, so every wait must end on cancellation. `AsyncStream` iteration and `waitForObservedCondition` do. For a callback that fires once, use `waitForCallback`. Any other continuation of your own needs `withTaskCancellationHandler`. Even after a clean cancellation, xcodebuild moves the remaining tests to a new test host and drops the results of every other test in flight. A dropped test can log that it passed and still be missing from the `.xcresult`. Fix the hang and run again before trusting the counts.
+- **A suite whose every test would hang on one regression needs a shorter wait than the hang guard**, or the expired limits add up past CI's 20-minute watchdog. Count polls on the main actor, not seconds: a stall uses up one poll, however long it lasts. The test then fails in the same host, so no other result is lost. `SurfaceCommandTests` does this.
+- **Never assume the order in which parallel child tasks run.** Two queries can reach a fake in either order, so pick a held call by what it asked for, not by its index.
+- **Background work the product starts can land between any two steps.** Set up the test's end state so that work can't undo it. A launch refresh that re-indexes an open tab, for example, must find the tab closed.
 
 ## Writing tests
 

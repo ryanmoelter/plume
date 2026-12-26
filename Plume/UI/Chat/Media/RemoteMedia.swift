@@ -1097,12 +1097,15 @@ enum RemoteMediaStore {
     /// The header is read first: an image claiming more than
     /// `RemoteMediaLimits.maxImagePixels` is refused undecoded. A GIF or PNG
     /// with several frames loads whole so it can animate, within the
-    /// animation budget; anything else is downsampled.
-    nonisolated static func decodedImage(_ file: URL, for media: MarkdownMedia? = nil) -> Resolved? {
+    /// animation budget; anything else is downsampled to `maxPixelSize`, or
+    /// keeps every pixel when that is nil.
+    nonisolated static func decodedImage(
+        _ file: URL, for media: MarkdownMedia? = nil, maxPixelSize: Int? = Self.maxPixelSize, svgScale: CGFloat = 2
+    ) -> Resolved? {
         guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
               let type = (CGImageSourceGetType(source) as String?).flatMap(UTType.init),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
-        else { return decodedSVG(file, for: media) }
+        else { return decodedSVG(file, for: media, scale: svgScale) }
         let pixelWidth = (properties[kCGImagePropertyPixelWidth] as? Int) ?? 0
         let pixelHeight = (properties[kCGImagePropertyPixelHeight] as? Int) ?? 0
         let budget = RemoteMediaLimits.budget(frames: CGImageSourceGetCount(source), width: pixelWidth, height: pixelHeight)
@@ -1115,7 +1118,7 @@ enum RemoteMediaStore {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize ?? max(pixelWidth, pixelHeight),
         ]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
         // The original's size, not the thumbnail's, so a large image keeps
@@ -1133,11 +1136,11 @@ enum RemoteMediaStore {
     nonisolated static let maxSVGPixels: CGFloat = 4096
 
     /// SVG draws at its own size in points; it has no pixels to halve. It is
-    /// rasterized once, here, off the main thread, at twice the size it
+    /// rasterized once, here, off the main thread, at `scale` times the size it
     /// draws, so SwiftUI draws a bitmap instead of rendering the vector on
     /// every frame. Nothing bounds how long rasterizing takes; off the main
     /// thread that only slows the load.
-    private nonisolated static func decodedSVG(_ file: URL, for media: MarkdownMedia?) -> Resolved? {
+    private nonisolated static func decodedSVG(_ file: URL, for media: MarkdownMedia?, scale: CGFloat) -> Resolved? {
         guard file.pathExtension.lowercased() == "svg" || RemoteMediaDiskCache.looksLikeSVG(file),
               let data = try? Data(contentsOf: file, options: .mappedIfSafe),
               data.count <= Int(RemoteMediaLimits.imageBytes),
@@ -1147,13 +1150,13 @@ enum RemoteMediaStore {
         else { return nil }
         let natural = vector.size
         let display = media?.displaySize(natural: natural) ?? natural
-        guard let raster = rasterized(vector, pixels: svgRasterPixels(for: display)) else { return nil }
+        guard let raster = rasterized(vector, pixels: svgRasterPixels(for: display, scale: scale)) else { return nil }
         let image = NSImage(cgImage: raster, size: natural)
         return Resolved(entry: .image(image, file: file, isAnimated: false), cost: raster.bytesPerRow * raster.height)
     }
 
-    nonisolated static func svgRasterPixels(for display: CGSize) -> CGSize {
-        var width = display.width * 2, height = display.height * 2
+    nonisolated static func svgRasterPixels(for display: CGSize, scale: CGFloat = 2) -> CGSize {
+        var width = display.width * scale, height = display.height * scale
         let longest = max(width, height)
         if longest > maxSVGPixels {
             width *= maxSVGPixels / longest
@@ -1182,7 +1185,7 @@ enum RemoteMediaStore {
     }
 
     /// The video's display size in points, at 2x like an image.
-    private nonisolated static func videoSize(_ file: URL) async -> CGSize? {
+    nonisolated static func videoSize(_ file: URL) async -> CGSize? {
         let asset = AVURLAsset(url: file)
         guard let track = try? await asset.loadTracks(withMediaType: .video).first,
               let (natural, transform) = try? await track.load(.naturalSize, .preferredTransform)

@@ -54,9 +54,9 @@ private struct MarkdownDocumentView: View {
                 } description: {
                     Text(message)
                 } actions: {
-                    Button("Reveal in Finder") { MarkdownTabActions.revealInFinder(path: document.path) }
+                    Button("Reveal in Finder") { FileTabActions.revealInFinder(path: document.path) }
                         .plumeID(AccessibilityID.markdownRevealButton) {
-                            MarkdownTabActions.revealInFinder(path: document.path)
+                            FileTabActions.revealInFinder(path: document.path)
                         }
                 }
             case .loaded:

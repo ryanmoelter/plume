@@ -30,8 +30,9 @@ enum ReviewLineHighlight: Equatable {
 ///
 /// Rows have fixed heights from the font, except wrapping lines — prose, and
 /// every split line — whose heights are measured off the main actor, drafts
-/// and threads, which report their own, and a file not loaded yet, which
-/// reserves its estimate. Any change in height keeps the line at the top of
+/// and threads, which report their own, images, whose heights follow from
+/// their pixels and the width, and a file not loaded yet, which reserves its
+/// estimate. Any change in height keeps the line at the top of
 /// the viewport where it was.
 @MainActor
 final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
@@ -50,6 +51,7 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
     private var draftedRows = IndexSet()
     private var threadMarks: [Int: Set<DiffSide>] = [:]
     private var uncommentableRows = IndexSet()
+    private var imageRows = IndexSet()
     private(set) var selectingRows: ClosedRange<Int>?
     private(set) var selectingSide: DiffSide?
     /// The line row under the pointer, and in a split row, its half.
@@ -80,6 +82,7 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
     private var lastWanted: [String] = []
     private var lastTop: String?
     private var lastClip: CGRect = .zero
+    private var lastImageWidth: CGFloat = 0
     private var isViewportReportScheduled = false
 
     init(appearance: ReviewDocumentAppearance) {
@@ -110,6 +113,9 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         clip.postsFrameChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(clipChanged), name: NSView.boundsDidChangeNotification, object: clip)
         NotificationCenter.default.addObserver(self, selector: #selector(clipChanged), name: NSView.frameDidChangeNotification, object: clip)
+        // A scroller appearing as the view widens can leave the clip as wide
+        // as it was.
+        NotificationCenter.default.addObserver(self, selector: #selector(resizeImages), name: NSView.frameDidChangeNotification, object: scrollView)
     }
 
     // MARK: Content
@@ -145,11 +151,21 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
             if !changes.inserted.isEmpty { tableView.insertRows(at: changes.inserted, withAnimation: []) }
             tableView.endUpdates()
             if !changes.reloaded.isEmpty {
-                tableView.reloadData(forRowIndexes: changes.reloaded, columnIndexes: IndexSet(integer: 0))
+                let reloaded = changes.reloaded.filteredIndexSet { !updateImageCell(atRow: $0) }
+                tableView.reloadData(forRowIndexes: reloaded, columnIndexes: IndexSet(integer: 0))
                 tableView.noteHeightOfRows(withIndexesChanged: changes.reloaded)
             }
         }
         didUpdate(changedRows: changes.inserted.union(changes.reloaded))
+    }
+
+    /// Reloading a row can swap its cell, which would leave a rewritten image
+    /// nothing to fade from.
+    private func updateImageCell(atRow row: Int) -> Bool {
+        guard case .images(let pair) = rows[row].kind,
+              let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? ReviewImageCell
+        else { return false }
+        return cell.update(path: rows[row].path, pair: pair, controller: self)
     }
 
     func setAppearance(_ new: ReviewDocumentAppearance) {
@@ -319,12 +335,15 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         var drafted = IndexSet()
         var marks: [Int: Set<DiffSide>] = [:]
         var uncommentable = IndexSet()
+        var images = IndexSet()
         var columns = 0
         for segment in new {
             starts[segment.path] = rows.count
             for offset in segment.draftedRows { drafted.insert(rows.count + offset) }
             for offset in segment.uncommentableRows { uncommentable.insert(rows.count + offset) }
             for (offset, sides) in segment.threadMarks { marks[rows.count + offset] = sides }
+            // A file's image is its only row after the header.
+            if case .images = segment.rows.last?.kind { images.insert(rows.count + segment.rows.count - 1) }
             rows.append(contentsOf: segment.rows)
             columns = max(columns, segment.columns)
         }
@@ -333,6 +352,7 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         draftedRows = drafted
         threadMarks = marks
         uncommentableRows = uncommentable
+        imageRows = images
         hover = nil
         if columns != maxColumns {
             maxColumns = columns
@@ -395,7 +415,7 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
             switch rows[index].kind {
             case .fileHeader(_, collapsed: true, _): return false
             case .placeholder(.pending): return true
-            case .placeholder: return false
+            case .placeholder, .images: return false
             default: break
             }
             index += 1
@@ -428,6 +448,9 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         let path: String
         let identity: ReviewDocumentRow.Identity
         let offset: CGFloat
+        /// `offset` over the row's height. An image row keeps this instead,
+        /// since a change of width or version can leave it far shorter.
+        let fraction: CGFloat
         let headerOffset: CGFloat
     }
 
@@ -442,7 +465,7 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         if let pin = pinnedThread {
             if pin.until > Date(), index(of: .thread(pin.id), in: pin.path) != nil, let header = segmentStarts[pin.path] {
                 return Anchor(
-                    path: pin.path, identity: .thread(pin.id), offset: pin.offset,
+                    path: pin.path, identity: .thread(pin.id), offset: pin.offset, fraction: 0,
                     headerOffset: clip.minY - tableView.rect(ofRow: header).minY
                 )
             }
@@ -451,17 +474,27 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         guard clip.minY > 0 else { return nil }
         let row = tableView.row(at: NSPoint(x: clip.minX, y: clip.minY))
         guard rows.indices.contains(row), let header = segmentStarts[rows[row].path] else { return nil }
+        let rect = tableView.rect(ofRow: row)
         return Anchor(
             path: rows[row].path,
             identity: rows[row].identity,
-            offset: clip.minY - tableView.rect(ofRow: row).minY,
+            offset: clip.minY - rect.minY,
+            fraction: min(max((clip.minY - rect.minY) / max(rect.height, 1), 0), 1),
             headerOffset: clip.minY - tableView.rect(ofRow: header).minY
         )
     }
 
     private func restore(_ anchor: Anchor) {
         let y: CGFloat
-        if let row = index(of: anchor.identity, in: anchor.path) {
+        // An image takes over the place in the placeholder it replaces.
+        let image = switch anchor.identity {
+        case .images, .placeholder: index(of: .images(anchor.path), in: anchor.path)
+        default: Int?.none
+        }
+        if let image {
+            let rect = tableView.rect(ofRow: image)
+            y = rect.minY + rect.height * anchor.fraction
+        } else if let row = index(of: anchor.identity, in: anchor.path) {
             y = tableView.rect(ofRow: row).minY + anchor.offset
         } else if let header = segmentStarts[anchor.path] {
             y = tableView.rect(ofRow: header).minY + anchor.headerOffset
@@ -537,10 +570,33 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         lastClip = clip
         if widthChanged {
             updateDocumentWidth()
+            resizeImages()
             measureWraps()
         }
         if widthChanged || xChanged { pinVisibleCells() }
         scheduleViewportReport()
+    }
+
+    /// The width an image row lays out in. It always leaves room for a
+    /// scroller that takes space: were a row to shrink when one appears, the
+    /// document could then fit without it, and the scroller would hide again.
+    var imageWidth: CGFloat {
+        max(scrollView.frame.width - NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy), 1)
+    }
+
+    @objc private func resizeImages() {
+        guard imageWidth != lastImageWidth else { return }
+        lastImageWidth = imageWidth
+        guard !imageRows.isEmpty else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            preservingAnchor { tableView.noteHeightOfRows(withIndexesChanged: imageRows) }
+        }
+        tableView.enumerateAvailableRowViews { rowView, _ in
+            guard let cell = rowView.view(atColumn: 0) as? ReviewImageCell else { return }
+            cell.needsLayout = true
+            cell.redraw()
+        }
     }
 
     private func pinVisibleCells() {
@@ -727,6 +783,8 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
             max(CGFloat(estimatedRows) * metrics.lineHeight, ReviewDocumentMetrics.messageHeight)
         case .placeholder(.tooLarge): ReviewPlaceholderCell.tooLargeHeight
         case .placeholder: ReviewDocumentMetrics.messageHeight
+        case .images(let pair):
+            ReviewImageLayout(pair, width: imageWidth, captionHeight: metrics.lineHeight).height
         case .comment(let id): commentHeights[id] ?? ReviewDocumentMetrics.defaultCommentHeight
         case .thread(let id): threadHeights[id] ?? ReviewDocumentMetrics.defaultCommentHeight
         case .leading: leadingHeight ?? ReviewDocumentMetrics.defaultCommentHeight
@@ -763,6 +821,10 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
             let placeholderCell = reuse(ReviewPlaceholderCell.reuseIdentifier, ReviewPlaceholderCell.init)
             placeholderCell.configure(path: item.path, placeholder: placeholder, controller: self)
             cell = placeholderCell
+        case .images(let pair):
+            let imageCell = reuse(ReviewImageCell.reuseIdentifier, ReviewImageCell.init)
+            imageCell.configure(path: item.path, pair: pair, controller: self)
+            cell = imageCell
         case .comment(let id):
             let commentCell = reuse(ReviewHostingCell.commentIdentifier) { ReviewHostingCell(identifier: ReviewHostingCell.commentIdentifier) }
             if let root = actions.commentRoot(id) {

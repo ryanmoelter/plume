@@ -247,7 +247,7 @@ struct SlashCommandMemoryTests {
     }
 
     @Test func flushWritesWhatIsPending() async {
-        let memory = SlashCommandMemory(file: file, defaults: defaults, writeDelay: .seconds(60))
+        let memory = SlashCommandMemory(file: file, defaults: defaults, writeDelay: .neverInATest)
         await memory.waitForLoad()
         memory.remember([command("compact")], inDirectory: "/repo")
 

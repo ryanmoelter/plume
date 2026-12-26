@@ -4,90 +4,84 @@ import SwiftUI
 struct PinnedPullRequestLine: View {
     let reference: PullRequestReference
     let detail: LinkedPullRequestStore.Detail?
+    var look = LinkedLineLook()
     /// The agent header the line sits under, which tells a driver apart the
     /// same pull request under two agents.
     var owner: String? = nil
 
     var body: some View {
-        HStack(spacing: 4) {
-            if case .pullRequest(let pull) = detail {
-                PullRequestLine(summary: PullRequestSummary(pull), titleKey: reference, forge: reference.forge)
-            } else {
-                ForgeMarkCell(forge: reference.forge)
-                PinnedPullRequestOverflowLine.symbol
-                Text(verbatim: reference.numberLabel)
-                    .font(.caption)
-                    .emphasis(.secondary)
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-        }
-        .help(reference.url)
-        .plumeID(
-            AccessibilityID.taskPinnedPullRequestLine,
-            label: owner.map { "\(reference.numberLabel) · \($0)" } ?? reference.numberLabel,
-            value: ([reference.url] + (owner.map { ["agent: \($0)"] } ?? [])).joined(separator: "; ")
-        )
+        PullRequestLine(summary: summary, numberLabel: reference.numberLabel, titleKey: reference, look: look)
+            .help(PullRequestRowContent.tooltip(summary, number: reference.number, forge: reference.forge, url: reference.url))
+            .plumeID(
+                AccessibilityID.taskPinnedPullRequestLine,
+                label: owner.map { "\(reference.numberLabel) · \($0)" } ?? reference.numberLabel,
+                value: ([reference.url] + look.controlValues + (owner.map { ["agent: \($0)"] } ?? [])).joined(separator: "; ")
+            )
+    }
+
+    private var summary: PullRequestSummary? {
+        if case .pullRequest(let pull) = detail { PullRequestSummary(pull) } else { nil }
     }
 }
 
 /// A pull request as one sidebar line: its status, title and number, then
-/// the checks and review glyphs the status did not take. The branch's own
-/// pull request and pinned ones draw the same way.
-struct PullRequestLine: View {
-    let summary: PullRequestSummary
+/// the checks and review glyphs the status did not take, over its chips.
+/// Outside a stack its forge leads, as in the info pane.
+struct PullRequestLine<Chips: View>: View {
+    /// Nil until the forge has answered.
+    let summary: PullRequestSummary?
+    let numberLabel: String
     /// What the line belongs to, so a different pull request taking its
     /// place changes the title without a wipe.
     var titleKey: AnyHashable? = nil
-    var forge: ForgeKind? = nil
+    var look = LinkedLineLook()
+    var chips: Chips?
 
     var body: some View {
-        HStack(spacing: 4) {
-            if let forge { ForgeMarkCell(forge: forge) }
-            glyph(PullRequestRowContent.leading(summary))
-            if let title = summary.title {
-                FadeWipeText(title, key: titleKey) {
-                    Text($0)
-                        .emphasis(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
+        LinkedLine(look: look, chips: chips) {
+            if let lead = look.requestLead { forgeMark(lead.forge) } else { status }
+        } content: {
+            if look.requestLead != nil { status }
+            if let title = summary?.title {
+                LinkedLineTitle(title: title, key: titleKey, isCurrent: look.isCurrent)
             }
-            Text(verbatim: (forge ?? summary.forge).requestNumberLabel(summary.number))
-                .emphasis(.secondary)
+            Text(verbatim: numberLabel)
+                .emphasis(look.referenceEmphasis(hasTitle: summary?.title != nil), animation: AgentGroupBar.fade)
                 .lineLimit(1)
                 .fixedSize()
-            ForEach(PullRequestRowContent.trailing(summary), id: \.role) {
-                glyph($0)
+            if let summary {
+                ForEach(PullRequestRowContent.trailingWithChecks(summary), id: \.role) {
+                    glyph($0)
+                }
             }
         }
-        .font(.caption)
-        .imageScale(.small)
     }
 
-    /// Symbols carry little ink at the sidebar's size, so they draw bold.
+    @ViewBuilder
+    private var status: some View {
+        if let summary {
+            glyph(PullRequestRowContent.leadingWithoutChecks(summary))
+        } else {
+            Image(systemName: "arrow.triangle.pull").emphasis(.subtle)
+        }
+    }
+
+    @ViewBuilder
+    private func forgeMark(_ forge: ForgeKind?) -> some View {
+        if let name = forge?.markImageName {
+            CircleSizedMark(imageName: name).emphasis(.secondary)
+        } else {
+            Image(systemName: "arrow.triangle.pull").emphasis(.secondary)
+        }
+    }
+
     private func glyph(_ glyph: PullRequestGlyph) -> some View {
         PullRequestGlyphImage(glyph: glyph, emphasis: .secondary, changeKey: titleKey)
-            .fontWeight(.bold)
     }
 }
 
-struct PinnedPullRequestOverflowLine: View {
-    let count: Int
-
-    static var symbol: some View {
-        Image(systemName: "arrow.triangle.pull")
-            .font(.caption)
-            .imageScale(.small)
-            .emphasis(.secondary)
-    }
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Self.symbol
-            Text("+\(count) more")
-                .font(.caption)
-                .emphasis(.secondary)
-        }
+extension PullRequestLine where Chips == EmptyView {
+    init(summary: PullRequestSummary?, numberLabel: String, titleKey: AnyHashable? = nil, look: LinkedLineLook = LinkedLineLook()) {
+        self.init(summary: summary, numberLabel: numberLabel, titleKey: titleKey, look: look, chips: nil)
     }
 }

@@ -27,10 +27,11 @@ When Codex shares a checklist, expand the current step above the composer to see
 ## Generated files
 
 Codex can write a report, image, or other file into the workspace and link to
-it in the chat. Click the link to reveal it in Finder. For supported documents
-and media, right-click the link and choose **Open File** to view it in its
-default macOS app. Codex app-server 0.153.4 does not publish Claude-style
-hosted artifact cards.
+it in the chat. Click the link to open a markdown, image or video file in a tab,
+or to reveal any other file in Finder. For supported documents and media,
+right-click the link and choose **Open File** to view it in its default macOS
+app. Codex app-server 0.153.4 does not publish Claude-style hosted artifact
+cards.
 
 ## Remote control
 

@@ -108,12 +108,16 @@ struct TaskRowLinkPlacementTests {
         )
         #expect(placement.agents[1] == set(["A-1"], [10, 11]))
 
-        let repository = TaskRowDetails.DirectoryGroup(
+        let repository = SidebarLinkedWork.Checkout(
             directory: "/repo",
-            branch: "feature",
-            pullRequest: .pullRequest(PullRequest(number: 99, state: .open, isDraft: false, url: "https://github.com/a/b/pull/99"))
+            pullRequest: InfoPaneFacts.PullRequestFacts(
+                state: .pullRequest(PullRequest(number: 99, state: .open, isDraft: false, url: "https://github.com/a/b/pull/99")),
+                checkRollup: nil
+            )
         )
-        let lines = TaskRowDetails.pinnedPullRequestLines(placement.agents[1].pinned, groups: [repository], details: { _ in nil })
+        let lines = SidebarLinkedWork.lines(
+            issues: [], states: { _ in nil }, pinned: placement.agents[1].pinned, details: { _ in nil }, checkouts: [repository]
+        ).lines
         #expect(lines == [.pinnedPullRequest(pr(10), detail: nil), .pinnedPullRequest(pr(11), detail: nil)])
     }
 

@@ -61,6 +61,7 @@ final class DeviceSession {
     /// Past the local expiry the service may not have ended the reservation yet, so the monitor keeps asking, no faster than this.
     static let reservationMinimumPoll: TimeInterval = 15
     static let extendMinutes = 15
+    static let turnFailureDuration: Duration = .seconds(6)
 
     let tabID: UUID
     private(set) var target: DeviceTarget?
@@ -72,8 +73,16 @@ final class DeviceSession {
         }
     }
     /// Natural-orientation device pixels, the space touches are sent in.
-    private(set) var deviceSize: CGSize?
+    private(set) var deviceSize: CGSize? {
+        didSet {
+            let aspect = DeviceToolbarPlacement.aspect(of: deviceSize, keeping: toolbarAspect)
+            if aspect != toolbarAspect { toolbarAspect = aspect }
+        }
+    }
+    private(set) var toolbarAspect: CGFloat?
     private(set) var rotation: DeviceRotation = .portrait
+    @ObservationIgnored private(set) var pendingTurn: PendingTurn?
+    private(set) var turnFailure: TurnFailure?
     private(set) var isStreaming = false
     /// The remote device's reservation, kept after it ends so the view can still read it.
     private(set) var reservation: RemoteReservation?
@@ -113,6 +122,8 @@ final class DeviceSession {
     @ObservationIgnored private let simulatorBootSleep: (Duration) async -> Void
     @ObservationIgnored private let simulatorCapsLock: SimulatorGuestCapsLock
     @ObservationIgnored private let idleSleep: (Duration) async -> Void
+    @ObservationIgnored private let turnFailureSleep: (Duration) async -> Void
+    @ObservationIgnored private var turnFailureExpiry: Task<Void, Never>?
     @ObservationIgnored private let mdnsAvailable: @Sendable (_ adb: URL) async -> Bool
     @ObservationIgnored private var connection: DeviceConnecting?
     /// What `connection` was made for, so a suspended session can reconnect without a fresh lookup.
@@ -142,6 +153,7 @@ final class DeviceSession {
         physicalDiscovery: PhysicalDeviceDiscovery = .shared,
         makeConnection: @escaping (ResolvedDevice) -> DeviceConnecting = DeviceSession.liveConnection,
         idleSleep: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+        turnFailureSleep: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) },
         mdnsAvailable: @escaping @Sendable (_ adb: URL) async -> Bool = { await ADBWireless.mdnsAvailable(adb: $0) },
         remoteCLI: AndroidCLIRunning = AndroidCLI.shared,
         ledger: RemoteReservationLedger = .shared,
@@ -159,6 +171,7 @@ final class DeviceSession {
         self.physicalDiscovery = physicalDiscovery
         self.makeConnection = makeConnection
         self.idleSleep = idleSleep
+        self.turnFailureSleep = turnFailureSleep
         self.mdnsAvailable = mdnsAvailable
         self.remoteCLI = remoteCLI
         self.ledger = ledger
@@ -198,6 +211,8 @@ final class DeviceSession {
     private(set) var adbFound = true
     var isPhysical: Bool { target?.isPhysical == true || isRemote }
     var isSimulator: Bool { target?.isSimulator == true }
+    /// A phone follows its own sensor, a remote device only toggles, and `SimulatorForm.rotates` says which simulators turn.
+    var rotatesBothWays: Bool { target?.isEmulator == true || (isSimulator && simulatorForm?.rotates == true) }
     var isRemote: Bool {
         if case .remote = target { return true }
         return state == .reserving || remoteDetails != nil
@@ -743,6 +758,7 @@ final class DeviceSession {
         EmulatorLog.info("\(logPrefix) shutting down the emulator")
         workTask?.cancel()
         workTask = nil
+        dismissTurnFailure()
         stopStreaming()
         self.connection = nil
         state = .notRunning
@@ -819,12 +835,43 @@ final class DeviceSession {
 
     func rotate(clockwise: Bool) {
         guard isConnected, let connection else { return }
-        let next = rotation.rotated(clockwise: clockwise)
+        let turn = PendingTurn(target: (pendingTurn?.target ?? rotation).rotated(clockwise: clockwise))
+        pendingTurn = turn
+        dismissTurnFailure()
         runWork { [weak self] in
-            try? await connection.rotate(to: next)
-            guard let self, self.connection === connection, self.isRemote else { return }
-            await self.refreshAutoRotate(from: connection)
+            // A later click replaces this turn, and then answers for the rotation itself.
+            defer { if self?.pendingTurn?.id == turn.id { self?.pendingTurn = nil } }
+            do {
+                try await connection.rotate(to: turn.target)
+            } catch {
+                guard let self, self.connection === connection, self.pendingTurn?.id == turn.id, !Task.isCancelled else { return }
+                EmulatorLog.error("rotating the device failed: \(error.localizedDescription)")
+                showTurnFailure(error.localizedDescription)
+                return
+            }
+            guard let self, self.connection === connection else { return }
+            // Frames carry it too, but may arrive later, or not at all without a surface.
+            if self.rotatesBothWays, self.pendingTurn?.id == turn.id { self.rotation = turn.target }
+            if self.isRemote { await self.refreshAutoRotate(from: connection) }
         }
+    }
+
+    /// The session times it, not the view, since a hidden tab unmounts.
+    private func showTurnFailure(_ message: String) {
+        dismissTurnFailure()
+        let failure = TurnFailure(message: message)
+        turnFailure = failure
+        turnFailureExpiry = Task { [weak self, turnFailureSleep] in
+            await turnFailureSleep(Self.turnFailureDuration)
+            guard let self, turnFailure?.id == failure.id else { return }
+            dismissTurnFailure()
+        }
+    }
+
+    func dismissTurnFailure() {
+        turnFailureExpiry?.cancel()
+        turnFailureExpiry = nil
+        if turnFailure != nil { turnFailure = nil }
     }
 
     func setAutoRotate(_ enabled: Bool) {
@@ -867,7 +914,11 @@ final class DeviceSession {
 
     private func choose(_ target: DeviceTarget?, displayName: String?) {
         guard target != self.target || displayName != self.displayName else { return }
-        if target != self.target { resetVideoQuality(ceiling: nil) }
+        if target != self.target {
+            resetVideoQuality(ceiling: nil)
+            toolbarAspect = nil
+            dismissTurnFailure()
+        }
         self.target = target
         self.displayName = displayName
         onDeviceChange?(target, displayName)
@@ -903,9 +954,11 @@ final class DeviceSession {
                 guard let self, self.connection === connection else { return }
                 deviceSize = info.deviceSize
                 postures = info.postures
+                pendingTurn = nil
                 // Physical frames arrive already rotated; an emulator's rotation is real and outlives a reconnect.
                 switch device {
-                case .physical, .simulator: rotation = .portrait
+                case .physical: rotation = .portrait
+                case .simulator: rotation = info.rotation ?? .portrait
                 case .emulator: break
                 }
                 EmulatorLog.info("\(logPrefix) connected, display \(String(describing: info.deviceSize))")
@@ -922,6 +975,7 @@ final class DeviceSession {
     }
 
     private func disconnect() {
+        dismissTurnFailure()
         stopStreaming()
         guard let connection else { return }
         self.connection = nil
@@ -1105,6 +1159,18 @@ final class DeviceSession {
     }
 }
 
+/// A turn the device hasn't confirmed, which the next click turns on from.
+struct PendingTurn {
+    let id = UUID()
+    let target: DeviceRotation
+}
+
+/// Why the latest turn didn't happen, until it fades or the user dismisses it.
+struct TurnFailure {
+    let id = UUID()
+    let message: String
+}
+
 private struct WeakSink {
     weak var sink: DeviceFrameSink?
     init(_ sink: DeviceFrameSink) { self.sink = sink }
@@ -1130,7 +1196,7 @@ extension DeviceRotation {
     }
 
     /// Landscape is the portrait device turned counter-clockwise.
-    func rotated(clockwise: Bool) -> DeviceRotation {
+    nonisolated func rotated(clockwise: Bool) -> DeviceRotation {
         let counterClockwise: [DeviceRotation] = [.portrait, .landscape, .reversePortrait, .reverseLandscape]
         let index = counterClockwise.firstIndex(of: self) ?? 0
         let step = clockwise ? counterClockwise.count - 1 : 1

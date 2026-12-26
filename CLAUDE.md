@@ -14,10 +14,11 @@ Builds need Xcode 27. Check `xcodebuild -version` if a build fails on a missing 
 
 ```
 xcodebuild -scheme Plume -destination 'platform=macOS' build
-xcodebuild -scheme Plume -destination 'platform=macOS' test -only-testing:PlumeTests
+xcodebuild -scheme Plume -destination 'platform=macOS' test -only-testing:PlumeTests \
+  -test-timeouts-enabled YES -default-test-execution-time-allowance 300
 ```
 
-Every change ends with a clean build and a manual run. `PlumeUITests` launches the app, so a full `test` run is slow — prefer `-only-testing:PlumeTests` while iterating.
+Every change ends with a clean build and a manual run. The `Plume` scheme's `test` runs only `PlumeTests`; `PlumeUITests` launches the app and asks for UI automation, so it runs only through the `PlumeAllTests` scheme, in a VM (`scripts/vm/plume-vm test`), never on a Mac someone is using.
 
 `docs/testing.md` covers writing, running and reading tests.
 
@@ -38,7 +39,7 @@ Plume/
   Models/     SwiftData models, TaskStore (CRUD/ordering), TitleStore, enums
   Ghostty/    GhosttyRuntime, GhosttyConfigLoader, GhosttyThemeResolver, TerminalSession, TerminalTabView, ThemeChrome
   Sessions/   SurfaceManager, LoginShellCommand
-  Agent/      AgentProvider, ClaudeCodeProvider, AgentLauncher, hook plumbing, SessionJSONLReader, Skills/ (BundledSkills, AgentPromptRule), ChildSessions/ (PlumeMCPServer, ChildSessionCoordinator)
+  Agent/      AgentProvider, ClaudeCodeProvider, AgentLauncher, hook plumbing, SessionJSONLReader, Skills/ (BundledSkills, AgentPromptRule), ChildSessions/ (PlumeMCPServer, ChildSessionCoordinator), QuotaAlerts/ (QuotaWatch, QuotaWatchCoordinator)
   Status/     StatusEngine, StatusPersistence
   Workspace/  WorkspaceProvisioner, GitRunner, ProjectRoot (the key Settings ▸ Projects shares with `plume wt`)
   Workspace/Diff/  GitDiffEngine, GitDiffParser, RepositoryWatchScope, ReviewChangeTriage (the review's git side)
@@ -49,10 +50,11 @@ Plume/
   Support/    Log, AppPaths, AppSettings, FileWatcher, HexColor, CommandLineHelper, SmokeHarness (DEBUG)
   CLI/        CLIServer (the socket the `plume` tool talks to), CLICommandHandler
   Control/    The debug control server: PlumeID, ControlRegistry, ControlServer, InProcessControlBackend (DEBUG)
-  Resources/  Fonts, Themes, Mermaid, Skills (flat `<name>.skill.md` files plus the formatting rule; docs/agent-skills.md)
+  Resources/  Fonts, Themes, Mermaid, Symbols (the names the icon name field suggests, from scripts/update-symbol-names.sh), Skills (flat `<name>.skill.md` files plus the formatting rule; docs/agent-skills.md)
   Search/     Conversation search: the SQLite FTS5 index, the indexer and the sidebar's model (docs/search.md); views in UI/Sidebar/Search/
   UI/         Sidebar/, Task/, Settings/, Device/, Review/ (the diff review and pull request tabs, behind the Review lab)
-  UI/Markdown/  MarkdownTextView and its coordinator (shared with the composer), the markdown tab's editor and MarkdownDocumentStore
+  UI/Markdown/  MarkdownTextView and its coordinator (shared with the composer), the markdown editor and MarkdownDocumentStore
+  UI/File/    A file tab's image and video view, and FileMediaStore
 PlumeCLI/     The `plume` tool's entry point and command dispatch (target PlumeCLI)
 Shared/CLI/   Compiled into both the app and PlumeCLI: wire types, socket path, Presence, argument parsing
   Devices/    `plume devices`: the lease registry, DevicePool, and the command
@@ -76,6 +78,7 @@ Packages/
 - `TerminalSurfaceOptions` set surface identity. Re-requesting an existing session ignores new options by design — changing them would rebuild the surface and kill the process.
 - Surfaces spawn their PTY lazily, when first attached to a view with a usable size — not on selection. A hidden tab still spawns.
 - **The wrapper ticks ghostty only while some terminal view is in a window.** It drops every wakeup otherwise, so with a chat-only task selected, other tasks' bells, titles and exits would sit in ghostty's mailbox until their task is shown again. `DetachedSurfaceTicker` ticks for it in that state.
+- **A shell tab's output survives a relaunch, as plain text.** `TerminalHistoryStore` saves each recording session's screen, and on relaunch the tab starts through a `/bin/sh` prelude that prints a copy before `exec`ing the login shell. Ghostty injects shell integration only into a command it sees as zsh or bash, so the prelude sets the package's documented variables itself, and `GhosttyShellIntegrationContractTests` fails if a pin upgrade changes them. Only a shell the tab's own view started records; agent and command terminals don't. A blank screen or a full-screen program such as vim never replaces what is saved. `docs/terminal-history-spec.md` is the reference.
 
 ## Agent transports
 
@@ -139,9 +142,9 @@ Stable PIDs across many switches is the real proof that hide/show doesn't kill p
 
 Always walk down from Plume's own PID. A global `pgrep`/`grep` for `claude` matches the Claude desktop app's helper processes and will convince you an agent launched when none did.
 
-## Markdown tabs
+## File tabs
 
-A markdown tab (`TabKind.markdown`) edits one file, `TaskTab.markdownPath`, with the composer's WYSIWYM editing. **`docs/markdown-editor.md` is the reference.** Its text lives only in the editor's text storage, and `MarkdownDocumentStore` keeps the editor's views per tab ID across remounts, the way `SurfaceManager` keeps terminals. Closing, archiving and quitting ask about unsaved changes through `MarkdownUnsavedChanges`, never inside `TaskStore`.
+A file tab (`TabKind.file`, stored as `markdown`) shows one file, `TaskTab.markdownPath`. **`docs/markdown-editor.md` is the reference.** `FileTabContent` picks what it shows from the extension: markdown in an editor with the composer's WYSIWYM editing, an image or video in `FileMediaTabView`, whose decoded media `FileMediaStore` keeps per tab ID. Only markdown is ever unsaved. The editor's text lives only in the editor's text storage, and `MarkdownDocumentStore` keeps the editor's views per tab ID across remounts, the way `SurfaceManager` keeps terminals. Closing, archiving and quitting ask about unsaved changes through `MarkdownUnsavedChanges`, never inside `TaskStore`.
 
 ## Web tabs
 
@@ -182,7 +185,7 @@ The same device tab shows a booted iOS Simulator (`DevicePlatform.iosSimulator`,
 
 ## Ghostty
 
-Terminals come from the `GhosttyTerminal` product of `Lakr233/libghostty-spm`, pinned `.exact("1.5.2")`. **`docs/ghostty-pin.md` is the reference** — pin details, why the wrapper was adopted, config search order, upgrade steps, and the self-vendoring fallback. Read it before touching anything Ghostty-related or upgrading the package.
+Terminals come from the `GhosttyTerminal` product of `Lakr233/libghostty-spm`, pinned `.exact("2.2.2026120701")`. **`docs/ghostty-pin.md` is the reference** — pin details, why the wrapper was adopted, config search order, upgrade steps, and the self-vendoring fallback. Read it before touching anything Ghostty-related or upgrading the package.
 
 The wrapper does not call `ghostty_config_load_default_files`, so `GhosttyConfigLoader` finds the user's config itself. Its ordering (Application Support before XDG) is deliberate and test-locked — don't "fix" it to match ghostty's docs page, which is wrong.
 

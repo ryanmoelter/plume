@@ -31,7 +31,7 @@ nonisolated enum GitLabLinkedRequests {
             let mention = MentionCandidate.PullRequestEntry(
                 number: number, title: title, url: url, state: pull.state, isDraft: pull.isDraft,
                 updatedAt: updatedAt, reviewDecision: pull.reviewDecision, hasReviewers: pull.hasReviewers,
-                checkContexts: pull.checkContexts
+                checkContexts: pull.checkContexts, headBranch: node["sourceBranch"] as? String
             )
             entries[number] = Entry(mention: mention, author: (node["author"] as? [String: Any])?["username"] as? String)
         }

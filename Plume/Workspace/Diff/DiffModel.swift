@@ -62,6 +62,20 @@ nonisolated struct DiffFileSummary: Hashable, Sendable, Identifiable {
     }
 
     var changedLines: Int { addedLines + removedLines }
+
+    /// Named as an image that decodes to pixels. SVG is text to git, and its
+    /// text diff says more.
+    var isNamedAsRasterImage: Bool {
+        FileTabContent(path: path) == .image && (path as NSString).pathExtension.lowercased() != "svg"
+    }
+
+    /// What a file list shows where the line counts would go, or nil for a
+    /// file with counts.
+    var uncountedLabel: String? {
+        guard isBinary || isUncounted else { return nil }
+        if isNamedAsRasterImage { return "image" }
+        return isBinary ? "bin" : "large"
+    }
 }
 
 nonisolated struct DiffLine: Hashable, Sendable {
@@ -86,6 +100,7 @@ nonisolated struct DiffHunk: Hashable, Sendable {
 nonisolated enum DiffFileContent: Hashable, Sendable {
     case text([DiffHunk])
     case binary
+    case images(DiffImagePair)
     /// Not loaded, because the change exceeds the line cap. Nil when the
     /// file was too large to count at all.
     case tooLarge(changedLines: Int?)

@@ -16,6 +16,7 @@ final class SurfaceManager {
     static let shared = SurfaceManager()
 
     private var sessions: [UUID: TerminalSession] = [:]
+    @ObservationIgnored private var closeCounts: [UUID: Int] = [:]
     @ObservationIgnored private let detachedTicker = DetachedSurfaceTicker()
 
     private init() {}
@@ -44,6 +45,10 @@ final class SurfaceManager {
             guard let session else { return }
             TerminalAlerts.shared.desktopNotificationArrived(notification, in: session)
         }
+        session.onTitleReport = { [weak session] in
+            guard let session else { return }
+            TerminalHistoryStore.shared.commandBoundaryReached(in: session)
+        }
         sessions[id] = session
         detachedTicker.start { [weak self] in
             guard let self else { return false }
@@ -57,6 +62,17 @@ final class SurfaceManager {
         sessions[id]
     }
 
+    var recordingSessions: [TerminalSession] {
+        sessions.values.filter(\.recordsHistory)
+    }
+
+    /// How often this tab's terminal was closed, whether or not one was
+    /// running. A caller that awaits before creating a session compares it, so
+    /// a tab closed or archived meanwhile gets no shell.
+    func closeCount(for id: UUID) -> Int {
+        closeCounts[id, default: 0]
+    }
+
     var activeSessionCount: Int {
         sessions.count
     }
@@ -64,8 +80,12 @@ final class SurfaceManager {
     /// Tears down a tab's terminal. Call when the tab or its task is deleted,
     /// never merely because the tab scrolled out of view.
     func closeSession(for id: UUID) {
+        closeCounts[id, default: 0] += 1
         CodexTerminalMonitor.shared.stop(tabID: id)
         guard let session = sessions.removeValue(forKey: id) else { return }
+        // A title still on its way would save the output of a closed tab.
+        session.recordsHistory = false
+        session.onTitleReport = nil
         session.releaseHostedView()
         if sessions.isEmpty { detachedTicker.stop() }
         Log.ghostty.info("Closed surface for tab \(id, privacy: .public)")

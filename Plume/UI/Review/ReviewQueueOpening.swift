@@ -37,19 +37,8 @@ enum ReviewQueueOpening {
         return (surface, tab)
     }
 
-    /// The surface's own tab first, then the oldest task's, so the same
-    /// click always lands on the same tab.
     static func existingTab(for target: ReviewTarget, in context: ModelContext) -> TaskTab? {
-        let tasks = ((try? context.fetch(FetchDescriptor<WorkTask>())) ?? [])
-            .filter { $0.isLive && !$0.isArchived }
-            .sorted { lhs, rhs in
-                if lhs.isSurface != rhs.isSurface { return lhs.isSurface }
-                if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
-                return lhs.id.uuidString < rhs.id.uuidString
-            }
-        return tasks.lazy
-            .compactMap { $0.orderedLiveTabs.first { $0.kind == .review && $0.reviewTarget == target } }
-            .first
+        TaskStore.existingTab(in: context) { $0.kind == .review && $0.reviewTarget == target }
     }
 }
 

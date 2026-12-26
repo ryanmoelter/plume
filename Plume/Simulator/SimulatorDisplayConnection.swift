@@ -5,12 +5,41 @@ import CoreGraphics
 import Foundation
 import IOSurface
 import ObjectiveC
+import Synchronization
 
 /// The simulator's live framebuffer, not a copy: the guest keeps drawing into it, so set it as
 /// layer contents rather than reading its pixels later.
 nonisolated struct SimulatorFrame: @unchecked Sendable {
     let surface: IOSurfaceRef
+    /// The framebuffer keeps the device's natural orientation however it is turned.
     let pixelSize: CGSize
+    /// The way the device is held.
+    let rotation: DeviceRotation
+    /// The way up the guest draws, which stays put for an app that doesn't support `rotation`.
+    let interfaceRotation: DeviceRotation
+}
+
+/// The two orientations a display last read. A reading of nil keeps the last one.
+nonisolated struct SimulatorDisplayOrientation: Equatable, Sendable {
+    /// Nil from the guest's boot until its first turn.
+    private(set) var physical: DeviceRotation?
+    private(set) var interface: DeviceRotation = .portrait
+
+    init(physical: DeviceRotation? = nil) {
+        self.physical = physical
+    }
+
+    /// The way the device is held.
+    var rotation: DeviceRotation { physical ?? interface }
+
+    /// Whether either one changed.
+    @discardableResult
+    mutating func update(physical: DeviceRotation? = nil, interface: DeviceRotation? = nil) -> Bool {
+        let last = self
+        self.physical = physical ?? self.physical
+        self.interface = interface ?? self.interface
+        return self != last
+    }
 }
 
 /// Captures a booted simulator's main screen through SimulatorKit's screen callbacks, which fire
@@ -43,6 +72,8 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
     private var onFrame: (@Sendable (SimulatorFrame) -> Void)?
     private var onEnded: (@Sendable (any Error) -> Void)?
     private var deliveredFrame = false
+    private var orientation = SimulatorDisplayOrientation()
+    private var rotationObservation: SimulatorObservation?
 
     init(device: SimulatorDevice) {
         self.device = device
@@ -73,9 +104,28 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
             self.onFrame = onFrame
             self.onEnded = onEnded
             nativeSizes = device.nativeScreenSizes
+            rotationObservation = device.observePhysicalRotation(on: queue) { [weak self] in self?.updateRotation() }
+            orientation = SimulatorDisplayOrientation(physical: device.physicalRotation)
             try wireUp()
             scheduleCheck()
         }
+    }
+
+    /// How the device is held, as a stream's first frame reports it. Blocks for up to `timeLimit`.
+    static func currentRotation(of device: SimulatorDevice, timeLimit: DispatchTimeInterval = .seconds(2)) throws -> DeviceRotation {
+        if let held = device.physicalRotation { return held }
+        let display = SimulatorDisplayConnection(device: device)
+        defer { display.stop() }
+        let first = Mutex<DeviceRotation?>(nil)
+        let arrived = DispatchSemaphore(value: 0)
+        try display.start(onFrame: { frame in
+            first.withLock { $0 = $0 ?? frame.rotation }
+            arrived.signal()
+        })
+        guard arrived.wait(timeout: .now() + timeLimit) == .success, let rotation = first.withLock({ $0 }) else {
+            throw SimulatorNativeError("\(device.name) hasn't drawn its screen yet")
+        }
+        return rotation
     }
 
     /// Unregisters every screen callback on the display queue, without waiting for it, so a caller
@@ -99,6 +149,7 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
         unregisterCallbacks()
         descriptors = []
         source = nil
+        rotationObservation = nil
         io = nil
         onFrame = nil
         onEnded = nil
@@ -157,7 +208,11 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
             source = nil
             capture()
         }
-        let propertiesChangedCallback: @convention(block) () -> Void = {}
+        let propertiesChangedCallback: @convention(block) (AnyObject?) -> Void = { [weak self] _ in
+            guard let self else { return }
+            source = nil
+            capture()
+        }
         typealias RegisterFunc = @convention(c) (AnyObject, Selector, NSUUID, DispatchQueue, AnyObject, AnyObject, AnyObject) -> Void
         unsafeBitCast(descriptor.method(for: selector), to: RegisterFunc.self)(
             descriptor, selector, id, queue,
@@ -204,7 +259,29 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
         }
         let resolved = Source(descriptor: descriptors[index], surface: surface, resolvedAt: now())
         source = resolved
+        orientation.update(interface: Self.interfaceRotation(of: resolved.descriptor))
         return resolved
+    }
+
+    /// The descriptor and its properties are proxies that raise on key-value coding.
+    private static func interfaceRotation(of descriptor: NSObject) -> DeviceRotation? {
+        let propertiesSelector = NSSelectorFromString("screenProperties")
+        let orientationSelector = NSSelectorFromString("uiOrientation")
+        guard descriptor.responds(to: propertiesSelector),
+              let properties = descriptor.perform(propertiesSelector)?.takeUnretainedValue() as? NSObject,
+              properties.responds(to: orientationSelector)
+        else { return nil }
+        typealias GetOrientation = @convention(c) (AnyObject, Selector) -> UInt32
+        return DeviceRotation(interfaceOrientation: unsafeBitCast(
+            properties.method(for: orientationSelector), to: GetOrientation.self)(properties, orientationSelector))
+    }
+
+    /// An app that doesn't turn with the device draws nothing new, so a turn sends a frame itself.
+    /// The interface turns after the device, and no callback is sure to follow it.
+    private func updateRotation() {
+        let changed = orientation.update(
+            physical: device.physicalRotation, interface: source.flatMap { Self.interfaceRotation(of: $0.descriptor) })
+        if changed { capture() }
     }
 
     private func capture() {
@@ -214,7 +291,9 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
         let height = IOSurfaceGetHeight(surface)
         guard width > 0, height > 0 else { return }
         deliveredFrame = true
-        onFrame(SimulatorFrame(surface: surface, pixelSize: CGSize(width: width, height: height)))
+        onFrame(SimulatorFrame(
+            surface: surface, pixelSize: CGSize(width: width, height: height),
+            rotation: orientation.rotation, interfaceRotation: orientation.interface))
     }
 
     /// Ends the display once the simulator leaves Booted. Right after a boot the descriptors can
@@ -230,6 +309,7 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
                 return
             }
             if !deliveredFrame { try? wireUp() }
+            updateRotation()
             scheduleCheck()
         }
     }
