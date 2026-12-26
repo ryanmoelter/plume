@@ -36,6 +36,11 @@ enum RowMenu {
     @MainActor static func make(_ entries: [Entry]) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
+        add(entries, to: menu)
+        return menu
+    }
+
+    @MainActor static func add(_ entries: [Entry], to menu: NSMenu) {
         for entry in entries {
             switch entry {
             case .divider:
@@ -46,7 +51,6 @@ enum RowMenu {
                 menu.addItem(item)
             }
         }
-        return menu
     }
 }
 

@@ -28,6 +28,8 @@ final class AppSettings {
         static let recentRemoteDeviceModels = "recentRemoteDeviceModels"
         static let queuedMessageDeliveryRaw = "queuedMessageDeliveryRaw"
         static let artifactLinkOpeningRaw = "artifactLinkOpeningRaw"
+        static let opensImageLinksInSplit = "opensImageLinksInSplit"
+        static let opensMarkdownLinksInSplit = "opensMarkdownLinksInSplit"
         static let defaultAgentTransportRaw = "defaultAgentTransportRaw"
         static let defaultPermissionModeRaw = "defaultPermissionModeRaw"
         static let defaultClaudeModelRaw = "defaultClaudeModelRaw"
@@ -193,6 +195,12 @@ final class AppSettings {
             .flatMap(QueuedMessageDelivery.init(rawValue:)) ?? .endOfTurn
         self.artifactLinkOpening = defaults.string(forKey: Key.artifactLinkOpeningRaw)
             .flatMap(ArtifactLinkOpening.init(rawValue:)) ?? .besideChat
+        self.opensImageLinksInSplit = defaults.object(forKey: Key.opensImageLinksInSplit) == nil
+            ? true
+            : defaults.bool(forKey: Key.opensImageLinksInSplit)
+        self.opensMarkdownLinksInSplit = defaults.object(forKey: Key.opensMarkdownLinksInSplit) == nil
+            ? true
+            : defaults.bool(forKey: Key.opensMarkdownLinksInSplit)
 
         self.defaultAgentTransport = defaults.string(forKey: Key.defaultAgentTransportRaw)
             .flatMap(AgentTransport.init(rawValue:)) ?? .headless
@@ -610,6 +618,19 @@ final class AppSettings {
     var artifactLinkOpening: ArtifactLinkOpening {
         didSet {
             defaults.set(artifactLinkOpening.rawValue, forKey: Key.artifactLinkOpeningRaw)
+        }
+    }
+
+    /// Covers video too.
+    var opensImageLinksInSplit: Bool {
+        didSet {
+            defaults.set(opensImageLinksInSplit, forKey: Key.opensImageLinksInSplit)
+        }
+    }
+
+    var opensMarkdownLinksInSplit: Bool {
+        didSet {
+            defaults.set(opensMarkdownLinksInSplit, forKey: Key.opensMarkdownLinksInSplit)
         }
     }
 

@@ -45,7 +45,10 @@ final class ChatSelectionTracker {
         case .leftMouseDown, .rightMouseDown:
             let isLeft = event.type == .leftMouseDown
             let result = isLeft ? mouseDown(event, controller: controller) : rightMouseDown(event, controller: controller)
-            if result == nil { PaneClickProbe.observe(event) }
+            if result == nil {
+                FileLinkMenu.noteMouseDown(event)
+                PaneClickProbe.observe(event)
+            }
             return result
         case .leftMouseDragged: return mouseDragged(event, controller: controller)
         case .leftMouseUp: return mouseUp(event)
@@ -130,9 +133,16 @@ final class ChatSelectionTracker {
             store.set(word)
         }
         controller.takeSelectionFocus()
-        let fileURL = controller.selectableText(of: position.pieceID)?.link(at: position.offset)
-            .flatMap { ChatLinkOpener.documentURL(for: $0, relativeTo: controller.inputs.linkDirectory) }
-        NSMenu.popUpContextMenu(controller.documentView.selectionMenu(fileURL: fileURL), with: event, for: controller.documentView)
+        let link = controller.selectableText(of: position.pieceID)?.link(at: position.offset)
+        let base = controller.inputs.linkDirectory
+        let view = controller.documentView
+        guard let link, ChatLinkOpener.resolvedFileURL(for: link, relativeTo: base) != nil else {
+            NSMenu.popUpContextMenu(view.selectionMenu(), with: event, for: view)
+            return nil
+        }
+        FileLinkMenu.popUp(link: link, base: base, for: event, in: view) { [weak view] file in
+            view?.selectionMenu(file: file) ?? NSMenu()
+        }
         return nil
     }
 

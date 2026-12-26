@@ -142,6 +142,7 @@ struct MarkdownMediaView: View, ThemedView {
     @Environment(\.theme) var theme
     @Environment(\.markdownSourceTrust) private var trust
     @Environment(\.openURL) private var openURL
+    @Environment(\.chatLinkTabID) private var linkTabID
 
     let media: MarkdownMedia
     var defaultWidth: CGFloat?
@@ -241,12 +242,17 @@ struct MarkdownMediaView: View, ThemedView {
             .onTapGesture { openImage(file) }
             .help(imageHelp)
             .accessibilityLabel(media.alt)
+            .modifier(RevealLocalMediaMenu(entries: menuEntries(revealing: file, isVideo: false), label: media.label))
             .transition(.opacity)
         case let .loaded(.video(file, naturalSize)):
             VStack(alignment: .leading, spacing: 4) {
-                InlineVideoPlayer(file: file)
+                InlineVideoPlayer(file: file, menuEntries: menuEntries(revealing: file, isVideo: true))
                     .fittedMedia(size(natural: naturalSize))
                     .clipShape(.rect(cornerRadius: radius))
+                    // The player shows the menu itself.
+                    .background {
+                        RowMenuItemRegistrations(entries: menuEntries(revealing: file, isVideo: true), label: media.label)
+                    }
                 if let browserURL {
                     openInBrowserButton(browserURL)
                 }
@@ -379,9 +385,28 @@ struct MarkdownMediaView: View, ThemedView {
     private func openImage(_ file: URL) {
         switch MarkdownImageClick(media, trust: trust, commandHeld: NSEvent.modifierFlags.contains(.command)) {
         case let .followLink(link): URL(string: link).map { openURL($0) }
-        case .openTab: ChatLinkOpener.openImage(file)
+        case .openTab: ChatLinkOpener.openImage(file, besideTab: linkTabID)
         case .openViewer: RemoteMediaOpener.openImage(file)
         }
+    }
+
+    /// A remote image's file is in the cache, so it offers nothing to reveal.
+    private func menuEntries(revealing file: URL, isVideo: Bool) -> [RowMenu.Entry] {
+        guard trust == .local, case .file = RemoteMediaLocation(media.source) else { return [] }
+        let linkTabID = linkTabID
+        return [
+            .action("Open", AccessibilityID.markdownMediaOpenItem, isEnabled: true) {
+                // Neither falls back to Finder for a type a file tab can't show.
+                if isVideo {
+                    ChatLinkOpener.openSentFile(file, commandHeld: false, besideTab: linkTabID)
+                } else {
+                    ChatLinkOpener.openImage(file, besideTab: linkTabID)
+                }
+            },
+            .action("Reveal in Finder", AccessibilityID.markdownMediaRevealItem, isEnabled: true) {
+                ChatLinkOpener.reveal(file)
+            }
+        ]
     }
 
     private var imageHelp: String {
@@ -394,6 +419,17 @@ struct MarkdownMediaView: View, ThemedView {
     }
 
     private var radius: CGFloat { 6 }
+}
+
+private struct RevealLocalMediaMenu: ViewModifier {
+    let entries: [RowMenu.Entry]
+    let label: String
+
+    func body(content: Content) -> some View {
+        content
+            .contextMenu { RowMenuItems(entries: entries) }
+            .background { RowMenuItemRegistrations(entries: entries, label: label) }
+    }
 }
 
 /// What clicking a loaded image does.
@@ -582,6 +618,7 @@ struct InlineVideoPlayer: NSViewRepresentable {
     /// it, the view makes its own. The caller stops it, since another window
     /// may still show it.
     var player: AVPlayer?
+    var menuEntries: [RowMenu.Entry] = []
 
     final class Coordinator {
         var ownsPlayer = false
@@ -590,16 +627,18 @@ struct InlineVideoPlayer: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> AVPlayerView {
-        let view = AVPlayerView()
+        let view = MenuPlayerView()
         view.controlsStyle = .inline
         view.showsFullScreenToggleButton = true
         view.player = player ?? AVPlayer(url: file)
         context.coordinator.ownsPlayer = player == nil
+        view.menu = menuEntries.isEmpty ? nil : RowMenu.make(menuEntries)
         return view
     }
 
     func updateNSView(_ view: AVPlayerView, context: Context) {
         context.coordinator.ownsPlayer = player == nil
+        view.menu = menuEntries.isEmpty ? nil : RowMenu.make(menuEntries)
         if let player {
             if view.player !== player { view.player = player }
         } else if (view.player?.currentItem?.asset as? AVURLAsset)?.url != file {
@@ -610,5 +649,19 @@ struct InlineVideoPlayer: NSViewRepresentable {
     static func dismantleNSView(_ view: AVPlayerView, coordinator: Coordinator) {
         if coordinator.ownsPlayer { view.player?.pause() }
         view.player = nil
+    }
+}
+
+/// Answers a context click itself. SwiftUI's `contextMenu` never sees one over
+/// an `AVPlayerView`, and the Live Text overlay inside it has its own menu.
+final class MenuPlayerView: AVPlayerView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        event?.isContextClick == true || super.acceptsFirstMouse(for: event)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        guard hit != nil, menu != nil, let event = NSApp.currentEvent, event.isContextClick else { return hit }
+        return self
     }
 }

@@ -61,6 +61,7 @@ private struct SentFileImage: View, ThemedView {
     let file: URL
     let maxHeight: CGFloat
 
+    @Environment(\.chatLinkTabID) private var linkTabID
     @State private var loaded: SentFileImageCache.Entry?
 
     var body: some View {
@@ -77,14 +78,15 @@ private struct SentFileImage: View, ThemedView {
                     }
                     .contentShape(.rect)
                     .frame(maxWidth: .infinity, maxHeight: maxHeight, alignment: .topLeading)
-                    .onTapGesture { SentFileActions.open(file) }
+                    .onTapGesture { SentFileActions.open(file, besideTab: linkTabID) }
                     .help("\(file.lastPathComponent)\nOpen in a tab, or ⌘-click to open in the image viewer")
-                    .contextMenu { SentFileActions.menu(for: file) }
+                    .contextMenu { RowMenuItems(entries: menuEntries) }
+                    .background { RowMenuItemRegistrations(entries: menuEntries, label: file.lastPathComponent) }
                     .plumeID(
                         AccessibilityID.sentFileImage,
                         label: file.lastPathComponent,
                         value: file.path,
-                        invoke: { SentFileActions.open(file) }
+                        invoke: { SentFileActions.open(file, besideTab: linkTabID) }
                     )
             case .unreadable?:
                 SentFileCard(file: file)
@@ -100,6 +102,10 @@ private struct SentFileImage: View, ThemedView {
             loaded = await SentFileImageCache.load(file)
         }
     }
+
+    private var menuEntries: [RowMenu.Entry] {
+        SentFileActions.menuEntries(for: file, isMissing: false, besideTab: linkTabID)
+    }
 }
 
 /// A sent file as a button that opens it, with a second that shows it in
@@ -109,6 +115,7 @@ private struct SentFileCard: View, ThemedView {
 
     let file: URL
 
+    @Environment(\.chatLinkTabID) private var linkTabID
     @State private var facts: SentFileFacts?
     @State private var isHovering = false
 
@@ -118,7 +125,7 @@ private struct SentFileCard: View, ThemedView {
 
     var body: some View {
         HStack(spacing: 10) {
-            Button { SentFileActions.open(file) } label: {
+            Button { SentFileActions.open(file, besideTab: linkTabID) } label: {
                 HStack(spacing: 10) {
                     Image(nsImage: SentFileActions.icon(for: file))
                         .resizable()
@@ -144,7 +151,7 @@ private struct SentFileCard: View, ThemedView {
                 AccessibilityID.sentFileCard,
                 label: file.lastPathComponent,
                 value: file.path,
-                invoke: { SentFileActions.open(file) }
+                invoke: { SentFileActions.open(file, besideTab: linkTabID) }
             )
             .disabled(isMissing)
 
@@ -153,7 +160,7 @@ private struct SentFileCard: View, ThemedView {
                     .foregroundStyle(colors.selection)
             }
             .buttonStyle(.plain)
-            .help("Show in Finder")
+            .help("Reveal in Finder")
             .plumeID(
                 AccessibilityID.sentFileReveal,
                 label: file.lastPathComponent,
@@ -171,10 +178,15 @@ private struct SentFileCard: View, ThemedView {
         }
         .plumeHover { isHovering = $0 }
         .help(file.path)
-        .contextMenu { SentFileActions.menu(for: file) }
+        .contextMenu { RowMenuItems(entries: menuEntries) }
+        .background { RowMenuItemRegistrations(entries: menuEntries, label: file.lastPathComponent) }
         .task(id: file) {
             facts = await SentFileFacts.read(file)
         }
+    }
+
+    private var menuEntries: [RowMenu.Entry] {
+        SentFileActions.menuEntries(for: file, isMissing: isMissing, besideTab: linkTabID)
     }
 
     private var subtitle: String {
@@ -202,8 +214,8 @@ private nonisolated struct SentFileFacts: Equatable {
 
 @MainActor
 private enum SentFileActions {
-    static func open(_ file: URL) {
-        ChatLinkOpener.openSentFile(file, commandHeld: NSEvent.modifierFlags.contains(.command))
+    static func open(_ file: URL, besideTab: UUID?) {
+        ChatLinkOpener.openSentFile(file, commandHeld: NSEvent.modifierFlags.contains(.command), besideTab: besideTab)
     }
 
     static func reveal(_ file: URL) {
@@ -216,14 +228,19 @@ private enum SentFileActions {
         NSWorkspace.shared.icon(for: UTType(filenameExtension: file.pathExtension) ?? .data)
     }
 
-    @ViewBuilder
-    static func menu(for file: URL) -> some View {
-        Button("Open") { open(file) }
-        Button("Show in Finder") { reveal(file) }
-        Button("Copy Path") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(file.path, forType: .string)
-        }
+    static func menuEntries(for file: URL, isMissing: Bool, besideTab: UUID?) -> [RowMenu.Entry] {
+        [
+            .action("Open", AccessibilityID.sentFileOpenItem, isEnabled: !isMissing) {
+                open(file, besideTab: besideTab)
+            },
+            .action("Reveal in Finder", AccessibilityID.sentFileRevealItem, isEnabled: !isMissing) {
+                reveal(file)
+            },
+            .action("Copy Path", AccessibilityID.sentFileCopyPathItem, isEnabled: true) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(file.path, forType: .string)
+            },
+        ]
     }
 }
 

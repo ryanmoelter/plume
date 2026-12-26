@@ -679,7 +679,6 @@ struct ChatTabView: View, ThemedView {
         .environment(\.chatFontSize, CGFloat(settings.chatFontSize))
         .environment(\.paneFocus, paneFocus)
         .onChange(of: isFocused, initial: true) { _, focused in paneFocus.isFocused = focused }
-        .chatLinkHandling(directory: gitDirectory.map { URL(fileURLWithPath: $0) }, tabID: tab.id)
         .plumeTheme(bodySize: CGFloat(settings.chatFontSize))
         .onAppear { registerWatchIfNeeded() }
         .onAppear {
@@ -841,6 +840,8 @@ struct ChatTabView: View, ThemedView {
             DispatchQueue.main.async { planFeedbackFocused = true }
         }
         .animation(.snappy(duration: 0.22), value: isSideChatShown)
+        // Outside the overlays, whose pages hold links too.
+        .chatLinkHandling(directory: gitDirectory.map { URL(fileURLWithPath: $0) }, tabID: tab.id)
         .sheet(isPresented: $resumeSheetShown) {
             if let path = TabDirectoryStore.shared.directory(for: tab) {
                 ResumeSessionSheet(

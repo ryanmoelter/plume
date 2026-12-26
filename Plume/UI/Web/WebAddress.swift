@@ -255,7 +255,7 @@ nonisolated enum ArtifactLinkOpening: String, CaseIterable, Identifiable, Sendab
 
     var label: String {
         switch self {
-        case .besideChat: "Beside the chat"
+        case .besideChat: "In a split tab"
         case .browser: "In your browser"
         }
     }
@@ -264,7 +264,7 @@ nonisolated enum ArtifactLinkOpening: String, CaseIterable, Identifiable, Sendab
     var commandHint: String {
         switch self {
         case .besideChat: "Hold ⌘ while clicking to open an artifact in your browser instead."
-        case .browser: "Hold ⌘ while clicking to open an artifact beside the chat instead."
+        case .browser: "Hold ⌘ while clicking to open an artifact in a split tab instead."
         }
     }
 
