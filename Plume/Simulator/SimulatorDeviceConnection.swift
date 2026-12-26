@@ -7,7 +7,7 @@ import os
 /// A booted iOS Simulator, captured and driven in-process through `Plume/Simulator`'s private
 /// CoreSimulator and SimulatorKit wrappers. Closing it never shuts the simulator down.
 ///
-/// `@unchecked Sendable`: `device`, `hid`, `endStream` and `interfaceRotation` are only touched under `lock`.
+/// `@unchecked Sendable`: `device`, `hid`, `endStream` and `lastFrame` are only touched under `lock`.
 nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked Sendable {
     /// A watch's Digital Crown turns this much for one wheel notch. Not measured against a real crown.
     static let crownDeltaPerNotch = 0.1
@@ -19,7 +19,8 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
     private let lock = NSLock()
     private var device: SimulatorDevice?
     private var hid: SimulatorHIDClient?
-    private var interfaceRotation: DeviceRotation = .portrait
+    private var lastFrame: (interfaceRotation: DeviceRotation, isFolded: Bool?, display: UInt32?) =
+        (.portrait, nil, nil)
     private var endStream: (id: UUID, end: @Sendable (any Error) -> Void)?
 
     init(udid: String, developerDirectory: String, form: SimulatorForm?) {
@@ -39,16 +40,18 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
             let hid = try SimulatorHIDClient(device: device) {
                 finish(SimulatorNativeError("\(device.name) is no longer booted (\(device.stateString))."))
             }
-            let native = device.nativeScreenSizes
-            let size = SimulatorSurfaceSelector.select(from: native, nativeSizes: native)
-                .map { CGSize(width: native[$0].width, height: native[$0].height) }
+            let native = device.screens.map(\.size)
+            let shown = SimulatorFoldMemory.shared.isFolded(udid: udid, boot: device.bootIdentity)
+                .flatMap { device.screens.index(in: native, whenFolded: $0) }
+            let size = SimulatorSurfaceSelector.select(from: native, nativeSizes: native, last: shown)
+                .map { CGSize(width: native[$0.index].width, height: native[$0.index].height) }
             return (device, hid, size, device.physicalRotation)
         }
         lock.withLock {
             self.device = device
             self.hid = hid
         }
-        return DeviceConnectionInfo(deviceSize: size, rotation: rotation)
+        return DeviceConnectionInfo(deviceSize: size, postures: device.screens.isFoldable ? [.closed, .open] : [], rotation: rotation)
     }
 
     /// Each stream gets its own display connection, so stopping an old stream can never
@@ -59,7 +62,7 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
             continuation.finish(throwing: DeviceConnectionError(message: "The simulator isn't connected."))
             return stream
         }
-        let display = SimulatorDisplayConnection(device: device)
+        let display = SimulatorDisplayConnection(device: device, holdsFolds: true)
         let buffers = PixelBufferCache()
         let ended = OSAllocatedUnfairLock(initialState: false)
         let end: @Sendable (any Error) -> Void = { continuation.finish(throwing: $0) }
@@ -74,7 +77,7 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
             do {
                 try display.start(
                     onFrame: { [weak self] frame in
-                        self?.drewInterface(frame.interfaceRotation)
+                        self?.drew(frame)
                         if let deviceFrame = Self.deviceFrame(frame, cache: buffers) { continuation.yield(deviceFrame) }
                     },
                     onEnded: end
@@ -94,8 +97,8 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
         lock.withLock { endStream?.end }?(error)
     }
 
-    private func drewInterface(_ rotation: DeviceRotation) {
-        lock.withLock { interfaceRotation = rotation }
+    private func drew(_ frame: SimulatorFrame) {
+        lock.withLock { lastFrame = (frame.interfaceRotation, frame.isFolded, frame.display) }
     }
 
     private func forgetStream(_ id: UUID) {
@@ -128,16 +131,20 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
             pixelSize: frame.rotation.oriented(frame.pixelSize),
             rotation: frame.rotation,
             deviceSize: frame.pixelSize,
-            contentsRotation: frame.rotation
+            contentsRotation: frame.rotation,
+            posture: frame.isFolded.map(DevicePosture.init(isFolded:)),
+            mounting: frame.mounting ?? .portrait,
+            isStill: frame.isStill
         )
     }
 
     func send(_ input: DeviceInput) {
-        guard let hid = lock.withLock({ hid }) else { return }
+        let (current, display) = lock.withLock { (hid, lastFrame.display) }
+        guard let hid = current else { return }
         switch input {
         case .touch(let phase, let location):
             guard let point = SimulatorTouchPoint.normalized(location.point, deviceSize: location.deviceSize) else { return }
-            hid.touch(phase.simulatorPhase, at: point)
+            hid.touch(phase.simulatorPhase, at: point, display: display)
         case .scroll(_, _, let dy):
             guard form == .watch else { return }
             hid.rotateDigitalCrown(by: Double(dy) / Double(WheelAccumulator.unitsPerNotch) * Self.crownDeltaPerNotch)
@@ -167,7 +174,9 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
     /// where relaunching SpringBoard does nothing. A watch has no such swipe.
     private func home(_ hid: SimulatorHIDClient) {
         switch form {
-        case .phone, .tablet: hid.swipeHome(interfaceRotation: lock.withLock { interfaceRotation })
+        case .phone, .tablet:
+            let frame = lock.withLock { lastFrame }
+            hid.swipeHome(interfaceRotation: frame.interfaceRotation, display: frame.display)
         case .watch, nil: hid.launchSpringBoard()
         }
     }
@@ -182,6 +191,21 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
             throw DeviceConnectionError(message: "The simulator isn't connected.")
         }
         try await turns.run { try device.rotate(to: rotation) }
+    }
+
+    func posture() async -> DevicePosture? {
+        let (device, isFolded) = lock.withLock { (device, lastFrame.isFolded) }
+        if let isFolded { return DevicePosture(isFolded: isFolded) }
+        guard let device else { return nil }
+        let frame = try? await Self.offMain { try SimulatorDisplayConnection.firstFrame(of: device) }
+        return frame?.isFolded.map(DevicePosture.init(isFolded:))
+    }
+
+    func setPosture(_ posture: DevicePosture) async throws {
+        guard let device = lock.withLock({ device }) else {
+            throw DeviceConnectionError(message: "The simulator isn't connected.")
+        }
+        try await turns.run { try device.setFolded(posture == .closed) }
     }
 
     func autoRotate() async -> Bool? { nil }
@@ -238,6 +262,12 @@ nonisolated final class SimulatorTurnQueue: Sendable {
         } onCancel: {
             cancelled.withLock { $0 = true }
         }
+    }
+}
+
+private extension DevicePosture {
+    nonisolated init(isFolded: Bool) {
+        self = isFolded ? .closed : .open
     }
 }
 

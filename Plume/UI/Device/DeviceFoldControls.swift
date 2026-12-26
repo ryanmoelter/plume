@@ -23,17 +23,29 @@ struct DeviceFoldControls: View {
 
     private func button(for posture: DevicePosture) -> some View {
         let selected = session.posture == posture
+        let isSlow = session.slowFold == posture
         let action = { session.setPosture(posture) }
         return Button(action: action) {
-            Image(systemName: posture.symbol)
-                .frame(width: 24, height: 22)
-                .foregroundStyle(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+            ZStack {
+                if isSlow {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: posture.symbol)
+                }
+            }
+            .frame(width: 24, height: 22)
+            .foregroundStyle(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+            // An inactive window draws the tint in the text color.
+            .background { SidebarSelectionFill(isSelected: selected) }
         }
         .buttonStyle(.borderless)
         .help(posture.help)
         .accessibilityLabel(posture.title)
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .plumeID(AccessibilityID.deviceFoldPostureButton, label: posture.help, value: selected ? "selected" : nil, invoke: action)
+        .accessibilityValue(isSlow ? "In progress" : "")
+        .plumeID(
+            AccessibilityID.deviceFoldPostureButton, label: posture.help,
+            value: isSlow ? "in progress" : selected ? "selected" : nil, invoke: action)
     }
 }
 

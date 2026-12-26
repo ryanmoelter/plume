@@ -28,13 +28,26 @@ nonisolated enum SimulatorCatalog {
     }
 
     static func rotate(udid: String, clockwise: Bool) async throws -> DeviceRotation {
+        try await withDeveloperDirectory {
+            try SimulatorDevice.rotate(udid: udid, clockwise: clockwise, developerDirectory: $0)
+        }
+    }
+
+    static func setFolded(udid: String, folded: Bool) async throws {
+        try await withDeveloperDirectory {
+            try SimulatorDevice.setFolded(folded, udid: udid, developerDirectory: $0)
+        }
+    }
+
+    /// Runs `work` off the main actor, since it blocks.
+    private static func withDeveloperDirectory<T: Sendable>(_ work: @escaping @Sendable (String) throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 continuation.resume(with: Result {
                     guard let developerDirectory = LiveSimulatorEnvironment().developerDirectory() else {
                         throw SimulatorNativeError("no Xcode with simulators is selected")
                     }
-                    return try SimulatorDevice.rotate(udid: udid, clockwise: clockwise, developerDirectory: developerDirectory)
+                    return try work(developerDirectory)
                 })
             }
         }

@@ -98,6 +98,12 @@ nonisolated struct DeviceFrame: @unchecked Sendable {
     var timing: DeviceFrameTiming? = nil
     /// How far the view still has to turn `contents`. Android's frames arrive already turned.
     var contentsRotation: DeviceRotation = .portrait
+    /// Nil when frames don't tell, or the device has no hinge.
+    var posture: DevicePosture? = nil
+    /// The part of `rotation` that is there however the device is held, as a simulated foldable's inner screen has.
+    var mounting: DeviceRotation = .portrait
+    /// Whether this is a still of the screen a fold is leaving, which the view fades out.
+    var isStill = false
 
     var layerContents: Any {
         switch contents {
@@ -173,6 +179,7 @@ nonisolated protocol DeviceConnecting: AnyObject, Sendable {
     func press(_ button: DeviceButton, phase: DeviceKeyPhase)
     /// Sets the device's clipboard to `text` and pastes it into the focused field.
     func paste(text: String)
+    /// `rotation` is how the device is held, without a frame's `mounting`.
     func rotate(to rotation: DeviceRotation) async throws
     /// Nil when the device has no such setting or it can't be read.
     func autoRotate() async -> Bool?

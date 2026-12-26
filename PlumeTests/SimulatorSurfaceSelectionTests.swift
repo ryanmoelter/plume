@@ -1,5 +1,7 @@
 import CoreGraphics
+import CoreVideo
 import Foundation
+import IOSurface
 import Testing
 @testable import Plume
 
@@ -7,26 +9,65 @@ struct SimulatorSurfaceSelectionTests {
     private let phone = SimulatorSurfaceSize(width: 1206, height: 2622)
     private let presentation = SimulatorSurfaceSize(width: 7680, height: 4320)
     private let none = SimulatorSurfaceSize(width: 0, height: 0)
+    private let cover = SimulatorSurfaceSize(width: 1398, height: 2034)
+    private let inner = SimulatorSurfaceSize(width: 2007, height: 2853)
 
     @Test func nativeSizeWinsOverALargerPresentationSurface() {
-        #expect(SimulatorSurfaceSelector.select(from: [presentation, none, phone], nativeSizes: [phone]) == 2)
+        #expect(SimulatorSurfaceSelector.select(from: [presentation, none, phone], nativeSizes: [phone])?.index == 2)
     }
 
     @Test func rotatedNativeSurfaceStillMatches() {
         let landscape = SimulatorSurfaceSize(width: 2622, height: 1206)
-        #expect(SimulatorSurfaceSelector.select(from: [presentation, landscape], nativeSizes: [phone]) == 1)
+        #expect(SimulatorSurfaceSelector.select(from: [presentation, landscape], nativeSizes: [phone])?.index == 1)
     }
 
-    @Test func foldablePicksTheSmallerCoverScreen() {
-        let cover = SimulatorSurfaceSize(width: 1398, height: 2034)
-        let inner = SimulatorSurfaceSize(width: 2007, height: 2853)
-        #expect(SimulatorSurfaceSelector.select(from: [inner, cover], nativeSizes: [cover, inner]) == 1)
+    @Test func aFoldableShowsItsLitScreen() {
+        let surfaces = [inner, presentation, cover]
+        for lit in [0, 2] {
+            for last in [nil, 0, 2] {
+                #expect(SimulatorSurfaceSelector.select(from: surfaces, nativeSizes: [cover, inner], last: last, isLit: { $0 == lit }) == .init(index: lit))
+            }
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func aFoldableWithBothScreensAlikeStaysOnTheLastOne(bothLit: Bool) {
+        let surfaces = [inner, presentation, cover]
+        for last in [0, 2] {
+            #expect(SimulatorSurfaceSelector.select(from: surfaces, nativeSizes: [cover, inner], last: last, isLit: { _ in bothLit })
+                == .init(index: last, basis: .remembered))
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func aFoldableWithBothScreensAlikeAndNoLastOneOnlyGuessesTheCover(bothLit: Bool) {
+        let surfaces = [inner, presentation, cover]
+        for last in [nil, 1] {
+            #expect(SimulatorSurfaceSelector.select(from: surfaces, nativeSizes: [cover, inner], last: last, isLit: { _ in bothLit })
+                == .init(index: 2, basis: .guessed))
+        }
+    }
+
+    @Test func aFoldStateNamesItsSurface() {
+        let screens = [SimulatorScreen(size: cover), SimulatorScreen(size: inner)]
+        #expect(screens.index(in: [presentation, inner, cover], whenFolded: false) == 1)
+        #expect(screens.index(in: [presentation, inner, cover], whenFolded: true) == 2)
+        #expect(screens.index(in: [presentation], whenFolded: false) == nil)
+        #expect([SimulatorScreen(size: phone)].index(in: [phone], whenFolded: true) == nil)
+    }
+
+    @Test func aDeviceWithOneScreenIsNeverAskedWhetherItIsLit() {
+        let index = SimulatorSurfaceSelector.select(from: [presentation, phone], nativeSizes: [phone], isLit: { _ in
+            Issue.record("asked")
+            return false
+        })
+        #expect(index?.index == 1)
     }
 
     @Test func withoutANativeMatchTheLargestLiveSurfaceWins() {
         let small = SimulatorSurfaceSize(width: 100, height: 100)
-        #expect(SimulatorSurfaceSelector.select(from: [small, phone, none], nativeSizes: []) == 1)
-        #expect(SimulatorSurfaceSelector.select(from: [small, phone], nativeSizes: [SimulatorSurfaceSize(width: 1, height: 1)]) == 1)
+        #expect(SimulatorSurfaceSelector.select(from: [small, phone, none], nativeSizes: [])?.index == 1)
+        #expect(SimulatorSurfaceSelector.select(from: [small, phone], nativeSizes: [SimulatorSurfaceSize(width: 1, height: 1)])?.index == 1)
     }
 
     @Test func noLiveSurfaceSelectsNothing() {
@@ -38,7 +79,7 @@ struct SimulatorSurfaceSelectionTests {
         let plist: [String: Any] = [
             "capabilities": [
                 "displays": [
-                    ["displayType": "integrated", "hasDigitizer": true, "chromeIdentifier": "phone12", "width": 1206, "height": 2622],
+                    ["displayType": "integrated", "hasDigitizer": true, "chromeIdentifier": "phone12", "width": 1206, "height": 2622, "nativeOrientation": 270],
                     ["displayType": "integrated", "hasDigitizer": true, "chromeIdentifier": "", "width": 7680, "height": 4320],
                     ["displayType": "external", "hasDigitizer": true, "chromeIdentifier": "x", "width": 1920, "height": 1080],
                     ["displayType": "integrated", "hasDigitizer": false, "chromeIdentifier": "x", "width": 500, "height": 500],
@@ -46,11 +87,11 @@ struct SimulatorSurfaceSelectionTests {
             ],
         ]
         let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)
-        #expect(SimulatorDisplaySizes.nativeSizes(fromCapabilitiesPlist: data) == [phone])
+        #expect(SimulatorDisplaySizes.screens(fromCapabilitiesPlist: data) == [SimulatorScreen(size: phone, nativeOrientation: 270)])
     }
 
     @Test func unreadableCapabilitiesListNothing() {
-        #expect(SimulatorDisplaySizes.nativeSizes(fromCapabilitiesPlist: Data("nope".utf8)).isEmpty)
+        #expect(SimulatorDisplaySizes.screens(fromCapabilitiesPlist: Data("nope".utf8)).isEmpty)
     }
 }
 

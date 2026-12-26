@@ -22,19 +22,25 @@ struct AndroidDeviceView: View, ThemedView {
                 .plumeID(AccessibilityID.deviceSurface, value: stateDescription)
             overlay
         }
-        .overlay(alignment: .bottomLeading) { turnFailureNotice }
+        .overlay(alignment: .bottomLeading) { failureNotices }
     }
 
-    private var turnFailureNotice: some View {
-        ZStack {
+    private var failureNotices: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let failure = session.foldFailure {
+                FailureToast(text: failure.message, isOpaque: true, lineLimit: nil, dismiss: session.dismissFoldFailure)
+                    .plumeID(AccessibilityID.deviceFoldFailureNotice, value: failure.message, invoke: session.dismissFoldFailure)
+                    .transition(.opacity)
+            }
             if let failure = session.turnFailure {
                 FailureToast(text: failure.message, isOpaque: true, dismiss: session.dismissTurnFailure)
                     .plumeID(AccessibilityID.deviceTurnFailureNotice, value: failure.message, invoke: session.dismissTurnFailure)
-                    .padding(8)
                     .transition(.opacity)
             }
         }
+        .padding(8)
         .animation(.easeInOut(duration: 0.25), value: session.turnFailure?.id)
+        .animation(.easeInOut(duration: 0.25), value: session.foldFailure?.id)
         .plumeTheme(bodySize: CGFloat(AppSettings.defaultChatFontSize), setsAmbientFont: false)
     }
 
