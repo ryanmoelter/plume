@@ -151,8 +151,9 @@ struct GeneralSettingsPane: View {
     }
 
     private var linksHint: String {
-        guard settings.labsWebTabsEnabled else { return "Hold ⌘ while clicking to open a file outside Plume." }
-        return "\(settings.artifactLinkOpening.commandHint) ⌘-clicking a file opens it outside Plume."
+        let fileHint = "Hold ⌘ while clicking a file link to reveal it in Finder instead."
+        guard settings.labsWebTabsEnabled else { return fileHint }
+        return "\(settings.artifactLinkOpening.commandHint) \(fileHint)"
     }
 
     @ViewBuilder
