@@ -43,7 +43,7 @@ enum ComposerHeightMotion {
     static let editDuration: TimeInterval = 0.2
     /// For a chip change that rewraps text, whose fade shares it. Longer,
     /// since a fade as quick as an edit looks like a cut.
-    static let crossfadeDuration: TimeInterval = 0.35
+    static let crossfadeDuration: TimeInterval = 0.3
 
     private static let crossfadeCurve = UnitCurve.easeInOut
 
