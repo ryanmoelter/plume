@@ -181,6 +181,45 @@ struct ComposerHeightTests {
         #expect(checks.pendingCount == 1)
     }
 
+    /// A taller window raises the maximum height, which holds the scroll of a
+    /// composer that hasn't grown yet.
+    @Test func aTallerWindowNeverScrollsBackToACaretScrolledAwayFrom() throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let checks = ManualTimeoutScheduler()
+        let host = ScrollableComposerTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 40))
+        host.resizeCheckScheduler = checks
+        window.contentView?.addSubview(host)
+        let view = host.composerTextView
+        window.makeFirstResponder(view)
+        view.insertText((1...60).map { "Line \($0)" }.joined(separator: "\n"), replacementRange: view.selectedRange())
+        func resizeToFit() {
+            host.frame.size.height = host.contentHeight(forWidth: 400)
+            host.layoutSubtreeIfNeeded()
+        }
+        func finishChecks() {
+            for _ in 0..<ScrollableComposerTextView.resizeChecksBeforeGivingUp { checks.advance(by: ScrollableComposerTextView.resizeCheckInterval) }
+        }
+        resizeToFit()
+        finishChecks()
+        view.setSelectedRange(NSRange(location: 0, length: 0))
+        let clip = try #require(view.enclosingScrollView?.contentView)
+        let bottom = view.frame.height - clip.bounds.height
+        clip.scroll(to: NSPoint(x: 0, y: bottom))
+        try #require(clip.bounds.minY > 0 && checks.pendingCount == 0)
+
+        window.setContentSize(NSSize(width: 400, height: 1000))
+        view.scroll(NSPoint(x: 0, y: bottom - 20))
+        try #require(checks.pendingCount == 1)
+        resizeToFit()
+        finishChecks()
+
+        #expect(checks.pendingCount == 0)
+        #expect(!ComposerField.isCaretVisible(in: view))
+        #expect(abs(clip.bounds.maxY - view.frame.height) < 1)
+    }
+
     /// The live text can lay out taller than the composer measured it, as with
     /// a fallback font.
     @Test func textTallerThanAComposerAtItsHeightStillScrolls() async throws {

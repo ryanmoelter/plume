@@ -718,7 +718,7 @@ final class ScrollableComposerTextView: NSView {
         let clipView = ComposerClipView()
         clipView.drawsBackground = false
         clipView.highestOrigin = { [weak self] in self?.highestScrollOrigin(clipHeight: $0) }
-        clipView.didHoldScroll = { [weak self] in self?.scrollWasHeld() }
+        clipView.didHoldScroll = { [weak self] in self?.scrollWasHeld(from: $0) }
         scrollView.contentView = clipView
         scrollView.documentView = composerTextView
         scrollView.hasVerticalScroller = false
@@ -940,6 +940,9 @@ final class ScrollableComposerTextView: NSView {
     /// scroll to a caret the held scroll would leave hidden.
     private var followsCaretUnresized = false
     private var isCheckingResize = false
+    /// Whether a scroll held since the last check was to the selection. A
+    /// taller window holds one the user made, which may be far from it.
+    private var heldScrollToSelection = false
 
     /// The height the composer rests at, or nil when that doesn't show all
     /// of its text.
@@ -952,10 +955,26 @@ final class ScrollableComposerTextView: NSView {
         bounds.height >= contentHeight(forWidth: bounds.width) - Self.heightTolerance
     }
 
-    private func scrollWasHeld() {
-        guard !isCheckingResize, !fitsContent else { return }
+    private func scrollWasHeld(from proposedBounds: NSRect) {
+        guard !fitsContent else { return }
+        if !heldScrollToSelection { heldScrollToSelection = showsSelection(in: proposedBounds) }
+        guard !isCheckingResize else { return }
         isCheckingResize = true
         checkResize(remaining: Self.resizeChecksBeforeGivingUp)
+    }
+
+    private func showsSelection(in rect: NSRect) -> Bool {
+        guard let layoutManager = composerTextView.textLayoutManager,
+              let selection = layoutManager.textSelections.first?.textRanges.first
+        else { return true }
+        var frame = CGRect.null
+        layoutManager.enumerateTextSegments(in: selection, type: .selection, options: .rangeNotRequired) { _, segment, _, _ in
+            frame = frame.union(segment)
+            return true
+        }
+        guard !frame.isNull else { return true }
+        let top = frame.minY + composerTextView.textContainerOrigin.y
+        return top >= rect.minY - 1 && top + frame.height <= rect.maxY + 1
     }
 
     private func checkResize(remaining: Int) {
@@ -968,7 +987,10 @@ final class ScrollableComposerTextView: NSView {
                     self.followsCaretUnresized = true
                     self.updateScroller()
                 }
-                self.composerTextView.scrollRangeToVisible(self.composerTextView.selectedRange())
+                if self.heldScrollToSelection {
+                    self.heldScrollToSelection = false
+                    self.composerTextView.scrollRangeToVisible(self.composerTextView.selectedRange())
+                }
             }
         }
     }
@@ -1028,13 +1050,14 @@ extension ScrollableComposerTextView: NSLayoutManagerDelegate {
 
 private final class ComposerClipView: NSClipView {
     var highestOrigin: ((_ clipHeight: CGFloat) -> CGFloat?)?
-    var didHoldScroll: (() -> Void)?
+    var didHoldScroll: ((_ proposedBounds: NSRect) -> Void)?
 
     override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
         var bounds = super.constrainBoundsRect(proposedBounds)
         if bounds.minY > 0, let highest = highestOrigin?(bounds.height), highest < bounds.minY {
+            let proposed = bounds
             bounds.origin.y = highest
-            didHoldScroll?()
+            didHoldScroll?(proposed)
         }
         return bounds
     }
