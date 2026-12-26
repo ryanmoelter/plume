@@ -1,4 +1,5 @@
 import AppKit
+import simd
 import SwiftUI
 import Testing
 
@@ -96,8 +97,8 @@ struct ComposerChipTransitionHostedTests {
         values(rep, \.alphaComponent)
     }
 
-    private static func values(_ rep: NSBitmapImageRep, _ value: (NSColor) -> CGFloat) -> [[CGFloat]] {
-        (0..<rep.pixelsHigh).map { y in (0..<rep.pixelsWide).map { x in rep.colorAt(x: x, y: y).map(value) ?? 0 } }
+    private static func values<Value>(_ rep: NSBitmapImageRep, _ value: (NSColor) -> Value) -> [[Value]] {
+        (0..<rep.pixelsHigh).map { y in (0..<rep.pixelsWide).map { x in value(rep.colorAt(x: x, y: y) ?? .clear) } }
     }
 
     @Test func aCaretEnteringAChipCapturesGlyphsAndHidesTheTextView() async throws {
@@ -131,7 +132,7 @@ struct ComposerChipTransitionHostedTests {
         return (inked, mismatched)
     }
 
-    private func renders(_ harness: Harness, _ value: (NSColor) -> CGFloat = \.alphaComponent) throws -> (live: [[CGFloat]], overlay: [[CGFloat]], rect: CGRect) {
+    private func renders<Value>(_ harness: Harness, _ value: (NSColor) -> Value) throws -> (live: [[Value]], overlay: [[Value]], rect: CGRect) {
         let view = harness.view
         // On whole points, which are also whole pixels of the text view.
         let rect = view.visibleRect.integral
@@ -139,11 +140,12 @@ struct ComposerChipTransitionHostedTests {
         view.cacheDisplay(in: rect, to: expected)
 
         let overlay = harness.overlay
+        // In the capture's color space, or every color comes out shifted.
         let rendered = try #require(NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: expected.pixelsWide, pixelsHigh: expected.pixelsHigh,
             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
-        ))
+        )?.retagging(with: expected.colorSpace))
         let context = try #require(NSGraphicsContext(bitmapImageRep: rendered))
         let scale = CGFloat(expected.pixelsWide) / rect.width
         context.cgContext.scaleBy(x: scale, y: scale)
@@ -189,13 +191,32 @@ struct ComposerChipTransitionHostedTests {
         try #require(harness.transition.lastSlides != nil)
         try #require(harness.view.selectedRange().length > 0)
 
-        // The selection is gray, so only the chip has a hue. The
-        // capture shifts the ink's hue a little, so what this checks is the wash.
-        let (inked, mismatched) = try compareOverlay(harness, tolerance: 0.15) {
-            $0.usingColorSpace(.deviceRGB).map { ($0.redComponent - $0.blueComponent) * 5 } ?? 0
+        // The wash is the accent color, which differs between Macs, so the
+        // pixels it covers are those that change when the text view leaves it out.
+        let color: (NSColor) -> SIMD4<Double> = {
+            guard let color = $0.usingColorSpace(.deviceRGB) else { return .zero }
+            return SIMD4(color.redComponent, color.greenComponent, color.blueComponent, color.alphaComponent)
         }
-        #expect(inked > 1000)
-        #expect(Double(mismatched) < Double(inked) * 0.5, "mismatched \(mismatched) of \(inked) inked pixels")
+        let (live, got, rect) = try renders(harness, color)
+        harness.view.drawsChipWashes = false
+        let unwashed = try renders(harness, color).live
+        harness.view.drawsChipWashes = true
+        var washed = 0
+        var dropped = 0
+        for y in live.indices {
+            for x in live[y].indices where simd_distance(live[y][x], unwashed[y][x]) > 0.02 {
+                washed += 1
+                // Nearest, because the capture shifts colors a little.
+                if simd_distance(got[y][x], unwashed[y][x]) <= simd_distance(got[y][x], live[y][x]) { dropped += 1 }
+            }
+        }
+        let metrics = try #require(harness.view.markdownMetrics)
+        let chip = try #require(ComposerDecorations.rects(in: harness.view, metrics: metrics).referenceChips.first)
+        let chipArea = chip.rects.reduce(0) { $0 + $1.width * $1.height }
+        let scale = CGFloat(live[0].count) / rect.width
+        // Less than the whole chip, whose icon and title cover some of it.
+        #expect(CGFloat(washed) > chipArea * scale * scale * 0.5, "\(washed) washed pixels at scale \(scale)")
+        #expect(Double(dropped) < Double(washed) * 0.1, "dropped \(dropped) of \(washed) washed pixels at scale \(scale)")
     }
 
     /// The lines above a change are never animated, so the overlay draws
@@ -319,7 +340,7 @@ struct ComposerChipTransitionHostedTests {
         harness.host.layoutSubtreeIfNeeded()
         try titleArrives(harness)
 
-        let (live, overlay, _) = try renders(harness)
+        let (live, overlay, _) = try renders(harness, \.alphaComponent)
         let rows = zip(live, overlay).enumerated().filter { _, row in
             // Ink fringes shift by a fraction of a pixel, a wash's row doesn't.
             zip(row.0, row.1).filter { abs($0 - $1) > 0.02 }.count > 40
