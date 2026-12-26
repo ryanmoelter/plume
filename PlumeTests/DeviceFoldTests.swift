@@ -255,6 +255,21 @@ struct SimulatorFoldTests {
         #expect(session.posture == .closed)
     }
 
+    @Test func aLatePostureReadThatCantTellKeepsTheFramesPosture() async throws {
+        let connection = FoldableConnection(postures: [.closed, .open], posture: nil)
+        let (answered, answer) = AsyncStream.makeStream(of: Void.self)
+        connection.whileReadingPosture = { for await _ in answered {} }
+        let session = await connectedSimulator(to: connection, sink: sink)
+        await waitUntil { connection.postureReads == 1 }
+        try connection.show(.open)
+        await waitUntil { session.posture == .open }
+        #expect(session.posture == .open)
+
+        answer.finish()
+        for _ in 0..<100 { await Task.yield() }
+        #expect(session.posture == .open)
+    }
+
     @Test func aTurnAndAFoldInQuickSuccessionBothReachTheDevice() async {
         let connection = FoldableConnection(postures: [.closed, .open], posture: .open)
         connection.failsToSetPosture = true

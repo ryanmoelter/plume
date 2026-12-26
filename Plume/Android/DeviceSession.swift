@@ -956,7 +956,7 @@ final class DeviceSession {
         let changes = postureChanges
         let value = await connection.posture()
         guard self.connection === connection, changes == postureChanges else { return }
-        posture = value
+        posture = value ?? framePosture
     }
 
     private func refreshAutoRotate(from connection: DeviceConnecting) async {
