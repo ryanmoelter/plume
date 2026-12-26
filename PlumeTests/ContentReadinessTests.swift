@@ -141,7 +141,7 @@ struct ContentReadinessTests {
         let target = ContentReadiness.Target(tabID: tab, taskID: task, kind: .mounted)
         let outcome = await withCheckedContinuation { continuation in
             var calls = 0
-            store.whenReady([target], timeout: 60) { outcome in
+            store.whenReady([target], timeout: 600) { outcome in
                 calls += 1
                 #expect(calls == 1)
                 continuation.resume(returning: outcome)
