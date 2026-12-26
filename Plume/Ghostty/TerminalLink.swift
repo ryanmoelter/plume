@@ -22,26 +22,48 @@ nonisolated enum TerminalLink {
         for link: String,
         kind: TerminalOpenURLKind,
         directory: String?,
+        hostNames: () -> [String] = ownHostNames,
         fileExists: (String) -> Bool = FileManager.default.fileExists(atPath:)
     ) -> Action {
         switch kind {
         case .text, .html: return .leaveToGhostty
         case .osc8, .unknown: break
         }
-        guard let url = URL(string: link), let scheme = url.scheme?.lowercased() else {
+        guard let url = url(from: link), let scheme = url.scheme?.lowercased() else {
             return file(link, directory: directory, fileExists: fileExists)
         }
         switch scheme {
         case "http", "https": return url.host?.isEmpty == false ? .open(url) : .refuse
         case "mailto": return .open(url)
         case "file":
-            guard isThisMac(host: url.host), url.path.hasPrefix("/") else { return .refuse }
+            guard isThisMac(host: url.host, names: hostNames), url.path.hasPrefix("/") else { return .refuse }
             return file(url.path, directory: nil, fileExists: fileExists)
         default:
             // `Makefile:12` also parses as a URL with a scheme.
             return file(link, directory: directory, fileExists: fileExists)
         }
     }
+
+    /// `URL(string:)` alone encodes the `%` of every escape again once the
+    /// link also holds a character a URL can't, so `a%20b/ü` turns into
+    /// `a%2520b`. The host is left to it, since it encodes one its own way.
+    private static func url(from link: String) -> URL? {
+        if let url = URL(string: link, encodingInvalidCharacters: false) { return url }
+        guard let prefix = link.prefixMatch(of: /[A-Za-z][A-Za-z0-9+.\-]*:(\/\/[^\/?#]*)?/) else { return nil }
+        return URL(string: prefix.output.0 + encodingInvalidCharacters(in: link[prefix.range.upperBound...]))
+    }
+
+    private static func encodingInvalidCharacters(in text: Substring) -> String {
+        let halves = text.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
+        return halves.map { half in
+            half.replacing(/%(?![0-9A-Fa-f]{2})/, with: "%25")
+                .addingPercentEncoding(withAllowedCharacters: validAfterHost) ?? ""
+        }.joined(separator: "#")
+    }
+
+    private static let validAfterHost = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~:/?@!$&'()*+,;=%"
+    )
 
     private static func file(_ path: String, directory: String?, fileExists: (String) -> Bool) -> Action {
         // A compiler or `grep -n` prints `path:line:column`.
@@ -63,10 +85,17 @@ nonisolated enum TerminalLink {
 
     /// `ls --hyperlink` names the host, and over SSH that is another machine,
     /// whose paths mean nothing here.
-    private static func isThisMac(host: String?) -> Bool {
+    private static func isThisMac(host: String?, names: () -> [String]) -> Bool {
         guard let host = host?.lowercased(), !host.isEmpty, host != "localhost" else { return true }
-        let own = ProcessInfo.processInfo.hostName.lowercased()
-        return host == own || host == own.replacing(/\.local$/, with: "")
+        return names().map { $0.lowercased() }.contains { host == $0 || host == $0.replacing(/\.local$/, with: "") }
+    }
+
+    /// Programs that print `file:` links use `gethostname()`, which can differ
+    /// from `ProcessInfo`'s name.
+    static func ownHostNames() -> [String] {
+        var buffer = [CChar](repeating: 0, count: Int(MAXHOSTNAMELEN) + 1)
+        let hostName = gethostname(&buffer, buffer.count - 1) == 0 ? String(cString: buffer) : nil
+        return [ProcessInfo.processInfo.hostName, hostName].compactMap { $0 }
     }
 
     /// Answers Ghostty at once and does the work off the main thread, since a

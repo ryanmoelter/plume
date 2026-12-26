@@ -105,8 +105,7 @@ final class TerminalSession {
         // Ghostty refuses every link found in the terminal while this is nil.
         state.onOpenURL = { [weak self] link, kind in
             guard let self else { return false }
-            let directory = workingDirectory ?? TabDirectoryStore.shared.directory(forTab: id)
-            return TerminalLink.open(link, kind: kind, directory: directory)
+            return TerminalLink.open(link, kind: kind, directory: linkDirectory)
         }
         // Read once, when the surface view is first made, so it must be set
         // before anything mounts this session.
@@ -252,6 +251,13 @@ final class TerminalSession {
     /// landed.
     func cyclePermissionMode() {
         state.sendKey(.tab, modifiers: .shift)
+    }
+
+    /// The folder a relative path in the output is read against. A shell
+    /// without Ghostty's integration never reports one, which leaves the
+    /// folder it started in.
+    var linkDirectory: String? {
+        workingDirectory ?? TabDirectoryStore.shared.directory(forTab: id) ?? state.configuration.workingDirectory
     }
 
     /// Hands back the same view on every remount, so the surface it owns

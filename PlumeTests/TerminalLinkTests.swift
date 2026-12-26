@@ -8,9 +8,10 @@ import Testing
 /// Services, an existing file is only shown, and the rest is refused.
 struct TerminalLinkTests {
     private func action(
-        _ link: String, kind: TerminalOpenURLKind = .unknown, in directory: String? = "/work", existing: Set<String> = []
+        _ link: String, kind: TerminalOpenURLKind = .unknown, in directory: String? = "/work",
+        hostNames: [String] = [], existing: Set<String> = []
     ) -> TerminalLink.Action {
-        TerminalLink.action(for: link, kind: kind, directory: directory) { existing.contains($0) }
+        TerminalLink.action(for: link, kind: kind, directory: directory, hostNames: { hostNames }) { existing.contains($0) }
     }
 
     @Test(arguments: [TerminalOpenURLKind.unknown, .osc8], [
@@ -61,9 +62,44 @@ struct TerminalLinkTests {
         let existing: Set = ["/work/a b.txt"]
         #expect(action("file:///work/a%20b.txt", kind: .osc8, existing: existing) == shown)
         #expect(action("file://localhost/work/a%20b.txt", kind: .osc8, existing: existing) == shown)
-        #expect(action("file://\(ProcessInfo.processInfo.hostName)/work/a%20b.txt", kind: .osc8, existing: existing) == shown)
-        #expect(action("file://build-server.example/work/a%20b.txt", kind: .osc8, existing: existing) == .refuse)
+        let hostNames = ["studio.local", "Mac.localdomain"]
+        for host in ["studio.local", "Studio", "mac.localdomain"] {
+            #expect(action("file://\(host)/work/a%20b.txt", kind: .osc8, hostNames: hostNames, existing: existing) == shown)
+        }
+        #expect(action("file://build-server.example/work/a%20b.txt", kind: .osc8, hostNames: hostNames, existing: existing) == .refuse)
         #expect(action("file:///work/missing.txt", kind: .osc8, existing: existing) == .refuse)
+    }
+
+    @Test func bothNamesOfThisMacCount() throws {
+        var buffer = [CChar](repeating: 0, count: 256)
+        try #require(gethostname(&buffer, buffer.count) == 0)
+        let names = TerminalLink.ownHostNames()
+        #expect(names.contains(ProcessInfo.processInfo.hostName))
+        #expect(names.contains(String(cString: buffer)))
+    }
+
+    @Test(arguments: [
+        ("https://x.com/a%20b/ü", "https://x.com/a%20b/%C3%BC"),
+        ("https://x.com/a%20b/[1]", "https://x.com/a%20b/%5B1%5D"),
+        ("https://x.com/?q=a%7Cb|c", "https://x.com/?q=a%7Cb%7Cc"),
+        ("https://x.com/100%/a%20b", "https://x.com/100%25/a%20b"),
+        ("https://x.com/a%20b#c#d", "https://x.com/a%20b#c%23d"),
+        ("https://ü.com/a%20b/ü", "https://xn--tda.com/a%20b/%C3%BC"),
+        ("http://[::1]:80/a%20b/[1]", "http://[::1]:80/a%20b/%5B1%5D"),
+        ("mailto:a@b.com?subject=a%20b ü", "mailto:a@b.com?subject=a%20b%20%C3%BC"),
+    ])
+    func aLinkKeepsItsEscapes(link: String, opened: String) throws {
+        #expect(action(link) == .open(try #require(URL(string: opened, encodingInvalidCharacters: false))))
+    }
+
+    @Test(arguments: [
+        ("file:///work/a%20b [1].txt", "/work/a b [1].txt"),
+        ("file:///work/a%20b%5B1%5D.txt", "/work/a b[1].txt"),
+        ("file:///work/[id]/ü.txt", "/work/[id]/ü.txt"),
+        ("file:///work/100%.txt", "/work/100%.txt"),
+    ])
+    func aFileLinkIsDecodedOnce(link: String, path: String) {
+        #expect(action(link, kind: .osc8, existing: [path]) == .show(URL(filePath: path)))
     }
 
     @Test func filesGhosttyWritesAreLeftToIt() {
@@ -97,5 +133,15 @@ struct TerminalSessionHostTests {
         #expect(view.registeredDraggedTypes.contains(.fileURL))
         session.isOnScreen = false
         #expect(view.registeredDraggedTypes.isEmpty)
+    }
+
+    /// Bash and any shell without Ghostty's integration never report a folder.
+    @Test func aRelativePathFallsBackToTheLaunchFolder() {
+        GhosttyRuntime.shared.start()
+        let session = TerminalSession(id: UUID(), options: TerminalSurfaceOptions(workingDirectory: "/work"))
+        #expect(session.linkDirectory == "/work")
+        TabDirectoryStore.shared.setDirectory("/moved", forTab: session.id)
+        defer { TabDirectoryStore.shared.forget(tabID: session.id) }
+        #expect(session.linkDirectory == "/moved")
     }
 }
