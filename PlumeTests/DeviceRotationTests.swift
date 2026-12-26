@@ -416,6 +416,18 @@ struct SimulatorDigitizerTests {
         #expect(xpc_dictionary_get_double(point, "y") == 0.5)
     }
 
+    @Test func aTouchEndsOnThePathItBeganOn() {
+        var current = SimulatorInputPath.indigo
+        var paths = SimulatorGesturePaths()
+        #expect(paths.path(for: .down) { current } == .indigo)
+        current = .guestDaemon
+        #expect(paths.path(for: .move) { current } == .indigo)
+        #expect(paths.path(for: .up) { current } == .indigo)
+        #expect(paths.path(for: .down) { current } == .guestDaemon)
+        current = .indigo
+        #expect(paths.path(for: .up) { current } == .guestDaemon)
+    }
+
     @Test func aTouchKeepsItsPaceAfterWaitingForTheGuest() {
         func time(_ milliseconds: UInt64) -> DispatchTime { DispatchTime(uptimeNanoseconds: milliseconds * 1_000_000) }
         var pace = SimulatorTouchPace()
@@ -429,7 +441,7 @@ struct SimulatorDigitizerTests {
 
 struct SimulatorButtonTests {
     @Test(arguments: [(SimulatorButton.power, UInt64(0x30)), (.volumeUp, 0xE9), (.volumeDown, 0xEA)])
-    func aFoldablesButtonNamesItsUsage(button: SimulatorButton, usage: UInt64) throws {
+    func aButtonNamesItsUsage(button: SimulatorButton, usage: UInt64) throws {
         for (phase, state) in [(SimulatorKeyPhase.down, UInt64(1)), (.up, 2)] {
             let message = SimulatorButtonMessage.make(button, phase)
             #expect(xpc_dictionary_get_string(message, "messageType").map { String(cString: $0) } == "IndigoButtonEvent")

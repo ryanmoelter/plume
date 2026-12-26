@@ -22,7 +22,7 @@ nonisolated struct SimulatorFrame: @unchecked Sendable {
     var mounting: DeviceRotation? = nil
     /// Nil for a device that doesn't fold, and while nothing tells which of its screens is in use.
     var isFolded: Bool? = nil
-    /// The shown screen's `screenID` on a foldable, nil on any other device.
+    /// The shown screen's `screenID`.
     var display: UInt32? = nil
     /// Whether `surface` is a copy, taken as a fold began, of the screen it is leaving.
     var isStill = false
@@ -324,7 +324,7 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
         let size = sizes[selection.index]
         let resolved = Source(
             descriptor: descriptors[selection.index], surface: surface,
-            display: screens.isFoldable ? Self.screenProperty("screenID", of: descriptors[selection.index]) : nil,
+            display: Self.screenProperty("screenID", of: descriptors[selection.index]),
             isCertain: selection.basis != .guessed, resolvedAt: now())
         source = resolved
         if selection.basis == .seen {

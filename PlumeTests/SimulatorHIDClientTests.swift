@@ -30,20 +30,33 @@ private nonisolated struct IndigoMessage: Equatable {
 
 /// A booted simulator without SimulatorKit. It is its own Indigo client.
 private nonisolated final class FakeSimulator: NSObject, SimulatorInputDevice, @unchecked Sendable {
-    let isFoldable = false
+    let guest: FakeGuest
+    let isFoldable: Bool
     private let lock = NSLock()
+    private var path: SimulatorInputPath
     private var messages: [IndigoMessage] = []
     private var failures = 0
+
+    init(_ path: SimulatorInputPath, isFoldable: Bool = false, guest: FakeGuest = FakeGuest()) {
+        self.path = path
+        self.isFoldable = isFoldable
+        self.guest = guest
+    }
 
     let udid = "FAKE"
     let name = "Fake"
     let isBooted = true
     let bootIdentity: Date? = Date(timeIntervalSince1970: 0)
 
+    var inputPath: SimulatorInputPath {
+        get { lock.withLock { path } }
+        set { lock.withLock { path = newValue } }
+    }
+
     var indigo: [IndigoMessage] { lock.withLock { messages } }
 
     func connect(to service: SimulatorGuestService, onLost: @escaping @Sendable () -> Void) throws -> xpc_connection_t {
-        throw SimulatorNativeError("no guest")
+        guest.connect(service, onLost: onLost)
     }
 
     /// How many times in a row a client can't be made.
@@ -70,7 +83,7 @@ private nonisolated final class FakeSimulator: NSObject, SimulatorInputDevice, @
     }
 }
 
-/// Covers what the client sends to a stand-in simulator, and what happens to the rest of it when a part fails.
+/// Covers which way input goes, by Indigo or `dtuhidd`, and what happens to the rest of it when a part fails.
 struct SimulatorHIDClientTests {
     private let point = CGPoint(x: 0.5, y: 0.5)
     private let capsLock = SimulatorGuestCapsLock()
@@ -91,7 +104,8 @@ struct SimulatorHIDClientTests {
     }
 
     @Test func aTouchWhoseDownWasNotSentIsDroppedWhole() async throws {
-        let simulator = FakeSimulator()
+        let simulator = FakeSimulator(.indigo)
+        defer { simulator.guest.stop() }
         let client = try client(for: simulator)
         simulator.failNextClients(1)
         client.key(.down, usage: a)
@@ -104,7 +118,8 @@ struct SimulatorHIDClientTests {
     }
 
     @Test func aButtonWhoseDownWasNotSentSendsNoUp() async throws {
-        let simulator = FakeSimulator()
+        let simulator = FakeSimulator(.indigo)
+        defer { simulator.guest.stop() }
         let client = try client(for: simulator)
         simulator.failNextClients(1)
         client.key(.down, usage: a)
@@ -114,8 +129,23 @@ struct SimulatorHIDClientTests {
         #expect(simulator.indigo == [.key(a, 1), .key(0xE9, 1), .key(0xE9, 2)])
     }
 
+    @Test(arguments: [(SimulatorInputPath.indigo, false), (.guestDaemon, false), (.indigo, true)])
+    func inputGoesTheWayTheGuestListensAndAlwaysToAFoldablesDaemon(path: SimulatorInputPath, isFoldable: Bool) async throws {
+        let simulator = FakeSimulator(path, isFoldable: isFoldable)
+        defer { simulator.guest.stop() }
+        let client = try client(for: simulator)
+        client.touch(.down, at: point, display: 1)
+        client.touch(.up, at: point, display: 1)
+        client.press(.power)
+        await waitUntil { simulator.indigo.count + simulator.guest.taken.count == 4 }
+        let isIndigo = path == .indigo && !isFoldable
+        #expect(simulator.indigo.count == (isIndigo ? 4 : 0))
+        #expect(simulator.guest.taken.count == (isIndigo ? 0 : 4))
+    }
+
     @Test func capsLockThroughIndigoIsTheGuestsOwn() async throws {
-        let simulator = FakeSimulator()
+        let simulator = FakeSimulator(.indigo)
+        defer { simulator.guest.stop() }
         let client = try client(for: simulator)
         client.setCapsLock(true)
         client.setCapsLock(true)

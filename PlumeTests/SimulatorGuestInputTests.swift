@@ -8,7 +8,7 @@ import XPC
 
 /// `dtuhidd` in this process: takes each message without answering, or, unless it `reads`, accepts
 /// connections and never reads them.
-private nonisolated final class FakeGuest: @unchecked Sendable {
+nonisolated final class FakeGuest: @unchecked Sendable {
     private let service = xpc_connection_create(nil, DispatchQueue(label: "fake-dtuhidd"))
     private let lock = NSLock()
     private var peers: [xpc_connection_t] = []

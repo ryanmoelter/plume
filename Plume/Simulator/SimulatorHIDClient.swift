@@ -57,7 +57,7 @@ nonisolated enum SimulatorButton: Sendable, Hashable, CaseIterable {
     }
 }
 
-/// A foldable's hardware button. Its guest ignores the Indigo ones.
+/// A hardware button for `dtuhidd`.
 nonisolated enum SimulatorButtonMessage {
     static func make(_ button: SimulatorButton, _ phase: SimulatorKeyPhase) -> xpc_object_t {
         let payload = xpc_dictionary_create(nil, nil, 0)
@@ -68,8 +68,8 @@ nonisolated enum SimulatorButtonMessage {
     }
 }
 
-/// A touch on one of a foldable's screens. Its cover takes no Indigo touch: the guest either drops one
-/// or crashes on it.
+/// A touch for `dtuhidd`, on one of the device's screens. A foldable's cover takes no other: the guest
+/// either drops an Indigo touch there or crashes on it.
 nonisolated enum SimulatorDigitizerMessage {
     /// `display` is the screen's `screenID`.
     static func make(_ phase: SimulatorTouchPhase, at point: CGPoint, edge: SimulatorTouchEdge, display: UInt32) -> xpc_object_t {
@@ -115,14 +115,16 @@ nonisolated protocol SimulatorInputDevice: AnyObject, Sendable {
     var isBooted: Bool { get }
     var bootIdentity: Date? { get }
     var isFoldable: Bool { get }
+    var inputPath: SimulatorInputPath { get }
     func connect(to service: SimulatorGuestService, onLost: @escaping @Sendable () -> Void) throws -> xpc_connection_t
     /// SimulatorKit's `SimDeviceLegacyHIDClient`.
     func makeIndigoClient() throws -> NSObject
     func launchSpringBoard() throws
 }
 
-/// Sends touches, keys and hardware buttons to a booted simulator as Indigo HID messages, the way
-/// Simulator.app does, through SimulatorKit's `SimDeviceLegacyHIDClient`.
+/// Sends touches, keys and hardware buttons to a booted simulator. They go as Indigo HID messages, the
+/// way Simulator.app sends them, through SimulatorKit's `SimDeviceLegacyHIDClient`, except for the
+/// touches and buttons of a guest that listens to `dtuhidd` instead.
 ///
 /// Every call returns at once and runs in order on a private queue. The client doesn't survive the
 /// device shutting down, so a send that fails with a disconnect rebuilds it before the next one.
@@ -160,8 +162,9 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.ryanmoelter.Plume.simulator-hid", qos: .userInteractive)
     private var client: NSObject?
     private var completion: AnyObject?
-    /// For a foldable, nil for any other device.
-    private let guest: SimulatorGuestInput?
+    private let guest: SimulatorGuestInput
+    private let isFoldable: Bool
+    private var gesturePaths = SimulatorGesturePaths()
     private var dropsTouch = false
     private var touchPace = SimulatorTouchPace()
     private let capsLock: SimulatorGuestCapsLock
@@ -177,18 +180,19 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
         self.device = device
         self.capsLock = capsLock
         self.onDeviceGone = onDeviceGone
-        guest = device.isFoldable ? SimulatorGuestInput(
+        isFoldable = device.isFoldable
+        guest = SimulatorGuestInput(
             queue: queue, connect: device.connect(to:onLost:),
             onFailure: { [capsLock] error in
                 EmulatorLog.error("simulator \(device.name): input did nothing: \(error.localizedDescription)")
                 if !device.isBooted { Self.deviceGone(device, capsLock, onDeviceGone) }
-            }) : nil
+            })
         self.functions = try functions ?? Functions()
         client = try device.makeIndigoClient()
     }
 
     /// `point` is 0–1 in the device's natural orientation, top-left origin. `display` is the shown
-    /// screen of a foldable, nil for any other device.
+    /// screen's `screenID`.
     func touch(_ phase: SimulatorTouchPhase, at point: CGPoint, edge: SimulatorTouchEdge = .none, display: UInt32?) {
         let asked = DispatchTime.now()
         queue.async { [self] in
@@ -239,9 +243,10 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
     /// as on hardware.
     func press(_ button: SimulatorButton) {
         queue.async { [self] in
-            guard sendButton(button, .down) else { return }
+            let path = currentPath()
+            guard sendButton(button, .down, by: path) else { return }
             usleep(Self.pressDuration)
-            sendButton(button, .up)
+            sendButton(button, .up, by: path)
         }
     }
 
@@ -291,22 +296,28 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
 
     /// Calls already queued still run, except that none waits for the guest; later ones are dropped.
     func close() {
-        guest?.stopWaiting()
+        guest.stopWaiting()
         queue.async { [self] in
             closed = true
             client = nil
-            guest?.close()
+            guest.close()
             completion = nil
         }
     }
 
     // MARK: - On queue
 
+    /// A foldable's cover takes no Indigo input, so a foldable always starts `dtuhidd`. On any other
+    /// device that would stop Simulator.app's own input, so Plume only follows it there.
+    private func currentPath() -> SimulatorInputPath { isFoldable ? .guestDaemon : device.inputPath }
+
     /// Whether it was sent.
     @discardableResult
     private func sendTouch(_ phase: SimulatorTouchPhase, at point: CGPoint, edge: SimulatorTouchEdge, display: UInt32?) -> Bool {
         var point = CGPoint(x: min(max(point.x, 0), 1), y: min(max(point.y, 0), 1))
-        if let guest { return !closed && guest.touch(phase, at: point, edge: edge, display: display) }
+        if gesturePaths.path(for: phase, current: currentPath) == .guestDaemon {
+            return !closed && guest.touch(phase, at: point, edge: edge, display: display)
+        }
         // The builder rejects a dragged event type, so a move is another down at the new point.
         let eventType: Int32 = phase == .up ? 2 : 1
         // A 1×1 size makes the point its own ratio, as Simulator.app passes it.
@@ -327,8 +338,8 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
     /// An iOS 27 guest ignores `IndigoHIDMessageForButton` for power, and its Siri source crashes
     /// the guest's backboardd, so buttons go as their consumer page usages sent to the digitizer.
     @discardableResult
-    private func sendButton(_ button: SimulatorButton, _ phase: SimulatorKeyPhase) -> Bool {
-        if let guest { return !closed && guest.button(button, phase) }
+    private func sendButton(_ button: SimulatorButton, _ phase: SimulatorKeyPhase, by path: SimulatorInputPath) -> Bool {
+        if path == .guestDaemon { return !closed && guest.button(button, phase) }
         let message = functions.hidArbitrary?(Self.digitizerTarget, SimulatorButton.usagePage, button.usage, phase.indigoDirection)
         return message.map(send) ?? false
     }
