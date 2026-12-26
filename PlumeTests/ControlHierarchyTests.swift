@@ -147,9 +147,39 @@ struct ControlHierarchyTests {
         try await settle(window)
         let wasActive = NSApp.isActive
 
-        await SyntheticClick.perform(at: CGPoint(x: 100, y: 25), in: window)
+        // SwiftUI drops a tap held past about 0.75s, which a busy main thread
+        // can stretch any hold into.
+        await SyntheticClick.perform(at: CGPoint(x: 100, y: 25), in: window, hold: .zero)
         #expect(taps.log == ["bottom"])
         #expect(wasActive || !NSApp.isActive)
+    }
+
+    /// The default hold, which the control server's clicks use. A stalled main
+    /// thread stretches it past what a tap allows, so only such a click is
+    /// tried again.
+    @Test func aDefaultClickFiresATapGestureInAHostedView() async throws {
+        let taps = Hovered()
+        let host = NSHostingView(rootView: Color.red.frame(width: 200, height: 100).onTapGesture { taps.log.append("tap") })
+        let window = makeWindow(content: host, size: CGSize(width: 200, height: 100))
+        defer { window.close() }
+        try await settle(window)
+        var down = 0.0
+        var held = 0.0
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { event in
+            guard event.windowNumber == window.windowNumber else { return event }
+            let now = ProcessInfo.processInfo.systemUptime
+            if event.type == .leftMouseDown { down = now } else { held = now - down }
+            return event
+        }
+        defer { monitor.map(NSEvent.removeMonitor) }
+
+        for _ in 0..<10 {
+            await SyntheticClick.perform(at: CGPoint(x: 100, y: 50), in: window)
+            // Comfortably under the limit, so a hold that short must have tapped.
+            if !taps.log.isEmpty || held < 0.5 { break }
+        }
+
+        #expect(taps.log == ["tap"], "held \(held) s")
     }
 
     @Test func syntheticHoverReachesAPlumeHoverRegionAndShowsTheOverlay() async throws {
