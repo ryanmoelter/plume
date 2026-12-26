@@ -209,12 +209,12 @@ struct ComposerChipCrossfadeTests {
     @Test func theLastLinesStayOnOnePixelOfTheWindow() async throws {
         let harness = try await harness()
         defer { harness.close() }
-        harness.draft.crossfadeAnimation = .linear(duration: 1)
+        harness.draft.crossfadeAnimation = .linear(duration: 10)
         try await start(harness, growing: true)
         let edge = try edge(harness)
         var tops: Set<CGFloat> = []
         var heights: Set<CGFloat> = []
-        for _ in 0..<20 {
+        while heights.count < 5 {
             try await harness.layOut(turns: 1)
             let pinned = try #require(edge.layer?.sublayers?.first)
             let y = edge.convert(NSPoint(x: 0, y: pinned.frame.minY), to: nil).y * harness.window.backingScaleFactor
@@ -222,7 +222,6 @@ struct ComposerChipCrossfadeTests {
             heights.insert(edge.bounds.height)
             #expect(abs(y - y.rounded()) < 0.001)
         }
-        #expect(heights.count > 2)
         #expect(tops.count == 1)
     }
 
@@ -294,8 +293,10 @@ struct ComposerChipCrossfadeTests {
         let expected = live.convert(live.bounds, to: try edge(harness))
         #expect(abs(caret.frame.minX - expected.minX) < 0.01)
         #expect(abs(caret.frame.minY - expected.minY) <= 0.5)
+        #expect(live.alphaValue == 0)
         harness.host.chipTransition.finish()
         #expect(try edge(harness).subviews.isEmpty)
+        #expect(live.alphaValue == 1)
     }
 
     /// The place where a line wraps is both its end and the next line's start.
@@ -337,6 +338,7 @@ struct ComposerChipCrossfadeTests {
         }
         #expect(harness.host.chipTransition.isRunning)
         #expect(try caretCopies(harness).isEmpty)
+        #expect(harness.view.subviews.compactMap { $0 as? NSTextInsertionIndicator }.allSatisfy { $0.alphaValue == 1 })
     }
 
     /// The selection doesn't change, so AppKit has no reason to touch the

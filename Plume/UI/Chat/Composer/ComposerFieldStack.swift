@@ -101,7 +101,7 @@ private struct ComposerFieldEdgeOverlay: NSViewRepresentable {
 /// distance above its bottom edge.
 final class ComposerFieldEdgeView: NSView {
     private var pinned: (layer: CALayer, aboveBottom: CGFloat)?
-    private var pinnedCaret: (view: NSView, belowTop: CGFloat, hiding: NSKeyValueObservation)?
+    private var pinnedCaret: (view: NSView, live: NSView, belowTop: CGFloat, hiding: NSKeyValueObservation)?
     /// Called as the edge moves, with the pinned layer's new top.
     var onMove: ((_ top: CGFloat) -> Void)?
 
@@ -152,12 +152,16 @@ final class ComposerFieldEdgeView: NSView {
                 if caret.isHidden { self?.clearCaret() }
             }
         }
-        pinnedCaret = (copy, belowTop, hiding)
+        // The live one reaches above its line, so its tip would show past a
+        // mask that hides the line.
+        caret.alphaValue = 0
+        pinnedCaret = (copy, caret, belowTop, hiding)
         moveCaret()
     }
 
     private func clearCaret() {
         pinnedCaret?.view.removeFromSuperview()
+        pinnedCaret?.live.alphaValue = 1
         pinnedCaret = nil
     }
 
