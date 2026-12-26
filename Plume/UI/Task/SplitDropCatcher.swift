@@ -8,7 +8,7 @@ import SwiftUI
 /// destination for text, and AppKit offers a drag to the deepest view that
 /// takes it, so a SwiftUI drop region around the terminal never sees the
 /// drag and the terminal pastes the chip's payload instead. Mounted only
-/// while a tab drag is in flight, above every pane.
+/// while a tab or sidebar row is being dragged, above every pane.
 struct SplitDropCatcher: NSViewRepresentable {
     /// The drag moved to `x`; returns whether it would drop there.
     let update: (CGFloat) -> Bool

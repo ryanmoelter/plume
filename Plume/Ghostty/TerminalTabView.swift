@@ -28,7 +28,7 @@ struct TerminalTabView: View {
             // Never in `body`: writing observable state during a render makes
             // the render invalidate itself.
             .onChange(of: isVisible, initial: true) { _, visible in
-                session.state.isSurfaceVisible = visible
+                session.isOnScreen = visible
                 guard visible else { return }
                 markBellSeen()
             }

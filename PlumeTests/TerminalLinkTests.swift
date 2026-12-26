@@ -87,4 +87,15 @@ struct TerminalSessionHostTests {
         #expect(onOpenURL("/plume-tests/missing", .osc8))
         #expect(!onOpenURL("/plume-tests/missing", .text))
     }
+
+    @Test func onlyATerminalOnScreenTakesDrops() throws {
+        let session = session()
+        let view = try #require(session.state.makePlatformView?())
+        defer { session.releaseHostedView() }
+        #expect(view.registeredDraggedTypes.isEmpty)
+        session.isOnScreen = true
+        #expect(view.registeredDraggedTypes.contains(.fileURL))
+        session.isOnScreen = false
+        #expect(view.registeredDraggedTypes.isEmpty)
+    }
 }

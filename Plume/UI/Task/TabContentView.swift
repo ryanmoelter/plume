@@ -58,9 +58,12 @@ struct TabContentView: View {
                 if let dropSide {
                     dropHighlight(side: dropSide, size: proxy.size)
                 }
-                if let draggedTab {
+                // A row dragged from the sidebar opens nothing here, but the
+                // catcher still has to keep it off the terminals.
+                if drag.item != nil {
                     SplitDropCatcher(
                         update: { x in
+                            guard let draggedTab else { return false }
                             let side = layout.side(forX: x)
                             let accepts = TaskStore.canOpenInSplit(draggedTab, side: side, in: task)
                             dropSide = accepts ? side : nil

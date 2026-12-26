@@ -80,6 +80,19 @@ final class TerminalSession {
     /// "views never destroy surfaces" true.
     @ObservationIgnored private var hostedView: TerminalView?
 
+    /// Whether the tab is on screen. AppKit finds a drop's destination by
+    /// registration, not visibility, so a hidden terminal that stays
+    /// registered takes the files dropped on the tab shown over it.
+    @ObservationIgnored var isOnScreen = false {
+        didSet {
+            state.isSurfaceVisible = isOnScreen
+            updateDropRegistration()
+        }
+    }
+
+    /// The types the wrapper registers, which it exposes nowhere else.
+    @ObservationIgnored private var dropTypes: [NSPasteboard.PasteboardType] = []
+
     @ObservationIgnored private var cancellables: Set<AnyCancellable> = []
 
     init(id: UUID, options: TerminalSurfaceOptions) {
@@ -253,8 +266,18 @@ final class TerminalSession {
         }
         let view = TerminalView(frame: .zero)
         hostedView = view
+        dropTypes = view.registeredDraggedTypes
+        updateDropRegistration()
         Log.ghostty.info("Created hosted view for tab \(self.id, privacy: .public)")
         return view
+    }
+
+    private func updateDropRegistration() {
+        if isOnScreen {
+            hostedView?.registerForDraggedTypes(dropTypes)
+        } else {
+            hostedView?.unregisterDraggedTypes()
+        }
     }
 
     /// Releases the view, and so the surface and its process. Only
