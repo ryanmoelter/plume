@@ -10,7 +10,7 @@ struct LastOpenTaskTests {
     private let store = ScratchDefaults.make(suiteName: UUID().uuidString)!
     private let key = "lastSelectedTaskID"
 
-    private func recorder(writeDelay: Duration = .seconds(60)) -> LastOpenTask {
+    private func recorder(writeDelay: Duration = .neverInATest) -> LastOpenTask {
         LastOpenTask(defaults: store, writeDelay: writeDelay)
     }
 

@@ -196,7 +196,7 @@ struct CodexSubagentOfflineHistoryTests {
     @Test func flushReadsOnlyTheLatestPendingChildren() async throws {
         let directory = try directory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let cache = CodexSubagentHistoryCache(directory: directory, debounce: .seconds(60))
+        let cache = CodexSubagentHistoryCache(directory: directory, debounce: .neverInATest)
         let tab = UUID()
         await cache.schedule(tabID: tab, parentThreadID: "parent") {
             Issue.record("Read superseded child history")

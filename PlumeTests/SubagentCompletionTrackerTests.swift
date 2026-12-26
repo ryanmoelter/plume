@@ -23,7 +23,7 @@ struct SubagentCompletionTrackerTests {
     }
 
     @Test func nativeAndPlumeReadsKeepEachOthersBadges() {
-        let tracker = SubagentCompletionTracker(linger: .seconds(30))
+        let tracker = SubagentCompletionTracker(linger: .neverInATest)
 
         tracker.observe([subagent("native", .working)], tabID: tab, source: .native)
         tracker.observe([subagent("plume", .working)], tabID: tab, source: .plume)
@@ -35,7 +35,7 @@ struct SubagentCompletionTrackerTests {
     /// The Plume source reading the tab first must not turn the native
     /// source's first read of finished history into fresh lingers.
     @Test func eachSourceTreatsItsOwnFirstReadAsHistory() {
-        let tracker = SubagentCompletionTracker(linger: .seconds(30))
+        let tracker = SubagentCompletionTracker(linger: .neverInATest)
         tracker.observe([], tabID: tab, source: .plume)
 
         tracker.observe([subagent("old", .done)], tabID: tab, source: .native)
@@ -53,7 +53,7 @@ struct SubagentCompletionTrackerTests {
     }
 
     @Test func aFinishedSubagentStaysLiveForItsLinger() {
-        let tracker = SubagentCompletionTracker(linger: .seconds(30))
+        let tracker = SubagentCompletionTracker(linger: .neverInATest)
         let done = subagent("a1", .done)
         startWorking(tracker, "a1", tabID: tab)
 
@@ -135,7 +135,7 @@ struct SubagentCompletionTrackerTests {
     @Test func aLingerSurvivesTheViewThatStartedIt() async throws {
         // Long enough that no scheduling delay can elapse it mid-test; the
         // point is that re-observing does not reset the clock, not the timing.
-        let tracker = SubagentCompletionTracker(linger: .seconds(30))
+        let tracker = SubagentCompletionTracker(linger: .neverInATest)
         let done = subagent("a1", .done)
         startWorking(tracker, "a1", tabID: tab)
 
@@ -214,7 +214,7 @@ struct SubagentCompletionTrackerTests {
     /// instant, so they belong in the completed section from the start rather
     /// than filling the live list with work that ended days ago.
     @Test func aSubagentAlreadyFinishedOnTheFirstReadIsSettledAtOnce() {
-        let tracker = SubagentCompletionTracker(linger: .seconds(30))
+        let tracker = SubagentCompletionTracker(linger: .neverInATest)
         let done = subagent("a1", .done)
 
         tracker.observe([done], tabID: tab)
@@ -226,7 +226,7 @@ struct SubagentCompletionTrackerTests {
     /// The first read is per tab and lives in the shared store, so coming back
     /// to a task does not count as one — a row mid-linger keeps its linger.
     @Test func remountingIsNotAFirstRead() {
-        let tracker = SubagentCompletionTracker(linger: .seconds(30))
+        let tracker = SubagentCompletionTracker(linger: .neverInATest)
         let done = subagent("a1", .done)
         startWorking(tracker, "a1", tabID: tab)
         tracker.observe([done], tabID: tab)
@@ -239,7 +239,7 @@ struct SubagentCompletionTrackerTests {
     /// A subagent still working on the first read earns the full linger when
     /// it finishes, which is the whole point of the distinction.
     @Test func aSubagentStillWorkingOnTheFirstReadStillLingers() {
-        let tracker = SubagentCompletionTracker(linger: .seconds(30))
+        let tracker = SubagentCompletionTracker(linger: .neverInATest)
         let done = subagent("a1", .done)
 
         tracker.observe([subagent("a1", .working), subagent("a2", .done)], tabID: tab)
@@ -252,7 +252,7 @@ struct SubagentCompletionTrackerTests {
     /// A resumed agent that goes back to work loses its pre-completion, and
     /// finishing again is then a transition worth watching land.
     @Test func aPreCompletedSubagentThatResumesEarnsALinger() {
-        let tracker = SubagentCompletionTracker(linger: .seconds(30))
+        let tracker = SubagentCompletionTracker(linger: .neverInATest)
         let done = subagent("a1", .done)
 
         tracker.observe([done], tabID: tab)
@@ -277,7 +277,7 @@ struct SubagentCompletionAcrossAMoveTests {
     }
 
     @Test func aPreCompletedSubagentMissingFromOneReadStaysSettled() {
-        let tracker = SubagentCompletionTracker(linger: .seconds(30))
+        let tracker = SubagentCompletionTracker(linger: .neverInATest)
         let done = subagent("a1", .done)
 
         tracker.observe([done], tabID: tab)

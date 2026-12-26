@@ -80,7 +80,7 @@ struct TranscriptStoreDebounceTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let url = dir.appending(path: "session.jsonl")
         try Data(line("u1").utf8).write(to: url)
-        let store = TranscriptStore(debounce: .seconds(60))
+        let store = TranscriptStore(debounce: .neverInATest)
         let (tab, _) = await watching(url, store: store)
 
         append(line("u2"), to: url)

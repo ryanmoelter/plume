@@ -25,7 +25,7 @@ struct CodexHistoryCacheTests {
                 "id": .string("partial"), "type": .string("reasoning"), "summary": .array([.string("Thinking")])
             ]), completed: false, historical: false)
         ])
-        let cache = CodexHistoryCache(directory: directory, debounce: .seconds(60))
+        let cache = CodexHistoryCache(directory: directory, debounce: .neverInATest)
         await cache.schedule(tabID: tabID, snapshot: snapshot)
         await cache.flush()
         let reopened = CodexHistoryCache(directory: directory)
@@ -36,7 +36,7 @@ struct CodexHistoryCacheTests {
         let directory = try directory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let tabID = UUID()
-        let cache = CodexHistoryCache(directory: directory, debounce: .seconds(60))
+        let cache = CodexHistoryCache(directory: directory, debounce: .neverInATest)
         let latest = CodexHistoryCache.Snapshot(threadID: "thread", entries: [entry("latest")])
         await cache.schedule(tabID: tabID) {
             Issue.record("Projected history before the debounce")
@@ -51,7 +51,7 @@ struct CodexHistoryCacheTests {
         let directory = try directory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let tabID = UUID()
-        let cache = CodexHistoryCache(directory: directory, debounce: .seconds(60))
+        let cache = CodexHistoryCache(directory: directory, debounce: .neverInATest)
         let old = CodexHistoryCache.Snapshot(threadID: "old", entries: [entry("old")])
         let new = CodexHistoryCache.Snapshot(threadID: "new", entries: [entry("new")])
         await cache.schedule(tabID: tabID, snapshot: old)
@@ -71,7 +71,7 @@ struct CodexHistoryCacheTests {
         let directory = try directory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let tabID = UUID()
-        let cache = CodexHistoryCache(directory: directory, debounce: .seconds(60))
+        let cache = CodexHistoryCache(directory: directory, debounce: .neverInATest)
         let snapshot = CodexHistoryCache.Snapshot(threadID: "thread", entries: [entry("one")])
         await cache.schedule(tabID: tabID, snapshot: snapshot)
         await cache.flush()
@@ -101,7 +101,7 @@ struct CodexHistoryCacheTests {
         var limits = CodexHistoryCache.Limits()
         limits.maximumEntries = 2
         limits.maximumFileBytes = 550
-        let cache = CodexHistoryCache(directory: directory, debounce: .seconds(60), limits: limits)
+        let cache = CodexHistoryCache(directory: directory, debounce: .neverInATest, limits: limits)
         let snapshot = CodexHistoryCache.Snapshot(threadID: "thread", entries: [
             entry("one"), entry("two", text: String(repeating: "a", count: 200)), entry("three", text: String(repeating: "b", count: 200))
         ])
@@ -120,7 +120,7 @@ struct CodexHistoryCacheTests {
         try Data("keep".utf8).write(to: unrelated)
         var limits = CodexHistoryCache.Limits()
         limits.maximumFiles = 1
-        let cache = CodexHistoryCache(directory: directory, debounce: .seconds(60), limits: limits)
+        let cache = CodexHistoryCache(directory: directory, debounce: .neverInATest, limits: limits)
         let first = UUID(), second = UUID()
         let snapshot = CodexHistoryCache.Snapshot(threadID: "thread", entries: [entry("one")])
         await cache.schedule(tabID: first, snapshot: snapshot)

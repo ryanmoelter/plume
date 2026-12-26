@@ -6,7 +6,7 @@ import Testing
 @MainActor
 struct CodexSubagentStoreTests {
     @Test func activityAndCompletedRowsKeepDiscoveryOrder() {
-        let tracker = SubagentCompletionTracker(linger: .seconds(30))
+        let tracker = SubagentCompletionTracker(linger: .neverInATest)
         let store = CodexSubagentStore(completionTracker: tracker)
         let tab = UUID()
         defer { store.forget(tabID: tab) }

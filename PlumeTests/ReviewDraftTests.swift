@@ -100,7 +100,7 @@ struct ReviewDraftTests {
 
     @Test func flushNowWritesAPendingSaveBeforeItsDelay() async {
         let directory = FileManager.default.temporaryDirectory.appending(path: "review-drafts-\(UUID())")
-        let store = ReviewDraftStore(directory: directory, writeDelay: .seconds(60))
+        let store = ReviewDraftStore(directory: directory, writeDelay: .neverInATest)
         let comment = ReviewComment(path: "a.txt", side: .new, lines: 1...1, quote: ["one"], body: "kept")
         store.save([comment], key: "quit")
         store.flushNow()

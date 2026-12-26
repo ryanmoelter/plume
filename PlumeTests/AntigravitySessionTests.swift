@@ -1276,8 +1276,8 @@ struct AntigravitySessionTests {
             let store = AntigravitySubagentStore(
                 statusEngine: engine,
                 overrides: SubagentStatusOverrides(defaults: defaults),
-                completionTracker: SubagentCompletionTracker(linger: .seconds(30)),
-                pollInterval: .seconds(60)
+                completionTracker: SubagentCompletionTracker(linger: .neverInATest),
+                pollInterval: .neverInATest
             )
             return (store, defaults, suiteName)
         }

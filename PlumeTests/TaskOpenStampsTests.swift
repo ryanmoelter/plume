@@ -7,7 +7,7 @@ import Testing
 @MainActor
 struct TaskOpenStampsTests {
     @Test func aRecordedStampIsPendingUntilFlushed() {
-        let stamps = TaskOpenStamps(writeDelay: .seconds(60))
+        let stamps = TaskOpenStamps(writeDelay: .neverInATest)
         let id = UUID()
         let date = Date(timeIntervalSince1970: 100)
         var written: [UUID: Date] = [:]
@@ -20,7 +20,7 @@ struct TaskOpenStampsTests {
     }
 
     @Test func flushWritesEachTasksLatestStampOnce() {
-        let stamps = TaskOpenStamps(writeDelay: .seconds(60))
+        let stamps = TaskOpenStamps(writeDelay: .neverInATest)
         let first = UUID()
         let second = UUID()
         var writes: [(UUID, Date)] = []
@@ -35,7 +35,7 @@ struct TaskOpenStampsTests {
     }
 
     @Test func aPendingStampWinsOverTheModel() {
-        let stamps = TaskOpenStamps(writeDelay: .seconds(60))
+        let stamps = TaskOpenStamps(writeDelay: .neverInATest)
         let task = WorkTask(title: "T", orderIndex: 0)
         task.lastOpenedAt = Date(timeIntervalSince1970: 1)
         #expect(stamps.lastOpened(task) == Date(timeIntervalSince1970: 1))

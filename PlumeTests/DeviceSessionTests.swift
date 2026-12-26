@@ -458,7 +458,7 @@ struct DeviceSessionTests {
     @Test func aClickDuringATurnTurnsOnFromIt() async {
         let h = Harness()
         await h.connected()
-        h.fake.onRotate = { if $0 == .landscape { try await Task.sleep(for: .seconds(60)) } }
+        h.fake.onRotate = { if $0 == .landscape { try await Task.sleep(for: .neverInATest) } }
         h.session.rotate(clockwise: false)
         await waitUntil { h.fake.rotations.count == 1 }
         h.session.rotate(clockwise: false)
@@ -507,7 +507,7 @@ struct DeviceSessionTests {
         await h.connected()
         h.fake.onRotate = {
             guard $0 == .landscape else { return }
-            try? await Task.sleep(for: .seconds(60))
+            try? await Task.sleep(for: .neverInATest)
             throw DeviceConnectionError(message: "stuck")
         }
         h.session.rotate(clockwise: false)
@@ -521,7 +521,7 @@ struct DeviceSessionTests {
     @Test func otherWorkInterruptingATurnIsNotAFailure() async {
         let h = Harness()
         await h.connected()
-        h.fake.onRotate = { _ in try await Task.sleep(for: .seconds(60)) }
+        h.fake.onRotate = { _ in try await Task.sleep(for: .neverInATest) }
         h.session.rotate(clockwise: false)
         await waitUntil { h.fake.rotations.count == 1 }
         h.session.setAutoRotate(true)
@@ -569,7 +569,7 @@ struct DeviceSessionTests {
         var firstWoke = false
         let h = Harness(turnFailureSleep: { _ in
             expiries += 1
-            guard expiries == 1 else { return (try? await Task.sleep(for: .seconds(60))) ?? () }
+            guard expiries == 1 else { return (try? await Task.sleep(for: .neverInATest)) ?? () }
             await Task.detached { for await _ in gate {} }.value
             firstWoke = true
         })

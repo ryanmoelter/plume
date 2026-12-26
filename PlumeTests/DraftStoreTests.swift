@@ -87,7 +87,7 @@ struct DraftStoreTests {
         defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
         func owner(_ viewer: String) -> IssueDraft.Owner { .init(orgID: "org", viewerID: viewer, issueID: "APP-1") }
         let draft = IssueDraft(owner: owner("alex"), text: "Half a comment", attempt: .init(id: "c", body: "Half a comment"))
-        let store = DraftStore(file: file, writeDelay: .seconds(60))
+        let store = DraftStore(file: file, writeDelay: .neverInATest)
         store.setIssueDraft(draft)
         store.flush()
 
@@ -97,7 +97,7 @@ struct DraftStoreTests {
         #expect(relaunched.issueDraft(for: owner("sam")).text.isEmpty)
 
         let sam = LinearAccount(orgID: "org", orgName: "Org", urlKey: "org", viewerName: "Sam", viewerID: "sam")
-        let loading = DraftStore(file: file, writeDelay: .seconds(60))
+        let loading = DraftStore(file: file, writeDelay: .neverInATest)
         loading.keepIssueDrafts(of: [sam])
         await loading.waitForLoad()
         #expect(loading.issueDraft(for: owner("alex")).text.isEmpty)
@@ -169,7 +169,7 @@ struct DraftStoreTests {
         let file = scratchFile()
         defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
         let tab = UUID()
-        let store = DraftStore(file: file, writeDelay: .seconds(60))
+        let store = DraftStore(file: file, writeDelay: .neverInATest)
         store.setDraft("before quit", forTab: tab)
 
         store.flush()
@@ -261,7 +261,7 @@ struct DraftStoreTests {
         earlier.setDraft("saved", forTab: saved)
         await earlier.waitForWrites()
 
-        let store = DraftStore(file: file, writeDelay: .seconds(60))
+        let store = DraftStore(file: file, writeDelay: .neverInATest)
         store.setDraft("typed", forTab: typed)
         store.flush()
 
@@ -445,7 +445,7 @@ struct DraftStoreTests {
         let file = scratchFile()
         defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
         let tab = UUID()
-        let store = DraftStore(file: file, writeDelay: .seconds(60))
+        let store = DraftStore(file: file, writeDelay: .neverInATest)
         store.attach([image], toTab: tab)
 
         store.flush()

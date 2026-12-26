@@ -609,7 +609,7 @@ struct ConversationSearchPreviewTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let (service, _, _) = try await indexedService()
         var opened: [Opened] = []
-        let model = try await model(service, previewDelay: .seconds(60)) { opened.append($0) }
+        let model = try await model(service, previewDelay: .neverInATest) { opened.append($0) }
 
         model.moveSelection(by: 1)
         model.openSelected()

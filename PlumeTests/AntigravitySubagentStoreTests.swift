@@ -18,12 +18,12 @@ struct AntigravitySubagentStoreTests {
             hasLiveProcess: { _ in false }
         )
         let overrides = SubagentStatusOverrides(defaults: defaults)
-        let completionTracker = SubagentCompletionTracker(linger: .seconds(30))
+        let completionTracker = SubagentCompletionTracker(linger: .neverInATest)
         let store = AntigravitySubagentStore(
             statusEngine: statusEngine,
             overrides: overrides,
             completionTracker: completionTracker,
-            pollInterval: .seconds(60)
+            pollInterval: .neverInATest
         )
         return (store, statusEngine, overrides, completionTracker)
     }

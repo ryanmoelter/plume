@@ -170,7 +170,7 @@ struct ReviewSourceTests {
     @Test func aReplacingModelSharesTheDraftsOfItsKey() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plume-drafts-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
-        let draftStore = ReviewDraftStore(directory: directory, writeDelay: .seconds(60))
+        let draftStore = ReviewDraftStore(directory: directory, writeDelay: .neverInATest)
         let store = ReviewStore(draftStore: draftStore)
         let first = store.model(forKey: "pr", source: ReviewSource(directory: "/tmp/x", range: .commits(base: "a", head: "b")))
         await first.drafts.loaded()
