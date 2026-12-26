@@ -17,6 +17,7 @@ nonisolated struct ConversationSearchTab: Equatable, Sendable {
     /// or an agent tab with no conversation yet.
     var indexesMessages = true
     var isHeadlessCodex = false
+    var isHeadlessAntigravity = false
     var transcriptPath: String?
     var sessionID: String?
     var workingDirectory: String?
@@ -177,7 +178,9 @@ nonisolated enum ConversationSearchGrouping {
             guard let tab = tabs[hit.tabID], tab.indexesMessages else { continue }
             if tab.isHeadlessCodex {
                 guard let threadID = tab.sessionID, hit.sourcePath == "codex/" + threadID else { continue }
-            } else if hit.sourcePath?.hasPrefix("codex/") == true {
+            } else if tab.isHeadlessAntigravity {
+                guard let sessionID = tab.sessionID, hit.sourcePath == "antigravity/" + sessionID else { continue }
+            } else if hit.sourcePath?.hasPrefix("codex/") == true || hit.sourcePath?.hasPrefix("antigravity/") == true {
                 continue
             }
             if byTask[tab.taskID] == nil, titles.byTask[tab.taskID] == nil { taskOrder.append(tab.taskID) }

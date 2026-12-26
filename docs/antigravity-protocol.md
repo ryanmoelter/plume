@@ -117,7 +117,7 @@ Interrupting a running turn sends the `session/cancel` notification (`{sessionId
   - On `session/resume` (no server replay frames), `AntigravitySession` restores any cached copy if not already loaded and calls `historyHydrated`, clearing the saved-copy banner while keeping the cached history visible as new live turns append.
   - On a `session/load` or `session/resume` error, the cached history stays (see Handshake).
   - `AntigravityItemStore.forget(tabID:)` deletes the tab's cache file on close/delete/start-fresh; archiving keeps the cached file on disk so unarchiving can restore it.
-- **Unread persistence & search**: `UnreadPersistence` reads the cached snapshot's `order.last` on relaunch (and on `onLatestMessageUnknown`) to confirm persisted unread marks across app restarts. `AntigravityItemStore.boundSnapshotReader(tabID:sessionID:)` and `snapshot(forTab:sessionID:)` expose the same live-or-cached snapshot shape as `CodexItemStore`.
+- **Unread persistence & search**: `UnreadPersistence` reads the cached snapshot's `order.last` on relaunch (and on `onLatestMessageUnknown`) to confirm persisted unread marks across app restarts. Conversation search (`AntigravityRootHistory.read(tabID:sessionID:)`) reads live `AntigravityItemStore.boundSnapshotReader(tabID:sessionID:)` first and falls back to `AntigravityHistoryCache.load(tabID:sessionID:)`, extracting searchable user/assistant/plan prose via `AntigravityItemStore.proseMessage(_:)` and watching `AntigravityItemStore.contentRevisions` while search is active (preserving per-tab observation isolation for chat views).
 
 ## Cross-provider child sessions (`PlumeMCPHTTPBridge`)
 

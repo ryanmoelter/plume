@@ -133,6 +133,9 @@ final class AntigravityItemStore {
     // Per-tab observable storage: mutations to one tab never invalidate
     // observers of another tab.
     @ObservationIgnored private var tabs: [UUID: Tab] = [:]
+    /// Observed only by conversation search while active, never by per-tab
+    /// transcript views, preserving per-tab observation isolation.
+    private(set) var contentRevisions: [UUID: UInt64] = [:]
     @ObservationIgnored private var replayStaging: [UUID: TabState] = [:]
     @ObservationIgnored private let cache: AntigravityHistoryCache?
     @ObservationIgnored private var sessionIDs: [UUID: String] = [:]
@@ -167,7 +170,8 @@ final class AntigravityItemStore {
             }
             return
         }
-        if sessionIDs[tabID] != nil {
+        let hadPreviousSession = sessionIDs[tabID] != nil
+        if hadPreviousSession {
             hydratedTabs.remove(tabID)
             activeRestores.removeValue(forKey: tabID)
             reportedLatestItems.removeValue(forKey: tabID)
@@ -182,6 +186,9 @@ final class AntigravityItemStore {
         }
         sessionIDs[tabID] = sessionID
         bindings[tabID] = UUID()
+        if hadPreviousSession || tabs[tabID]?.state != nil {
+            bumpContentRevision(forTab: tabID)
+        }
         if schedulesSave, tabs[tabID]?.state != nil {
             persist(tabID: tabID)
         }
@@ -321,6 +328,7 @@ final class AntigravityItemStore {
             tab.isSavedCopy = true
         }
         tab.revision += 1
+        bumpContentRevision(forTab: tabID)
         reportLatestItem(tabID: tabID)
         if persistAfter {
             persist(tabID: tabID)
@@ -424,6 +432,10 @@ final class AntigravityItemStore {
         if let reported = reportedLatestItems[tabID], reported == latest { return }
         reportedLatestItems[tabID] = latest
         onLatestItemChanged?(tabID, latest)
+    }
+
+    private func bumpContentRevision(forTab tabID: UUID) {
+        contentRevisions[tabID, default: 0] &+= 1
     }
 
     private func persist(tabID: UUID) {
@@ -622,12 +634,14 @@ final class AntigravityItemStore {
             tab.invalidateCache()
             tab.state = staged
             tab.revision += 1
+            bumpContentRevision(forTab: tabID)
             reportLatestItem(tabID: tabID)
             persist(tabID: tabID)
         } else if tab.state == nil {
             tab.invalidateCache()
             tab.state = TabState()
             tab.revision += 1
+            bumpContentRevision(forTab: tabID)
             reportLatestItem(tabID: tabID)
             persist(tabID: tabID)
         }
@@ -650,11 +664,13 @@ final class AntigravityItemStore {
         tab.isRestoring = false
         tab.hasCompletedRestore = false
         tab.revision += 1
+        bumpContentRevision(forTab: tabID)
         reportLatestItem(tabID: tabID)
         enqueueCacheOp(.remove, forTab: tabID)
     }
 
     func forget(tabID: UUID, removeCachedHistory: Bool = true) {
+        contentRevisions.removeValue(forKey: tabID)
         replayStaging.removeValue(forKey: tabID)
         reportedLatestItems.removeValue(forKey: tabID)
         sessionIDs.removeValue(forKey: tabID)
@@ -932,15 +948,53 @@ final class AntigravityItemStore {
         }
         tab.state = state
         tab.revision += 1
+        bumpContentRevision(forTab: tabID)
         reportLatestItem(tabID: tabID)
         persist(tabID: tabID)
     }
 
     // MARK: - Mapping to ChatMessage
 
-    private static func splittingSessionNotes(_ block: ChatBlock) -> [ChatBlock] {
+    private nonisolated static func splittingSessionNotes(_ block: ChatBlock) -> [ChatBlock] {
         guard case .markdown(let text) = block else { return [block] }
         return InjectedContent.blocksSplittingSessionNotes(text) { [.markdown($0)] } ?? [block]
+    }
+
+    private nonisolated static func planMarkdown(from entries: [PlanEntry]) -> String {
+        let lines = entries.map { item -> String in
+            switch item.status {
+            case "completed":
+                return "- [x] \(item.content)"
+            case "in_progress":
+                return "- [ ] **\(item.content)**"
+            default:
+                return "- [ ] \(item.content)"
+            }
+        }
+        return "## Plan\n\n" + lines.joined(separator: "\n")
+    }
+
+    nonisolated static func proseMessage(_ entry: Entry) -> ChatMessage? {
+        switch entry.kind {
+        case .user(let blocks):
+            let chatBlocks = blocks.flatMap { block -> [ChatBlock] in
+                switch block {
+                case .markdown(let text):
+                    return splittingSessionNotes(.markdown(text))
+                case .image:
+                    return []
+                }
+            }
+            return chatBlocks.isEmpty ? nil : ChatMessage(id: entry.id, role: .user, blocks: chatBlocks, timestamp: nil, isLive: false)
+        case .assistantText(let text, _):
+            guard !text.isEmpty else { return nil }
+            return ChatMessage(id: entry.id, role: .assistant, blocks: [.markdown(text)], timestamp: nil, isLive: false)
+        case .plan(let entries):
+            guard !entries.isEmpty else { return nil }
+            return ChatMessage(id: entry.id, role: .assistant, blocks: [.markdown(planMarkdown(from: entries))], timestamp: nil, isLive: false)
+        case .thought, .toolCall:
+            return nil
+        }
     }
 
     private static func chatMessage(from entry: Entry) -> ChatMessage? {
@@ -973,17 +1027,7 @@ final class AntigravityItemStore {
             return ChatMessage(id: entry.id, role: .assistant, blocks: [.toolCall(call)], timestamp: nil, isLive: entry.isLive)
 
         case .plan(let entries):
-            let lines = entries.map { item -> String in
-                switch item.status {
-                case "completed":
-                    return "- [x] \(item.content)"
-                case "in_progress":
-                    return "- [ ] **\(item.content)**"
-                default:
-                    return "- [ ] \(item.content)"
-                }
-            }
-            let markdown = "## Plan\n\n" + lines.joined(separator: "\n")
+            let markdown = planMarkdown(from: entries)
             return ChatMessage(id: entry.id, role: .assistant, blocks: [.markdown(markdown)], timestamp: nil, isLive: entry.isLive)
         }
     }

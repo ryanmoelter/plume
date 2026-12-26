@@ -1110,4 +1110,101 @@ struct AntigravityItemStoreTests {
 
         #expect(store.transcript(forTab: tabID)?.messages.map(\.id) == [largest, "user-2"])
     }
+
+    @Test func proseMessageExtractsUserAssistantPlanAndSessionNotesSkippingThinkingAndTools() throws {
+        let image = ChatImage(mediaType: "image/png", base64: "iVBORw0KGgo=")
+        let childNote = ChildSessionFormats.messageFromChildNote(
+            child: .init(sessionID: "child-1", title: "Helper", name: "helper"),
+            text: "Found the needle"
+        )
+        let toolSnapshot = AntigravityItemStore.ToolCallSnapshot(
+            id: "call_1",
+            title: "Run bash",
+            rawToolName: "run_command",
+            kind: "execute",
+            status: "completed",
+            content: [],
+            diffs: [],
+            locations: [],
+            rawInput: .object(["command": .string("echo needle")]),
+            rawOutput: .string("tool needle output"),
+            workflowRunID: nil,
+            planMarkdown: nil,
+            planFilePath: nil
+        )
+        let entries: [AntigravityItemStore.Entry] = [
+            .init(id: "user-1", kind: .user(blocks: [.markdown("User **prompt**"), .image(image)]), isLive: false),
+            .init(id: "user-img", kind: .user(blocks: [.image(image)]), isLive: false),
+            .init(id: "user-note", kind: .user(blocks: [.markdown(childNote)]), isLive: false),
+            .init(id: "thought-1", kind: .thought(text: "Internal thought needle"), isLive: false),
+            .init(id: "call_1", kind: .toolCall(toolSnapshot), isLive: false),
+            .init(id: "plan-1", kind: .plan(entries: [
+                .init(content: "Inspect index", status: "completed", priority: nil),
+                .init(content: "Write tests", status: "in_progress", priority: nil)
+            ]), isLive: false),
+            .init(id: "plan-empty", kind: .plan(entries: []), isLive: false),
+            .init(id: "assistant-1", kind: .assistantText(text: "Final reply", images: [image]), isLive: true),
+            .init(id: "assistant-empty", kind: .assistantText(text: "", images: [image]), isLive: false)
+        ]
+
+        let messages = entries.compactMap(AntigravityItemStore.proseMessage)
+        #expect(messages.map(\.id) == ["user-1", "user-note", "plan-1", "assistant-1"])
+        #expect(messages.allSatisfy { !$0.isLive })
+
+        let searchEntries = ConversationSearchText.entries(of: messages)
+        #expect(searchEntries.map(\.messageID) == ["user-1", "user-note", "plan-1", "assistant-1"])
+        #expect(searchEntries.map(\.role) == [.user, .user, .assistant, .assistant])
+        #expect(searchEntries[0].text == "User prompt")
+        #expect(searchEntries[1].text == "Found the needle")
+        #expect(searchEntries[2].text == "Plan\n[x] Inspect index\n[ ] Write tests")
+        #expect(searchEntries[3].text == "Final reply")
+    }
+
+    @Test func contentRevisionsTracksMutationsWithoutBreakingPerTabIsolation() {
+        let store = AntigravityItemStore()
+        let tabA = UUID()
+        let tabB = UUID()
+
+        store.recordUserMessage(tabID: tabA, blocks: [.text("Prompt A")])
+        _ = store.transcript(forTab: tabA)
+        let initialRevA = store.contentRevisions[tabA]
+        #expect(initialRevA != nil)
+
+        let tabAViewInvalidated = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = store.transcript(forTab: tabA)
+            _ = store.revision(forTab: tabA)
+        } onChange: {
+            tabAViewInvalidated.withLock { $0 = true }
+        }
+
+        let revisionsObserved = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = store.contentRevisions
+        } onChange: {
+            revisionsObserved.withLock { $0 = true }
+        }
+
+        store.recordUserMessage(tabID: tabB, blocks: [.text("Prompt B")])
+        #expect(revisionsObserved.withLock { $0 })
+        #expect(!tabAViewInvalidated.withLock { $0 })
+        #expect(store.contentRevisions[tabA] == initialRevA)
+        let revB1 = store.contentRevisions[tabB] ?? 0
+        #expect(revB1 > 0)
+
+        store.applySessionUpdate(tabID: tabB, update: .object([
+            "sessionUpdate": .string("agent_message_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("Reply B")])
+        ]))
+        let revB2 = store.contentRevisions[tabB] ?? 0
+        #expect(revB2 > revB1)
+
+        store.discardReplayAndClear(tabID: tabB)
+        let revB3 = store.contentRevisions[tabB] ?? 0
+        #expect(revB3 > revB2)
+
+        store.forget(tabID: tabB)
+        #expect(store.contentRevisions[tabB] == nil)
+        #expect(!tabAViewInvalidated.withLock { $0 })
+    }
 }

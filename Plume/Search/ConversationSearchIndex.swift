@@ -95,6 +95,7 @@ nonisolated enum ConversationSearchIndexer {
         in index: ConversationSearchIndex,
         now: Date = .now,
         codexHistory: @Sendable (UUID, String) async -> CodexHistoryCache.Snapshot? = CodexRootHistory.read,
+        antigravityHistory: @Sendable (UUID, String) async -> AntigravityHistoryCache.Snapshot? = AntigravityRootHistory.read,
         progress: @Sendable (Int) async -> Void = { _ in }
     ) async -> Stats {
         var stats = Stats()
@@ -104,29 +105,30 @@ nonisolated enum ConversationSearchIndexer {
             let record = records[tab.tabID]
             stats.checked += 1
             if tab.isHeadlessCodex, let threadID = tab.sessionID {
-                if let snapshot = await codexHistory(tab.tabID, threadID) {
-                    let messages = snapshot.entries.compactMap(CodexItemStore.proseMessage)
-                    let entries = ConversationSearchText.entries(of: messages)
-                    // A new process rebuilds once. Within a launch, equal prose skips the SQLite rewrite.
-                    var hash = Hasher()
-                    for entry in entries {
-                        hash.combine(entry.messageID)
-                        hash.combine(entry.role.rawValue)
-                        hash.combine(entry.text)
-                    }
-                    let fingerprint = ConversationSearchFileRecord(
-                        path: "codex/" + threadID, size: UInt64(entries.count), modifiedAt: 0,
-                        fileNumber: UInt64(bitPattern: Int64(hash.finalize()))
-                    )
-                    if fingerprint != record {
-                        await index.store(tabID: tab.tabID, file: fingerprint, entries: entries)
-                        stats.indexed += 1
-                        stats.messages += entries.count
-                    }
-                } else if record?.isMissing != true {
-                    await index.store(tabID: tab.tabID, file: .missing(lookedAt: now), entries: [])
-                    if record != nil { stats.removed += 1 }
-                }
+                let messages = await codexHistory(tab.tabID, threadID)?.entries.compactMap(CodexItemStore.proseMessage)
+                await indexSnapshot(
+                    tabID: tab.tabID,
+                    sourcePath: "codex/" + threadID,
+                    messages: messages,
+                    indexed: record,
+                    in: index,
+                    now: now,
+                    stats: &stats
+                )
+                await progress(stats.checked)
+                continue
+            }
+            if tab.isHeadlessAntigravity, let sessionID = tab.sessionID {
+                let messages = await antigravityHistory(tab.tabID, sessionID)?.orderedEntries.compactMap(AntigravityItemStore.proseMessage)
+                await indexSnapshot(
+                    tabID: tab.tabID,
+                    sourcePath: "antigravity/" + sessionID,
+                    messages: messages,
+                    indexed: record,
+                    in: index,
+                    now: now,
+                    stats: &stats
+                )
                 await progress(stats.checked)
                 continue
             }
@@ -148,6 +150,41 @@ nonisolated enum ConversationSearchIndexer {
             await progress(stats.checked)
         }
         return stats
+    }
+
+    private static func indexSnapshot(
+        tabID: UUID,
+        sourcePath: String,
+        messages: [ChatMessage]?,
+        indexed record: ConversationSearchFileRecord?,
+        in index: ConversationSearchIndex,
+        now: Date,
+        stats: inout Stats
+    ) async {
+        if let messages {
+            let entries = ConversationSearchText.entries(of: messages)
+            // A new process rebuilds once. Within a launch, equal prose skips the SQLite rewrite.
+            var hash = Hasher()
+            for entry in entries {
+                hash.combine(entry.messageID)
+                hash.combine(entry.role.rawValue)
+                hash.combine(entry.text)
+            }
+            let fingerprint = ConversationSearchFileRecord(
+                path: sourcePath,
+                size: UInt64(entries.count),
+                modifiedAt: 0,
+                fileNumber: UInt64(bitPattern: Int64(hash.finalize()))
+            )
+            if fingerprint != record {
+                await index.store(tabID: tabID, file: fingerprint, entries: entries)
+                stats.indexed += 1
+                stats.messages += entries.count
+            }
+        } else if record?.isMissing != true {
+            await index.store(tabID: tabID, file: .missing(lookedAt: now), entries: [])
+            if record != nil { stats.removed += 1 }
+        }
     }
 
     enum Plan: Equatable {
