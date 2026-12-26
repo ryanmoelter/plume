@@ -2322,13 +2322,17 @@ final class ChatListController: NSObject {
     private func animateHeight(of id: String, from: CGFloat, to: CGFloat) {
         guard from != to else { return }
         let eases = animator.eases[id] != nil || ChatListMotion.easesHeightChange(from: from, to: to)
-        if eases, inputs.animate, model.viewportHeight > 0, documentView.window != nil {
+        // An image group's images travel with its height.
+        let movesImages = if case .piece(let piece)? = items[id], case .imageGroup = piece.content { true } else { false }
+        if eases, !(movesImages && reducesMotion), inputs.animate, model.viewportHeight > 0, documentView.window != nil {
             let live: Bool = if case let .piece(piece)? = items[id] { piece.isLive } else { false }
             #if DEBUG
             SwitchLatencyProbe.note("heightEase")
             #endif
             animator.ease(id, from: from, to: to, duration: live ? 0.12 : 0.2)
         } else {
+            animator.cancelEase(id)
+            finishArrival(id)
             model.setDisplayHeight(to, for: id)
             hosts[id]?.state.containerHeight = inputs.animate ? to : nil
         }

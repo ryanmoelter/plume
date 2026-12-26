@@ -94,6 +94,31 @@ struct ChatImageGroupTests {
         #expect(frames.frame(at: 0, openness: 0) == CGRect(x: 0, y: 0, width: 52, height: 52))
     }
 
+    @Test func slimImagesAsTallOpenAsFoldedStillRestAsThumbnails() {
+        let frames = Frames(sizes: Array(repeating: CGSize(width: 480, height: 12), count: 3), width: 480)
+        #expect(frames.foldedHeight == frames.openHeight)
+        #expect((0..<3).map { frames.frame(at: $0, openness: 0).minX } == [0, 58, 116])
+        #expect((0..<3).allSatisfy { frames.frame(at: $0, openness: 0).size == CGSize(width: 52, height: 52) })
+    }
+
+    @Test(arguments: [2, 4])
+    func wideShortImagesGrowGradually(count: Int) {
+        let frames = Frames(sizes: Array(repeating: CGSize(width: 1400, height: 90), count: count), width: 480)
+        let widths = stride(from: 0, through: 1, by: 0.05).map { frames.frame(at: 0, openness: $0).width }
+        #expect(widths.first == 52)
+        #expect(widths.last == 480)
+        #expect(zip(widths, widths.dropFirst()).allSatisfy { $0 <= $1 && $1 - $0 < 100 })
+    }
+
+    @Test func aWideImageShorterOpenThanFoldedSwitches() {
+        let frames = Frames(sizes: [CGSize(width: 1400, height: 90)], width: 480)
+        #expect(frames.openHeight < frames.foldedHeight)
+        for height in [10, 31, 40, 52] as [CGFloat] {
+            #expect(frames.openness(isFolded: true, drawnHeight: height) == 0)
+            #expect(frames.openness(isFolded: false, drawnHeight: height) == 1)
+        }
+    }
+
     // MARK: - Pieces
 
     private let undecodable = ChatImage(mediaType: "image/png", base64: "aW1hZ2U=")
@@ -142,7 +167,7 @@ struct ChatImageGroupTests {
 
     private func height(_ images: [ChatImage], isFolded: Bool, width: CGFloat = 400, drawnHeight: CGFloat? = nil) -> CGFloat {
         let view = ChatImageGroupView(
-            group: ChatImageGroup(images: images, isFolded: isFolded),
+            group: ChatImageGroup(images: images, isFolded: isFolded), pieceID: "u",
             containerState: ChatListItemState(containerHeight: drawnHeight), verticalInset: 0, onShowAll: nil
         )
         return NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height

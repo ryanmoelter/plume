@@ -227,6 +227,7 @@ struct ChatPieceView: View, ThemedView {
         case let .imageGroup(group):
             ChatImageGroupView(
                 group: group,
+                pieceID: piece.id,
                 containerState: containerState,
                 verticalInset: verticalInset,
                 onShowAll: userMessageToggle

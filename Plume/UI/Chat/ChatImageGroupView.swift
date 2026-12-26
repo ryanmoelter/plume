@@ -8,24 +8,42 @@ struct ChatImageGroup: Equatable {
 }
 
 struct ChatImageGroupView: View {
+    @State private var decoded = DecodedImages()
+
     let group: ChatImageGroup
+    let pieceID: String
     let containerState: ChatListItemState?
     /// What the piece's height holds besides the images.
     let verticalInset: CGFloat
     let onShowAll: (() -> Void)?
 
-    // Looks the images up here, above the view that redraws on every tick of
-    // the ease: a message can hold more than `ChatImageCache` keeps.
     var body: some View {
         ChatImageGroupTiles(
-            images: group.images.map { ChatImageCache.image(for: $0) },
+            images: decoded.images(for: group.images),
             oversized: group.images.map(\.isOversized),
             isFolded: group.isFolded,
+            pieceID: pieceID,
             containerState: containerState,
             verticalInset: verticalInset,
             onShowAll: onShowAll
         )
         .listItemPadding(vertical: false)
+    }
+}
+
+/// A group can hold more images than `ChatImageCache` keeps, and would decode
+/// them again on every redraw.
+@MainActor
+private final class DecodedImages {
+    private var sources: [ChatImage] = []
+    private var images: [NSImage?] = []
+
+    func images(for sources: [ChatImage]) -> [NSImage?] {
+        if sources != self.sources {
+            images = sources.map { ChatImageCache.image(for: $0) }
+            self.sources = sources
+        }
+        return images
     }
 }
 
@@ -35,6 +53,7 @@ private struct ChatImageGroupTiles: View, ThemedView {
     let images: [NSImage?]
     let oversized: [Bool]
     let isFolded: Bool
+    let pieceID: String
     let containerState: ChatListItemState?
     let verticalInset: CGFloat
     let onShowAll: (() -> Void)?
@@ -49,16 +68,17 @@ private struct ChatImageGroupTiles: View, ThemedView {
                 ZStack(alignment: .topLeading) {
                     ForEach(images.indices, id: \.self) { index in
                         let isHidden = isFolded && index >= frames.thumbnailCount
-                        tile(at: index, openness: openness)
+                        tile(at: index, openness: openness, openWidth: frames.frame(at: index, openness: 1).width)
                             .opacity(index < frames.thumbnailCount ? 1 : growth)
                             .allowsHitTesting(!isHidden)
                             .accessibilityHidden(isHidden)
                             .plumeControlsHidden(isHidden)
                             .placed(in: frames.frame(at: index, openness: openness))
                     }
-                    if frames.hiddenCount > 0, growth < 1 {
+                    if frames.hiddenCount > 0, growth < 0.25 {
                         moreButton(count: frames.hiddenCount)
-                            .opacity(1 - growth)
+                            // Gone early, since the growing images pass under it.
+                            .opacity(max(0, 1 - growth * 4))
                             .allowsHitTesting(isFolded)
                             .accessibilityHidden(!isFolded)
                             .plumeControlsHidden(!isFolded)
@@ -69,12 +89,14 @@ private struct ChatImageGroupTiles: View, ThemedView {
         }
     }
 
-    private func tile(at index: Int, openness: CGFloat) -> some View {
+    private func tile(at index: Int, openness: CGFloat, openWidth: CGFloat) -> some View {
         ChatImageTile(
             image: images[index],
             missingReason: oversized[index] ? "Image too large to show" : "Image could not be decoded",
             position: "Image \(index + 1) of \(images.count)",
-            openness: openness
+            controlLabel: "\(pieceID) \(index + 1)",
+            openness: openness,
+            openWidth: openWidth
         )
     }
 
@@ -82,7 +104,6 @@ private struct ChatImageGroupTiles: View, ThemedView {
         Button { onShowAll?() } label: {
             Text("+\(count)")
                 .font(typography.caption.font)
-                .emphasis(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(colors.surfaceTint, in: .rect(cornerRadius: ChatImageTile.thumbnailRadius))
                 .contentShape(.rect)
@@ -90,7 +111,7 @@ private struct ChatImageGroupTiles: View, ThemedView {
         .buttonStyle(.plain)
         .help("Show the whole message")
         .accessibilityLabel("Show \(count) more images")
-        .plumeID(AccessibilityID.userMessageMoreImages, value: "+\(count)", invoke: onShowAll)
+        .plumeID(AccessibilityID.userMessageMoreImages, label: pieceID, value: "+\(count)", invoke: onShowAll)
         .disabled(onShowAll == nil)
     }
 }
@@ -106,7 +127,9 @@ private struct ChatImageTile: View, ThemedView {
     let image: NSImage?
     let missingReason: String
     let position: String
+    let controlLabel: String
     let openness: CGFloat
+    let openWidth: CGFloat
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Self.thumbnailRadius + (Self.openRadius - Self.thumbnailRadius) * openness)
@@ -121,12 +144,17 @@ private struct ChatImageTile: View, ThemedView {
             .buttonStyle(.plain)
             .help("Open at full size")
             .accessibilityLabel(position)
-            .plumeID(AccessibilityID.userMessageImage, label: position, invoke: { ChatImageView.open(image) })
+            .plumeID(AccessibilityID.userMessageImage, label: controlLabel, invoke: { ChatImageView.open(image) })
         } else {
             Color.clear.overlay {
                 ZStack {
-                    Image(systemName: "photo").opacity(1 - openness)
-                    Label(missingReason, systemImage: "photo").fixedSize().opacity(openness)
+                    Image(systemName: "photo.badge.exclamationmark").opacity(1 - openness)
+                    Label(missingReason, systemImage: "photo.badge.exclamationmark")
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.5)
+                        .padding(.horizontal, 8)
+                        .frame(width: openWidth, height: ChatImageGroupFrames.thumbnailSide)
+                        .opacity(openness)
                 }
                 .font(typography.caption.font)
                 .emphasis(.secondary)
@@ -203,7 +231,7 @@ nonisolated struct ChatImageGroupFrames {
             var fitted = CGSize(width: min(width, Self.missingWidth), height: Self.thumbnailSide)
             if let size, size.width > 0, size.height > 0 {
                 let scale = min(width / size.width, Self.maxOpenHeight / size.height)
-                fitted = CGSize(width: size.width * scale, height: size.height * scale)
+                fitted = CGSize(width: size.width * scale, height: (size.height * scale).rounded(.up))
             }
             open.append(CGRect(origin: CGPoint(x: 0, y: open.last.map { $0.maxY + Self.openSpacing } ?? 0), size: fitted))
         }
@@ -230,9 +258,10 @@ nonisolated struct ChatImageGroupFrames {
     }
 
     /// How far the list has opened the images, from the height it draws them
-    /// at. 0 is folded and 1 is open.
+    /// at. 0 is folded and 1 is open. Images no taller open than folded just
+    /// switch: a closing row would draw at the same heights as an arriving one.
     func openness(isFolded: Bool, drawnHeight: CGFloat?) -> CGFloat {
-        guard let drawnHeight, abs(openHeight - foldedHeight) > 1 else { return isFolded ? 0 : 1 }
+        guard let drawnHeight, openHeight - foldedHeight > 1 else { return isFolded ? 0 : 1 }
         return min(max((drawnHeight - foldedHeight) / (openHeight - foldedHeight), 0), 1)
     }
 
@@ -247,7 +276,8 @@ nonisolated struct ChatImageGroupFrames {
     }
 
     func frame(at index: Int, openness: CGFloat) -> CGRect {
-        openness < stairsOpenness
+        guard openness > 0 else { return foldedFrame(at: index) }
+        return openness < stairsOpenness
             ? Self.mix(foldedFrame(at: index), stairs[index], openness / stairsOpenness)
             : Self.mix(stairs[index], open[index], growth(openness))
     }
@@ -259,14 +289,14 @@ nonisolated struct ChatImageGroupFrames {
 
     /// How far the images have grown since the staircase, from 0 to 1.
     func growth(_ openness: CGFloat) -> CGFloat {
-        guard stairsOpenness < 1 else { return openness < 1 ? 0 : 1 }
-        return max(0, (openness - stairsOpenness) / (1 - stairsOpenness))
+        max(0, (openness - stairsOpenness) / (1 - stairsOpenness))
     }
 
-    /// The openness at which the staircase fills the drawn height exactly.
+    /// The openness at which the staircase fills the drawn height exactly, or
+    /// earlier to leave wide, short images time to grow.
     private var stairsOpenness: CGFloat {
-        guard abs(openHeight - foldedHeight) > 1, let stairsHeight = stairs.last?.maxY else { return 0 }
-        return min(max((stairsHeight - foldedHeight) / (openHeight - foldedHeight), 0), 1)
+        guard openHeight - foldedHeight > 1, let stairsHeight = stairs.last?.maxY else { return 0 }
+        return min(max((stairsHeight - foldedHeight) / (openHeight - foldedHeight), 0), 0.6)
     }
 
     private static func mix(_ from: CGRect, _ to: CGRect, _ progress: CGFloat) -> CGRect {

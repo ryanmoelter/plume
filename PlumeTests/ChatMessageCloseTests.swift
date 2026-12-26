@@ -592,6 +592,38 @@ struct ChatMessageCloseTests {
         #expect(list.controller.displayHeight(of: "u/1") == folded)
     }
 
+    @Test(arguments: [Motion.on, .reduced])
+    func imagesMoveOnlyWithoutReduceMotion(motion: Motion) async throws {
+        let list = List(motion)
+        defer { list.tearDown() }
+        let images = try Array(repeating: ChatImage.blank(CGSize(width: 1, height: 2)), count: 3)
+        let earlier = filler("e", 40), reply = filler("r", 2)
+        list.show(earlier + userMessage(open: false, images: images) + reply)
+        for open in [true, false] {
+            var heights: Set<CGFloat> = []
+            try await list.play(earlier + userMessage(open: open, images: images) + reply, frames: 20, every: 16) {
+                heights.insert(try #require(list.controller.containerHeight(of: "u/1")))
+            }
+            // Reduced, only the heights it leaves and lands on.
+            #expect((heights.count <= 2) == (motion == .reduced), "\(heights)")
+            list.settle()
+        }
+    }
+
+    @Test func openingImagesStillArrivingWithReduceMotionLeavesThemOpen() async throws {
+        let list = List(.reduced)
+        defer { list.tearDown() }
+        let images = try Array(repeating: ChatImage.blank(CGSize(width: 1, height: 2)), count: 3)
+        let earlier = filler("e", 40)
+        list.show(earlier)
+        try await list.play(earlier + userMessage(open: false, images: images), frames: 1, every: 16)
+        try #require(list.controller.heightEase(of: "u/1") != nil)
+        try await list.play(earlier + userMessage(open: true, images: images), frames: 2, every: 16)
+        list.settle()
+        #expect(list.controller.displayHeight(of: "u/1") == 984)
+        #expect(list.controller.opacity(of: "u/1") == 1)
+    }
+
     @Test(arguments: Motion.allCases)
     func closingAMessageWithImagesHoldsTheToggleRowForAReaderWhoScrolled(motion: Motion) async throws {
         let list = List(motion)
