@@ -108,7 +108,18 @@ enum SyntheticClick {
                 followUp.action()
             }
         }
-        await Task.yield()
+        await waitForQueuedMouseUp()
+    }
+
+    /// Posting only queues an event, so a busy main thread can leave the
+    /// mouse-up undelivered, and the click unfinished, when the caller resumes.
+    private static func waitForQueuedMouseUp() async {
+        let deadline = ContinuousClock.now + .seconds(2)
+        repeat {
+            await Task.yield()
+            guard NSApp.nextEvent(matching: .leftMouseUp, until: nil, inMode: .default, dequeue: false) != nil else { return }
+            try? await Task.sleep(for: .milliseconds(10))
+        } while ContinuousClock.now < deadline
     }
 
     /// A posted mouse-down whose `view` must accept first mouse while its
