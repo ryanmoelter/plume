@@ -7,7 +7,7 @@ import os
 /// A booted iOS Simulator, captured and driven in-process through `Plume/Simulator`'s private
 /// CoreSimulator and SimulatorKit wrappers. Closing it never shuts the simulator down.
 ///
-/// `@unchecked Sendable`: `device`, `hid`, `endStream` and `interfaceRotation` are only touched under `lock`.
+/// `@unchecked Sendable`: `device`, `hid`, `endStream` and `lastFrame` are only touched under `lock`.
 nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked Sendable {
     /// A watch's Digital Crown turns this much for one wheel notch. Not measured against a real crown.
     static let crownDeltaPerNotch = 0.1
@@ -19,7 +19,7 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
     private let lock = NSLock()
     private var device: SimulatorDevice?
     private var hid: SimulatorHIDClient?
-    private var interfaceRotation: DeviceRotation = .portrait
+    private var lastFrame: (interfaceRotation: DeviceRotation, display: UInt32?) = (.portrait, nil)
     private var endStream: (id: UUID, end: @Sendable (any Error) -> Void)?
 
     init(udid: String, developerDirectory: String, form: SimulatorForm?) {
@@ -76,7 +76,7 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
             do {
                 try display.start(
                     onFrame: { [weak self] frame in
-                        self?.drewInterface(frame.interfaceRotation)
+                        self?.drew(frame)
                         if let deviceFrame = Self.deviceFrame(frame, cache: buffers) { continuation.yield(deviceFrame) }
                     },
                     onEnded: end
@@ -96,8 +96,8 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
         lock.withLock { endStream?.end }?(error)
     }
 
-    private func drewInterface(_ rotation: DeviceRotation) {
-        lock.withLock { interfaceRotation = rotation }
+    private func drew(_ frame: SimulatorFrame) {
+        lock.withLock { lastFrame = (frame.interfaceRotation, frame.display) }
     }
 
     private func forgetStream(_ id: UUID) {
@@ -137,11 +137,12 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
     }
 
     func send(_ input: DeviceInput) {
-        guard let hid = lock.withLock({ hid }) else { return }
+        let (current, display) = lock.withLock { (hid, lastFrame.display) }
+        guard let hid = current else { return }
         switch input {
         case .touch(let phase, let location):
             guard let point = SimulatorTouchPoint.normalized(location.point, deviceSize: location.deviceSize) else { return }
-            hid.touch(phase.simulatorPhase, at: point)
+            hid.touch(phase.simulatorPhase, at: point, display: display)
         case .scroll(_, _, let dy):
             guard form == .watch else { return }
             hid.rotateDigitalCrown(by: Double(dy) / Double(WheelAccumulator.unitsPerNotch) * Self.crownDeltaPerNotch)
@@ -171,7 +172,9 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
     /// where relaunching SpringBoard does nothing. A watch has no such swipe.
     private func home(_ hid: SimulatorHIDClient) {
         switch form {
-        case .phone, .tablet: hid.swipeHome(interfaceRotation: lock.withLock { interfaceRotation })
+        case .phone, .tablet:
+            let frame = lock.withLock { lastFrame }
+            hid.swipeHome(interfaceRotation: frame.interfaceRotation, display: frame.display)
         case .watch, nil: hid.launchSpringBoard()
         }
     }

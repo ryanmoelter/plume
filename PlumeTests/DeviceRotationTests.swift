@@ -3,6 +3,7 @@ import EmulatorControl
 import IOSurface
 import os
 import Testing
+import XPC
 
 @testable import Plume
 
@@ -345,5 +346,45 @@ struct DeviceSurfaceRotationTests {
             context.fill(CGRect(origin: origin, size: half))
         }
         return try #require(context.makeImage())
+    }
+}
+
+struct SimulatorDigitizerTests {
+    @Test(arguments: [(SimulatorTouchPhase.down, UInt64(0)), (.move, 1), (.up, 2)])
+    func aTouchNamesItsScreen(phase: SimulatorTouchPhase, eventType: UInt64) throws {
+        let message = SimulatorDigitizerMessage.make(phase, at: CGPoint(x: 0.25, y: 0.5), edge: .bottom, display: 3)
+        #expect(xpc_dictionary_get_string(message, "featureIdentifier").map { String(cString: $0) } == SimulatorGuestService.digitizer.rawValue)
+        #expect(xpc_dictionary_get_string(message, "messageType").map { String(cString: $0) } == "IndigoDigitizerEvent")
+        let payload = try #require(xpc_dictionary_get_value(message, "payload"))
+        #expect(xpc_dictionary_get_uint64(payload, "eventType") == eventType)
+        #expect(xpc_dictionary_get_uint64(payload, "edge") == 3)
+        #expect(xpc_dictionary_get_uint64(payload, "target") == 3)
+        let point = try #require(xpc_dictionary_get_value(payload, "pointOne"))
+        #expect(xpc_dictionary_get_double(point, "x") == 0.25)
+        #expect(xpc_dictionary_get_double(point, "y") == 0.5)
+    }
+
+    @Test func aTouchEndsOnTheScreenItBeganOn() {
+        var touched = SimulatorTouchedDisplay()
+        #expect(touched.display(for: .down, shown: 1) == 1)
+        #expect(touched.display(for: .move, shown: 3) == 1)
+        #expect(touched.display(for: .up, shown: 3) == 1)
+        #expect(touched.display(for: .down, shown: 3) == 3)
+    }
+
+    @Test func aTouchKeepsItsPaceAfterWaitingForTheGuest() {
+        func time(_ milliseconds: UInt64) -> DispatchTime { DispatchTime(uptimeNanoseconds: milliseconds * 1_000_000) }
+        var pace = SimulatorTouchPace()
+        pace.began(asked: time(1000), sent: time(1300))
+        #expect(pace.due(asked: time(1016)) == time(1316))
+        #expect(pace.due(asked: time(1100)) == time(1400))
+        pace.began(asked: time(2000), sent: time(2000))
+        #expect(pace.due(asked: time(2080)) == time(2080))
+    }
+
+    @Test func aDeviceWithOneScreenNamesNone() {
+        var touched = SimulatorTouchedDisplay()
+        #expect(touched.display(for: .down, shown: nil) == nil)
+        #expect(touched.display(for: .up, shown: nil) == nil)
     }
 }

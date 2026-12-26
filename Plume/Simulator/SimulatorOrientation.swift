@@ -81,7 +81,7 @@ nonisolated extension SimulatorDevice {
 
     /// Turns the device as Simulator.app does, and blocks until the guest reports it turned.
     func rotate(to rotation: DeviceRotation) throws {
-        try SimulatorOrientationMessage.send(rotation, to: workspacePort())
+        try SimulatorOrientationMessage.send(rotation, to: lookUpPort("PurpleWorkspacePort"))
         let deadline = ProcessInfo.processInfo.systemUptime + Self.confirmTimeout
         while physicalRotation != rotation {
             guard ProcessInfo.processInfo.systemUptime < deadline else {
@@ -100,17 +100,17 @@ nonisolated extension SimulatorDevice {
         return next
     }
 
-    /// The caller owns the send right.
-    private func workspacePort() throws -> mach_port_t {
+    /// A guest service's port. The caller owns the send right.
+    func lookUpPort(_ service: String) throws -> mach_port_t {
         let selector = NSSelectorFromString("lookup:error:")
         guard object.responds(to: selector) else {
             throw SimulatorNativeError("SimDevice can't look up guest services on this Xcode")
         }
         typealias Lookup = @convention(c) (AnyObject, Selector, NSString, AutoreleasingUnsafeMutablePointer<NSError?>) -> mach_port_t
         var error: NSError?
-        let port = unsafeBitCast(object.method(for: selector), to: Lookup.self)(object, selector, "PurpleWorkspacePort", &error)
+        let port = unsafeBitCast(object.method(for: selector), to: Lookup.self)(object, selector, service as NSString, &error)
         guard port != mach_port_t(MACH_PORT_NULL) else {
-            throw SimulatorNativeError("Couldn't reach \(name)'s workspace: \(error?.localizedDescription ?? "no port")")
+            throw SimulatorNativeError("Couldn't reach \(name)'s \(service): \(error?.localizedDescription ?? "no port")")
         }
         return port
     }

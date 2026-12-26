@@ -22,6 +22,8 @@ nonisolated struct SimulatorFrame: @unchecked Sendable {
     var mounting: DeviceRotation? = nil
     /// Nil for a device that doesn't fold, and while nothing tells which of its screens is in use.
     var isFolded: Bool? = nil
+    /// The shown screen's `screenID` on a foldable, nil on any other device.
+    var display: UInt32? = nil
 
     /// The way the device is held.
     var heldRotation: DeviceRotation { mounting.map { rotation.turned(by: $0.inverse) } ?? rotation }
@@ -72,6 +74,7 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
     private struct Source {
         let descriptor: NSObject
         let surface: IOSurfaceRef
+        let display: UInt32?
         /// Whether this is known to be the screen in use.
         let isCertain: Bool
         let resolvedAt: TimeInterval
@@ -305,6 +308,7 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
         let size = sizes[selection.index]
         let resolved = Source(
             descriptor: descriptors[selection.index], surface: surface,
+            display: screens.isFoldable ? Self.screenProperty("screenID", of: descriptors[selection.index]) : nil,
             isCertain: selection.basis != .guessed, resolvedAt: now())
         source = resolved
         if selection.basis == .seen {
@@ -316,17 +320,20 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
         return resolved
     }
 
-    /// The descriptor and its properties are proxies that raise on key-value coding.
     private static func interfaceRotation(of descriptor: NSObject) -> DeviceRotation? {
+        screenProperty("uiOrientation", of: descriptor).flatMap(DeviceRotation.init(interfaceOrientation:))
+    }
+
+    /// The descriptor and its properties are proxies that raise on key-value coding.
+    private static func screenProperty(_ name: String, of descriptor: NSObject) -> UInt32? {
         let propertiesSelector = NSSelectorFromString("screenProperties")
-        let orientationSelector = NSSelectorFromString("uiOrientation")
+        let selector = NSSelectorFromString(name)
         guard descriptor.responds(to: propertiesSelector),
               let properties = descriptor.perform(propertiesSelector)?.takeUnretainedValue() as? NSObject,
-              properties.responds(to: orientationSelector)
+              properties.responds(to: selector)
         else { return nil }
-        typealias GetOrientation = @convention(c) (AnyObject, Selector) -> UInt32
-        return DeviceRotation(interfaceOrientation: unsafeBitCast(
-            properties.method(for: orientationSelector), to: GetOrientation.self)(properties, orientationSelector))
+        typealias Getter = @convention(c) (AnyObject, Selector) -> UInt32
+        return unsafeBitCast(properties.method(for: selector), to: Getter.self)(properties, selector)
     }
 
     /// An app that doesn't turn with the device draws nothing new, so a turn sends a frame itself.
@@ -355,7 +362,8 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
             surface: surface, pixelSize: CGSize(width: width, height: height),
             rotation: orientation.rotation, interfaceRotation: orientation.interface,
             mounting: orientation.mounting,
-            isFolded: source.isCertain ? screens.isFolded(showing: SimulatorSurfaceSize(width: width, height: height)) : nil))
+            isFolded: source.isCertain ? screens.isFolded(showing: SimulatorSurfaceSize(width: width, height: height)) : nil,
+            display: source.display))
     }
 
     /// Ends the display once the simulator leaves Booted. Right after a boot the descriptors can

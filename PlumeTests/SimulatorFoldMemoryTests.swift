@@ -1,5 +1,8 @@
-import Foundation
+import AppKit
+import IOSurface
+import Synchronization
 import Testing
+import XPC
 
 @testable import Plume
 
@@ -15,5 +18,67 @@ struct SimulatorFoldMemoryTests {
         #expect(folds.isFolded(udid: udid.lowercased(), boot: boot) == false)
         #expect(folds.isFolded(udid: udid, boot: boot + 1) == nil)
         #expect(folds.isFolded(udid: udid, boot: nil) == nil)
+    }
+}
+
+/// Covers who releases a guest service's port. A port of this process stands in for the guest's.
+struct SimulatorGuestConnectionTests {
+    @Test func aConnectionConsumesOnlyTheRightItIsGiven() async throws {
+        let task = mach_task_self_
+        var port = mach_port_t(MACH_PORT_NULL)
+        try #require(mach_port_allocate(task, MACH_PORT_RIGHT_RECEIVE, &port) == KERN_SUCCESS)
+        try #require(mach_port_insert_right(task, port, port, mach_msg_type_name_t(MACH_MSG_TYPE_MAKE_SEND)) == KERN_SUCCESS)
+        // Released rights would otherwise reach zero and hide a second release.
+        let spare: mach_port_delta_t = 100
+        try #require(mach_port_mod_refs(task, port, MACH_PORT_RIGHT_SEND, spare) == KERN_SUCCESS)
+        defer {
+            mach_port_mod_refs(task, port, MACH_PORT_RIGHT_SEND, -mach_port_delta_t(Self.sendRights(port)))
+            mach_port_mod_refs(task, port, MACH_PORT_RIGHT_RECEIVE, -1)
+        }
+        let before = Self.sendRights(port)
+
+        for _ in 0..<50 {
+            try #require(mach_port_mod_refs(task, port, MACH_PORT_RIGHT_SEND, 1) == KERN_SUCCESS)
+            let connection = try #require(try simulatorConnection(consuming: port))
+            #expect(Self.sendRights(port) > before)
+            xpc_connection_cancel(connection)
+        }
+
+        // libxpc tears a cancelled connection down on its own queue.
+        for _ in 0..<500 where Self.sendRights(port) != before { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(Self.sendRights(port) == before)
+    }
+
+    /// A service that drops each message unanswered, as `dtuhidd` does.
+    @Test func aMessageCountsAsTakenOnceTheServiceReadsIt() async {
+        let service = xpc_connection_create(nil, nil)
+        xpc_connection_set_event_handler(service) { peer in
+            guard xpc_get_type(peer) == XPC_TYPE_CONNECTION else { return }
+            xpc_connection_set_event_handler(peer) { _ in }
+            usleep(50_000)
+            xpc_connection_activate(peer)
+        }
+        xpc_connection_activate(service)
+        let connection = xpc_connection_create_from_endpoint(xpc_endpoint_create(service))
+        xpc_connection_set_event_handler(connection) { _ in }
+        xpc_connection_activate(connection)
+        #expect(await Self.isTaken(on: connection))
+        #expect(await Self.isTaken(on: connection))
+
+        xpc_connection_cancel(connection)
+        #expect(await !Self.isTaken(on: connection))
+        xpc_connection_cancel(service)
+    }
+
+    private static func isTaken(on connection: xpc_connection_t) async -> Bool {
+        await withCheckedContinuation { continuation in
+            simulatorSend(xpc_dictionary_create(nil, nil, 0), on: connection) { continuation.resume(returning: $0) }
+        }
+    }
+
+    private static func sendRights(_ port: mach_port_t) -> mach_port_urefs_t {
+        var count: mach_port_urefs_t = 0
+        mach_port_get_refs(mach_task_self_, port, MACH_PORT_RIGHT_SEND, &count)
+        return count
     }
 }
