@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.23.0-beta.1 (55)
+
+- Save terminal tab output across restarts
+- Combine PRs, issues, and stacks, both in the sidebar and info pane
+  - And show stacks visually
+- Let agents message each other, even across providers
+  - Agents can list the other agents open in Plume and message one, with `plume agent` or built-in tools in Codex
+  - Show queued messages in a conversation
+- Alert agents when your usage limits run low
+  - Turn on alerts for a chat from its quota popover, or let an agent watch with `plume quota watch`
+- View images and videos in their own tab
+  - Find and open them with ⌘O, or click an image in the chat
+  - Zoom, drag, and pan
+  - Let agents open one with `plume open <file>`
+- Show plain links as chips in the composer
+  - Works for Linear issues, pull requests, artifacts, and files
+  - Fade smoothly between a chip and its link when the text rewraps
+- Show bare issue IDs, like PLUME-123, as chips in messages and drafts
+- Snap split panes to halves and thirds when you drag the divider
+- Rotate an iOS Simulator from its tab, or with `plume devices rotate`
+- Search SF Symbols by name when you pick a task or group icon
+- Labs: Browse and edit Linear issues in Plume
+  - Turn on in Settings > Labs
+  - See your current cycle and issues assigned to you
+  - Open issues in tabs, update properties, and post comments
+  - Start a session from an issue
+- Labs: Show images side by side in Review when they change
+- Better Antigravity support (beta)
+  - Fix account quota sometimes not showing, or showing late
+  - Hide Send Now, since Antigravity can't take a message mid-turn without interrupting
+  - Fix scrolling hiccups, and jumps when resuming a chat
+  - Link plan files automatically in the info pane and plan viewer
+- Misc fixes
+  - Resume a chat whose folder was moved or deleted
+  - Show a folded message's images as thumbnails
+  - Update the terminal to Ghostty 2.2
+  - Fix refreshing a terminal agent tab not restarting its agent
+  - Show notes from child sessions while they wait to be read
+  - Keep a prompt you just queued in view
+  - Keep following the chat after you close a folded section
+  - Tell a parent agent when its message couldn't be delivered
+
 ## 0.22.0 (54)
 
 - Collapse agents' work between turns
