@@ -18,6 +18,8 @@ struct TabContentView: View {
     let layout: SplitLayout
     let committedLayout: SplitLayout
     let dividerDrag: SplitDividerDrag?
+    var opening: SplitOpening.Frame?
+    var onDividerDragBegan: () -> Void = {}
     @Environment(\.colorScheme) private var colorScheme
 
     /// The side the drop highlight is on, kept while it fades out.
@@ -44,6 +46,7 @@ struct TabContentView: View {
                 }
                 if let dividerX = layout.dividerX {
                     SplitDivider(x: dividerX) { start in
+                        onDividerDragBegan()
                         dividerDrag?.begin(taskID: task.id, atDividerX: start)
                     } onChanged: { x, velocity in
                         dividerDrag?.move(toDividerX: x, velocity: velocity, in: layout)
@@ -134,9 +137,13 @@ struct TabContentView: View {
         let placement = (isVisible ? layout : committedLayout).pane(tab.paneIndex)
         let isFocused = isVisible && TabVisibility.isFocused(tabID: tab.id, selectedTabID: task.selectedTabID)
         let isUnfocusedPane = layout.isSplit && isVisible && !isFocused
+        let step = isVisible ? openingStep(forPane: tab.paneIndex) : nil
+        let takesFinalWidth = SplitOpening.takesFinalWidthAtOnce(kind: tab.kind, transport: tab.transport)
+        let width = step != nil && takesFinalWidth ? step?.finalWidth : placement?.width
         return tabContent(for: tab, isVisible: isVisible, isFocused: isFocused)
+            .environment(\.splitOpeningStep, step)
             .modifier(TabEntranceOffset(tabID: tab.id))
-            .frame(width: placement?.width ?? size.width, height: size.height)
+            .frame(width: width ?? size.width, height: size.height)
             .clipped()
             .paneAnchored()
             .overlay(alignment: .top) {
@@ -167,6 +174,13 @@ struct TabContentView: View {
             .plumeControlsHidden(!isVisible)
     }
 
+    private func openingStep(forPane pane: Int) -> SplitOpeningStep? {
+        guard let opening, opening.narrowingPane == pane,
+              let final = committedLayout.pane(pane)?.width
+        else { return nil }
+        return SplitOpeningStep(startWidth: committedLayout.width, finalWidth: final, progress: opening.progress)
+    }
+
     private func gripXRange(for placement: SplitLayout.Pane?) -> ClosedRange<CGFloat>? {
         guard let placement, let dividerX = layout.dividerX else { return nil }
         let center = dividerX - placement.x
@@ -174,7 +188,8 @@ struct TabContentView: View {
     }
 
     private func dropHighlight(side: TaskStore.SplitSide, size: CGSize) -> some View {
-        let split = layout.dividerX ?? (size.width / 2).rounded()
+        // Where the divider settles: an opening's starts at the pane's edge.
+        let split = committedLayout.dividerX ?? (size.width / 2).rounded()
         let x = side == .left ? 0 : split
         let width = side == .left ? split : size.width - split
         return RoundedRectangle(cornerRadius: 6)

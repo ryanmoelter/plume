@@ -260,6 +260,9 @@ private struct WebNavigationBar: View {
                 .frame(width: 24, height: 22)
                 .contentShape(.rect)
                 .contentTransition(.symbolEffect(.replace))
+                // Or a symbol replacing while the pane slides in is drawn
+                // where the button was when the replace began.
+                .geometryGroup()
         }
         .buttonStyle(.borderless)
         .help(help)
