@@ -44,9 +44,18 @@ Checked with Xcode 27.2 against an iPhone 17 and an iPad mini on iOS 27.2, and a
 - **The guest draws the turned interface into the portrait framebuffer**, so frames keep their size and only their content turns. The tab shows the device as it is held: it turns the frame by the physical orientation. A portrait-only app therefore appears sideways on a turned device, as on a real phone. `DeviceFrame.contentsRotation` carries the turn, and `DeviceSurfaceView` applies it to a sublayer.
 - **A turn made outside Plume** reaches the tab through `observeDarwinNotification:onQueue:handler:completionHandler:`. The completion hands over a token, and the observation ends when the token is freed, so `SimulatorObservation` holds it. The display's `propertiesChangedCallback` fires when the interface turns, 20 to 80 ms after the device on most turns. A portrait-only app renders no new frame, so either signal sends the current screen again.
 - **Touches stay in portrait framebuffer coordinates.** `DeviceCoordinateMapper` undoes the turn. Taps, swipes and trackpad scrolls landed on the expected point in all four orientations, on an iPhone and an iPad.
-- **iPhone Duo doesn't follow.** On iOS 27.2 it records the physical turn, but its apps keep the portrait interface, so the tab shows them sideways. What else its guest needs is unknown.
+- **iPhone Duo's interface doesn't follow a turn.** It records the physical turn, but its apps keep the interface they had, so the tab shows them sideways. What else its guest needs is unknown. Folding, below, covers its two screens.
 - `simctl io screenshot` turns its image upright for the interface orientation, so it never shows what the framebuffer holds.
 - Only an iPhone or iPad rotates. Any other form's tab has no rotate buttons.
+
+## Folding (measured)
+
+Checked with Xcode 27.2 against an iPhone Duo on iOS 27.1, the only one of 134 device types with two integrated touch displays, which is how Plume tells a foldable (`[SimulatorScreen].isFoldable`).
+
+- **The two screens** are the cover, `screenID` 1 at 1398 × 2034, and the inner screen, `screenID` 3 at 2007 × 2853. The inner one's `nativeOrientation` is 270, so the tab turns its frame a quarter turn clockwise to show an upright device. `SimulatorFrame.mounting` carries that, and `DeviceSession.rotate` takes it out of a turn's target again.
+- **Only the picture tells which screen is in use.** `powerState` and `backlight` read the same for both, whatever the fold, and `devicectl device info displays` goes stale. The screen not in use is all black, so `SimulatorSurfaceLight` samples 32 × 32 pixels of each, in about 0.3 ms. Mid-fold both are lit for 0.1 to 0.25 s, and sometimes both dark, so the last one stays chosen.
+- **When both screens look alike, Plume says it doesn't know.** Both are black under a black app with the always-on display off; a sleeping Duo otherwise keeps a dim picture on the screen in use (*measured*). `SimulatorFoldMemory` keeps the last screen each simulator showed, for as long as it stays booted, so hiding and showing the tab keeps a black inner screen. Without that, the tab shows the cover as a guess.
+- **A fold made outside Plume** moves the tab too. No notification reports it, so the display checks which screen is lit after each frame, and once a second.
 
 ## Input (measured)
 

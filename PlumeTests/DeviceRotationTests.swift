@@ -81,6 +81,82 @@ struct DeviceRotationTests {
     }
 }
 
+/// An iPhone Duo's screens, as its `capabilities.plist` lists them.
+struct SimulatorFoldableScreenTests {
+    private let cover = SimulatorSurfaceSize(width: 1398, height: 2034)
+    private let inner = SimulatorSurfaceSize(width: 2007, height: 2853)
+    private var duo: [SimulatorScreen] { [SimulatorScreen(size: cover), SimulatorScreen(size: inner, nativeOrientation: 270)] }
+
+    @Test func theSmallerScreenIsTheFoldedOne() {
+        #expect(duo.isFoldable)
+        #expect(duo.isFolded(showing: cover) == true)
+        #expect(duo.isFolded(showing: inner) == false)
+    }
+
+    @Test func theInnerScreenIsMountedAQuarterTurnFromTheCover() {
+        #expect(duo.mounting(ofSize: cover) == .portrait)
+        #expect(duo.mounting(ofSize: inner) == .reverseLandscape)
+    }
+
+    /// An iPad lists 270 for its only screen and still draws upright.
+    @Test func aDeviceWithOneScreenNeitherFoldsNorHasAMounting() {
+        let pad = [SimulatorScreen(size: inner, nativeOrientation: 270)]
+        #expect(!pad.isFoldable)
+        #expect(pad.isFolded(showing: inner) == nil)
+        #expect(pad.mounting(ofSize: inner) == nil)
+    }
+
+    @Test func turnsAddUpAndUndo() {
+        #expect(DeviceRotation.landscape.turned(by: .landscape) == .reversePortrait)
+        #expect(DeviceRotation.landscape.turned(by: .reverseLandscape) == .portrait)
+        for rotation in DeviceRotation.allCases {
+            #expect(rotation.turned(by: .portrait) == rotation)
+            #expect(rotation.turned(by: rotation.inverse) == .portrait)
+        }
+    }
+
+    /// The Duo reports a landscape interface on its inner screen however it is held.
+    @Test func aFoldableTurnsByItsMountingAndNotItsInterface() {
+        var orientation = SimulatorDisplayOrientation()
+        orientation.mounting = .reverseLandscape
+        orientation.update(interface: .landscape)
+        #expect(orientation.rotation == .reverseLandscape)
+        orientation.update(physical: .landscape)
+        #expect(orientation.rotation == .portrait)
+        orientation.mounting = .portrait
+        #expect(orientation.rotation == .landscape)
+    }
+
+    @Test func aFrameTellsTheFoldAndTheWayTheDeviceIsHeld() throws {
+        let surface = try #require(IOSurfaceCreate([
+            kIOSurfaceWidth: 60, kIOSurfaceHeight: 80, kIOSurfaceBytesPerElement: 4, kIOSurfacePixelFormat: kCVPixelFormatType_32BGRA,
+        ] as CFDictionary))
+        for (isFolded, posture) in [(true, DevicePosture.closed), (false, .open), (nil, nil)] as [(Bool?, DevicePosture?)] {
+            let frame = SimulatorFrame(
+                surface: surface, pixelSize: CGSize(width: 60, height: 80), rotation: .portrait, interfaceRotation: .landscape,
+                mounting: .reverseLandscape, isFolded: isFolded)
+            #expect(frame.heldRotation == .landscape)
+            #expect(try #require(SimulatorDeviceConnection.deviceFrame(frame, cache: .init())).posture == posture)
+        }
+    }
+
+    @Test func aBlackScreenIsDarkUntilSomethingDraws() throws {
+        let surface = try #require(IOSurfaceCreate([
+            kIOSurfaceWidth: 64, kIOSurfaceHeight: 64, kIOSurfaceBytesPerElement: 4, kIOSurfacePixelFormat: kCVPixelFormatType_32BGRA,
+        ] as CFDictionary))
+        func fill(_ bytes: [UInt8]) {
+            IOSurfaceLock(surface, [], nil)
+            defer { IOSurfaceUnlock(surface, [], nil) }
+            let base = IOSurfaceGetBaseAddress(surface).assumingMemoryBound(to: UInt8.self)
+            for offset in 0..<IOSurfaceGetAllocSize(surface) { base[offset] = bytes[offset % 4] }
+        }
+        fill([0, 0, 0, 255])
+        #expect(!SimulatorSurfaceLight.isLit(surface))
+        fill([0, 40, 0, 255])
+        #expect(SimulatorSurfaceLight.isLit(surface))
+    }
+}
+
 struct EmulatorTurnTests {
     /// Reads the next of `angles` each time, then keeps the last.
     private actor Emulator {

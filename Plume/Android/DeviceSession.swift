@@ -82,6 +82,8 @@ final class DeviceSession {
     private(set) var toolbarAspect: CGFloat?
     private(set) var rotation: DeviceRotation = .portrait
     @ObservationIgnored private(set) var pendingTurn: PendingTurn?
+    /// The mounting that `rotation` includes.
+    @ObservationIgnored private var frameMounting = DeviceRotation.portrait
     private(set) var turnFailure: TurnFailure?
     private(set) var isStreaming = false
     /// The remote device's reservation, kept after it ends so the view can still read it.
@@ -836,13 +838,14 @@ final class DeviceSession {
     func rotate(clockwise: Bool) {
         guard isConnected, let connection else { return }
         let turn = PendingTurn(target: (pendingTurn?.target ?? rotation).rotated(clockwise: clockwise))
+        let held = turn.target.turned(by: frameMounting.inverse)
         pendingTurn = turn
         dismissTurnFailure()
         runWork { [weak self] in
             // A later click replaces this turn, and then answers for the rotation itself.
             defer { if self?.pendingTurn?.id == turn.id { self?.pendingTurn = nil } }
             do {
-                try await connection.rotate(to: turn.target)
+                try await connection.rotate(to: held)
             } catch {
                 guard let self, self.connection === connection, self.pendingTurn?.id == turn.id, !Task.isCancelled else { return }
                 EmulatorLog.error("rotating the device failed: \(error.localizedDescription)")
@@ -955,6 +958,7 @@ final class DeviceSession {
                 deviceSize = info.deviceSize
                 postures = info.postures
                 pendingTurn = nil
+                frameMounting = .portrait
                 // Physical frames arrive already rotated; an emulator's rotation is real and outlives a reconnect.
                 switch device {
                 case .physical: rotation = .portrait
@@ -1055,6 +1059,7 @@ final class DeviceSession {
 
     private func present(_ frame: DeviceFrame) {
         if frame.rotation != rotation { rotation = frame.rotation }
+        frameMounting = frame.mounting
         if let size = frame.deviceSize, size != deviceSize { deviceSize = size }
         lastFrame = frame
         for entry in sinks.values { entry.sink?.present(frame) }

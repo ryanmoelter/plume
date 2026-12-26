@@ -39,9 +39,11 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
             let hid = try SimulatorHIDClient(device: device) {
                 finish(SimulatorNativeError("\(device.name) is no longer booted (\(device.stateString))."))
             }
-            let native = device.nativeScreenSizes
-            let size = SimulatorSurfaceSelector.select(from: native, nativeSizes: native)
-                .map { CGSize(width: native[$0].width, height: native[$0].height) }
+            let native = device.screens.map(\.size)
+            let shown = SimulatorFoldMemory.shared.isFolded(udid: udid, boot: device.bootIdentity)
+                .flatMap { device.screens.index(in: native, whenFolded: $0) }
+            let size = SimulatorSurfaceSelector.select(from: native, nativeSizes: native, last: shown)
+                .map { CGSize(width: native[$0.index].width, height: native[$0.index].height) }
             return (device, hid, size, device.physicalRotation)
         }
         lock.withLock {
@@ -128,7 +130,9 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
             pixelSize: frame.rotation.oriented(frame.pixelSize),
             rotation: frame.rotation,
             deviceSize: frame.pixelSize,
-            contentsRotation: frame.rotation
+            contentsRotation: frame.rotation,
+            posture: frame.isFolded.map(DevicePosture.init(isFolded:)),
+            mounting: frame.mounting ?? .portrait
         )
     }
 
@@ -238,6 +242,12 @@ nonisolated final class SimulatorTurnQueue: Sendable {
         } onCancel: {
             cancelled.withLock { $0 = true }
         }
+    }
+}
+
+private extension DevicePosture {
+    nonisolated init(isFolded: Bool) {
+        self = isFolded ? .closed : .open
     }
 }
 
