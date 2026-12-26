@@ -45,24 +45,31 @@ nonisolated enum SimulatorButton: Sendable, Hashable, CaseIterable {
     case volumeUp
     case volumeDown
 
-    static let usagePage: UInt32 = 0x0C
-
     /// From DeviceKit's chrome.json.
-    var usage: UInt32 {
+    var usage: SimulatorUsage {
         switch self {
-        case .power: 0x30
-        case .volumeUp: 0xE9
-        case .volumeDown: 0xEA
+        case .power: SimulatorUsage(page: SimulatorUsage.consumerPage, code: 0x30)
+        case .volumeUp: SimulatorUsage(page: SimulatorUsage.consumerPage, code: 0xE9)
+        case .volumeDown: SimulatorUsage(page: SimulatorUsage.consumerPage, code: 0xEA)
         }
     }
 }
 
-/// A hardware button for `dtuhidd`.
-nonisolated enum SimulatorButtonMessage {
-    static func make(_ button: SimulatorButton, _ phase: SimulatorKeyPhase) -> xpc_object_t {
+/// A USB HID usage: a key or a hardware button.
+nonisolated struct SimulatorUsage: Hashable, Sendable {
+    static let keyboardPage: UInt32 = 0x07
+    static let consumerPage: UInt32 = 0x0C
+
+    let page: UInt32
+    let code: UInt32
+}
+
+/// A key or a hardware button for `dtuhidd`, whose button service takes both.
+nonisolated enum SimulatorUsageMessage {
+    static func make(_ usage: SimulatorUsage, _ phase: SimulatorKeyPhase) -> xpc_object_t {
         let payload = xpc_dictionary_create(nil, nil, 0)
-        xpc_dictionary_set_uint64(payload, "usagePage", UInt64(SimulatorButton.usagePage))
-        xpc_dictionary_set_uint64(payload, "usageCode", UInt64(button.usage))
+        xpc_dictionary_set_uint64(payload, "usagePage", UInt64(usage.page))
+        xpc_dictionary_set_uint64(payload, "usageCode", UInt64(usage.code))
         xpc_dictionary_set_uint64(payload, "state", phase == .down ? 1 : 2)
         return SimulatorGuestService.button.message(payload)
     }
@@ -123,8 +130,8 @@ nonisolated protocol SimulatorInputDevice: AnyObject, Sendable {
 }
 
 /// Sends touches, keys and hardware buttons to a booted simulator. They go as Indigo HID messages, the
-/// way Simulator.app sends them, through SimulatorKit's `SimDeviceLegacyHIDClient`, except for the
-/// touches and buttons of a guest that listens to `dtuhidd` instead.
+/// way Simulator.app sends them, through SimulatorKit's `SimDeviceLegacyHIDClient`, or to
+/// `dtuhidd` when the guest listens to that instead.
 ///
 /// Every call returns at once and runs in order on a private queue. The client doesn't survive the
 /// device shutting down, so a send that fails with a disconnect rebuilds it before the next one.
@@ -135,7 +142,6 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
 
     /// The digitizer, which also takes arbitrary (page, usage) buttons.
     private static let digitizerTarget: UInt32 = 0x32
-    private static let keyboardUsagePage: UInt32 = 0x07
     private static let pressDuration: useconds_t = 50_000
 
     typealias MouseFunc = @convention(c) (
@@ -168,6 +174,7 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
     private var dropsTouch = false
     private var touchPace = SimulatorTouchPace()
     private let capsLock: SimulatorGuestCapsLock
+    private var typesCapitals = false
     private var needsReconnect = false
     private var closed = false
 
@@ -175,6 +182,7 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
     /// finds the device no longer booted calls `onDeviceGone`, on a private queue.
     init(
         device: any SimulatorInputDevice, functions: Functions? = nil, capsLock: SimulatorGuestCapsLock = .shared,
+        acceptTimeout: DispatchTimeInterval = SimulatorGuestService.acceptTimeout,
         onDeviceGone: @escaping @Sendable () -> Void = {}
     ) throws {
         self.device = device
@@ -182,7 +190,7 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
         self.onDeviceGone = onDeviceGone
         isFoldable = device.isFoldable
         guest = SimulatorGuestInput(
-            queue: queue, connect: device.connect(to:onLost:),
+            queue: queue, acceptTimeout: acceptTimeout, connect: device.connect(to:onLost:),
             onFailure: { [capsLock] error in
                 EmulatorLog.error("simulator \(device.name): input did nothing: \(error.localizedDescription)")
                 if !device.isBooted { Self.deviceGone(device, capsLock, onDeviceGone) }
@@ -210,31 +218,46 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
     }
 
     func key(_ phase: SimulatorKeyPhase, usage: UInt32) {
-        queue.async { [self] in sendKey(phase, usage: usage) }
+        queue.async { [self] in
+            let held = gesturePaths.heldKeys
+            let path = gesturePaths.path(forKey: usage, phase, current: currentPath)
+            let addsShift = path == .guestDaemon && phase == .down && typesCapitals
+                && SimulatorKeyboardUsage.capsLockShifts(usage, held: held)
+            if addsShift, !sendKey(.down, usage: SimulatorKeyboardUsage.leftShift, by: path) { return }
+            sendKey(phase, usage: usage, by: path)
+            if addsShift { sendKey(.up, usage: SimulatorKeyboardUsage.leftShift, by: path) }
+        }
     }
 
     /// Types characters that have a US-keyboard key, skipping the rest, up to
-    /// `SimulatorKeyboardUsage.pasteLimit` characters.
+    /// `SimulatorKeyboardUsage.pasteLimit` characters. Ends at the first one that can't be sent.
     func type(_ text: String) {
         queue.async { [self] in
             if !text.dropFirst(SimulatorKeyboardUsage.pasteLimit).isEmpty {
                 EmulatorLog.info("simulator \(device.name): typing only the first \(SimulatorKeyboardUsage.pasteLimit) characters of a paste")
             }
+            let path = currentPath()
+            // The main actor takes this lock too, so nothing may wait for the guest inside it.
+            guard path == .indigo else { return sendKeys(typing: text, by: path) }
             capsLock.withState(udid: device.udid, boot: device.bootIdentity) { isOn in
-                for event in SimulatorKeyboardUsage.keyEvents(typing: text, capsLockOn: isOn) {
-                    sendKey(event.phase, usage: event.usage)
-                }
+                // Caps Lock would flip each letter's case.
+                let wasOn = isOn
+                if wasOn { toggleCapsLock(&isOn) }
+                guard !isOn else { return }
+                sendKeys(typing: text, by: path)
+                if wasOn { toggleCapsLock(&isOn) }
             }
         }
     }
 
-    /// Toggles the guest's Caps Lock when it differs from `on`, by `SimulatorGuestCapsLock`.
+    /// Toggles the guest's Caps Lock when it differs from `on`, by `SimulatorGuestCapsLock`. A guest
+    /// ignores Caps Lock from `dtuhidd`, so `key` types its letters with Shift instead.
     func setCapsLock(_ on: Bool) {
         queue.async { [self] in
+            typesCapitals = on
+            guard currentPath() == .indigo else { return }
             capsLock.withState(udid: device.udid, boot: device.bootIdentity) { isOn in
-                guard on != isOn else { return }
-                if sendKey(.down, usage: SimulatorKeyboardUsage.capsLock) { isOn = on }
-                sendKey(.up, usage: SimulatorKeyboardUsage.capsLock)
+                if on != isOn { toggleCapsLock(&isOn) }
             }
         }
     }
@@ -311,6 +334,30 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
     /// device that would stop Simulator.app's own input, so Plume only follows it there.
     private func currentPath() -> SimulatorInputPath { isFoldable ? .guestDaemon : device.inputPath }
 
+    /// Ends at a key that can't be sent, since the ones after it could go without their Shift.
+    private func sendKeys(typing text: String, by path: SimulatorInputPath) {
+        let events = SimulatorKeyboardUsage.keyEvents(typing: text)
+        var held: [UInt32] = []
+        for (index, event) in events.enumerated() {
+            let isSent = sendKey(
+                event.phase, usage: event.usage, by: path, waitsUntilRead: path == .guestDaemon && index == events.indices.last)
+            if event.phase == .up {
+                held.removeAll { $0 == event.usage }
+            } else if isSent {
+                held.append(event.usage)
+            } else {
+                for usage in held { sendKey(.up, usage: usage, by: path) }
+                return
+            }
+        }
+    }
+
+    private func toggleCapsLock(_ isOn: inout Bool) {
+        guard sendKey(.down, usage: SimulatorKeyboardUsage.capsLock, by: .indigo) else { return }
+        isOn.toggle()
+        sendKey(.up, usage: SimulatorKeyboardUsage.capsLock, by: .indigo)
+    }
+
     /// Whether it was sent.
     @discardableResult
     private func sendTouch(_ phase: SimulatorTouchPhase, at point: CGPoint, edge: SimulatorTouchEdge, display: UInt32?) -> Bool {
@@ -328,8 +375,11 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
     /// An iOS 27 guest ignores `IndigoHIDMessageForKeyboardArbitrary` but takes the same usage on
     /// the keyboard page sent to the digitizer, so that builder is only the fallback.
     @discardableResult
-    private func sendKey(_ phase: SimulatorKeyPhase, usage: UInt32) -> Bool {
-        let message = functions.hidArbitrary?(Self.digitizerTarget, Self.keyboardUsagePage, usage, phase.indigoDirection)
+    private func sendKey(_ phase: SimulatorKeyPhase, usage: UInt32, by path: SimulatorInputPath, waitsUntilRead: Bool = false) -> Bool {
+        if path == .guestDaemon {
+            return !closed && guest.press(SimulatorUsage(page: SimulatorUsage.keyboardPage, code: usage), phase, waitsUntilRead: waitsUntilRead)
+        }
+        let message = functions.hidArbitrary?(Self.digitizerTarget, SimulatorUsage.keyboardPage, usage, phase.indigoDirection)
             ?? functions.keyboard?(usage, phase.indigoDirection)
         guard let message else { return false }
         return send(message)
@@ -339,8 +389,8 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
     /// the guest's backboardd, so buttons go as their consumer page usages sent to the digitizer.
     @discardableResult
     private func sendButton(_ button: SimulatorButton, _ phase: SimulatorKeyPhase, by path: SimulatorInputPath) -> Bool {
-        if path == .guestDaemon { return !closed && guest.button(button, phase) }
-        let message = functions.hidArbitrary?(Self.digitizerTarget, SimulatorButton.usagePage, button.usage, phase.indigoDirection)
+        if path == .guestDaemon { return !closed && guest.press(button.usage, phase) }
+        let message = functions.hidArbitrary?(Self.digitizerTarget, button.usage.page, button.usage.code, phase.indigoDirection)
         return message.map(send) ?? false
     }
 

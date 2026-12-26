@@ -10,10 +10,19 @@ nonisolated enum SimulatorInputPath: Sendable {
 /// on the one it began on.
 nonisolated struct SimulatorGesturePaths {
     private var touch: SimulatorInputPath?
+    private var keys: [UInt32: SimulatorInputPath] = [:]
+
+    var heldKeys: Set<UInt32> { Set(keys.keys) }
 
     mutating func path(for phase: SimulatorTouchPhase, current: () -> SimulatorInputPath) -> SimulatorInputPath {
         let path = phase == .down ? current() : touch ?? current()
         touch = phase == .up ? nil : path
+        return path
+    }
+
+    mutating func path(forKey usage: UInt32, _ phase: SimulatorKeyPhase, current: () -> SimulatorInputPath) -> SimulatorInputPath {
+        let path = phase == .down ? current() : keys[usage] ?? current()
+        keys[usage] = phase == .up ? nil : path
         return path
     }
 }

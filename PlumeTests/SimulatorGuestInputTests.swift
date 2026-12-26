@@ -13,11 +13,15 @@ nonisolated final class FakeGuest: @unchecked Sendable {
     private let lock = NSLock()
     private var peers: [xpc_connection_t] = []
     private var messages: [[String: UInt64]] = []
+    private var lostPeers = 0
     private(set) var connects = 0
     private var reads: Bool
+    /// How long it takes over each key.
+    private let keyTime: useconds_t
 
-    init(reads: Bool = true) {
+    init(reads: Bool = true, keyTime: useconds_t = 0) {
         self.reads = reads
+        self.keyTime = keyTime
         xpc_connection_set_event_handler(service) { [weak self] peer in
             guard let self, xpc_get_type(peer) == XPC_TYPE_CONNECTION else { return }
             xpc_connection_set_event_handler(peer) { [weak self] message in self?.take(message) }
@@ -42,6 +46,9 @@ nonisolated final class FakeGuest: @unchecked Sendable {
         return connection
     }
 
+    /// Whether a client went away after everything it sent was read.
+    var hasLostPeer: Bool { lock.withLock { lostPeers > 0 } }
+
     var hasPeer: Bool { lock.withLock { !peers.isEmpty } }
 
     func startReading() {
@@ -63,6 +70,7 @@ nonisolated final class FakeGuest: @unchecked Sendable {
     }
 
     private func take(_ message: xpc_object_t) {
+        if xpc_get_type(message) == XPC_TYPE_ERROR { lock.withLock { lostPeers += 1 } }
         guard xpc_get_type(message) == XPC_TYPE_DICTIONARY, let payload = xpc_dictionary_get_value(message, "payload") else { return }
         var numbers: [String: UInt64] = [:]
         for key in ["eventType", "target", "usagePage", "usageCode", "state"] {
@@ -71,6 +79,7 @@ nonisolated final class FakeGuest: @unchecked Sendable {
         if let location = xpc_dictionary_get_value(payload, "pointOne") {
             numbers["x%"] = UInt64((xpc_dictionary_get_double(location, "x") * 100).rounded())
         }
+        if numbers["usageCode"] != nil { usleep(keyTime) }
         lock.withLock { messages.append(numbers) }
     }
 }
@@ -125,8 +134,8 @@ struct SimulatorGuestInputTests {
             for _ in 0..<60 { #expect(!input.touch(.move, at: point, edge: .none, display: 1)) }
             #expect(!input.touch(.up, at: point, edge: .none, display: 1))
             #expect(!input.touch(.down, at: point, edge: .none, display: 1))
-            #expect(!input.button(.volumeUp, .down))
-            #expect(!input.button(.volumeUp, .up))
+            #expect(!input.press(SimulatorButton.volumeUp.usage, .down))
+            #expect(!input.press(SimulatorButton.volumeUp.usage, .up))
         }
         #expect(guest.connects == 1)
     }
@@ -137,7 +146,7 @@ struct SimulatorGuestInputTests {
         defer { guest.stop() }
         let input = input(to: guest, acceptTimeout: .milliseconds(20))
         queue.sync {
-            #expect(!input.button(.power, .down))
+            #expect(!input.press(SimulatorButton.power.usage, .down))
             guest.startReading()
         }
         await waitUntil { guest.taken.count == 2 }
@@ -148,20 +157,64 @@ struct SimulatorGuestInputTests {
         let guest = FakeGuest()
         defer { guest.stop() }
         let input = input(to: guest)
+        let key = SimulatorUsage(page: SimulatorUsage.keyboardPage, code: 0x04)
         queue.sync {
             input.touch(.down, at: point, edge: .none, display: 3)
             input.touch(.move, at: CGPoint(x: 0.7, y: 0.5), edge: .none, display: 3)
-            input.button(.power, .down)
-            input.button(.volumeUp, .down)
-            input.button(.volumeUp, .up)
+            input.press(key, .down)
+            input.press(SimulatorButton.volumeUp.usage, .down)
+            input.press(SimulatorButton.volumeUp.usage, .up)
             input.close()
         }
         await waitUntil { guest.taken.count == 7 }
         #expect(guest.taken.filter { $0["eventType"] != nil } == [
             ["eventType": 0, "target": 3, "x%": 50], ["eventType": 1, "target": 3, "x%": 70], ["eventType": 2, "target": 3, "x%": 70],
         ])
-        #expect(guest.taken.filter { $0["usageCode"] == 0x30 }.map { $0["state"] } == [1, 2])
+        #expect(guest.taken.filter { $0["usageCode"] == 0x04 }.map { $0["state"] } == [1, 2])
         #expect(guest.taken.count == 7)
+    }
+
+    @Test func aKeyCanWaitUntilTheGuestHasReadIt() {
+        let guest = FakeGuest(keyTime: 10_000)
+        defer { guest.stop() }
+        let input = input(to: guest)
+        let key = SimulatorUsage(page: SimulatorUsage.keyboardPage, code: 0x04)
+        queue.sync {
+            for index in 0..<10 {
+                input.press(key, .down)
+                input.press(key, .up, waitsUntilRead: index == 9)
+            }
+            #expect(guest.taken.count == 20)
+        }
+    }
+
+    @Test func aKeyThatWouldWaitIsStillSentAfterClosing() async {
+        let guest = FakeGuest()
+        defer { guest.stop() }
+        let input = input(to: guest)
+        let key = SimulatorUsage(page: SimulatorUsage.keyboardPage, code: 0x04)
+        queue.sync { #expect(input.press(key, .down)) }
+        input.stopWaiting()
+        queue.sync { #expect(input.press(key, .up, waitsUntilRead: true)) }
+        await waitUntil { guest.taken.count == 2 }
+        #expect(guest.taken.map { $0["state"] } == [1, 2])
+    }
+
+    @Test func aChordKeepsItsKeysInOrder() async {
+        let guest = FakeGuest()
+        defer { guest.stop() }
+        let input = input(to: guest)
+        let shift = SimulatorUsage(page: SimulatorUsage.keyboardPage, code: 0xE1)
+        let letter = SimulatorUsage(page: SimulatorUsage.keyboardPage, code: 0x04)
+        queue.sync {
+            for (usage, phase) in [(shift, SimulatorKeyPhase.down), (letter, .down), (letter, .up), (shift, .up)] {
+                #expect(input.press(usage, phase))
+            }
+        }
+        await waitUntil { guest.taken.count == 4 }
+        #expect(guest.taken.map { $0["usageCode"] } == [0xE1, 0x04, 0x04, 0xE1])
+        #expect(guest.taken.map { $0["state"] } == [1, 1, 2, 2])
+        #expect(guest.taken.allSatisfy { $0["usagePage"] == 0x07 })
     }
 
     @Test func closingEndsAWaitAndLiftsTheTouch() async {
@@ -191,7 +244,7 @@ struct SimulatorGuestInputTests {
         defer { guest.stop() }
         let input = input(to: guest)
         input.stopWaiting()
-        queue.sync { #expect(!input.button(.power, .down)) }
+        queue.sync { #expect(!input.press(SimulatorButton.power.usage, .down)) }
         #expect(guest.taken.isEmpty)
     }
 
@@ -236,9 +289,9 @@ struct SimulatorGuestInputTests {
         defer { guest.stop() }
         let input = input(to: guest)
         queue.sync {
-            #expect(!input.button(.power, .up))
-            #expect(input.button(.power, .down))
-            #expect(input.button(.power, .up))
+            #expect(!input.press(SimulatorButton.power.usage, .up))
+            #expect(input.press(SimulatorButton.power.usage, .down))
+            #expect(input.press(SimulatorButton.power.usage, .up))
         }
         await waitUntil { guest.taken.count == 2 }
         #expect(guest.taken == [

@@ -3,7 +3,7 @@ import Foundation
 import Synchronization
 import XPC
 
-/// Sends touches and buttons to `dtuhidd`. Every call but `stopWaiting()` runs on `queue`.
+/// Sends touches, keys and buttons to `dtuhidd`. Every call but `stopWaiting()` runs on `queue`.
 ///
 /// The guest gets the rest of a gesture only when it took the start, over the connection that took
 /// it: a lost connection's `dtuhidd` is gone, and let go of everything it held.
@@ -22,7 +22,7 @@ nonisolated final class SimulatorGuestInput: @unchecked Sendable {
     private var connections: [SimulatorGuestService: (id: UUID, connection: xpc_connection_t)] = [:]
     private var retryTime: DispatchTime?
     private var heldTouch: (up: xpc_object_t, display: UInt32, connection: UUID)?
-    private var heldButtons: [SimulatorButton: UUID] = [:]
+    private var heldUsages: [SimulatorUsage: UUID] = [:]
 
     init(
         queue: DispatchQueue, acceptTimeout: DispatchTimeInterval = SimulatorGuestService.acceptTimeout,
@@ -59,16 +59,17 @@ nonisolated final class SimulatorGuestInput: @unchecked Sendable {
         return follow(message(phase), to: .digitizer, on: held.connection)
     }
 
-    /// Whether it was sent.
+    /// Whether it was sent. With `waitsUntilRead`, an up blocks `queue` until the guest has read it, for
+    /// at most `acceptTimeout`: touches go over another connection, and would otherwise overtake it.
     @discardableResult
-    func button(_ button: SimulatorButton, _ phase: SimulatorKeyPhase) -> Bool {
-        let message = SimulatorButtonMessage.make(button, phase)
+    func press(_ usage: SimulatorUsage, _ phase: SimulatorKeyPhase, waitsUntilRead: Bool = false) -> Bool {
+        let message = SimulatorUsageMessage.make(usage, phase)
         if phase == .down {
-            heldButtons[button] = begin(message, release: SimulatorButtonMessage.make(button, .up), to: .button)
-            return heldButtons[button] != nil
+            heldUsages[usage] = begin(message, release: SimulatorUsageMessage.make(usage, .up), to: .button)
+            return heldUsages[usage] != nil
         }
-        guard let connection = heldButtons.removeValue(forKey: button) else { return false }
-        return follow(message, to: .button, on: connection)
+        guard let connection = heldUsages.removeValue(forKey: usage) else { return false }
+        return follow(message, to: .button, on: connection, waitsUntilRead: waitsUntilRead)
     }
 
     /// Ends the wait for the guest that blocks `queue` now, if any, and lets none start. From any thread.
@@ -78,7 +79,7 @@ nonisolated final class SimulatorGuestInput: @unchecked Sendable {
     func close() {
         if let held = heldTouch { follow(held.up, to: .digitizer, on: held.connection) }
         heldTouch = nil
-        for button in heldButtons.keys { self.button(button, .up) }
+        for usage in heldUsages.keys { press(usage, .up) }
         connections.values.forEach { cancelOnceSent($0.connection) }
         connections = [:]
     }
@@ -126,9 +127,17 @@ nonisolated final class SimulatorGuestInput: @unchecked Sendable {
     }
 
     @discardableResult
-    private func follow(_ message: xpc_object_t, to service: SimulatorGuestService, on id: UUID) -> Bool {
+    private func follow(_ message: xpc_object_t, to service: SimulatorGuestService, on id: UUID, waitsUntilRead: Bool = false) -> Bool {
         guard let (current, connection) = connections[service], current == id else { return false }
-        xpc_connection_send_message(connection, message)
+        var isSent = false
+        if waitsUntilRead {
+            _ = wait.run(timeout: acceptTimeout) {
+                simulatorSend(message, on: connection, onRead: $0)
+                isSent = true
+            }
+        }
+        // Nothing waits after `stopWaiting()`.
+        if !isSent { xpc_connection_send_message(connection, message) }
         return true
     }
 
