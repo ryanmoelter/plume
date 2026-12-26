@@ -52,6 +52,8 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
     /// The height the composer rests at with the text as it is, or nil when
     /// that doesn't show all of it.
     var wholeTextHeight: () -> CGFloat? = { nil }
+    /// The tallest the composer gets, however long its text.
+    var maxHeight: () -> CGFloat = { .infinity }
 
     /// Calls back when the animations added in the current transaction end.
     var onAnimationsEnd: (@escaping () -> Void) -> Void = { CATransaction.setCompletionBlock($0) }
@@ -488,13 +490,13 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
               let scrollView = textView.enclosingScrollView, let clipLayer = hiddenView?.layer
         else { return }
         let shown = readGeometry(in: textView, rect: before.capture.rect, ranges: before.spans.map(\.new))
-        guard abs(contentHeight(of: textView) - before.contentHeight) >= 0.5
-            || !ComposerChipTransition.sameLineBreaks(before.geometry, shown, edit: before.edit)
-        else { return }
+        let heightChanged = abs(contentHeight(of: textView) - before.contentHeight) >= 0.5
+        guard heightChanged || !ComposerChipTransition.sameLineBreaks(before.geometry, shown, edit: before.edit) else { return }
         let scale = before.capture.scale
-        // The new lines can reach past a composer that hasn't grown yet.
+        // The new lines can reach past a composer that hasn't grown yet, but
+        // never past its maximum height, and each line takes its own layers.
         var newRect = visible
-        newRect.size.height = max(visible.height, contentHeight(of: textView) + textView.textContainerOrigin.y)
+        newRect.size.height = max(visible.height, min(contentHeight(of: textView) + textView.textContainerOrigin.y, maxHeight()))
         let heights = before.wholeTextHeight.flatMap { old in wholeTextHeight().map { (old: old, new: $0) } }
         let isAtRest = heights.map { abs(edge.bounds.height - $0.old) < 0.5 } ?? false
         let geometry = readGeometry(in: textView, rect: newRect, ranges: before.spans.map(\.new))
@@ -505,6 +507,7 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
                 edit: before.edit,
                 visibleRect: before.capture.rect,
                 overhang: 1 / scale,
+                heightChanged: heightChanged,
                 movesTail: movesTail
             )
         }

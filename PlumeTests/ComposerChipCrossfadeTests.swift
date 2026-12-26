@@ -392,6 +392,78 @@ struct ComposerChipCrossfadeTests {
         #expect(abs(top - clipTop) < 0.5)
     }
 
+    enum LongDraftChange: CaseIterable { case growingToTheMaximum, opening, closing }
+
+    /// Lines the composer can't show get no layers, and every line it can
+    /// still fades, one that a change brings into view included.
+    @Test(arguments: LongDraftChange.allCases)
+    func aDraftPastTheMaximumHeightFadesOnlyWhatShows(_ change: LongDraftChange) async throws {
+        func fade(lines: Int) async throws -> Int {
+            let below = (3...lines).map { "Line \($0)" }.joined(separator: "\n")
+            let harness = try await harness("Line 1\nSee \(Self.link) today and tomorrow and then again next week\n" + below)
+            defer { harness.close() }
+            harness.host.chipTransition.durationOverride = 0
+            harness.view.setSelectedRange(NSRange(location: 0, length: 0))
+            harness.view.scrollRangeToVisible(NSRange(location: 0, length: 0))
+            if change == .closing { enterChip(harness) }
+            _ = try await harness.settle()
+            harness.host.chipTransition.finish()
+            harness.host.chipTransition.durationOverride = 600
+            let height = harness.host.bounds.height
+
+            if change == .closing { harness.view.setSelectedRange(NSRange(location: 0, length: 0)) } else { enterChip(harness) }
+
+            let reflow = try #require(harness.host.chipTransition.lastReflow)
+            let layers = try #require(mask(harness)?.sublayers).count + (try #require(try overlay(harness).content.sublayers).count)
+            _ = try await harness.settle()
+            let growth = harness.host.bounds.height - height
+            #expect(change == .growingToTheMaximum ? growth > 5 : abs(growth) < 1)
+            try #require(harness.view.frame.height > harness.clip.bounds.height + 1)
+            let fadeEnd = try #require(reflow.fadingIn.map(\.maxY).max())
+            #expect(fadeEnd >= harness.clip.bounds.maxY - 0.5)
+            return layers
+        }
+
+        if change == .growingToTheMaximum {
+            _ = try await fade(lines: 9)
+        } else {
+            #expect(try await fade(lines: 300) == fade(lines: 40))
+        }
+    }
+
+    /// Only lines out of view move, and the chip's own line still changes.
+    @Test(arguments: [true, false])
+    func aChipOnTheLastShownLineFadesWhenOnlyLinesBelowRewrap(opening: Bool) async throws {
+        func lines(_ range: ClosedRange<Int>) -> String { range.map { "Line \($0)" }.joined(separator: "\n") }
+        let harness = try await harness("\(lines(1...20))\nSee \(Self.link) today\n\(lines(22...40))")
+        defer { harness.close() }
+        let view = harness.view
+        harness.host.chipTransition.durationOverride = 0
+        view.setSelectedRange(NSRange(location: 0, length: 0))
+        if !opening { enterChip(harness) }
+        _ = try await harness.settle()
+        let layout = try #require(view.textLayoutManager)
+        layout.ensureLayout(for: layout.documentRange)
+        let start = (view.string as NSString).range(of: "See ").location
+        let location = try #require(layout.location(layout.documentRange.location, offsetBy: start))
+        let fragment = try #require(layout.textLayoutFragment(for: location))
+        let line = try #require(fragment.textLineFragments.first).typographicBounds
+            .offsetBy(dx: 0, dy: fragment.layoutFragmentFrame.minY + view.textContainerOrigin.y)
+        harness.clip.scroll(to: NSPoint(x: 0, y: line.maxY - 2 - harness.clip.bounds.height))
+        harness.host.chipTransition.finish()
+        harness.host.chipTransition.durationOverride = 600
+        try #require(abs(harness.clip.bounds.maxY - (line.maxY - 2)) < 1)
+
+        if opening { enterChip(harness) } else { view.setSelectedRange(NSRange(location: 0, length: 0)) }
+
+        let reflow = try #require(harness.host.chipTransition.lastReflow)
+        #expect(harness.host.chipTransition.isRunning)
+        for regions in [reflow.fadingOut, reflow.fadingIn] {
+            #expect(regions.count == 1)
+            #expect(regions.contains { $0.minY <= line.midY && $0.maxY >= line.midY })
+        }
+    }
+
     // MARK: What ends it
 
     enum Interruption: CaseIterable {
