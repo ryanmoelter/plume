@@ -2190,6 +2190,115 @@ struct AntigravitySessionTests {
         #expect(store.transcript(forTab: session.tabID)?.planFilePath == toolPlanURL.path)
     }
 
+    @Test func launchModeResolutionUsesTabOverrideThenAppDefaultAndPreservesResumeMode() {
+        #expect(AgentLauncher.resolvedAntigravityModeID(
+            tabModeRaw: "accept-edits",
+            resumeSessionID: nil,
+            appDefault: .antigravityPlan
+        ) == "accept-edits")
+
+        #expect(AgentLauncher.resolvedAntigravityModeID(
+            tabModeRaw: nil,
+            resumeSessionID: nil,
+            appDefault: .antigravityPlan
+        ) == "plan")
+
+        #expect(AgentLauncher.resolvedAntigravityModeID(
+            tabModeRaw: "",
+            resumeSessionID: nil,
+            appDefault: .antigravityPlan
+        ) == "plan")
+
+        #expect(AgentLauncher.resolvedAntigravityModeID(
+            tabModeRaw: nil,
+            resumeSessionID: "sess_existing",
+            appDefault: .antigravityPlan
+        ) == nil)
+
+        #expect(AgentLauncher.resolvedAntigravityModeID(
+            tabModeRaw: "accept-edits",
+            resumeSessionID: "sess_existing",
+            appDefault: .antigravityPlan
+        ) == "accept-edits")
+
+        #expect(AgentLauncher.resolvedAntigravityModeID(
+            tabModeRaw: nil,
+            resumeSessionID: nil,
+            isChildSession: true,
+            appDefault: .antigravityPlan
+        ) == "default")
+    }
+
+    @Test func freshSessionWithPlanModeSwitchesToPlanAndDefaultModeIsNoOp() async throws {
+        @MainActor final class ModeSpyTransport {
+            var server = FakeACPServer(scenario: .default)
+            var modeMutations: [String] = []
+            weak var client: ACPClient?
+
+            func write(_ line: String) -> Bool {
+                if case .serverRequest(_, let method, let params)? = ACPRPC.decode(line: line) {
+                    if method == "session/set_config_option",
+                       params["configId"]?.stringValue == "mode",
+                       let value = params["value"]?.stringValue {
+                        modeMutations.append(value)
+                    } else if method == "session/set_mode",
+                              let value = params["modeId"]?.stringValue {
+                        modeMutations.append(value)
+                    }
+                    let outbound = server.handle(line: line)
+                    Task { @MainActor [weak self] in
+                        for out in outbound { self?.client?.receive(line: out) }
+                    }
+                }
+                return true
+            }
+        }
+
+        // Launching fresh with modeID: "plan" switches the ACP session to plan during handshake.
+        do {
+            let spy = ModeSpyTransport()
+            let client = ACPClient { spy.write($0) }
+            spy.client = client
+            let session = AntigravitySession(
+                tabID: UUID(),
+                taskID: UUID(),
+                client: client,
+                itemStore: AntigravityItemStore(),
+                catalogStore: AntigravityCatalogStore()
+            )
+            defer { cleanup(session) }
+
+            session.start(workingDirectory: "/tmp/antigravity-plan-start", modeID: "plan")
+            try await waitUntil { session.isReady }
+
+            #expect(session.currentModePreset?.id == "plan")
+            #expect(session.permissionMode == .plan)
+            #expect(spy.modeMutations == ["plan"])
+        }
+
+        // Launching fresh with modeID: "default" is a no-op when the server already starts in "default".
+        do {
+            let spy = ModeSpyTransport()
+            let client = ACPClient { spy.write($0) }
+            spy.client = client
+            let session = AntigravitySession(
+                tabID: UUID(),
+                taskID: UUID(),
+                client: client,
+                itemStore: AntigravityItemStore(),
+                catalogStore: AntigravityCatalogStore()
+            )
+            defer { cleanup(session) }
+
+            session.start(workingDirectory: "/tmp/antigravity-default-start", modeID: "default")
+            try await waitUntil { session.isReady }
+
+            #expect(session.currentModePreset?.id == "default")
+            #expect(session.permissionMode == .manual)
+            #expect(spy.modeMutations.isEmpty)
+        }
+    }
+
     /// Polls with no deadline: several conditions read plain test state that
     /// observation cannot see, and a loaded run can starve any fixed budget.
     private func waitUntil(_ condition: () -> Bool) async throws {

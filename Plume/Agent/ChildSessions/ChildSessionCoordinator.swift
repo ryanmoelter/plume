@@ -448,6 +448,7 @@ final class ChildSessionCoordinator {
             child.permissionModeRaw = AgentPermissionPreset.codexWorkspace.id
         case .antigravity:
             child.transport = .headless
+            child.permissionModeRaw = AgentPermissionPreset.antigravityDefault.id
         }
         if let model = request.model {
             child.model = model
@@ -1313,6 +1314,7 @@ final class ChildSessionCoordinator {
                 let running = session.flatMap { $0.hasExited ? nil : $0 }
                 permissionMode = running?.permissionMode
                     ?? tab.permissionModeRaw.flatMap(AntigravitySession.permissionMode(forModeID:))
+                    ?? AntigravitySession.permissionMode(forModeID: AppSettings.shared.defaultAntigravityModePreset.id)
                     ?? .manual
                 model = running?.model ?? tab.model
                 effort = running?.effort ?? tab.effort

@@ -105,6 +105,7 @@ final class AppSettings {
         static let showsBypassPermissions = "showsBypassPermissions"
         static let showsCodexFullAccess = "showsCodexFullAccess"
         static let defaultCodexCollaborationModeRaw = "defaultCodexCollaborationModeRaw"
+        static let defaultAntigravityModeRaw = "defaultAntigravityModeRaw"
         static let antigravityAutoCompactOverride = "antigravityAutoCompactOverride"
         static let shortcutBindings = "shortcutBindings"
         static let hasPromptedForFullDiskAccess = "hasPromptedForFullDiskAccess"
@@ -219,6 +220,10 @@ final class AppSettings {
 
         self.defaultCodexCollaborationMode = defaults.string(forKey: Key.defaultCodexCollaborationModeRaw)
             .flatMap(CodexCollaborationMode.init(rawValue:)) ?? .default
+
+        self.defaultAntigravityModeRaw = defaults.string(
+            forKey: Key.defaultAntigravityModeRaw
+        ) ?? AgentPermissionPreset.antigravityDefault.id
 
         self.antigravityAutoCompactOverride = defaults.string(forKey: Key.antigravityAutoCompactOverride) ?? ""
 
@@ -677,6 +682,17 @@ final class AppSettings {
         didSet {
             defaults.set(defaultCodexCollaborationMode.rawValue, forKey: Key.defaultCodexCollaborationModeRaw)
         }
+    }
+
+    var defaultAntigravityModeRaw: String {
+        didSet {
+            defaults.set(defaultAntigravityModeRaw, forKey: Key.defaultAntigravityModeRaw)
+        }
+    }
+
+    var defaultAntigravityModePreset: AgentPermissionPreset {
+        AgentPermissionPreset.antigravityPresets.first { $0.id == defaultAntigravityModeRaw }
+            ?? .antigravityDefault
     }
 
     /// Optional override for `agy`'s `AGY_CLI_AUTO_COMPACT_OVERRIDE` environment

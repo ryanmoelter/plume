@@ -211,6 +211,28 @@ struct AppSettingsTests {
         #expect(settings.defaultEffort == .xhigh)
     }
 
+    @Test func defaultAntigravityModeDefaultsPersistsAndFallsBack() {
+        let defaults = makeDefaults()
+        let initial = AppSettings(defaults: defaults)
+        #expect(initial.defaultAntigravityModeRaw == AgentPermissionPreset.antigravityDefault.id)
+        #expect(initial.defaultAntigravityModePreset == .antigravityDefault)
+
+        initial.defaultAntigravityModeRaw = AgentPermissionPreset.antigravityPlan.id
+        let reloadedPlan = AppSettings(defaults: defaults)
+        #expect(reloadedPlan.defaultAntigravityModeRaw == "plan")
+        #expect(reloadedPlan.defaultAntigravityModePreset == .antigravityPlan)
+
+        reloadedPlan.defaultAntigravityModeRaw = AgentPermissionPreset.antigravityAcceptEdits.id
+        let reloadedAccept = AppSettings(defaults: defaults)
+        #expect(reloadedAccept.defaultAntigravityModePreset == .antigravityAcceptEdits)
+
+        defaults.set("unknown-mode", forKey: "defaultAntigravityModeRaw")
+        #expect(AppSettings(defaults: defaults).defaultAntigravityModePreset == .antigravityDefault)
+
+        defaults.set("", forKey: "defaultAntigravityModeRaw")
+        #expect(AppSettings(defaults: defaults).defaultAntigravityModePreset == .antigravityDefault)
+    }
+
     @Test func antigravityAutoCompactOverrideDefaultsEmptyPersistsAndValidates() {
         let defaults = makeDefaults()
         let initial = AppSettings(defaults: defaults)

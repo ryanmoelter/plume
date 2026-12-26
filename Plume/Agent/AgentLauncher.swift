@@ -35,6 +35,24 @@ enum AgentLauncher {
         tab.isChildSession ? .codexWorkspace : AppSettings.shared.defaultCodexPermissionProfile
     }
 
+    /// Resolves the ACP mode ID to pass when starting an Antigravity session:
+    /// an explicit tab mode wins; fresh top-level tabs inherit the app default;
+    /// resumed sessions with no explicit override pass `nil` to preserve their
+    /// server mode.
+    static func resolvedAntigravityModeID(
+        tabModeRaw: String?,
+        resumeSessionID: String?,
+        isChildSession: Bool = false,
+        appDefault: AgentPermissionPreset
+    ) -> String? {
+        if let raw = tabModeRaw, !raw.isEmpty {
+            return raw
+        }
+        let hasResumeID = resumeSessionID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        guard !hasResumeID else { return nil }
+        return isChildSession ? AgentPermissionPreset.antigravityDefault.id : appDefault.id
+    }
+
     static func launch(
         message: String?,
         task: WorkTask,
@@ -811,12 +829,19 @@ enum AgentLauncher {
 
         ChildSessionCoordinator.shared.attach(to: session, tab: tab)
 
+        let resolvedModeID = Self.resolvedAntigravityModeID(
+            tabModeRaw: tab.permissionModeRaw,
+            resumeSessionID: resumeSessionID,
+            isChildSession: tab.isChildSession,
+            appDefault: AppSettings.shared.defaultAntigravityModePreset
+        )
+
         session.start(
             workingDirectory: workingDirectory,
             resumeSessionID: resumeSessionID,
             initialBlocks: blocks,
             model: resumeSessionID == nil || tab.isModelUserChosen ? tab.model : nil,
-            modeID: tab.permissionModeRaw,
+            modeID: resolvedModeID,
             effort: resolvedEffort,
             cliTabID: tab.cliTabID,
             onSessionID: { [weak tab] id in

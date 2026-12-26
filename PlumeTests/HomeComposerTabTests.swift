@@ -78,6 +78,85 @@ struct HomeComposerTabTests {
         #expect(home.tab.codexCollaborationMode == .default)
     }
 
+    @Test func antigravityStartModeFollowsSettingsUntilExplicitlyChosenAndResetsOnStart() throws {
+        let settings = settings()
+        settings.defaultProvider = .antigravity
+        settings.defaultAntigravityModeRaw = AgentPermissionPreset.antigravityPlan.id
+
+        let home = HomeComposerTab(id: UUID(), settings: settings)
+        #expect(home.tab.provider == .antigravity)
+        #expect(home.tab.permissionModeRaw == nil)
+
+        func resolvedPreset() -> AgentPermissionPreset? {
+            ComposerSettings(
+                session: nil,
+                tab: home.tab,
+                defaults: .resolved(task: home.task, settings: settings)
+            ).permissionPreset
+        }
+
+        // Starts on Plan from settings.
+        #expect(resolvedPreset() == .antigravityPlan)
+
+        // Changing the setting updates the untouched Home composer live.
+        settings.defaultAntigravityModeRaw = AgentPermissionPreset.antigravityAcceptEdits.id
+        #expect(resolvedPreset() == .antigravityAcceptEdits)
+
+        // Picking a mode explicitly in the composer sticks across settings changes.
+        ComposerSettings(
+            session: nil,
+            tab: home.tab,
+            defaults: .resolved(task: home.task, settings: settings)
+        ).setPermissionPreset(.antigravityPlan)
+        settings.defaultAntigravityModeRaw = AgentPermissionPreset.antigravityDefault.id
+        #expect(home.tab.permissionModeRaw == AgentPermissionPreset.antigravityPlan.id)
+        #expect(resolvedPreset() == .antigravityPlan)
+
+        // Starting a task carries the explicit mode into the new tab, then resets Home to the setting default.
+        let container = try ModelContainer(
+            for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),
+            configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
+        )
+        let context = ModelContext(container)
+        let plan = HomeTaskPlan(
+            groupID: nil,
+            workspace: .directory(path: plume.path, repoPath: plume.path),
+            message: "Plan this",
+            choices: home.launchChoices
+        )
+        let created = HomeTaskStarter.createTask(
+            for: plan, directory: plume.path, in: context, recentFolders: defaults
+        )
+        let createdTab = try #require(created.orderedTabs.first)
+        #expect(createdTab.provider == .antigravity)
+        #expect(createdTab.permissionModeRaw == AgentPermissionPreset.antigravityPlan.id)
+
+        home.didStartTask()
+        #expect(home.tab.permissionModeRaw == nil)
+        #expect(resolvedPreset() == .antigravityDefault)
+
+        // Changing settings after reset reaches Home again, and starting with no explicit pick leaves the new tab unset to inherit settings at launch.
+        settings.defaultAntigravityModeRaw = AgentPermissionPreset.antigravityPlan.id
+        #expect(resolvedPreset() == .antigravityPlan)
+        let defaultPlan = HomeTaskPlan(
+            groupID: nil,
+            workspace: .directory(path: plume.path, repoPath: plume.path),
+            message: "Plan via default",
+            choices: home.launchChoices
+        )
+        let createdFromDefault = HomeTaskStarter.createTask(
+            for: defaultPlan, directory: plume.path, in: context, recentFolders: defaults
+        )
+        let createdFromDefaultTab = try #require(createdFromDefault.orderedTabs.first)
+        #expect(createdFromDefaultTab.provider == .antigravity)
+        #expect(createdFromDefaultTab.permissionModeRaw == nil)
+        #expect(AgentLauncher.resolvedAntigravityModeID(
+            tabModeRaw: createdFromDefaultTab.permissionModeRaw,
+            resumeSessionID: nil,
+            appDefault: settings.defaultAntigravityModePreset
+        ) == AgentPermissionPreset.antigravityPlan.id)
+    }
+
     // MARK: Launch choices
 
     private func choosing(on tab: TaskTab) {

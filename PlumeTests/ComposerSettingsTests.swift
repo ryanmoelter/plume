@@ -312,6 +312,65 @@ struct ComposerSettingsTests {
         #expect(maxState.effort == AppSettings.resolvedEffort(.max, for: .antigravity))
     }
 
+    @Test func antigravityPreLaunchModeUsesAppSettingAndYieldsToExplicitTabOverride() {
+        let suite = "ComposerSettingsTests.antigravityMode.\(UUID().uuidString)"
+        let userDefaults = ScratchDefaults.make(suiteName: suite)!
+        let appSettings = AppSettings(defaults: userDefaults, domainName: "", initialAccentPaletteSlot: { nil })
+        appSettings.defaultAntigravityModeRaw = AgentPermissionPreset.antigravityPlan.id
+
+        let dir = "/tmp/composer-antigravity-mode-\(UUID().uuidString)"
+        let tab = makeTab()
+        tab.provider = .antigravity
+        TabDirectoryStore.shared.setDirectory(dir, forTab: tab.id)
+        defer { TabDirectoryStore.shared.forget(tabID: tab.id) }
+
+        let catalogStore = AntigravityCatalogStore()
+        catalogStore.replace(
+            tabID: tab.id,
+            workingDirectory: dir,
+            configuration: ACPRPC.SessionConfiguration(json: .object([
+                "configOptions": .array([
+                    .object([
+                        "id": .string("mode"),
+                        "category": .string("mode"),
+                        "currentValue": .string("default"),
+                        "options": .array([
+                            .object(["value": .string("default"), "name": .string("Default")]),
+                            .object(["value": .string("accept-edits"), "name": .string("Accept Edits")]),
+                            .object(["value": .string("plan"), "name": .string("Plan Mode")])
+                        ])
+                    ])
+                ])
+            ]))
+        )
+
+        let state = ComposerSettings(
+            session: nil,
+            tab: tab,
+            defaults: .resolved(task: nil, settings: appSettings),
+            antigravityCatalogs: catalogStore
+        )
+        // Matched against catalog presets so catalog labels are preserved, winning over catalog's "default".
+        #expect(state.permissionPreset == AgentPermissionPreset(id: "plan", label: "Plan Mode"))
+
+        // Explicit user override on the tab beats the app setting.
+        state.setPermissionPreset(.antigravityAcceptEdits)
+        #expect(state.permissionPreset == .antigravityAcceptEdits)
+
+        // Switching provider to Antigravity clears permissionModeRaw so the setting default applies.
+        let switchedTab = makeTab()
+        switchedTab.provider = .claudeCode
+        switchedTab.permissionMode = .acceptEdits
+        let switchedState = ComposerSettings(
+            session: nil,
+            tab: switchedTab,
+            defaults: .resolved(task: nil, settings: appSettings)
+        )
+        #expect(switchedState.setProvider(.antigravity))
+        #expect(switchedTab.permissionModeRaw == nil)
+        #expect(switchedState.permissionPreset == .antigravityPlan)
+    }
+
     @Test func cycleProviderIncludesAntigravity() {
         let tab = makeTab()
         let state = makeSettings(session: nil, tab: tab)
