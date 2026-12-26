@@ -28,6 +28,7 @@ struct ChatPageList: View, ThemedView {
 
     @Environment(\.chatFontSize) private var chatFontSize
     @Environment(\.chatLinkDirectory) private var linkDirectory
+    @Environment(\.chatLinkTabID) private var linkTabID
     @Environment(\.paneFocus) private var paneFocus
 
     var body: some View {
@@ -39,6 +40,7 @@ struct ChatPageList: View, ThemedView {
                 trailingInset: dimensions.verticalPadding,
                 chatFontSize: chatFontSize,
                 linkDirectory: linkDirectory,
+                linkTabID: linkTabID,
                 arrivals: arrivals
             ),
             revealModel: nil,

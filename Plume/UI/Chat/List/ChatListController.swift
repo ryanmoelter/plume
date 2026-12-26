@@ -22,6 +22,8 @@ struct ChatListInputs: Equatable {
     var workStartedAt: Date?
     /// Resolves relative paths in a clicked link.
     var linkDirectory: URL?
+    /// The chat a page over it belongs to, which has no `tabID` of its own.
+    var linkTabID: UUID?
     var arrivals: Set<String> = []
     /// Arrivals that wait `ChatListMotion.indicatorHandoffDelay` first.
     var delayedArrivals: Set<String> = []
@@ -619,7 +621,7 @@ final class ChatListController: NSObject {
             }
         }
         if new.chatFontSize != old.chatFontSize || new.workStartedAt != old.workStartedAt
-            || new.linkDirectory != old.linkDirectory {
+            || new.linkDirectory != old.linkDirectory || new.linkTabID != old.linkTabID {
             stale.formUnion(hosts.keys)
         }
         if new.leadingInset != old.leadingInset {
@@ -2550,7 +2552,7 @@ final class ChatListController: NSObject {
             paneFocus: paneFocus,
             workStartedAt: inputs.workStartedAt,
             linkDirectory: inputs.linkDirectory,
-            linkTabID: inputs.tabID,
+            linkTabID: inputs.tabID ?? inputs.linkTabID,
             redoContext: redoContext,
             subagentOpener: subagentOpener,
             sessionDirectory: sessionDirectory,
