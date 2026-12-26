@@ -28,6 +28,7 @@ struct SlashCommandAutocompleteView: View, ThemedView {
             row: row
         )
         .plumeID(AccessibilityID.composerSlashMenu)
+        .announcesSelection(commands.indices.contains(selectedIndex) ? tokenPrefix + commands[selectedIndex].name : nil)
     }
 
     private func row(_ index: Int, _ command: SlashCommand) -> some View {
