@@ -209,6 +209,16 @@ A one-line subject, no prose body. Imperative mood, capitalized, no trailing per
 
 Every commit an agent creates ends with a `Co-Authored-By:` trailer naming the model. This includes subagent commits, merges and version bumps. Older history lacks the trailer, so don't copy that, and never strip the trailer to fit the one-line style.
 
+**Before a branch lands, reorganize it into commits a reviewer can read one at a time.** Commit as often as you like while working. Do this once, before you open a PR, hand the branch to a release agent, or merge it locally:
+
+- Each commit is one change with one reason, and holds its own tests and docs. A reviewer can judge it without reading the later commits.
+- Each commit builds, and they go in the order that explains the work: groundwork first, then behavior, then polish.
+- Put a refactor or a move in its own commit, apart from the behavior change it makes room for.
+- Fold fixups, review fixes and reverted attempts into the commit they belong to. "Address review" is not a commit.
+- A small change is one commit. Don't split it to look thorough.
+
+Save the old tip's SHA first, and confirm `git diff <old-tip> HEAD` is empty when you finish. Never rewrite commits that are already on `main`, a release branch, or a branch someone else is working from. After a PR is open, add review fixes as new commits while a review is in progress, and fold them in before the merge.
+
 ## Debugging
 
 Gather evidence before proposing a cause: the exact error text, recent changes to the affected area, the versions involved. Hold at least two hypotheses, and run the cheapest experiment that tells them apart before changing product code. After two failed fixes, stop guessing and measure.
