@@ -967,14 +967,15 @@ final class ScrollableComposerTextView: NSView {
         guard let layoutManager = composerTextView.textLayoutManager,
               let selection = layoutManager.textSelections.first?.textRanges.first
         else { return true }
-        var frame = CGRect.null
+        let shown = rect.offsetBy(dx: 0, dy: -composerTextView.textContainerOrigin.y).insetBy(dx: 0, dy: -1)
+        var showsAll = true
+        // Stops at the first line out of view, since going on would lay out
+        // all of a long selection.
         layoutManager.enumerateTextSegments(in: selection, type: .selection, options: .rangeNotRequired) { _, segment, _, _ in
-            frame = frame.union(segment)
-            return true
+            showsAll = segment.minY >= shown.minY && segment.maxY <= shown.maxY
+            return showsAll
         }
-        guard !frame.isNull else { return true }
-        let top = frame.minY + composerTextView.textContainerOrigin.y
-        return top >= rect.minY - 1 && top + frame.height <= rect.maxY + 1
+        return showsAll
     }
 
     private func checkResize(remaining: Int) {

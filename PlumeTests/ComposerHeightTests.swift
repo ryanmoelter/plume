@@ -183,7 +183,8 @@ struct ComposerHeightTests {
 
     /// A taller window raises the maximum height, which holds the scroll of a
     /// composer that hasn't grown yet.
-    @Test func aTallerWindowNeverScrollsBackToACaretScrolledAwayFrom() throws {
+    @Test(arguments: [false, true])
+    func aTallerWindowNeverScrollsBackToASelectionScrolledAwayFrom(selectsAll: Bool) throws {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
@@ -203,7 +204,7 @@ struct ComposerHeightTests {
         }
         resizeToFit()
         finishChecks()
-        view.setSelectedRange(NSRange(location: 0, length: 0))
+        view.setSelectedRange(NSRange(location: 0, length: selectsAll ? (view.string as NSString).length : 0))
         let clip = try #require(view.enclosingScrollView?.contentView)
         let bottom = view.frame.height - clip.bounds.height
         clip.scroll(to: NSPoint(x: 0, y: bottom))
