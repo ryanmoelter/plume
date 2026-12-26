@@ -12,6 +12,7 @@ nonisolated final class SimulatorFoldMemory: @unchecked Sendable {
         let turn = NSLock()
         var shown: (isFolded: Bool, boot: Date)?
         var hinge: (degrees: Double, boot: Date)?
+        var observers: [UUID: @Sendable (Bool) -> Void] = [:]
     }
 
     private let lock = NSLock()
@@ -50,4 +51,30 @@ nonisolated final class SimulatorFoldMemory: @unchecked Sendable {
     func oneFoldAtATime<T>(udid: String, _ fold: () throws -> T) rethrows -> T {
         try withEntry(udid, \.turn).withLock(fold)
     }
+
+    /// Tells the observers that the hinge swings while `swing` runs.
+    func whileSwinging<T>(udid: String, _ swing: () throws -> T) rethrows -> T {
+        notify(udid, isSwinging: true)
+        defer { notify(udid, isSwinging: false) }
+        return try swing()
+    }
+
+    /// Calls `onChange` on the folding thread until the observation is released.
+    func observeSwings(udid: String, _ onChange: @escaping @Sendable (_ isSwinging: Bool) -> Void) -> SimulatorSwingObservation {
+        let id = UUID()
+        withEntry(udid) { $0.observers[id] = onChange }
+        return SimulatorSwingObservation { [weak self] in self?.withEntry(udid) { $0.observers[id] = nil } }
+    }
+
+    private func notify(_ udid: String, isSwinging: Bool) {
+        for observer in withEntry(udid, { Array($0.observers.values) }) { observer(isSwinging) }
+    }
+}
+
+nonisolated final class SimulatorSwingObservation: Sendable {
+    private let end: @Sendable () -> Void
+
+    fileprivate init(end: @escaping @Sendable () -> Void) { self.end = end }
+
+    deinit { end() }
 }

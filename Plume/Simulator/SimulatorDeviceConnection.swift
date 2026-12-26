@@ -62,7 +62,7 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
             continuation.finish(throwing: DeviceConnectionError(message: "The simulator isn't connected."))
             return stream
         }
-        let display = SimulatorDisplayConnection(device: device)
+        let display = SimulatorDisplayConnection(device: device, holdsFolds: true)
         let buffers = PixelBufferCache()
         let ended = OSAllocatedUnfairLock(initialState: false)
         let end: @Sendable (any Error) -> Void = { continuation.finish(throwing: $0) }
@@ -133,7 +133,8 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
             deviceSize: frame.pixelSize,
             contentsRotation: frame.rotation,
             posture: frame.isFolded.map(DevicePosture.init(isFolded:)),
-            mounting: frame.mounting ?? .portrait
+            mounting: frame.mounting ?? .portrait,
+            isStill: frame.isStill
         )
     }
 

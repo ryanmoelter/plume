@@ -102,6 +102,8 @@ nonisolated struct DeviceFrame: @unchecked Sendable {
     var posture: DevicePosture? = nil
     /// The part of `rotation` that is there however the device is held, as a simulated foldable's inner screen has.
     var mounting: DeviceRotation = .portrait
+    /// Whether this is a still of the screen a fold is leaving, which the view fades out.
+    var isStill = false
 
     var layerContents: Any {
         switch contents {

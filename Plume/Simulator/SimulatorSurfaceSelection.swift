@@ -155,3 +155,22 @@ nonisolated enum SimulatorSurfaceLight {
         return false
     }
 }
+
+/// A copy the guest no longer draws into, nil when it can't be made.
+nonisolated func simulatorCopy(of surface: IOSurfaceRef) -> IOSurfaceRef? {
+    let bytesPerRow = IOSurfaceGetBytesPerRow(surface)
+    let properties: [CFString: Any] = [
+        kIOSurfaceWidth: IOSurfaceGetWidth(surface), kIOSurfaceHeight: IOSurfaceGetHeight(surface),
+        kIOSurfaceBytesPerElement: IOSurfaceGetBytesPerElement(surface), kIOSurfaceBytesPerRow: bytesPerRow,
+        kIOSurfacePixelFormat: IOSurfaceGetPixelFormat(surface),
+    ]
+    guard let copy = IOSurfaceCreate(properties as CFDictionary), IOSurfaceGetBytesPerRow(copy) == bytesPerRow,
+          IOSurfaceLock(surface, .readOnly, nil) == KERN_SUCCESS
+    else { return nil }
+    defer { IOSurfaceUnlock(surface, .readOnly, nil) }
+    guard IOSurfaceLock(copy, [], nil) == KERN_SUCCESS else { return nil }
+    defer { IOSurfaceUnlock(copy, [], nil) }
+    memcpy(IOSurfaceGetBaseAddress(copy), IOSurfaceGetBaseAddress(surface), bytesPerRow * IOSurfaceGetHeight(surface))
+    if let colorSpace = IOSurfaceCopyValue(surface, kIOSurfaceColorSpace) { IOSurfaceSetValue(copy, kIOSurfaceColorSpace, colorSpace) }
+    return copy
+}

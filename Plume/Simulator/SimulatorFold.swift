@@ -101,15 +101,19 @@ nonisolated extension SimulatorDevice {
         }
         // It can still be partly open, and only the end angle is left to set.
         if showsFolded == folded, angles.count == 1 { return try swing() }
-        try swing()
-        if waitUntil(Self.swapTimeout, { $0 == folded }) { return }
-        guard !isLit() else {
+        let swapped = try folds.whileSwinging(udid: udid) {
+            try swing()
+            if waitUntil(Self.swapTimeout, { $0 == folded }) { return true }
+            guard !isLit() else { return false }
+            // Neither screen can tell, so the hinge does.
+            folds.record(folded, udid: udid, boot: boot)
+            return true
+        }
+        guard swapped else {
             throw SimulatorNativeError(
                 "\(name) didn't \(folded ? "fold" : "unfold"). Its home screen may be stuck partway: "
                     + "shut the simulator down and boot it again in Simulator or Device Hub")
         }
-        // Neither screen can tell, so the hinge does.
-        folds.record(folded, udid: udid, boot: boot)
     }
 
     /// Calls `onTaken` on a private queue with each angle the guest has read.

@@ -54,6 +54,39 @@ struct SimulatorFoldMemoryTests {
         let entered = folds.oneFoldAtATime(udid: udid) { folds.oneFoldAtATime(udid: "other") { true } }
         #expect(entered)
     }
+
+    @Test func aStreamHearsOfASwingUntilItEnds() throws {
+        let folds = SimulatorFoldMemory()
+        let heard = Mutex<[Bool]>([])
+        var observation: SimulatorSwingObservation? = folds.observeSwings(udid: udid) { isSwinging in
+            heard.withLock { $0.append(isSwinging) }
+        }
+        #expect(observation != nil)
+        folds.whileSwinging(udid: "other") {}
+        #expect(throws: CancellationError.self) { try folds.whileSwinging(udid: udid) { throw CancellationError() } }
+        #expect(heard.withLock { $0 } == [true, false])
+        observation = nil
+        folds.whileSwinging(udid: udid) {}
+        #expect(heard.withLock { $0 }.count == 2)
+    }
+
+    @Test func aStillKeepsItsPictureWhenTheScreenGoesDark() throws {
+        let surface = try #require(IOSurfaceCreate([
+            kIOSurfaceWidth: 40, kIOSurfaceHeight: 60, kIOSurfaceBytesPerElement: 4,
+            kIOSurfacePixelFormat: kCVPixelFormatType_32BGRA,
+        ] as [CFString: Any] as CFDictionary))
+        func fill(_ byte: Int32) {
+            IOSurfaceLock(surface, [], nil)
+            memset(IOSurfaceGetBaseAddress(surface), byte, IOSurfaceGetAllocSize(surface))
+            IOSurfaceUnlock(surface, [], nil)
+        }
+        fill(200)
+        let still = try #require(simulatorCopy(of: surface))
+        fill(0)
+        #expect(!SimulatorSurfaceLight.isLit(surface))
+        #expect(SimulatorSurfaceLight.isLit(still))
+        #expect(IOSurfaceGetWidth(still) == 40 && IOSurfaceGetHeight(still) == 60)
+    }
 }
 
 /// Covers who releases a guest service's port. A port of this process stands in for the guest's.
@@ -115,5 +148,43 @@ struct SimulatorGuestConnectionTests {
         var count: mach_port_urefs_t = 0
         mach_port_get_refs(mach_task_self_, port, MACH_PORT_RIGHT_SEND, &count)
         return count
+    }
+}
+
+/// Covers the switch between a foldable's screens during a fold.
+@MainActor
+struct DeviceSurfaceFoldTests {
+    private let size = CGSize(width: 40, height: 40)
+
+    @Test func theScreenFoldedAwayFadesOut() throws {
+        #expect(try layersAfterAFold(from: (.closed, isStill: true), to: .open) == 2)
+    }
+
+    @Test func reducedMotionSwitchesAtOnce() throws {
+        #expect(try layersAfterAFold(from: (.closed, isStill: true), to: .open, reducesMotion: true) == 1)
+    }
+
+    @Test func onlyAFoldPlumeRunsFades() throws {
+        #expect(try layersAfterAFold(from: (.closed, isStill: false), to: .open) == 1)
+        #expect(try layersAfterAFold(from: (.closed, isStill: true), to: .closed) == 1)
+    }
+
+    private func layersAfterAFold(
+        from old: (DevicePosture, isStill: Bool), to new: DevicePosture, reducesMotion: Bool = false
+    ) throws -> Int {
+        let view = DeviceSurfaceView(frame: CGRect(origin: .zero, size: size))
+        view.reducesMotion = { reducesMotion }
+        view.present(try frame(old.0, isStill: old.isStill))
+        view.present(try frame(new, isStill: false))
+        return view.layer?.sublayers?.count ?? 0
+    }
+
+    private func frame(_ posture: DevicePosture, isStill: Bool) throws -> DeviceFrame {
+        let context = try #require(CGContext(
+            data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        return DeviceFrame(
+            contents: .image(try #require(context.makeImage())), pixelSize: size, rotation: .portrait, deviceSize: size,
+            posture: posture, isStill: isStill)
     }
 }

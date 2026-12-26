@@ -24,6 +24,8 @@ nonisolated struct SimulatorFrame: @unchecked Sendable {
     var isFolded: Bool? = nil
     /// The shown screen's `screenID` on a foldable, nil on any other device.
     var display: UInt32? = nil
+    /// Whether `surface` is a copy, taken as a fold began, of the screen it is leaving.
+    var isStill = false
 
     /// The way the device is held.
     var heldRotation: DeviceRotation { mounting.map { rotation.turned(by: $0.inverse) } ?? rotation }
@@ -82,6 +84,7 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
 
     private let device: SimulatorDevice
     private let folds: SimulatorFoldMemory
+    private let holdsFolds: Bool
     private let queue = DispatchQueue(label: "com.ryanmoelter.Plume.simulator-display", qos: .userInteractive)
     private let queueKey = DispatchSpecificKey<Void>()
 
@@ -99,10 +102,15 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
     private var orientation = SimulatorDisplayOrientation()
     private var rotationObservation: SimulatorObservation?
     private var boot: Date?
+    private var swingObservation: SimulatorSwingObservation?
+    private var still: (descriptor: NSObject, surface: IOSurfaceRef)?
 
-    init(device: SimulatorDevice, folds: SimulatorFoldMemory = .shared) {
+    /// `holdsFolds` sends a still of the screen a fold is leaving until the other one lights, since
+    /// the guest shows black for up to 0.3 s between them.
+    init(device: SimulatorDevice, folds: SimulatorFoldMemory = .shared, holdsFolds: Bool = false) {
         self.device = device
         self.folds = folds
+        self.holdsFolds = holdsFolds
         queue.setSpecific(key: queueKey, value: ())
     }
 
@@ -133,6 +141,12 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
             rotationObservation = device.observePhysicalRotation(on: queue) { [weak self] in self?.updateRotation() }
             orientation = SimulatorDisplayOrientation(physical: device.physicalRotation)
             boot = device.bootIdentity
+            if holdsFolds, screens.isFoldable {
+                swingObservation = folds.observeSwings(udid: device.udid) { [weak self] isSwinging in
+                    guard let self else { return }
+                    queue.async { [self] in holdStill(isSwinging) }
+                }
+            }
             try wireUp()
             scheduleCheck()
         }
@@ -182,6 +196,8 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
         source = nil
         lastDescriptor = nil
         rotationObservation = nil
+        swingObservation = nil
+        still = nil
         io = nil
         onFrame = nil
         onEnded = nil
@@ -351,9 +367,21 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
         if source.descriptor !== shown?.descriptor || source.isCertain != shown?.isCertain || orientation != held { capture() }
     }
 
+    /// A screen that was dark before the fold stays black through it.
+    private func holdStill(_ isSwinging: Bool) {
+        guard onFrame != nil else { return }
+        source = nil
+        still = isSwinging ? resolveSource().flatMap { source in
+            guard SimulatorSurfaceLight.isLit(source.surface) else { return nil }
+            return simulatorCopy(of: source.surface).map { (source.descriptor, $0) }
+        } : nil
+        capture()
+    }
+
     private func capture() {
         guard let onFrame, let source = resolveSource() else { return }
-        let surface = source.surface
+        if still?.descriptor !== source.descriptor { still = nil }
+        let surface = still?.surface ?? source.surface
         let width = IOSurfaceGetWidth(surface)
         let height = IOSurfaceGetHeight(surface)
         guard width > 0, height > 0 else { return }
@@ -363,7 +391,7 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
             rotation: orientation.rotation, interfaceRotation: orientation.interface,
             mounting: orientation.mounting,
             isFolded: source.isCertain ? screens.isFolded(showing: SimulatorSurfaceSize(width: width, height: height)) : nil,
-            display: source.display))
+            display: source.display, isStill: still != nil))
     }
 
     /// Ends the display once the simulator leaves Booted. Right after a boot the descriptors can
