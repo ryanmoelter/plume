@@ -392,6 +392,45 @@ struct ComposerChipCrossfadeTests {
         #expect(abs(top - clipTop) < 0.5)
     }
 
+    enum LongDraftChange: CaseIterable { case growingToTheMaximum, opening, closing }
+
+    /// Lines the composer can't show get no layers, and every line it can
+    /// still fades, one that a change brings into view included.
+    @Test(arguments: LongDraftChange.allCases)
+    func aDraftPastTheMaximumHeightFadesOnlyWhatShows(_ change: LongDraftChange) async throws {
+        func fade(lines: Int) async throws -> Int {
+            let below = (3...lines).map { "Line \($0)" }.joined(separator: "\n")
+            let harness = try await harness("Line 1\nSee \(Self.link) today and tomorrow and then again next week\n" + below)
+            defer { harness.close() }
+            harness.host.chipTransition.durationOverride = 0
+            harness.view.setSelectedRange(NSRange(location: 0, length: 0))
+            harness.view.scrollRangeToVisible(NSRange(location: 0, length: 0))
+            if change == .closing { enterChip(harness) }
+            _ = try await harness.settle()
+            harness.host.chipTransition.finish()
+            harness.host.chipTransition.durationOverride = 600
+            let height = harness.host.bounds.height
+
+            if change == .closing { harness.view.setSelectedRange(NSRange(location: 0, length: 0)) } else { enterChip(harness) }
+
+            let reflow = try #require(harness.host.chipTransition.lastReflow)
+            let layers = try #require(mask(harness)?.sublayers).count + (try #require(try overlay(harness).content.sublayers).count)
+            _ = try await harness.settle()
+            let growth = harness.host.bounds.height - height
+            #expect(change == .growingToTheMaximum ? growth > 5 : abs(growth) < 1)
+            try #require(harness.view.frame.height > harness.clip.bounds.height + 1)
+            let fadeEnd = try #require(reflow.fadingIn.map(\.maxY).max())
+            #expect(fadeEnd >= harness.clip.bounds.maxY - 0.5)
+            return layers
+        }
+
+        if change == .growingToTheMaximum {
+            _ = try await fade(lines: 9)
+        } else {
+            #expect(try await fade(lines: 300) == fade(lines: 40))
+        }
+    }
+
     // MARK: What ends it
 
     enum Interruption: CaseIterable {

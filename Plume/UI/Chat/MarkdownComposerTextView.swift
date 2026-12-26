@@ -754,6 +754,7 @@ final class ScrollableComposerTextView: NSView {
         addSubview(chipTransitionOverlay)
         composerTextView.chipTransition = chipTransition
         chipTransition.wholeTextHeight = { [weak self] in self?.wholeTextHeight }
+        chipTransition.maxHeight = { [weak self] in self?.maxContentHeight ?? .infinity }
     }
 
     override func layout() {
