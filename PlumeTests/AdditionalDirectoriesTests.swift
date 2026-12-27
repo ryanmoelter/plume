@@ -555,4 +555,36 @@ struct AdditionalDirectoriesTests {
         session.stop()
         #expect(!session.isRestartPending)
     }
+
+    // MARK: - Antigravity policy & `/add-dir`
+
+    @Test func antigravitySupportsLinkedFoldersOnHeadlessTransport() {
+        #expect(AgentProviderKind.antigravity.supportsAdditionalDirectories)
+        #expect(FolderEditingPolicy.canEdit(provider: .antigravity, transport: .headless))
+        #expect(!FolderEditingPolicy.canEdit(provider: .antigravity, transport: .terminal))
+    }
+
+    @Test func plumeSlashCommandsExposeAddDirOnlyForAntigravity() {
+        let antigravityCommands = PlumeSlashCommand.commands(
+            for: .antigravity,
+            hasConversation: true,
+            hasLiveSession: true,
+            reportedNames: []
+        )
+        #expect(antigravityCommands.map(\.name) == ["add-dir"])
+
+        let shadowed = PlumeSlashCommand.commands(
+            for: .antigravity,
+            hasConversation: true,
+            hasLiveSession: true,
+            reportedNames: ["add-dir"]
+        )
+        #expect(shadowed.isEmpty)
+
+        #expect(PlumeSlashCommand.parse("/add-dir /tmp", for: .antigravity) == .addDirectory(path: "/tmp"))
+        #expect(PlumeSlashCommand.parse("/add-dir", for: .antigravity) == .addDirectory(path: ""))
+        #expect(PlumeSlashCommand.parse("/rc", for: .antigravity) == nil)
+        #expect(PlumeSlashCommand.parse("/btw hi", for: .antigravity) == nil)
+        #expect(PlumeSlashCommand.parse("/cd /tmp", for: .antigravity) == nil)
+    }
 }

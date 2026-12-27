@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SQLite3
 import SwiftData
 import SwiftUI
@@ -162,6 +163,36 @@ struct ConversationSearchGroupingTests {
         #expect(tabTitle.titleHits[0].snippet == ConversationSearchSnippet(text: "needle hunt", match: 0..<6))
         #expect(tabTitle.hits.map(\.messageID) == ["m2"])
         #expect(results.rows.map(\.id).prefix(3) == ["title/\(named.uuidString)", "title/\(liveTab.uuidString)", "\(liveTab.uuidString)/m2"])
+    }
+
+    @Test func antigravitySourcePathMatchesCurrentSessionOnly() {
+        var antigravityTab = tab(liveTab, task: liveTask, title: "AG")
+        antigravityTab.isHeadlessAntigravity = true
+        antigravityTab.sessionID = "sess-current"
+
+        var codexTab = tab(secondTab, task: otherTask, title: "Codex")
+        codexTab.isHeadlessCodex = true
+        codexTab.sessionID = "thread-1"
+
+        let claudeTab = tab(otherTab, task: archivedTask, title: "Claude")
+
+        let hits = [
+            ConversationSearchRawHit(rowID: 1, sourcePath: "antigravity/sess-current", tabID: liveTab, messageID: "assistant-1", role: .assistant, timestamp: nil),
+            ConversationSearchRawHit(rowID: 2, sourcePath: "antigravity/sess-old", tabID: liveTab, messageID: "assistant-old", role: .assistant, timestamp: nil),
+            ConversationSearchRawHit(rowID: 3, sourcePath: "codex/sess-current", tabID: liveTab, messageID: "wrong-provider", role: .assistant, timestamp: nil),
+            ConversationSearchRawHit(rowID: 4, sourcePath: "antigravity/thread-1", tabID: secondTab, messageID: "ag-on-codex", role: .assistant, timestamp: nil),
+            ConversationSearchRawHit(rowID: 5, sourcePath: "antigravity/sess-current", tabID: otherTab, messageID: "ag-on-claude", role: .assistant, timestamp: nil)
+        ]
+
+        let results = ConversationSearchGrouping.group(
+            hits,
+            query: "needle",
+            tabs: [antigravityTab, codexTab, claudeTab]
+        ) { ids in Dictionary(uniqueKeysWithValues: ids.map { ($0, "a needle \($0)") }) }
+
+        #expect(results.live.map(\.taskID) == [liveTask])
+        #expect(results.live.first?.hits.compactMap(\.messageID) == ["assistant-1"])
+        #expect(results.archived.isEmpty)
     }
 }
 
@@ -343,6 +374,104 @@ struct ConversationSearchIndexerTests {
         #expect(await index.search("needle", tabs: [tab]).isEmpty)
     }
 
+    @MainActor @Test func antigravityIndexesOfflineCacheLiveStoreIncrementalUpdatesAndEviction() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let index = ConversationSearchIndex(url: directory.appending(path: "index.sqlite"))
+        let cacheFolder = directory.appending(path: "ag-cache")
+        let writer = AntigravityHistoryCache(directory: cacheFolder, debounce: .neverInATest)
+        let reader = AntigravityHistoryCache(directory: cacheFolder, debounce: .neverInATest)
+        let store = AntigravityItemStore()
+
+        var tab = tab(path: nil)
+        tab.isHeadlessAntigravity = true
+        tab.sessionID = "sess-1"
+        tab.isArchived = true
+
+        let toolSnapshot = AntigravityItemStore.ToolCallSnapshot(
+            id: "call-1",
+            title: "Bash",
+            rawToolName: "run_command",
+            kind: "execute",
+            status: "completed",
+            content: [],
+            diffs: [],
+            locations: [],
+            rawInput: .object(["command": .string("echo hidden needle")]),
+            rawOutput: .string("tool output needle"),
+            workflowRunID: nil,
+            planMarkdown: nil,
+            planFilePath: nil
+        )
+        let cachedEntries: [AntigravityItemStore.Entry] = [
+            .init(id: "user-1", kind: .user(blocks: [.markdown("First cached needle")]), isLive: false),
+            .init(id: "thought-1", kind: .thought(text: "Secret thinking needle"), isLive: false),
+            .init(id: "call-1", kind: .toolCall(toolSnapshot), isLive: false),
+            .init(id: "plan-1", kind: .plan(entries: [.init(content: "Ship needle plan", status: "in_progress", priority: nil)]), isLive: false),
+            .init(id: "assistant-1", kind: .assistantText(text: "Second cached needle", images: []), isLive: false)
+        ]
+        await writer.schedule(tabID: tab.tabID, snapshot: .init(sessionID: "sess-1", entries: cachedEntries))
+        await writer.flush()
+
+        let load: @Sendable (UUID, String) async -> AntigravityHistoryCache.Snapshot? = { id, sessionID in
+            await AntigravityRootHistory.read(tabID: id, sessionID: sessionID, store: store, cache: reader)
+        }
+
+        // 1. Offline cache indexing skips thoughts and tool calls, keeping user, plan, and assistant prose newest-first.
+        let first = await ConversationSearchIndexer.refresh([tab], in: index, antigravityHistory: load)
+        #expect(first.indexed == 1)
+        #expect(first.messages == 3)
+        let archived = await index.search("needle", tabs: [tab])
+        #expect(archived.archived.first?.hits.compactMap(\.messageID) == ["assistant-1", "plan-1", "user-1"])
+        #expect(await index.search("Secret thinking", tabs: [tab]).isEmpty)
+        #expect(await index.search("tool output", tabs: [tab]).isEmpty)
+
+        // 2. Unchanged refresh skips SQLite rewrite.
+        let unchanged = await ConversationSearchIndexer.refresh([tab], in: index, antigravityHistory: load)
+        #expect(unchanged.indexed == 0)
+
+        // 3. Live store wins over offline cache for the bound session and re-indexes incrementally.
+        tab.isArchived = false
+        store.bind(tabID: tab.tabID, sessionID: "sess-1")
+        store.recordUserMessage(tabID: tab.tabID, blocks: [.text("Live prompt needle")], id: "user-live")
+        let liveFirst = await ConversationSearchIndexer.refresh([tab], in: index, antigravityHistory: load)
+        #expect(liveFirst.indexed == 1)
+        #expect(await index.search("needle", tabs: [tab]).live.first?.hits.compactMap(\.messageID) == ["user-live"])
+
+        // Adding only a thought does not change prose, so SQLite rewrite is skipped.
+        store.applySessionUpdate(tabID: tab.tabID, update: .object([
+            "sessionUpdate": .string("agent_thought_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("Thought needle")])
+        ]))
+        let thoughtOnly = await ConversationSearchIndexer.refresh([tab], in: index, antigravityHistory: load)
+        #expect(thoughtOnly.indexed == 0)
+
+        // Adding an assistant reply triggers an incremental update.
+        store.applySessionUpdate(tabID: tab.tabID, update: .object([
+            "sessionUpdate": .string("agent_message_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("Live reply needle")])
+        ]))
+        let liveSecond = await ConversationSearchIndexer.refresh([tab], in: index, antigravityHistory: load)
+        #expect(liveSecond.indexed == 1)
+        let liveIDs = await index.search("needle", tabs: [tab]).live.first?.hits.compactMap(\.messageID)
+        #expect(liveIDs?.count == 2)
+        #expect(liveIDs?.last == "user-live")
+
+        // 4. Switching sessionID immediately hides old session hits before refresh, and indexes the new session after.
+        tab.sessionID = "sess-2"
+        #expect(await index.search("needle", tabs: [tab]).isEmpty)
+        store.bind(tabID: tab.tabID, sessionID: "sess-2")
+        store.recordUserMessage(tabID: tab.tabID, blocks: [.text("Fresh session needle")], id: "user-fresh")
+        let switched = await ConversationSearchIndexer.refresh([tab], in: index, antigravityHistory: load)
+        #expect(switched.indexed == 1)
+        #expect(await index.search("needle", tabs: [tab]).live.first?.hits.compactMap(\.messageID) == ["user-fresh"])
+
+        // 5. Clearing / forgetting removes entries from the index on refresh.
+        store.forget(tabID: tab.tabID)
+        let evicted = await ConversationSearchIndexer.refresh([tab], in: index, antigravityHistory: load)
+        #expect(evicted.removed == 1)
+        #expect(await index.search("needle", tabs: [tab]).isEmpty)
+    }
+
     @Test func indexesOnceThenOnlyWhatChanged() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let index = ConversationSearchIndex(url: directory.appending(path: "index.sqlite"))
@@ -518,6 +647,75 @@ struct ConversationSearchModelTests {
         }
         #expect(before.allSatisfy { $0?.isEmpty == false })
         #expect(models.allSatisfy { $0.results?.isEmpty == true })
+    }
+
+    @Test func liveAntigravityChangesRefreshActiveSearchIncrementally() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let cache = AntigravityHistoryCache(directory: directory.appending(path: "ag-cache"), debounce: .neverInATest)
+        let store = AntigravityItemStore(cache: cache)
+        let liveTabID = UUID()
+        let idleTabID = UUID()
+        let liveTab = ConversationSearchTab(
+            tabID: liveTabID,
+            taskID: UUID(),
+            taskTitle: "AG Live Task",
+            tabTitle: "Antigravity Live",
+            isArchived: false,
+            namesTab: false,
+            showsChat: true,
+            indexesMessages: true,
+            isHeadlessAntigravity: true,
+            transcriptPath: nil,
+            sessionID: "sess-live",
+            workingDirectory: nil
+        )
+        let idleTab = ConversationSearchTab(
+            tabID: idleTabID,
+            taskID: UUID(),
+            taskTitle: "AG Idle Task",
+            tabTitle: "Antigravity Idle",
+            isArchived: false,
+            namesTab: false,
+            showsChat: true,
+            indexesMessages: true,
+            isHeadlessAntigravity: true,
+            transcriptPath: nil,
+            sessionID: "sess-idle",
+            workingDirectory: nil
+        )
+        let checkedTabs = OSAllocatedUnfairLock(initialState: [UUID]())
+        let index = ConversationSearchIndex(url: directory.appending(path: "index.sqlite"))
+        let service = ConversationSearchService(
+            index: index,
+            antigravityStore: store,
+            antigravityHistory: { id, sessionID in
+                checkedTabs.withLock { $0.append(id) }
+                return await AntigravityRootHistory.read(tabID: id, sessionID: sessionID, store: store, cache: cache)
+            },
+            launchRefreshDelay: .zero,
+            liveChangeDebounce: .milliseconds(20),
+            liveRefreshDelay: .milliseconds(20)
+        )
+        service.install { [liveTab, idleTab] in [liveTab, idleTab] }
+        let model = ConversationSearchModel(service: service)
+        model.install { _, _, _ in }
+
+        // Wait for the initial launch refresh to finish indexing both tabs before testing incremental watching.
+        await service.refreshJob?.value
+        #expect(Set(checkedTabs.withLock { $0 }) == [liveTabID, idleTabID])
+        try await search("needle", in: model)
+        #expect(model.results?.isEmpty == true)
+        checkedTabs.withLock { $0.removeAll() }
+
+        store.bind(tabID: liveTabID, sessionID: "sess-live")
+        store.recordUserMessage(tabID: liveTabID, blocks: [.text("Find the live needle")], id: "user-1")
+
+        await waitForObservedCondition {
+            model.results?.live.first?.hits.first?.messageID == "user-1"
+        }
+        #expect(model.results?.live.first?.hits.first?.messageID == "user-1")
+        #expect(checkedTabs.withLock { $0 } == [liveTabID])
     }
 }
 
@@ -1073,6 +1271,45 @@ struct ChatFindLandingTests {
         model.setQuery("other")
         #expect(!model.holdsPendingLanding)
     }
+
+    @Test func antigravitySearchHitsLandOnTheirRenderedMessages() async throws {
+        let store = AntigravityItemStore()
+        let tabID = UUID()
+        store.bind(tabID: tabID, sessionID: "sess-land")
+        store.recordUserMessage(tabID: tabID, blocks: [.text("Prompt with alpha needle")])
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("agent_thought_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("Thinking needle")])
+        ]))
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("plan"),
+            "entries": .array([
+                .object(["content": .string("Beta needle step"), "status": .string("in_progress")])
+            ])
+        ]))
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("agent_message_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("Reply with gamma needle")])
+        ]))
+        store.finishAssistantTurn(tabID: tabID)
+
+        let snapshot = try #require(store.snapshot(forTab: tabID, sessionID: "sess-land"))
+        let indexedEntries = ConversationSearchText.entries(of: snapshot.orderedEntries.compactMap(AntigravityItemStore.proseMessage))
+        let rendered = try #require(store.transcript(forTab: tabID))
+        #expect(indexedEntries.count == 3)
+
+        let commands = ChatListCommands()
+        for entry in indexedEntries {
+            let model = ChatFindModel()
+            model.attach(commands)
+            model.transcriptChanged(inputs(rendered.messages), from: commands)
+            model.open(query: "needle", focusingMessageID: entry.messageID)
+            await model.settleLanding()
+            #expect(model.matchCount == 3)
+            #expect(model.current?.pieceID.hasPrefix(entry.messageID) == true)
+            #expect(!model.holdsPendingLanding)
+        }
+    }
 }
 
 /// Every tab is searched by title, and supported agent tabs with a
@@ -1090,6 +1327,7 @@ struct ConversationSearchTitleScopeTests {
         let kinds: [(TabKind, AgentProviderKind?, String?)] = [
             (.agent, .claudeCode, "session"), (.terminal, nil, nil), (.agent, .codex, "thread"),
             (.agent, .claudeCode, nil), (.agent, .codex, "terminal-thread"),
+            (.agent, .antigravity, "ag-session"), (.agent, .antigravity, nil),
         ]
         for (index, (kind, provider, session)) in kinds.enumerated() {
             let tab = TaskTab(kind: kind, orderIndex: index, task: task)
@@ -1101,10 +1339,11 @@ struct ConversationSearchTitleScopeTests {
         }
 
         let snapshot = ConversationSearchTab.snapshot(of: [task])
-        #expect(snapshot.count == 5)
-        #expect(snapshot.map(\.indexesMessages) == [true, false, true, false, false])
+        #expect(snapshot.count == 7)
+        #expect(snapshot.map(\.indexesMessages) == [true, false, true, false, false, true, false])
+        #expect(snapshot.map(\.isHeadlessAntigravity) == [false, false, false, false, false, true, true])
         #expect(snapshot.allSatisfy { $0.namesTab })
-        #expect(snapshot.map(\.showsChat) == [true, false, true, true, false])
+        #expect(snapshot.map(\.showsChat) == [true, false, true, true, false, true, true])
     }
 
     @Test func titleMatchesPublishWhenTheDatabaseCannotOpen() async throws {

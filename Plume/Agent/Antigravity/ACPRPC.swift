@@ -230,6 +230,7 @@ nonisolated enum ACPRPC {
     static func sessionNewParams(
         cwd: String,
         mcpServers: [JSONValue] = [],
+        additionalDirectories: [String] = [],
         systemPromptAppend: String? = nil,
         eagerMcpServers: [String] = []
     ) -> JSONValue {
@@ -237,6 +238,10 @@ nonisolated enum ACPRPC {
             "cwd": .string(cwd),
             "mcpServers": .array(mcpServers)
         ]
+        let directories = additionalDirectories.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if !directories.isEmpty {
+            params["additionalDirectories"] = .array(directories.map(JSONValue.string))
+        }
         if let meta = antigravityMeta(
             systemPromptAppend: systemPromptAppend,
             eagerMcpServers: eagerMcpServers
@@ -250,6 +255,7 @@ nonisolated enum ACPRPC {
         sessionID: String,
         cwd: String,
         mcpServers: [JSONValue] = [],
+        additionalDirectories: [String] = [],
         eagerMcpServers: [String] = []
     ) -> JSONValue {
         var params: [String: JSONValue] = [
@@ -257,6 +263,10 @@ nonisolated enum ACPRPC {
             "cwd": .string(cwd),
             "mcpServers": .array(mcpServers)
         ]
+        let directories = additionalDirectories.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if !directories.isEmpty {
+            params["additionalDirectories"] = .array(directories.map(JSONValue.string))
+        }
         if let meta = antigravityMeta(eagerMcpServers: eagerMcpServers) {
             params["_meta"] = meta
         }
@@ -267,6 +277,7 @@ nonisolated enum ACPRPC {
         sessionID: String,
         cwd: String,
         mcpServers: [JSONValue] = [],
+        additionalDirectories: [String] = [],
         eagerMcpServers: [String] = []
     ) -> JSONValue {
         var params: [String: JSONValue] = [
@@ -274,8 +285,23 @@ nonisolated enum ACPRPC {
             "cwd": .string(cwd),
             "mcpServers": .array(mcpServers)
         ]
+        let directories = additionalDirectories.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if !directories.isEmpty {
+            params["additionalDirectories"] = .array(directories.map(JSONValue.string))
+        }
         if let meta = antigravityMeta(eagerMcpServers: eagerMcpServers) {
             params["_meta"] = meta
+        }
+        return .object(params)
+    }
+
+    static func sessionListParams(cwd: String?, cursor: String? = nil) -> JSONValue {
+        var params: [String: JSONValue] = [:]
+        if let cwd, !cwd.isEmpty {
+            params["cwd"] = .string(cwd)
+        }
+        if let cursor, !cursor.isEmpty {
+            params["cursor"] = .string(cursor)
         }
         return .object(params)
     }
@@ -789,26 +815,96 @@ nonisolated enum ACPRPC {
 
     struct AgentCapabilities: Equatable, Sendable {
         let loadSession: Bool
+        let supportsList: Bool
         let supportsResume: Bool
+        let supportsAdditionalDirectories: Bool
         let promptCapabilities: PromptCapabilities
 
         init(
             loadSession: Bool = false,
+            supportsList: Bool = false,
             supportsResume: Bool = false,
+            supportsAdditionalDirectories: Bool = false,
             promptCapabilities: PromptCapabilities = PromptCapabilities()
         ) {
             self.loadSession = loadSession
+            self.supportsList = supportsList
             self.supportsResume = supportsResume
+            self.supportsAdditionalDirectories = supportsAdditionalDirectories
             self.promptCapabilities = promptCapabilities
         }
 
         init(initializeResult: JSONValue) {
             let caps = initializeResult["agentCapabilities"] ?? initializeResult
-            self.loadSession = caps["loadSession"]?.boolValue ?? false
-            let resumeValue = caps["sessionCapabilities"]?["resume"]
+            self.loadSession = caps["loadSession"]?.boolValue ?? caps["load_session"]?.boolValue ?? false
+            let listValue = caps["sessionCapabilities"]?["list"] ?? caps["session_capabilities"]?["list"]
+            self.supportsList = (listValue?.objectValue != nil) || (listValue?.boolValue == true)
+            let resumeValue = caps["sessionCapabilities"]?["resume"] ?? caps["session_capabilities"]?["resume"]
             self.supportsResume = (resumeValue?.objectValue != nil) || (resumeValue?.boolValue == true)
+            let additionalDirsValue = caps["sessionCapabilities"]?["additionalDirectories"]
+                ?? caps["session_capabilities"]?["additionalDirectories"]
+                ?? caps["sessionCapabilities"]?["additional_directories"]
+                ?? caps["session_capabilities"]?["additional_directories"]
+            self.supportsAdditionalDirectories = (additionalDirsValue?.objectValue != nil)
+                || (additionalDirsValue?.boolValue == true)
             self.promptCapabilities = PromptCapabilities(json: caps["promptCapabilities"])
         }
+    }
+
+    struct ListedSession: Equatable, Sendable {
+        let sessionID: String
+        let cwd: String
+        let title: String?
+        let updatedAt: Date?
+
+        init(
+            sessionID: String,
+            cwd: String,
+            title: String? = nil,
+            updatedAt: Date? = nil
+        ) {
+            self.sessionID = sessionID
+            self.cwd = cwd
+            self.title = title
+            self.updatedAt = updatedAt
+        }
+
+        init?(json: JSONValue) {
+            let rawID = json["sessionId"]?.stringValue ?? json["session_id"]?.stringValue
+            guard let id = rawID?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else {
+                return nil
+            }
+            let cwd = json["cwd"]?.stringValue ?? ""
+            let rawTitle = json["title"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = (rawTitle?.isEmpty == false) ? rawTitle : nil
+            let rawUpdatedAt = json["updatedAt"]?.stringValue ?? json["updated_at"]?.stringValue
+            let updatedAt = rawUpdatedAt.flatMap(ACPRPC.parseISO8601Date)
+            self.init(sessionID: id, cwd: cwd, title: title, updatedAt: updatedAt)
+        }
+    }
+
+    struct SessionListResponse: Equatable, Sendable {
+        let sessions: [ListedSession]
+        let nextCursor: String?
+
+        init(sessions: [ListedSession] = [], nextCursor: String? = nil) {
+            self.sessions = sessions
+            self.nextCursor = nextCursor
+        }
+
+        init(json: JSONValue) {
+            self.sessions = (json["sessions"]?.arrayValue ?? []).compactMap(ListedSession.init(json:))
+            let rawCursor = json["nextCursor"]?.stringValue ?? json["next_cursor"]?.stringValue
+            let trimmedCursor = rawCursor?.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.nextCursor = (trimmedCursor?.isEmpty == false) ? trimmedCursor : nil
+        }
+    }
+
+    static func parseISO8601Date(_ raw: String) -> Date? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(trimmed))
+            ?? (try? Date.ISO8601FormatStyle(includingFractionalSeconds: false).parse(trimmed))
     }
 
     struct ConfigOptionChoice: Equatable, Sendable {
@@ -959,6 +1055,9 @@ nonisolated enum ACPRPC {
         }
     }
 
+    /// Parsed `session/prompt` response. Token counts under `usage` are the
+    /// cumulative sum across every LLM call in that turn, not current context
+    /// window occupancy (which arrives in `usage_update` notifications).
     struct PromptResponse: Equatable, Sendable {
         let stopReason: String?
         let errorMessage: String?

@@ -328,6 +328,81 @@ struct ACPRPCTests {
         #expect(promptResp.costUSD == 0.025)
     }
 
+    @Test func parsesSupportsAdditionalDirectoriesCapability() {
+        let camelObject = ACPRPC.AgentCapabilities(initializeResult: .object([
+            "agentCapabilities": .object([
+                "sessionCapabilities": .object(["additionalDirectories": .object([:])])
+            ])
+        ]))
+        #expect(camelObject.supportsAdditionalDirectories)
+
+        let snakeParent = ACPRPC.AgentCapabilities(initializeResult: .object([
+            "agentCapabilities": .object([
+                "session_capabilities": .object(["additionalDirectories": .object([:])])
+            ])
+        ]))
+        #expect(snakeParent.supportsAdditionalDirectories)
+
+        let boolTrue = ACPRPC.AgentCapabilities(initializeResult: .object([
+            "agentCapabilities": .object([
+                "sessionCapabilities": .object(["additionalDirectories": .bool(true)])
+            ])
+        ]))
+        #expect(boolTrue.supportsAdditionalDirectories)
+
+        let boolFalse = ACPRPC.AgentCapabilities(initializeResult: .object([
+            "agentCapabilities": .object([
+                "sessionCapabilities": .object(["additionalDirectories": .bool(false)])
+            ])
+        ]))
+        #expect(!boolFalse.supportsAdditionalDirectories)
+
+        let nullValue = ACPRPC.AgentCapabilities(initializeResult: .object([
+            "agentCapabilities": .object([
+                "sessionCapabilities": .object(["additionalDirectories": .null])
+            ])
+        ]))
+        #expect(!nullValue.supportsAdditionalDirectories)
+
+        let absent = ACPRPC.AgentCapabilities(initializeResult: .object([
+            "agentCapabilities": .object([
+                "sessionCapabilities": .object(["resume": .object([:])])
+            ])
+        ]))
+        #expect(!absent.supportsAdditionalDirectories)
+    }
+
+    @Test func sessionOpenParamsEmitAdditionalDirectoriesOnlyWhenNonEmpty() {
+        let dirs = ["/repo/a", "/repo/with spaces"]
+
+        let newWithDirs = ACPRPC.sessionNewParams(
+            cwd: "/repo",
+            additionalDirectories: dirs,
+            systemPromptAppend: "Be concise."
+        )
+        #expect(newWithDirs["additionalDirectories"] == .array([.string("/repo/a"), .string("/repo/with spaces")]))
+        #expect(newWithDirs["_meta"]?["antigravity"]?["systemPrompt"]?["append"] == .string("Be concise."))
+
+        let newEmpty = ACPRPC.sessionNewParams(cwd: "/repo", additionalDirectories: ["", "   "])
+        #expect(newEmpty["additionalDirectories"] == nil)
+
+        let loadWithDirs = ACPRPC.sessionLoadParams(
+            sessionID: "sess_1",
+            cwd: "/repo",
+            additionalDirectories: dirs
+        )
+        #expect(loadWithDirs["additionalDirectories"] == .array([.string("/repo/a"), .string("/repo/with spaces")]))
+        #expect(ACPRPC.sessionLoadParams(sessionID: "sess_1", cwd: "/repo")["additionalDirectories"] == nil)
+
+        let resumeWithDirs = ACPRPC.sessionResumeParams(
+            sessionID: "sess_1",
+            cwd: "/repo",
+            additionalDirectories: dirs
+        )
+        #expect(resumeWithDirs["additionalDirectories"] == .array([.string("/repo/a"), .string("/repo/with spaces")]))
+        #expect(ACPRPC.sessionResumeParams(sessionID: "sess_1", cwd: "/repo")["additionalDirectories"] == nil)
+    }
+
     private func decodeJSON(_ line: String) throws -> JSONValue {
         try JSONDecoder().decode(JSONValue.self, from: Data(line.utf8))
     }

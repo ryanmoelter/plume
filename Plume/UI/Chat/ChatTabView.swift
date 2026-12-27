@@ -135,16 +135,12 @@ struct ChatTabView: View, ThemedView {
                     .map { ($0 as? CodexSession)?.isLoadingHistory ?? false }
             )
         case .antigravity:
-            if let session = AgentSessionManager.shared.existingSession(for: tab.id) {
-                return tab.agentSessionID?.isEmpty == false
-                    && ((session as? AntigravitySession)?.isLoadingHistory ?? false)
-            }
-            guard tab.transport == .headless else { return false }
-            return AgentAutoResume.shouldResume(
-                agentSessionID: tab.agentSessionID,
-                workingDirectoryPath: TabDirectoryStore.shared.directory(for: tab),
-                hasExistingSurfaceSession: false,
-                directoryExists: { FileManager.default.fileExists(atPath: $0) }
+            return CodexTranscriptArrival.isComing(
+                hasThreadID: tab.agentSessionID?.isEmpty == false,
+                isRestoring: AntigravityItemStore.shared.isRestoring(forTab: tab.id),
+                restoreFoundNoHistory: AntigravityItemStore.shared.restoreFoundNoHistory(forTab: tab.id),
+                sessionLoadingHistory: AgentSessionManager.shared.existingSession(for: tab.id)
+                    .map { ($0 as? AntigravitySession)?.isLoadingHistory ?? false }
             )
         }
     }
@@ -424,6 +420,10 @@ struct ChatTabView: View, ThemedView {
         claudeSession.flatMap { $0.hasExited ? nil : $0 }
     }
 
+    private var liveAntigravitySession: AntigravitySession? {
+        (headlessSession as? AntigravitySession).flatMap { $0.hasExited ? nil : $0 }
+    }
+
     private var folderRowsInput: FolderRowsInput {
         if let codex = headlessSession as? CodexSession, !codex.hasExited {
             return FolderRowsInput(
@@ -431,6 +431,14 @@ struct ChatTabView: View, ThemedView {
                 launchDirectory: codex.launchDirectory,
                 added: tab.additionalDirectories,
                 launched: codex.hasPendingAdditionalDirectories ? codex.appliedAdditionalDirectories : nil
+            )
+        }
+        if let antigravity = liveAntigravitySession {
+            return FolderRowsInput(
+                workingDirectory: gitDirectory,
+                launchDirectory: antigravity.launchDirectory,
+                added: tab.additionalDirectories,
+                launched: antigravity.isRestartPending ? antigravity.launchAdditionalDirectories : nil
             )
         }
         let live = liveClaudeSession
@@ -446,6 +454,13 @@ struct ChatTabView: View, ThemedView {
         if let codex = headlessSession as? CodexSession,
            !codex.hasExited, codex.hasPendingAdditionalDirectories {
             return FolderRestartFacts(blockers: [], canRestartNow: false, appliesOnNextTurn: true)
+        }
+        if let antigravity = liveAntigravitySession, antigravity.isRestartPending {
+            return FolderRestartFacts(
+                blockers: antigravity.restartBlockers,
+                canRestartNow: AdditionalDirectoryStore.canRestartNow(antigravity),
+                hasFailed: antigravity.hasFailedRestart
+            )
         }
         guard let live = liveClaudeSession, live.isRestartPending else { return nil }
         return FolderRestartFacts(
@@ -506,7 +521,7 @@ struct ChatTabView: View, ThemedView {
             subagentChildren: nesting.children,
             planTitle: hasPlan ? planTitle : nil,
             turnProgress: settings.showsCodexProgressInInfoPane
-                ? (headlessSession as? CodexSession)?.turnProgress : nil,
+                ? headlessSession?.turnProgress : nil,
             folder: checkout?.projectName ?? gitDirectory.map { ($0 as NSString).lastPathComponent },
             folderRows: FolderRowsCache.shared.rows(for: tab.id),
             canEditFolders: FolderEditingPolicy.canEdit(provider: tab.provider, transport: tab.transport),
@@ -704,9 +719,16 @@ struct ChatTabView: View, ThemedView {
             if !Task.isCancelled { FolderRowsCache.shared.setRows(rows, for: tab.id) }
         }
         .task(id: tab.agentSessionID) {
-            guard tab.provider == .codex, let threadID = tab.agentSessionID, !threadID.isEmpty else { return }
-            await CodexItemStore.shared.restore(tabID: tab.id, threadID: threadID)
-            await CodexSubagentStore.shared.restore(tabID: tab.id, taskID: task.id, parentThreadID: threadID)
+            guard let sessionID = tab.agentSessionID, !sessionID.isEmpty else { return }
+            switch tab.provider {
+            case .codex:
+                await CodexItemStore.shared.restore(tabID: tab.id, threadID: sessionID)
+                await CodexSubagentStore.shared.restore(tabID: tab.id, taskID: task.id, parentThreadID: sessionID)
+            case .antigravity:
+                await AntigravityItemStore.shared.restore(tabID: tab.id, sessionID: sessionID)
+            case .claudeCode:
+                break
+            }
         }
         .onChange(of: gitDirectory, initial: true) { previous, current in
             if let previous { GitStateStore.shared.release(previous) }
@@ -893,6 +915,10 @@ struct ChatTabView: View, ThemedView {
             } else if headlessSession?.hasExited == true {
                 Button("Reconnect") { reconnectAgent() }
                     .plumeID(AccessibilityID.chatStartFailureRetry, invoke: reconnectAgent)
+                if failure?.offersNewChat == true {
+                    Button("Start New Chat", action: startNewChat)
+                        .plumeID(AccessibilityID.chatStartNewChatButton, invoke: startNewChat)
+                }
             }
         }
         .font(.callout)
@@ -914,7 +940,8 @@ struct ChatTabView: View, ThemedView {
             if let error = headlessSession?.lastError, !error.isEmpty, !isErrorCoveredByRecovery(error) {
                 errorBanner(error)
             }
-            if tab.provider == .codex, CodexItemStore.shared.isSavedCopy(forTab: tab.id) {
+            if (tab.provider == .codex && CodexItemStore.shared.isSavedCopy(forTab: tab.id))
+                || (tab.provider == .antigravity && AntigravityItemStore.shared.isSavedCopy(forTab: tab.id)) {
                 Label("Saved conversation — reconnect to refresh history.", systemImage: "clock.arrow.circlepath")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -1138,7 +1165,7 @@ struct ChatTabView: View, ThemedView {
 
     private func composerProgress(paneShowsSteps: Bool) -> CodexComposerProgress? {
         CodexComposerProgress(
-            progress: (headlessSession as? CodexSession)?.turnProgress,
+            progress: headlessSession?.turnProgress,
             paneShowsSteps: settings.showsCodexProgressInInfoPane && paneShowsSteps,
             maxHeight: chatHeight > 0 ? min(160, chatHeight / 4) : 160
         )
@@ -1993,6 +2020,10 @@ struct ChatTabView: View, ThemedView {
                     Button("Try Again", action: retryAfterStartFailure)
                         .buttonStyle(.borderedProminent)
                         .plumeID(AccessibilityID.chatStartFailureRetry, invoke: retryAfterStartFailure)
+                    if failure.offersNewChat {
+                        Button("Start New Chat", action: startNewChat)
+                            .plumeID(AccessibilityID.chatStartNewChatButton, invoke: startNewChat)
+                    }
                     Button("Open Terminal Tab") {
                         TaskStore.addTab(to: task, kind: .terminal, pane: tab.paneIndex, in: modelContext)
                     }

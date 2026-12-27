@@ -24,6 +24,7 @@ protocol AgentSession: AnyObject, Observable {
     /// The CLI's own identifier for the conversation, persisted to the tab so
     /// a relaunch can resume it.
     var sessionID: String? { get }
+    var turnProgress: CodexTurnProgress? { get }
     var isWorking: Bool { get }
     var hasExited: Bool { get }
     var exitStatus: Int32? { get }
@@ -136,6 +137,7 @@ extension AgentSession {
         return session.remoteControl.isOnOrConnecting
     }
     var supportsSendNow: Bool { true }
+    var turnProgress: CodexTurnProgress? { nil }
     var supportsSteering: Bool { false }
     var canSteer: Bool { false }
     var isSteering: Bool { false }

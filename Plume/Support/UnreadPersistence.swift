@@ -12,6 +12,7 @@ struct UnreadPersistence {
     var codexItems: CodexItemStore = .shared
     var antigravityItems: AntigravityItemStore = .shared
     var codexCache: CodexHistoryCache? = .shared
+    var antigravityCache: AntigravityHistoryCache? = .shared
 
     static func persists(_ tab: TaskTab) -> Bool {
         tab.kind == .agent && tab.transport == .headless
@@ -43,10 +44,11 @@ struct UnreadPersistence {
             guard let tab = tab(tabID), Self.persists(tab), tab.provider == .antigravity else { return }
             unread.latestMessageChanged(tabID: tabID, to: itemID)
         }
-        // A Claude Code tab's transcript read is already on its way. A Codex
-        // tab reports items only once its chat mounts.
+        // A Claude Code tab's transcript read is already on its way. Codex and
+        // Antigravity tabs report items only once their chat mounts.
         unread.onLatestMessageUnknown = { [unread] tabID in
-            guard let tab = tab(tabID), Self.persists(tab), tab.provider == .codex,
+            guard let tab = tab(tabID), Self.persists(tab),
+                  tab.provider == .codex || tab.provider == .antigravity,
                   let read = cachedLatestItem(of: tab)
             else { return }
             Task {
@@ -57,9 +59,9 @@ struct UnreadPersistence {
     }
 
     /// A Claude Code tab is confirmed by the transcript read its watch runs,
-    /// and a tab with no transcript has no latest message. A Codex tab's
-    /// items load only when its chat mounts, so its cached snapshot confirms
-    /// it instead.
+    /// and a tab with no transcript has no latest message. Codex and
+    /// Antigravity tabs load items only when their chat mounts, so their
+    /// cached snapshots confirm them instead.
     @discardableResult
     func restore(_ tabs: some Sequence<TaskTab>) -> [Task<Void, Never>] {
         var cacheReads: [Task<Void, Never>] = []
@@ -76,7 +78,7 @@ struct UnreadPersistence {
                 if tab.sessionJSONLPath?.isEmpty ?? true {
                     unread.latestMessageChanged(tabID: tab.id, to: nil)
                 }
-            case .codex:
+            case .codex, .antigravity:
                 guard let read = cachedLatestItem(of: tab) else {
                     unread.latestMessageChanged(tabID: tab.id, to: nil)
                     continue
@@ -87,8 +89,6 @@ struct UnreadPersistence {
                     guard unread.isAwaitingRestore(tabID: tabID) else { return }
                     unread.latestMessageChanged(tabID: tabID, to: latest)
                 })
-            case .antigravity:
-                unread.latestMessageChanged(tabID: tab.id, to: nil)
             }
         }
         return cacheReads
@@ -110,8 +110,17 @@ struct UnreadPersistence {
     }
 
     private func cachedLatestItem(of tab: TaskTab) -> Task<String?, Never>? {
-        guard let threadID = tab.agentSessionID, !threadID.isEmpty, let codexCache else { return nil }
+        guard let sessionID = tab.agentSessionID, !sessionID.isEmpty else { return nil }
         let tabID = tab.id
-        return Task { await codexCache.load(tabID: tabID, threadID: threadID)?.entries.last?.stableID }
+        switch tab.provider {
+        case .codex:
+            guard let codexCache else { return nil }
+            return Task { await codexCache.load(tabID: tabID, threadID: sessionID)?.entries.last?.stableID }
+        case .antigravity:
+            guard let antigravityCache else { return nil }
+            return Task { await antigravityCache.load(tabID: tabID, sessionID: sessionID)?.order.last }
+        case .claudeCode:
+            return nil
+        }
     }
 }

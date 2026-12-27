@@ -6,7 +6,7 @@ How Plume talks to `agy acp`. Sibling of `docs/headless-protocol.md` (Claude Cod
 
 ## Transport
 
-`agy acp` speaks newline-delimited JSON-RPC 2.0 over stdin/stdout via `AgentProcess`. `ACPCommand.arguments()` builds `["agy", "acp"]`, and `AgentProcess` wraps it in a login shell so `agy` resolves on `PATH` even when Plume launches from Finder. `ACPCommand.environment(taskID:tabID:autoCompactOverride:)` injects Plume's tab/task/socket environment variables, and when Settings ▸ Agents ▸ Antigravity (Beta) ▸ Auto-compact limit holds a valid override, sets `AGY_CLI_AUTO_COMPACT_OVERRIDE` for new sessions:
+`agy acp` speaks newline-delimited JSON-RPC 2.0 over stdin/stdout via `AgentProcess`. `ACPCommand.arguments(autoCompactOverride:additionalDirectories:)` builds `["agy", "acp"]` (appending repeatable `--add-dir <path>` flags for each non-empty linked folder), and `AgentProcess` wraps it in a login shell so `agy` resolves on `PATH` even when Plume launches from Finder. `ACPCommand.environment(taskID:tabID:autoCompactOverride:)` injects Plume's tab/task/socket environment variables, and when Settings ▸ Agents ▸ Antigravity (Beta) ▸ Auto-compact limit holds a valid override, sets `AGY_CLI_AUTO_COMPACT_OVERRIDE` for new sessions:
 
 - Percentage (`<unsigned-decimal>%`): `0 < pct <= 100` (e.g. `80%`, `75.5%`, `100%`).
 - Shorthand (`<unsigned-decimal>K`/`k` or `M`/`m`): decimal multipliers (`K` = `1_000`, `M` = `1_000_000`), floored integer in `1...4_294_967_295` (`UInt32.max`) (e.g. `300K`, `0.5M`, `1.25m`).
@@ -26,12 +26,24 @@ Envelope handling lives in `ACPRPC` and `ACPClient` (`Plume/Agent/Antigravity/`)
 
 `AntigravitySession` runs the handshake sequentially on startup:
 
-1. `initialize` — sends `protocolVersion: 1`, `clientCapabilities: {elicitation: {form: {}}}`, and `clientInfo: {name: "plume", title, version}`. Parses `agentCapabilities` (`loadSession`, `sessionCapabilities.resume`, `promptCapabilities.image`).
+1. `initialize` — sends `protocolVersion: 1`, `clientCapabilities: {elicitation: {form: {}}}`, and `clientInfo: {name: "plume", title, version}`. Parses `agentCapabilities` (`loadSession`, `sessionCapabilities.list`, `sessionCapabilities.resume`, `sessionCapabilities.additionalDirectories`, `promptCapabilities.image`, plus snake_case `session_capabilities` fallback).
 2. Session open or restore:
-   - When resuming an existing `sessionID` and `loadSession` is advertised: snapshots and clears `AntigravityItemStore` (`beginReplay`), calls `session/load` (`{sessionId, cwd, mcpServers: []}`), replays streamed `user_message_chunk` / `agent_message_chunk` updates, then commits (`commitReplay`) and finishes the replayed turn. On a transport error or disconnect it restores the snapshot (`restoreReplay`); on a server error before falling back to `session/new` it discards the snapshot and clears partial chunks (`discardReplayAndClear`).
+   - When resuming an existing `sessionID` and `loadSession` is advertised: snapshots and clears `AntigravityItemStore` (`beginReplay`), calls `session/load` (`{sessionId, cwd, mcpServers: [], additionalDirectories?}`), replays streamed `user_message_chunk` / `agent_message_chunk` updates, then commits (`commitReplay`) and finishes the replayed turn. On any error or disconnect it drops the partial replay and keeps the previous history (`restoreReplay`).
    - Else when resuming and `sessionCapabilities.resume` is advertised: calls `session/resume`.
-   - If `session/load` or `session/resume` fails with a server error (or no `resumeSessionID` was provided): falls back to `session/new` with `{cwd, mcpServers: []}` and `_meta.antigravity.systemPrompt.append` populated from `ACPCommand.systemPromptAppend()` when Plume's bundled formatting rule exists.
+   - With no `resumeSessionID`: calls `session/new` with `{cwd, mcpServers: [], additionalDirectories?}` and `_meta.antigravity.systemPrompt.append` populated from `ACPCommand.systemPromptAppend()` when Plume's bundled formatting rule exists.
+   - If `session/load` or `session/resume` fails, or the agent supports neither, Plume never replaces a conversation that has had a turn. The chat keeps its history, session ID and queued messages and shows the start failure, on a cold launch, a Reconnect and a restart alike (`keepsConversation`). Reconnect tries the same conversation again.
+   - A conversation Plume opened and has sent nothing to may never have been saved by the agent, so a server error there falls back to `session/new` and the queued messages go to the new conversation. `TaskTab.unusedAgentSessionID` names such a conversation and persists across a relaunch. The first prompt clears it. A conversation from the resume picker is never unused. `discardReplayAndClear` drops the old one's cache only once `session/new` succeeds and the session is still running.
+   - When the agent refuses the reload, the failure also offers Start New Chat beside Reconnect (`ChatStartFailure.offersNewChat`). It closes the dead session, drops the history and puts the queued messages back in the composer. An error that reads like a sign-in or connection problem offers only Reconnect, since a new chat would fail the same way.
+   - `additionalDirectories` is included on `session/new`, `session/load`, and `session/resume` only when `agentCapabilities.supportsAdditionalDirectories` is `true` and the normalized list (excluding `cwd`) is non-empty.
 3. Configuration hydration — parses `configOptions` (falling back to legacy `modes` / `models`), applies any launch-requested model, mode, or effort, marks `isReady = true`, and flushes queued messages.
+
+## Linked folders (`--add-dir` & restart-when-idle)
+
+`AgentProviderKind.antigravity.supportsAdditionalDirectories` is `true`, so Antigravity chats share Plume's linked-folder UI (`EmptyStateFolders`, info pane `FoldersSection`, and `/add-dir`).
+
+- **Launch & session open**: `AgentLauncher.launchAntigravityHeadless` normalizes `tab.additionalDirectories` (excluding `workingDirectory`) and passes them to `AntigravitySession.start(...)`, which records `launchAdditionalDirectories`, forwards them as repeatable `--add-dir <path>` flags via `ACPClient.start(...)` -> `ACPCommand.arguments(...)`, and sends `"additionalDirectories": [...]` in `session/new` / `session/load` / `session/resume` when `agentCapabilities.supportsAdditionalDirectories` is advertised.
+- **Mid-session edits**: ACP has no mid-session RPC or config option to mutate linked folders, so `AdditionalDirectoryStore` uses the same restart-when-idle flow as Claude Code's `HeadlessSession`. When `AdditionalDirectories.needsRestart(launched:stored:launchDirectory:)` is `true`, `AntigravitySession.restartWhenIdle(_:)` fires immediately if idle, or defers while `restartBlockers` is non-empty (in-flight handshake/turn, working subagents, or running background tasks) and retries on turn end or when blockers clear. Reverting to the launched folder set calls `cancelPendingRestart()`. `AgentLauncher.restartHeadless` stops the running process via `stopForRestart()`, waits for exit, and resumes the same `sessionID` (`session/load` / `session/resume`) with the updated linked folders and any queued messages preserved. The new session inherits whether the queue is paused and whether it goes out as one turn (`inheritQueueState`), so Stop during a pending restart still holds the queue.
+- **Rejected restart**: a restart follows the rules in Handshake. A used conversation is kept and shows the start failure; one with no turns yet, such as when a folder is added while a new chat is still connecting, may be replaced, and its first message still sends.
 
 ## Turns and streaming updates
 
@@ -41,19 +53,21 @@ A user turn is a `session/prompt` request carrying `{sessionId, prompt: [...]}` 
 |---|---|
 | `agent_message_chunk` | Appended to the active live assistant markdown/image item in `AntigravityItemStore` |
 | `agent_thought_chunk` | Appended to the active live thinking item in `AntigravityItemStore` |
-| `user_message_chunk` | Appended as a user message during `session/load` replay. A live turn gets no echo, so `AntigravitySession.sendTurn` records the message itself (`OutgoingTurn.transcriptBlocks`). Plume's session notes are recorded as their wire text, so both draw the same |
-| `tool_call`, `tool_call_update` | Created/merged by `toolCallId` (status, title, name, kind, `diff` -> `FileDiff`, command input, `args` fallback for `rawInput`, text/image output). `invoke_subagent` maps to `ToolCall.name == "Agent"`, `run_workflow` maps to `ToolCall.name == "Workflow"` with `workflowLaunch`, `ExitPlanMode` / `exit_plan_mode` maps to `ToolCall.name == "ExitPlanMode"` (preserving `plan` / `planFilePath` and recording `Transcript.planFilePath`), and `ask_question` / `AskUserQuestion` maps to `ToolCall.name == "AskUserQuestion"`. Subagents and workflows are forwarded to `AntigravitySubagentStore.receiveToolCall(tabID:update:)`. |
-| `plan` | Rendered as an in-place `## Plan` checklist |
+| `user_message_chunk` | Appended as a user message during `session/load` replay. A live turn gets no echo, so `AntigravitySession.sendTurn` records the message itself (`OutgoingTurn.transcriptBlocks`). Plume's session notes are recorded as their wire text, so both draw the same. Text is also forwarded to `AntigravityBackgroundTaskTracker.receiveMessageText(tabID:text:)` to retire completed background tasks and fired timers |
+| `tool_call`, `tool_call_update` | Created/merged by `toolCallId` (status, title, name, kind, `diff` -> `FileDiff`, command input, `args` fallback for `rawInput`, text/image output). `invoke_subagent` maps to `ToolCall.name == "Agent"`, `run_workflow` maps to `ToolCall.name == "Workflow"` with `workflowLaunch`, `ExitPlanMode` / `exit_plan_mode` maps to `ToolCall.name == "ExitPlanMode"` (preserving `plan` / `planFilePath` and recording `Transcript.planFilePath`), and `ask_question` / `AskUserQuestion` maps to `ToolCall.name == "AskUserQuestion"`. Subagents and workflows are forwarded to `AntigravitySubagentStore.receiveToolCall(tabID:update:)`; backgrounded `run_command`, `schedule`, and `manage_task` frames are forwarded to `AntigravityBackgroundTaskTracker.receiveToolCall(tabID:update:)`. |
+| `plan` | Rendered as an in-place `## Plan` checklist in `AntigravityItemStore` and, during live turns (not `session/load` replay), parsed into `AntigravitySession.turnProgress` (`CodexTurnProgress(acpEntries:)`) to drive the composer progress strip, sidebar row summary, and (when enabled) info pane Progress section. Cleared on turn end, new turn start, stop, or exit. |
 | `available_commands_update` | Replaces `AntigravitySession.slashCommands` |
 | `current_mode_update` | Updates `currentModePreset` and `permissionMode` |
 | `config_option_update`, `config_options_update` | Re-applies `SessionConfiguration` |
 | `session_info_update` | Updates tab title via `TitleStore` |
-| `usage_update` | Updates `contextUsedTokens`, `contextWindow`, and `sessionCostUSD` |
+| `usage_update` | Updates `contextUsedTokens` (from `used` / `contextUsedTokens`, current context window occupancy), `contextWindow` (`size`), and `sessionCostUSD` |
 
 When `session/prompt` resolves, `stopReason` drives state transitions:
 - `end_turn` -> `.awaitingReply`, flushes next queued message.
 - `cancelled` -> `.interrupted` (or immediately flushes a merged turn when triggered by `sendNow`).
 - `error` -> `.error`, pauses queue.
+
+`session/prompt`'s `usage` object (`inputTokens`, `outputTokens`, `totalTokens`) sums token consumption across every LLM call in the turn rather than reporting current context window occupancy, so `finishPrompt` leaves `contextUsedTokens` to `usage_update` and only reads `cost` (`sessionCostUSD`) from the prompt response.
 
 ## Permissions, Plan Approval & Interactive Questions
 
@@ -95,9 +109,44 @@ Model (`category: "model"`), mode (`category: "mode"`), and thought level (`cate
   - `AntigravityCatalogStore` deduplicates concurrent probes per working directory (`pending[directory]`), spawns an ephemeral probe client (`ACPClient.makeProbeClient()`) with a 3-second timeout, runs `initialize` + `session/new` (`{cwd, mcpServers: []}`), parses `AntigravityCatalog(configuration:)`, and caches the result per directory while preserving any prior valid catalog on transient failures.
   - Once a live `AntigravitySession` hydrates or receives `config_option_update` / `config_options_update`, `AntigravitySession.applyConfiguration` updates `AntigravityCatalogStore` for both the tab and its working directory; `TaskStore.forgetTab(_:)` clears per-tab entries on close.
 
+## Listing resumable sessions (`session/list`)
+
+`ResumeSessionSheet` loads past Antigravity conversations through `AntigravityResumableSessions` (`Plume/Agent/Antigravity/AntigravityResumableSessions.swift`):
+
+- Spawns a read-only `ACPClient` (`ACPClient.makeDefaultClient()`), runs `initialize`, and checks `capabilities.supportsList` (`agentCapabilities.sessionCapabilities.list` or `session_capabilities.list`). If unsupported, it returns `[]` cleanly.
+- Resolves search directories via `ResumableSessions.searchDirectories(workingDirectory:worktreePaths:)` (the tab's directory first, then sibling git worktrees).
+- Because ACP v1 `session/list` takes a single `cwd` string (`{cwd, cursor?}`), `AntigravityResumableSessions` issues `session/list` once per directory on the same initialized connection, following `nextCursor` (with repeated-cursor detection and a 50-page-per-directory cap).
+- Decodes `{sessions: [{sessionId, cwd, title?, updatedAt?}], nextCursor?}` (`ACPRPC.SessionListResponse` / `ACPRPC.ListedSession`), parsing standard and fractional ISO8601 `updatedAt` timestamps (falling back to `.distantPast`).
+- Deduplicates across directories/pages by `sessionId` (keeping the newest `updatedAt`), maps to `StoredSession` (`transcriptPath: ""`, `firstUserMessage: nil`), and sorts newest-first.
+- Terminates the read-only client in `defer`, on task cancellation, and via `stop()` when `ResumeSessionSheet` disappears.
+
 ## Cancellation
 
 Interrupting a running turn sends the `session/cancel` notification (`{sessionId}`), cancels any pending permission requests with `outcome: "cancelled"`, and waits for the in-flight `session/prompt` request to resolve with `stopReason: "cancelled"`.
+
+## Offline History Caching (`AntigravityHistoryCache`)
+
+`AntigravityHistoryCache` (`Plume/Agent/Antigravity/AntigravityHistoryCache.swift`) keeps a bounded local JSON snapshot of opened Antigravity conversations under `AppPaths.applicationSupport/antigravity-history/<tabID>.json` (with `isExcludedFromBackup = true` on the cache directory). All file I/O, JSON encoding/decoding, atomic replacement, and directory trimming run off the main actor inside the `AntigravityHistoryCache` actor.
+
+- **Snapshot schema**: versioned JSON (`version: 1`) carrying `sessionID`, `updatedAt`, `order`, `entries` (all `Codable` `AntigravityItemStore.Entry` values normalized with `isLive = false`), and `planFilePath`.
+- **Bounds & debouncing**: writes debounce by 300 ms and retain the newest whole entries in order under per-file caps (`10_000` entries, `8 MB`) and directory caps (`100` files, `128 MB` total, evicting oldest cache files while ignoring non-UUID files). `AntigravitySession` flushes pending writes on turn completion, turn failure, `stop()`, and process exit.
+- **Restore & reconnect semantics**:
+  - When a dormant Antigravity tab mounts, `ChatTabView` calls `AntigravityItemStore.shared.restore(tabID:sessionID:)` to render cached history immediately without a blank loading spinner, showing the `"Saved conversation — reconnect to refresh history."` banner while `isSavedCopy(forTab:)` is true.
+  - A `sessionID` mismatch, corrupt JSON, or unsupported schema version is treated as a cache miss.
+  - On `session/load`, `commitReplay` replaces the cached copy with authoritative server history and `historyHydrated` clears the saved-copy banner and persists the refreshed snapshot.
+  - On `session/resume` (no server replay frames), `AntigravitySession` restores any cached copy if not already loaded and calls `historyHydrated`, clearing the saved-copy banner while keeping the cached history visible as new live turns append.
+  - On a `session/load` or `session/resume` error, the cached history stays (see Handshake).
+  - `AntigravityItemStore.forget(tabID:)` deletes the tab's cache file on close/delete/start-fresh; archiving keeps the cached file on disk so unarchiving can restore it.
+- **Unread persistence & search**: `UnreadPersistence` reads the cached snapshot's `order.last` on relaunch (and on `onLatestMessageUnknown`) to confirm persisted unread marks across app restarts. Conversation search (`AntigravityRootHistory.read(tabID:sessionID:)`) reads live `AntigravityItemStore.boundSnapshotReader(tabID:sessionID:)` first and falls back to `AntigravityHistoryCache.load(tabID:sessionID:)`, extracting searchable user/assistant/plan prose via `AntigravityItemStore.proseMessage(_:)` and watching `AntigravityItemStore.contentRevisions` while search is active (preserving per-tab observation isolation for chat views).
+
+## Background work & Stay Awake (`AntigravityBackgroundTaskTracker`)
+
+Work that outlives an Antigravity turn is tracked per tab by `AntigravityBackgroundTaskTracker` (`Plume/Agent/Antigravity/AntigravityBackgroundTaskTracker.swift`) and published wholesale to `BackgroundTaskTracker.replace(tabID:entries:)`, which feeds Stay Awake (`KeepAwakeCoordinator`) and the chat info pane:
+
+- **Backgrounded `run_command`**: tracks `CommandLine`, `toolSummary`, and `IsDaemon` across `tool_call` / `tool_call_update` frames (with `args` fallback and JSON-string unquoting). When output announces `Tool is running as a background task with task id: <id>`, records a `.backgroundCommand` entry with `description: toolSummary ?? CommandLine`, optional local `outputPath` decoded from `Task logs are available at: file://<path>`, and `derivesOutputPath: false`. Synchronous commands that exit inline without backgrounding are ignored.
+- **`schedule` timers and crons**: tracks `DurationSeconds`, `CronExpression`, `Prompt`, `MaxIterations`, and `IsDaemon`. On successful completion, extracts the task ID from structured/text output (falling back to `toolCallId`) and records a `.monitor` entry with `expiresAt` set from `DurationSeconds` (or `nil` for recurring crons, bounded by `BackgroundTaskTracker.hardCap` at 30 minutes).
+- **Retirement**: entries retire on `manage_task` `kill` completion, `manage_task` `status` reporting a terminal or not-found state, `manage_task` `list` reporting no running tasks or a safely parseable running list (unparseable output never drops entries), and completion/timer-fired notifications in `user_message_chunk` / `system_message_chunk` (`Task id "<id>" finished`, `Task "<id>" completed`, `Timer "<id>" fired`, etc.).
+- **Lifecycle**: buffers `session/load` replays (`beginReplay` / `commitReplay` / `restoreReplay` / `discardReplayAndClear`) without premature publishing. A committed replay leaves nothing running, because the process that ran the work is gone. Clears entries on `AntigravitySession.stop()`, `stopForRestart()` and `handleExit` (`connectionClosed`), and forgets tab state in `TaskStore.forgetTab` / `startFresh`. Native subagents (`invoke_subagent`) and workflows (`run_workflow`) are intentionally excluded here because `AntigravitySubagentStore` already holds Stay Awake for them via `StatusEngine` subagent activity.
 
 ## Cross-provider child sessions (`PlumeMCPHTTPBridge`)
 
@@ -134,8 +183,8 @@ Antigravity account quota is polled out-of-band via `agy usage --json` in `Antig
 Per `docs/fake-backends.md`, Debug builds and `PlumeTests` include a stateful, strict, deterministic fake ACP backend under `Plume/Agent/Antigravity/Fake/` (compiled out of Release):
 
 - `FakeACPScenario.swift` — scenario enum and `FakeACPKnobs` environment parser.
-- `FakeACPServer.swift` — pure value-type ACP v1 protocol engine (`mutating func handle(line:) -> [String]` plus `nextStreamedLine()` for paced streaming) with counter-based IDs (`sess_fake_1`, `call_fake_1`, `req_fake_1`), strict state checks, stateful config mutations (`gemini-4-neon`, `gemini-4-carbon`, `gemini-helium`, `gemini-4-hydrogen`; thought levels `low`, `medium`, `high`, `xhigh`), and `session/load` history replay.
-- `FakeACPBackend.swift` — bridges `ACPClient(writeLine:)` onto `FakeACPServer` with asynchronous `@MainActor` delivery so `ACPClient.request` always registers its continuation before any response arrives. Environment-driven Debug clients (`makeClient(environment:)`) share committed session history and config via `FakeACPDebugStore.shared` (keyed by knobs), so `Refresh Conversation` and `Reconnect` replay conversation history through `session/load`. Ephemeral pre-launch probes (`makeClient(environment:ephemeral: true)` via `ACPClient.makeProbeClient()`) and direct test clients (`makeClient(knobs:seededSessions:)`) stay isolated with no shared store.
+- `FakeACPServer.swift` — pure value-type ACP v1 protocol engine (`mutating func handle(line:) -> [String]` plus `nextStreamedLine()` for paced streaming) with counter-based IDs (`sess_fake_1`, `call_fake_1`, `req_fake_1`), deterministic `title` (from the first prompt when unset) and `updatedAt` timestamps, strict state checks, stateful config mutations (`gemini-4-neon`, `gemini-4-carbon`, `gemini-helium`, `gemini-4-hydrogen`; thought levels `low`, `medium`, `high`, `xhigh`), `session/list` (standardized `cwd` filtering, newest-first sorting, optional pagination), and `session/load` history replay.
+- `FakeACPBackend.swift` — bridges `ACPClient(writeLine:)` onto `FakeACPServer` with asynchronous `@MainActor` delivery so `ACPClient.request` always registers its continuation before any response arrives. Environment-driven Debug clients (`makeClient(environment:)`) share committed session history, titles, timestamps, and config via `FakeACPDebugStore.shared` (keyed by knobs), so `Resume…`, `Refresh Conversation`, and `Reconnect` list and replay conversations offline through `session/list` and `session/load`. Ephemeral pre-launch probes (`makeClient(environment:ephemeral: true)` via `ACPClient.makeProbeClient()`) and direct test clients (`makeClient(knobs:seededSessions:)`) stay isolated with no shared store.
 
 Two `#if DEBUG` hooks wire it in:
 - `ACPClient.makeDefaultClient()` checks `debugClientFactory?() ?? FakeACPBackend.makeClient() ?? ACPClient()`, and `ACPClient.makeProbeClient()` checks `debugClientFactory?() ?? FakeACPBackend.makeClient(ephemeral: true) ?? ACPClient()`.
@@ -160,6 +209,7 @@ Select with `PLUME_ACP_FAKE=<scenario>` (`1` is an alias for `default`; an unkno
 
 - `PLUME_ACP_FAKE=<scenario>` — enables the fake backend and selects a scenario.
 - `PLUME_ACP_FAKE_DELAY_MS=<ms>` — overrides per-frame streaming delay (defaults to `150` for `slow`, `0` for all other scenarios).
+- `PLUME_ACP_FAKE_CONNECT_DELAY_MS=<ms>` — delays the reply to `initialize`, so a chat stays connecting that long.
 - `PLUME_ACP_FAKE_FAIL=<method>[,<method>...]` — forces JSON-RPC `-32000` errors on the named method(s), e.g. `initialize`, `session/new`, `session/prompt`, `session/set_config_option`.
 
 ### Launch command

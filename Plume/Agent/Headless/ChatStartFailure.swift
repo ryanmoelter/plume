@@ -159,6 +159,9 @@ nonisolated struct ChatStartFailure: Equatable {
     /// already says everything.
     let detail: String?
     let remedy: Remedy
+    /// Whether to offer a new chat beside `remedy`, for a conversation that
+    /// may never reopen.
+    var offersNewChat = false
 
     /// Nil when the session is healthy or stopped cleanly: only a nonzero
     /// exit with something to say is worth interrupting the empty state for.
@@ -218,6 +221,17 @@ nonisolated struct ChatStartFailure: Equatable {
     /// The CLI's line for a session with no transcript on disk.
     static func isMissingSession(_ error: String) -> Bool {
         error.localizedCaseInsensitiveContains("no conversation found with session ID")
+    }
+
+    /// Whether the agent refused because of the sign-in or the network, which
+    /// a new chat wouldn't get past either. The protocol gives these no code
+    /// of their own, so this goes by the wording.
+    static func isSignInOrConnectionProblem(_ error: String) -> Bool {
+        [
+            "sign in", "sign-in", "signed in", "signed out", "log in", "login", "logged in", "logged out",
+            "authenticat", "unauthorized", "credential", "network", "connection", "offline",
+            "timed out", "timeout", "unreachable",
+        ].contains { error.localizedCaseInsensitiveContains($0) }
     }
 
     /// The shell's own wording, which differs per shell and per locale of

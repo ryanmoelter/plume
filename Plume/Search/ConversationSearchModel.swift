@@ -25,19 +25,44 @@ final class ConversationSearchService {
     /// The tabs to search, read from SwiftData when a search or refresh starts.
     @ObservationIgnored private(set) var snapshot: () -> [ConversationSearchTab] = { [] }
     @ObservationIgnored private var models: [WeakModel] = []
-    @ObservationIgnored private var refreshJob: Task<Void, Never>?
+    @ObservationIgnored private(set) var refreshJob: Task<Void, Never>?
     @ObservationIgnored private var fullRefreshRequested = false
-    @ObservationIgnored private var changedCodexTabs = Set<UUID>()
+    @ObservationIgnored private var changedLiveTabs = Set<UUID>()
     @ObservationIgnored private var observedCodexRevisions: [UUID: UInt64] = [:]
+    @ObservationIgnored private var observedAntigravityRevisions: [UUID: UInt64] = [:]
     @ObservationIgnored private var watchesCodex = false
+    @ObservationIgnored private var watchesAntigravity = false
     @ObservationIgnored private var isInstalled = false
+    @ObservationIgnored private let codexStore: CodexItemStore
+    @ObservationIgnored private let antigravityStore: AntigravityItemStore
+    @ObservationIgnored private let codexHistory: @Sendable (UUID, String) async -> CodexHistoryCache.Snapshot?
+    @ObservationIgnored private let antigravityHistory: @Sendable (UUID, String) async -> AntigravityHistoryCache.Snapshot?
+    @ObservationIgnored private let launchRefreshDelay: Duration
+    @ObservationIgnored private let liveChangeDebounce: Duration
+    @ObservationIgnored private let liveRefreshDelay: Duration
 
     /// Long enough to stay out of launch's way.
     static let launchRefreshDelay = Duration.seconds(3)
     static let focusRefreshDelay = Duration.milliseconds(300)
 
-    init(index: ConversationSearchIndex) {
+    init(
+        index: ConversationSearchIndex,
+        codexStore: CodexItemStore = .shared,
+        antigravityStore: AntigravityItemStore = .shared,
+        codexHistory: @escaping @Sendable (UUID, String) async -> CodexHistoryCache.Snapshot? = CodexRootHistory.read,
+        antigravityHistory: @escaping @Sendable (UUID, String) async -> AntigravityHistoryCache.Snapshot? = AntigravityRootHistory.read,
+        launchRefreshDelay: Duration = ConversationSearchService.launchRefreshDelay,
+        liveChangeDebounce: Duration = .milliseconds(300),
+        liveRefreshDelay: Duration = .seconds(1)
+    ) {
         self.index = index
+        self.codexStore = codexStore
+        self.antigravityStore = antigravityStore
+        self.codexHistory = codexHistory
+        self.antigravityHistory = antigravityHistory
+        self.launchRefreshDelay = launchRefreshDelay
+        self.liveChangeDebounce = liveChangeDebounce
+        self.liveRefreshDelay = liveRefreshDelay
     }
 
     /// Sets where the tabs come from and starts the first refresh. Later
@@ -46,7 +71,7 @@ final class ConversationSearchService {
         guard !isInstalled else { return }
         isInstalled = true
         snapshot = tabs
-        scheduleRefresh(after: Self.launchRefreshDelay)
+        scheduleRefresh(after: launchRefreshDelay)
     }
 
     func register(_ model: ConversationSearchModel) {
@@ -84,18 +109,39 @@ final class ConversationSearchService {
         startRefresh(after: delay)
     }
 
+    func watchLiveStoresWhileSearching() {
+        watchCodexWhileSearching()
+        watchAntigravityWhileSearching()
+    }
+
     func watchCodexWhileSearching() {
         guard !watchesCodex else { return }
         watchesCodex = true
+        let debounce = liveChangeDebounce
         let previous = withObservationTracking {
-            CodexItemStore.shared.contentRevisions
+            codexStore.contentRevisions
         } onChange: { [weak self] in
             Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(300))
+                try? await Task.sleep(for: debounce)
                 self?.codexDidChange()
             }
         }
         observedCodexRevisions = previous
+    }
+
+    func watchAntigravityWhileSearching() {
+        guard !watchesAntigravity else { return }
+        watchesAntigravity = true
+        let debounce = liveChangeDebounce
+        let previous = withObservationTracking {
+            antigravityStore.contentRevisions
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                try? await Task.sleep(for: debounce)
+                self?.antigravityDidChange()
+            }
+        }
+        observedAntigravityRevisions = previous
     }
 
     private func codexDidChange() {
@@ -104,8 +150,18 @@ final class ConversationSearchService {
         let previous = observedCodexRevisions
         watchCodexWhileSearching()
         let current = observedCodexRevisions
-        changedCodexTabs.formUnion(Set(previous.keys).union(current.keys).filter { previous[$0] != current[$0] })
-        if !changedCodexTabs.isEmpty { startRefresh(after: .seconds(1)) }
+        changedLiveTabs.formUnion(Set(previous.keys).union(current.keys).filter { previous[$0] != current[$0] })
+        if !changedLiveTabs.isEmpty { startRefresh(after: liveRefreshDelay) }
+    }
+
+    private func antigravityDidChange() {
+        watchesAntigravity = false
+        guard models.contains(where: { $0.model?.isActive == true }) else { return }
+        let previous = observedAntigravityRevisions
+        watchAntigravityWhileSearching()
+        let current = observedAntigravityRevisions
+        changedLiveTabs.formUnion(Set(previous.keys).union(current.keys).filter { previous[$0] != current[$0] })
+        if !changedLiveTabs.isEmpty { startRefresh(after: liveRefreshDelay) }
     }
 
     private func startRefresh(after delay: Duration) {
@@ -113,13 +169,13 @@ final class ConversationSearchService {
         refreshJob = Task(priority: .utility) { [weak self] in
             try? await Task.sleep(for: delay)
             guard let self, !Task.isCancelled else { return }
-            let changed = changedCodexTabs
+            let changed = changedLiveTabs
             let full = fullRefreshRequested
-            changedCodexTabs.removeAll()
+            changedLiveTabs.removeAll()
             fullRefreshRequested = false
             await refresh(only: full ? nil : changed)
             refreshJob = nil
-            if fullRefreshRequested || !changedCodexTabs.isEmpty {
+            if fullRefreshRequested || !changedLiveTabs.isEmpty {
                 startRefresh(after: Self.focusRefreshDelay)
             }
         }
@@ -129,8 +185,12 @@ final class ConversationSearchService {
     /// pass re-runs the searches showing, so their results arrive as it lands.
     func refresh(only changed: Set<UUID>? = nil) async {
         let all = snapshot().filter(\.indexesMessages)
-        let tabs = changed.map { ids in all.filter { $0.isHeadlessCodex && ids.contains($0.tabID) } } ?? all
+        let tabs = changed.map { ids in
+            all.filter { ($0.isHeadlessCodex || $0.isHeadlessAntigravity) && ids.contains($0.tabID) }
+        } ?? all
         let index = index
+        let codexHistory = codexHistory
+        let antigravityHistory = antigravityHistory
         let known = await index.indexedTabIDs()
         if changed == nil {
             let retained = Set(all.map(\.tabID))
@@ -139,19 +199,27 @@ final class ConversationSearchService {
                 searchesAreStale()
             }
         }
-        let isFirstBuild = tabs.contains { !known.contains($0.tabID) && ($0.transcriptPath != nil || $0.isHeadlessCodex) }
+        let isFirstBuild = tabs.contains {
+            !known.contains($0.tabID) && ($0.transcriptPath != nil || $0.isHeadlessCodex || $0.isHeadlessAntigravity)
+        }
         let live = tabs.filter { !$0.isArchived }
         let archived = tabs.filter(\.isArchived)
         if isFirstBuild { indexing = Progress(done: 0, total: tabs.count) }
         for (pass, priority, offset) in [(live, TaskPriority.utility, 0), (archived, .background, live.count)] {
             let began = ContinuousClock.now
             let stats = await Task.detached(priority: priority) {
-                await ConversationSearchIndexer.refresh(pass, in: index, progress: { done in
-                    guard isFirstBuild else { return }
-                    await MainActor.run { [weak self] in
-                        self?.indexing = Progress(done: offset + done, total: tabs.count)
+                await ConversationSearchIndexer.refresh(
+                    pass,
+                    in: index,
+                    codexHistory: codexHistory,
+                    antigravityHistory: antigravityHistory,
+                    progress: { done in
+                        guard isFirstBuild else { return }
+                        await MainActor.run { [weak self] in
+                            self?.indexing = Progress(done: offset + done, total: tabs.count)
+                        }
                     }
-                })
+                )
             }.value
             let elapsed = ContinuousClock.now - began
             Log.search.info("""
@@ -439,7 +507,7 @@ final class ConversationSearchModel {
             publish(ConversationSearchResults(query: query))
             return
         }
-        service.watchCodexWhileSearching()
+        service.watchLiveStoresWhileSearching()
         let found = await service.index.search(query, tabs: service.snapshot())
         guard searched == generation, query == self.query else { return }
         publish(found)
@@ -477,6 +545,7 @@ extension ConversationSearchTab {
                     showsChat: tab.kind == .agent && tab.transport == .headless,
                     indexesMessages: indexesMessages(tab),
                     isHeadlessCodex: tab.kind == .agent && tab.provider == .codex && tab.transport == .headless,
+                    isHeadlessAntigravity: tab.kind == .agent && tab.provider == .antigravity && tab.transport == .headless,
                     transcriptPath: tab.sessionJSONLPath.flatMap { $0.isEmpty ? nil : $0 },
                     sessionID: tab.agentSessionID.flatMap { $0.isEmpty ? nil : $0 },
                     workingDirectory: tab.workingDirectoryPath
@@ -490,7 +559,7 @@ extension ConversationSearchTab {
         switch tab.provider {
         case .claudeCode: return tab.sessionJSONLPath?.isEmpty == false || tab.agentSessionID?.isEmpty == false
         case .codex: return tab.transport == .headless && tab.agentSessionID?.isEmpty == false
-        case .antigravity: return false
+        case .antigravity: return tab.transport == .headless && tab.agentSessionID?.isEmpty == false
         }
     }
 

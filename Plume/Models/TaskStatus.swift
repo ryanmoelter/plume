@@ -320,7 +320,7 @@ nonisolated enum AgentProviderKind: String, CaseIterable, Sendable, Identifiable
 
     var supportsFork: Bool { self == .claudeCode }
     var supportsDynamicEfforts: Bool { self == .codex || self == .antigravity }
-    var supportsAdditionalDirectories: Bool { self == .claudeCode || self == .codex }
+    var supportsAdditionalDirectories: Bool { self == .claudeCode || self == .codex || self == .antigravity }
     var supportsRemoteControl: Bool { self == .claudeCode || self == .codex }
     var supportsSendNow: Bool { self != .antigravity }
     var supportsChildSessions: Bool { self == .claudeCode || self == .codex || self == .antigravity }

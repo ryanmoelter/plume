@@ -24,11 +24,11 @@ struct ComposerSettings {
         var followsClaudeCode = false
         /// The user's own `model` setting for Claude Code, as written.
         var claudeConfiguredModelID: String?
+        var antigravityMode: AgentPermissionPreset?
 
         /// Reads the app's settings and, through them, the CLI's own.
         @MainActor
-        static func resolved(task: WorkTask?) -> Defaults {
-            let settings = AppSettings.shared
+        static func resolved(task: WorkTask?, settings: AppSettings = .shared) -> Defaults {
             let pinned = settings.defaultClaudeModel.pinnedModel
             let configuredID = pinned == nil ? ClaudeCodeSettingsResolver.configuredModelID() : nil
             return Defaults(
@@ -40,7 +40,8 @@ struct ComposerSettings {
                 effort: settings.defaultEffort,
                 model: pinned ?? configuredID.flatMap(AgentModel.recognizing),
                 followsClaudeCode: pinned == nil,
-                claudeConfiguredModelID: configuredID
+                claudeConfiguredModelID: configuredID,
+                antigravityMode: settings.defaultAntigravityModePreset
             )
         }
     }
@@ -237,6 +238,11 @@ struct ComposerSettings {
             if let raw = tab.permissionModeRaw, !raw.isEmpty {
                 return permissionPresets.first(where: { $0.id == raw })
                     ?? AgentPermissionPreset(id: raw, label: raw)
+            }
+            let hasResumeID = tab.agentSessionID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            if !tab.isChildSession, !hasResumeID, let configured = defaults.antigravityMode {
+                return permissionPresets.first(where: { $0.id == configured.id })
+                    ?? configured
             }
             let catalogDefault = (session as? AntigravitySession)?.catalogStore
                 .defaultMode(for: tab.id, workingDirectory: antigravityWorkingDirectory)

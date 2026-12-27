@@ -17,6 +17,7 @@ struct ResumeSessionSheet: View {
     @State private var query = ""
     @State private var loadError: String?
     @State private var codexLoader = CodexResumableSessions()
+    @State private var antigravityLoader = AntigravityResumableSessions()
 
     private var openSessionIDs: Set<String> {
         Set(tabs.filter { $0.provider == provider }.compactMap { $0.agentSessionID }.filter { !$0.isEmpty })
@@ -41,6 +42,7 @@ struct ResumeSessionSheet: View {
 
             TextField("Search", text: $query)
                 .textFieldStyle(.roundedBorder)
+                .plumeID(AccessibilityID.resumeSessionSearchField, value: query, setValue: { query = $0 })
 
             content
                 .frame(height: 320)
@@ -49,6 +51,7 @@ struct ResumeSessionSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
+                    .plumeID(AccessibilityID.resumeSessionCancelButton, invoke: { dismiss() })
             }
         }
         .padding(20)
@@ -56,7 +59,10 @@ struct ResumeSessionSheet: View {
         .task(id: provider) {
             await load()
         }
-        .onDisappear { codexLoader.stop() }
+        .onDisappear {
+            codexLoader.stop()
+            antigravityLoader.stop()
+        }
     }
 
     private func load() async {
@@ -69,7 +75,7 @@ struct ResumeSessionSheet: View {
             case .codex:
                 sessions = try await codexLoader.load(workingDirectory: workingDirectory, repoPath: repoPath)
             case .antigravity:
-                sessions = []
+                sessions = try await antigravityLoader.load(workingDirectory: workingDirectory, repoPath: repoPath)
             }
         } catch {
             guard !Task.isCancelled else { return }
@@ -86,9 +92,6 @@ struct ResumeSessionSheet: View {
         if sessions?.isEmpty == false {
             return "Every past conversation here is already open in a tab."
         }
-        if provider == .antigravity {
-            return "Browsing past Antigravity conversations is not supported yet."
-        }
         return "No past conversations in this folder."
     }
 
@@ -98,6 +101,7 @@ struct ResumeSessionSheet: View {
             centered {
                 Text(loadError).foregroundStyle(.secondary)
                 Button("Try Again") { Task { await load() } }
+                    .plumeID(AccessibilityID.resumeSessionRetryButton, invoke: { Task { await load() } })
             }
         } else if sessions == nil {
             centered { ProgressView() }
@@ -106,6 +110,7 @@ struct ResumeSessionSheet: View {
                 Text(emptyMessage)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
+                    .plumeID(AccessibilityID.resumeSessionEmptyState, value: emptyMessage)
             }
         } else {
             List(matches) { session in
@@ -116,6 +121,15 @@ struct ResumeSessionSheet: View {
                     row(for: session)
                 }
                 .buttonStyle(.plain)
+                .plumeID(
+                    AccessibilityID.resumeSessionRow,
+                    label: session.displayTitle,
+                    value: session.sessionID,
+                    invoke: {
+                        onSelect(session)
+                        dismiss()
+                    }
+                )
             }
             .listStyle(.inset)
         }

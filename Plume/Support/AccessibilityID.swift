@@ -160,6 +160,7 @@ enum AccessibilityID {
     static let chatStartNewChatButton = "chat-start-new-chat-button"
     static let chatUnsentNotice = "chat-unsent-notice"
     static let chatHeldNotice = "chat-held-notice"
+    static let settingsDefaultAntigravityModePicker = "settings-default-antigravity-mode-picker"
     static let settingsAntigravityAutoCompactField = "settings-antigravity-auto-compact-field"
     static let settingsRemoteControlForNewSessionsPicker = "settings-remote-control-for-new-sessions-picker"
     static let settingsAutoContinuesStoppedRepliesToggle = "settings-auto-continues-stopped-replies-toggle"
@@ -1035,4 +1036,12 @@ enum AccessibilityID {
     static let sidebarSearchMoreRow = "sidebar-search-more-row"
     /// Twin of Edit ▸ Find ▸ Search All Conversations….
     static let searchConversationsInvoke = "search-conversations-invoke"
+
+    // MARK: Resume session sheet
+
+    static let resumeSessionSearchField = "resume-session-search-field"
+    static let resumeSessionRow = "resume-session-row"
+    static let resumeSessionEmptyState = "resume-session-empty-state"
+    static let resumeSessionRetryButton = "resume-session-retry-button"
+    static let resumeSessionCancelButton = "resume-session-cancel-button"
 }

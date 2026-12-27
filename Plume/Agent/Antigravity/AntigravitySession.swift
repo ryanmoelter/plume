@@ -12,6 +12,9 @@ final class AntigravitySession: AgentSession {
     let itemStore: AntigravityItemStore
     let catalogStore: AntigravityCatalogStore
     let subagentStore: AntigravitySubagentStore
+    let backgroundTaskTracker: AntigravityBackgroundTaskTracker
+    private let statusEngine: StatusEngine
+    private let backgroundTasks: BackgroundTaskTracker
     let brainBaseDirectory: URL
 
     nonisolated static var defaultBrainBaseDirectory: URL {
@@ -24,9 +27,12 @@ final class AntigravitySession: AgentSession {
     var processIdentifier: Int32? { client.processIdentifier }
 
     private(set) var sessionID: String?
+    private(set) var turnProgress: CodexTurnProgress?
     private(set) var isReady = false
     private(set) var isLoadingHistory = false
-    private(set) var isWorking = false
+    private(set) var isWorking = false {
+        didSet { if !isWorking { turnProgress = nil } }
+    }
     private(set) var workingSince: Date?
     private(set) var hasExited = false
     private(set) var exitStatus: Int32?
@@ -88,8 +94,30 @@ final class AntigravitySession: AgentSession {
     private(set) var supportsImages = false
     private(set) var agentCapabilities = ACPRPC.AgentCapabilities()
 
+    /// The working directory and `--add-dir` paths this session launched with.
+    private(set) var launchDirectory: String?
+    private(set) var launchAdditionalDirectories: [String] = []
+    /// True while a restart waits for the session to go idle, and after one
+    /// failed to launch, until a later idle moment retries it.
+    private(set) var isRestartPending = false
+    private(set) var hasFailedRestart = false
+    /// True from a restart stopping this process until the new one replaces
+    /// this session. Messages sent meanwhile queue for the new process.
+    private(set) var isRestarting = false
+    private(set) var restartRefusal: HeadlessRestart.Refusal?
+    @ObservationIgnored private var pendingRestart: (() -> Bool)?
+    @ObservationIgnored private var isObservingForRestart = false
+
+    /// While true, failing to reopen the conversation ends this session with
+    /// an error rather than opening a new conversation in its place.
+    private var keepsConversation = false
+    /// Whether nothing has been sent in the open conversation yet, here or
+    /// before a relaunch.
+    private(set) var isConversationUnused = false
+    @ObservationIgnored private var onConversationUsed: (() -> Void)?
+    private var wasRefusedReopening = false
+
     private var hasStartedHandshake = false
-    private var activeWorkingDirectory: String?
     private var hasUserSubmitted = false
     private var queuePaused = false
     private var sendsQueueAsOneTurn = false
@@ -131,6 +159,9 @@ final class AntigravitySession: AgentSession {
         itemStore: AntigravityItemStore = .shared,
         catalogStore: AntigravityCatalogStore = .shared,
         subagentStore: AntigravitySubagentStore = .shared,
+        backgroundTaskTracker: AntigravityBackgroundTaskTracker = .shared,
+        statusEngine: StatusEngine = .shared,
+        backgroundTasks: BackgroundTaskTracker = .shared,
         brainBaseDirectory: URL = AntigravitySession.defaultBrainBaseDirectory
     ) {
         let resolvedClient = client ?? ACPClient.makeDefaultClient()
@@ -140,6 +171,9 @@ final class AntigravitySession: AgentSession {
         self.itemStore = itemStore
         self.catalogStore = catalogStore
         self.subagentStore = subagentStore
+        self.backgroundTaskTracker = backgroundTaskTracker
+        self.statusEngine = statusEngine
+        self.backgroundTasks = backgroundTasks
         self.brainBaseDirectory = brainBaseDirectory
         self.availableModels = catalogStore.models(for: tabID)
         self.availableEfforts = catalogStore.efforts(for: tabID)
@@ -165,13 +199,23 @@ final class AntigravitySession: AgentSession {
         model: AgentModel? = nil,
         modeID: String? = nil,
         effort: AgentEffort? = nil,
+        additionalDirectories: [String] = [],
         cliTabID: UUID? = nil,
-        onSessionID: @escaping (String) -> Void = { _ in }
+        keepsConversation: Bool = false,
+        onSessionID: @escaping (String) -> Void = { _ in },
+        onConversationUsed: (() -> Void)? = nil
     ) {
         guard !hasStartedHandshake else { return }
         hasStartedHandshake = true
+        self.onConversationUsed = onConversationUsed
+        self.keepsConversation = keepsConversation
         let normalizedDirectory = workingDirectory.isEmpty ? nil : workingDirectory
-        activeWorkingDirectory = normalizedDirectory
+        launchDirectory = normalizedDirectory
+        let resolvedAdditionalDirectories = AdditionalDirectories.list(
+            additionalDirectories,
+            excluding: normalizedDirectory
+        )
+        launchAdditionalDirectories = resolvedAdditionalDirectories
         availableModels = catalogStore.models(for: tabID, workingDirectory: normalizedDirectory)
         availableEfforts = catalogStore.efforts(for: tabID, workingDirectory: normalizedDirectory)
         availableModes = catalogStore.modes(for: tabID, workingDirectory: normalizedDirectory)
@@ -195,7 +239,8 @@ final class AntigravitySession: AgentSession {
         do {
             try client.start(
                 workingDirectory: workingDirectory,
-                environment: ACPCommand.environment(taskID: taskID, tabID: cliTabID ?? tabID, isSubagent: cliTabID.map { $0 != tabID } ?? false)
+                environment: ACPCommand.environment(taskID: taskID, tabID: cliTabID ?? tabID, isSubagent: cliTabID.map { $0 != tabID } ?? false),
+                additionalDirectories: resolvedAdditionalDirectories
             )
         } catch {
             Log.agent.error("Antigravity launch failed: \(error.localizedDescription, privacy: .public)")
@@ -204,7 +249,7 @@ final class AntigravitySession: AgentSession {
             hasExited = true
             isLoadingHistory = false
             isWorking = false
-            StatusEngine.shared.setStatus(.error, taskID: taskID, tabID: tabID, notifiable: hasUserSubmitted)
+            statusEngine.setStatus(.error, taskID: taskID, tabID: tabID, notifiable: hasUserSubmitted)
             return
         }
 
@@ -280,7 +325,11 @@ final class AntigravitySession: AgentSession {
             guard !hasExited, !Task.isCancelled else { return }
 
             sessionID = resolvedID
+            isConversationUnused = isFreshSession || !keepsConversation
             onSessionID(resolvedID)
+            if latestPlanFilePath == nil, let restoredPlanPath = itemStore.planFilePath(forTab: tabID) {
+                latestPlanFilePath = restoredPlanPath
+            }
             scheduleBrainPlanDiscoveryIfNeeded(for: resolvedID)
 
             if !workingDirectory.isEmpty {
@@ -338,8 +387,10 @@ final class AntigravitySession: AgentSession {
 
             guard !hasExited, !Task.isCancelled else { return }
             isReady = true
-            if !isWorking && queue.isEmpty {
-                StatusEngine.shared.setStatus(.awaitingReply, taskID: taskID, tabID: tabID)
+            if firePendingRestartIfIdle() { return }
+            if !isWorking && (queue.isEmpty || queuePaused) {
+                workingSince = nil
+                statusEngine.setStatus(.awaitingReply, taskID: taskID, tabID: tabID)
             }
             flushQueue()
         } catch is CancellationError {
@@ -354,14 +405,17 @@ final class AntigravitySession: AgentSession {
                 exitStatus: exitStatus,
                 provider: .antigravity
             )
+            startFailure?.offersNewChat = wasRefusedReopening && !ChatStartFailure.isSignInOrConnectionProblem(message)
             mcpServer?.cancelAllCalls()
             stopMCPBridge()
+            backgroundTaskTracker.connectionClosed(tabID: tabID)
+            clearPendingRestart()
             isWorking = false
             workingSince = nil
             isReady = false
             hasExited = true
             returnUndeliveredHostMessages(includeQueue: true)
-            StatusEngine.shared.setStatus(.error, taskID: taskID, tabID: tabID, notifiable: hasUserSubmitted)
+            statusEngine.setStatus(.error, taskID: taskID, tabID: tabID, notifiable: hasUserSubmitted)
             client.stop()
         }
     }
@@ -373,11 +427,15 @@ final class AntigravitySession: AgentSession {
         mcpServers: [JSONValue],
         eagerMcpServers: [String]
     ) async throws -> (sessionID: String, result: JSONValue, isFreshSession: Bool) {
+        let rpcAdditionalDirectories = capabilities.supportsAdditionalDirectories
+            ? launchAdditionalDirectories
+            : []
         let trimmedResume = resumeSessionID?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let resumeID = trimmedResume, !resumeID.isEmpty {
             if capabilities.loadSession {
                 itemStore.beginReplay(tabID: tabID)
                 subagentStore.beginReplay(tabID: tabID)
+                backgroundTaskTracker.beginReplay(tabID: tabID)
                 do {
                     let result = try await client.request(
                         "session/load",
@@ -385,34 +443,38 @@ final class AntigravitySession: AgentSession {
                             sessionID: resumeID,
                             cwd: workingDirectory,
                             mcpServers: mcpServers,
+                            additionalDirectories: rpcAdditionalDirectories,
                             eagerMcpServers: eagerMcpServers
                         )
                     )
                     guard !hasExited, !Task.isCancelled else {
                         itemStore.restoreReplay(tabID: tabID)
                         subagentStore.restoreReplay(tabID: tabID)
+                        backgroundTaskTracker.restoreReplay(tabID: tabID)
                         throw CancellationError()
                     }
+                    let resolvedID = result["sessionId"]?.stringValue ?? resumeID
+                    itemStore.bind(tabID: tabID, sessionID: resolvedID)
                     itemStore.commitReplay(tabID: tabID)
                     itemStore.finishAssistantTurn(tabID: tabID)
+                    itemStore.historyHydrated(tabID: tabID)
                     subagentStore.commitReplay(tabID: tabID)
-                    let resolvedID = result["sessionId"]?.stringValue ?? resumeID
+                    backgroundTaskTracker.commitReplay(tabID: tabID)
                     return (resolvedID, result, false)
                 } catch let failure as ACPClient.Failure {
-                    if case .server = failure {
-                        itemStore.discardReplayAndClear(tabID: tabID)
-                        subagentStore.discardReplayAndClear(tabID: tabID)
-                        latestPlanMarkdown = nil
-                        latestPlanFilePath = nil
-                        Log.agent.error("Antigravity session/load failed (\(failure.localizedDescription, privacy: .public)); falling back to session/new")
-                    } else {
-                        itemStore.restoreReplay(tabID: tabID)
-                        subagentStore.restoreReplay(tabID: tabID)
+                    itemStore.restoreReplay(tabID: tabID)
+                    subagentStore.restoreReplay(tabID: tabID)
+                    backgroundTaskTracker.restoreReplay(tabID: tabID)
+                    guard case .server = failure else { throw failure }
+                    guard !keepsConversation else {
+                        wasRefusedReopening = true
                         throw failure
                     }
+                    Log.agent.error("Antigravity session/load failed (\(failure.localizedDescription, privacy: .public)); falling back to session/new")
                 } catch {
                     itemStore.restoreReplay(tabID: tabID)
                     subagentStore.restoreReplay(tabID: tabID)
+                    backgroundTaskTracker.restoreReplay(tabID: tabID)
                     throw error
                 }
             } else if capabilities.supportsResume {
@@ -423,24 +485,29 @@ final class AntigravitySession: AgentSession {
                             sessionID: resumeID,
                             cwd: workingDirectory,
                             mcpServers: mcpServers,
+                            additionalDirectories: rpcAdditionalDirectories,
                             eagerMcpServers: eagerMcpServers
                         )
                     )
                     let resolvedID = result["sessionId"]?.stringValue ?? resumeID
+                    itemStore.bind(tabID: tabID, sessionID: resolvedID)
+                    await itemStore.restore(tabID: tabID, sessionID: resolvedID)
+                    guard !hasExited, !Task.isCancelled else {
+                        throw CancellationError()
+                    }
+                    itemStore.historyHydrated(tabID: tabID)
                     return (resolvedID, result, false)
                 } catch let failure as ACPClient.Failure {
                     guard case .server = failure else { throw failure }
-                    itemStore.discardReplayAndClear(tabID: tabID)
-                    subagentStore.discardReplayAndClear(tabID: tabID)
-                    latestPlanMarkdown = nil
-                    latestPlanFilePath = nil
+                    guard !keepsConversation else {
+                        wasRefusedReopening = true
+                        throw failure
+                    }
                     Log.agent.error("Antigravity session/resume failed (\(failure.localizedDescription, privacy: .public)); falling back to session/new")
                 }
-            } else {
-                itemStore.discardReplayAndClear(tabID: tabID)
-                subagentStore.discardReplayAndClear(tabID: tabID)
-                latestPlanMarkdown = nil
-                latestPlanFilePath = nil
+            } else if keepsConversation {
+                wasRefusedReopening = true
+                throw SessionFailure.cannotReopenConversation
             }
         }
 
@@ -453,17 +520,30 @@ final class AntigravitySession: AgentSession {
             params: ACPRPC.sessionNewParams(
                 cwd: workingDirectory,
                 mcpServers: mcpServers,
+                additionalDirectories: rpcAdditionalDirectories,
                 systemPromptAppend: combinedPrompt.isEmpty ? nil : combinedPrompt,
                 eagerMcpServers: eagerMcpServers
             )
         )
+        guard !hasExited, !Task.isCancelled else { throw CancellationError() }
         guard let newID = result["sessionId"]?.stringValue, !newID.isEmpty else {
             throw SessionFailure.missingSessionID
         }
+        if trimmedResume?.isEmpty == false {
+            itemStore.discardReplayAndClear(tabID: tabID)
+            subagentStore.discardReplayAndClear(tabID: tabID)
+            backgroundTaskTracker.discardReplayAndClear(tabID: tabID)
+            latestPlanMarkdown = nil
+            latestPlanFilePath = nil
+        }
+        itemStore.bind(tabID: tabID, sessionID: newID)
+        itemStore.historyHydrated(tabID: tabID)
         return (newID, result, true)
     }
 
     func stop() {
+        clearPendingRestart()
+        restartRefusal = nil
         handshakeTask?.cancel()
         handshakeTask = nil
         activePromptTask?.cancel()
@@ -476,12 +556,17 @@ final class AntigravitySession: AgentSession {
         stopMCPBridge()
 
         cancelPendingPermissions()
+        turnProgress = nil
         latestPlanMarkdown = nil
         latestPlanFilePath = nil
         itemStore.restoreReplay(tabID: tabID)
         itemStore.finishAssistantTurn(tabID: tabID)
+        Task { [itemStore, tabID] in
+            await itemStore.flush(tabID: tabID)
+        }
         subagentStore.restoreReplay(tabID: tabID)
         subagentStore.connectionClosed(tabID: tabID)
+        backgroundTaskTracker.connectionClosed(tabID: tabID)
 
         isReady = false
         isLoadingHistory = false
@@ -499,6 +584,132 @@ final class AntigravitySession: AgentSession {
         activeHostsDelivered = false
         turnBaselineMessageIDs = []
         client.stop()
+    }
+
+    /// Stops the process for a restart. The caller waits on the returned
+    /// process's exit before resuming, so the two never overlap on the same
+    /// conversation.
+    ///
+    /// The session stays live (`hasExited == false`) until the new one replaces
+    /// it, so messages submitted in the gap queue here and transfer across.
+    func stopForRestart() -> AgentProcess? {
+        isRestarting = true
+        clearPendingRestart()
+        restartRefusal = nil
+        handshakeTask?.cancel()
+        handshakeTask = nil
+        activePromptTask?.cancel()
+        activePromptTask = nil
+        brainPlanDiscoveryTask?.cancel()
+        brainPlanDiscoveryTask = nil
+        promptSequence += 1
+
+        mcpServer?.cancelAllCalls()
+        stopMCPBridge()
+
+        cancelPendingPermissions()
+        itemStore.restoreReplay(tabID: tabID)
+        itemStore.finishAssistantTurn(tabID: tabID)
+        subagentStore.restoreReplay(tabID: tabID)
+        subagentStore.connectionClosed(tabID: tabID)
+        backgroundTaskTracker.connectionClosed(tabID: tabID)
+
+        if !activeHostsDelivered {
+            let undelivered = activePreamble + activeHosts
+            if !undelivered.isEmpty {
+                queue.insert(QueuedMessage(parts: undelivered.map(QueuedMessage.Part.host)), at: 0)
+            }
+        }
+        activeHosts = []
+        activePreamble = []
+        activeHostsDelivered = false
+        turnBaselineMessageIDs = []
+
+        isReady = false
+        isLoadingHistory = false
+        isWorking = false
+        workingSince = nil
+        hasPendingPlanFeedback = false
+        desiredModel = nil
+        desiredModeID = nil
+        desiredEffort = nil
+        return client.stop()
+    }
+
+    // MARK: - Restart When Idle
+
+    var restartBlockers: [HeadlessSession.RestartBlocker] {
+        var blockers: [HeadlessSession.RestartBlocker] = []
+        if isWorking || (hasStartedHandshake && !isReady && !hasExited) { blockers.append(.turn) }
+        if statusEngine.hasWorkingSubagents(tabID: tabID) { blockers.append(.subagents) }
+        if !backgroundTasks.inFlight(tabID: tabID).isEmpty { blockers.append(.backgroundTasks) }
+        return blockers
+    }
+
+    var isBusy: Bool { !restartBlockers.isEmpty }
+
+    /// Runs `restart` as soon as the session is idle. A waiting restart
+    /// never holds a message back: one sent meanwhile goes to this process,
+    /// unless it queues behind a turn, whose end hands the queue to the new
+    /// process.
+    func restartWhenIdle(_ restart: @escaping () -> Bool) {
+        pendingRestart = restart
+        isRestartPending = true
+        hasFailedRestart = false
+        firePendingRestartIfIdle()
+    }
+
+    /// Anything still queued goes to this process, since no restart will
+    /// carry it over now.
+    func cancelPendingRestart() {
+        clearPendingRestart()
+        if !isWorking, !hasExited, !isRestarting {
+            flushQueue()
+        }
+    }
+
+    func refuseRestart(_ refusal: HeadlessRestart.Refusal) {
+        restartRefusal = refusal
+    }
+
+    func dismissRestartRefusal() {
+        restartRefusal = nil
+    }
+
+    private func clearPendingRestart() {
+        pendingRestart = nil
+        isRestartPending = false
+        hasFailedRestart = false
+    }
+
+    /// Whatever the old process's state makes busy — a turn ending, a
+    /// subagent finishing, the background task list emptying — re-runs this
+    /// through observation, so no single event has to remember to.
+    ///
+    /// A restart that fails to launch stays pending, and the next time the
+    /// session goes busy and idle again retries it.
+    @discardableResult
+    private func firePendingRestartIfIdle() -> Bool {
+        guard let restart = pendingRestart else { return false }
+        if !isBusy {
+            if restart() {
+                clearPendingRestart()
+                return true
+            }
+            hasFailedRestart = true
+        }
+        guard !isObservingForRestart else { return false }
+        isObservingForRestart = true
+        withObservationTracking {
+            _ = isBusy
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                isObservingForRestart = false
+                firePendingRestartIfIdle()
+            }
+        }
+        return false
     }
 
     // MARK: - Submitting & Queue
@@ -523,8 +734,13 @@ final class AntigravitySession: AgentSession {
             hasUserSubmitted = true
         }
 
-        guard isReady, !isWorking, !hasExited, let sessionID else {
-            queue.append(message)
+        guard isReady, !isWorking, !isRestarting, !hasExited, let sessionID else {
+            if queuePaused, !isWorking, !hasExited {
+                queuePaused = false
+                queue.insert(message, at: 0)
+            } else {
+                queue.append(message)
+            }
             if hasPendingParentBrief, workingSince == nil { workingSince = .now }
             return .queued
         }
@@ -536,6 +752,13 @@ final class AntigravitySession: AgentSession {
 
     func requeue(_ messages: [QueuedMessage]) {
         queue.append(contentsOf: messages)
+    }
+
+    /// Whether the queue waits, and whether it goes out as one turn, outlive
+    /// the process a restart replaces.
+    func inheritQueueState(from previous: AntigravitySession) {
+        queuePaused = previous.queuePaused
+        sendsQueueAsOneTurn = previous.sendsQueueAsOneTurn
     }
 
     @discardableResult
@@ -613,10 +836,17 @@ final class AntigravitySession: AgentSession {
         turnBaselineMessageIDs = Set((itemStore.transcript(forTab: tabID)?.messages ?? []).map(\.id))
         let writtenHosts = turn.preamble + turn.hosts
 
+        if isConversationUnused {
+            isConversationUnused = false
+            onConversationUsed?()
+        }
+
         lastError = nil
+        turnProgress = nil
+        restartRefusal = nil
         isWorking = true
         if workingSince == nil { workingSince = .now }
-        StatusEngine.shared.setStatus(.working, taskID: taskID, tabID: tabID)
+        statusEngine.setStatus(.working, taskID: taskID, tabID: tabID)
 
         var promptBlocks = ACPRPC.promptBlocks(from: turn.wire, supportsImages: supportsImages)
         if promptBlocks.isEmpty {
@@ -651,14 +881,17 @@ final class AntigravitySession: AgentSession {
     private func finishPrompt(result: JSONValue) {
         activePromptTask = nil
         let response = ACPRPC.PromptResponse(json: result)
-        if let total = response.totalTokens ?? response.inputTokens {
-            contextUsedTokens = total
-        }
+        // PromptResponse.usage sums tokens across every LLM call in the turn
+        // rather than reporting current context window occupancy; context fill
+        // comes exclusively from `usage_update` notifications.
         if let cost = response.costUSD {
             sessionCostUSD = cost
         }
 
         itemStore.finishAssistantTurn(tabID: tabID)
+        Task { [itemStore, tabID] in
+            await itemStore.flush(tabID: tabID)
+        }
         isWorking = false
         workingSince = nil
         cancelPendingPermissions()
@@ -679,9 +912,13 @@ final class AntigravitySession: AgentSession {
                 askedTurnFollows: false,
                 replyID: reply.id
             )
-            StatusEngine.shared.setStatus(.awaitingReply, taskID: taskID, tabID: tabID)
+            statusEngine.setStatus(.awaitingReply, taskID: taskID, tabID: tabID)
             queuePaused = false
             hasPendingPlanFeedback = false
+            if firePendingRestartIfIdle() {
+                onTurnFinished?(outcome)
+                return
+            }
             flushQueue()
         case "cancelled":
             outcome = takeTurnOutcome(
@@ -691,14 +928,22 @@ final class AntigravitySession: AgentSession {
                 askedTurnFollows: askedTurnFollows,
                 replyID: reply.id
             )
-            StatusEngine.shared.setStatus(.interrupted, taskID: taskID, tabID: tabID)
+            statusEngine.setStatus(.interrupted, taskID: taskID, tabID: tabID)
             if sendsQueueAsOneTurn || hasPendingPlanFeedback {
                 hasPendingPlanFeedback = false
                 queuePaused = false
+                if firePendingRestartIfIdle() {
+                    onTurnFinished?(outcome)
+                    return
+                }
                 flushQueue()
             } else {
                 queuePaused = true
                 returnUnaskedMessages()
+                if firePendingRestartIfIdle() {
+                    onTurnFinished?(outcome)
+                    return
+                }
             }
         case "error":
             let errorText = response.errorMessage ?? "Antigravity stopped with an error."
@@ -712,7 +957,8 @@ final class AntigravitySession: AgentSession {
             )
             queuePaused = true
             sendsQueueAsOneTurn = false
-            StatusEngine.shared.setStatus(.error, taskID: taskID, tabID: tabID, notifiable: hasUserSubmitted)
+            statusEngine.setStatus(.error, taskID: taskID, tabID: tabID, notifiable: hasUserSubmitted)
+            _ = firePendingRestartIfIdle()
         default:
             outcome = takeTurnOutcome(
                 text: reply.text,
@@ -723,7 +969,8 @@ final class AntigravitySession: AgentSession {
             )
             queuePaused = true
             sendsQueueAsOneTurn = false
-            StatusEngine.shared.setStatus(.awaitingReply, taskID: taskID, tabID: tabID)
+            statusEngine.setStatus(.awaitingReply, taskID: taskID, tabID: tabID)
+            _ = firePendingRestartIfIdle()
         }
         onTurnFinished?(outcome)
     }
@@ -731,6 +978,9 @@ final class AntigravitySession: AgentSession {
     private func failPrompt(error: Error) {
         activePromptTask = nil
         itemStore.finishAssistantTurn(tabID: tabID)
+        Task { [itemStore, tabID] in
+            await itemStore.flush(tabID: tabID)
+        }
         isWorking = false
         workingSince = nil
         cancelPendingPermissions()
@@ -742,25 +992,23 @@ final class AntigravitySession: AgentSession {
         let text: String?
         if isCancellation {
             text = reply.text
-            StatusEngine.shared.setStatus(.interrupted, taskID: taskID, tabID: tabID)
+            statusEngine.setStatus(.interrupted, taskID: taskID, tabID: tabID)
             returnUnaskedMessages()
         } else {
             let message = errorMessage(error)
             lastError = message
             text = message
-            StatusEngine.shared.setStatus(.error, taskID: taskID, tabID: tabID, notifiable: hasUserSubmitted)
+            statusEngine.setStatus(.error, taskID: taskID, tabID: tabID, notifiable: hasUserSubmitted)
         }
-
+        let undelivered: [HostMessage]
+        let outcome: AgentTurnOutcome
         if !activeHostsDelivered {
-            let undelivered = activePreamble + activeHosts
+            undelivered = activePreamble + activeHosts
             activePreamble = []
             activeHosts = []
             activeHostsDelivered = false
             turnBaselineMessageIDs = []
-            if !undelivered.isEmpty {
-                onHostMessagesReturned?(undelivered, .undelivered)
-            }
-            onTurnFinished?(AgentTurnOutcome(
+            outcome = AgentTurnOutcome(
                 text: text,
                 isError: !isCancellation,
                 wasInterrupted: isCancellation,
@@ -769,17 +1017,21 @@ final class AntigravitySession: AgentSession {
                 exitedMidTurn: false,
                 askedTurnFollows: false,
                 replyID: isCancellation ? reply.id : nil
-            ))
-            return
+            )
+        } else {
+            undelivered = []
+            outcome = takeTurnOutcome(
+                text: text,
+                isError: !isCancellation,
+                wasInterrupted: isCancellation,
+                askedTurnFollows: false,
+                replyID: isCancellation ? reply.id : nil
+            )
         }
-
-        let outcome = takeTurnOutcome(
-            text: text,
-            isError: !isCancellation,
-            wasInterrupted: isCancellation,
-            askedTurnFollows: false,
-            replyID: isCancellation ? reply.id : nil
-        )
+        _ = firePendingRestartIfIdle()
+        if !undelivered.isEmpty {
+            onHostMessagesReturned?(undelivered, .undelivered)
+        }
         onTurnFinished?(outcome)
     }
 
@@ -789,7 +1041,7 @@ final class AntigravitySession: AgentSession {
             hasPendingPlanFeedback = false
             return
         }
-        guard isReady, !queuePaused, !hasExited, !isWorking, let sessionID else {
+        guard isReady, !queuePaused, !hasExited, !isWorking, !isRestarting, let sessionID else {
             return
         }
         hasPendingPlanFeedback = false
@@ -988,7 +1240,7 @@ final class AntigravitySession: AgentSession {
     ) {
         catalogStore.replace(
             tabID: tabID,
-            workingDirectory: activeWorkingDirectory,
+            workingDirectory: launchDirectory,
             configuration: configuration,
             capturesDefaults: capturesDefaults
         )
@@ -1243,7 +1495,7 @@ final class AntigravitySession: AgentSession {
         guard !hasExited else { return }
         let status = HeadlessSession.attentionStatus(for: pendingPermissions)
             ?? (isWorking ? .working : .awaitingReply)
-        StatusEngine.shared.setStatus(status, taskID: taskID, tabID: tabID)
+        statusEngine.setStatus(status, taskID: taskID, tabID: tabID)
     }
 
     // MARK: - Incoming Notifications & Requests
@@ -1263,10 +1515,28 @@ final class AntigravitySession: AgentSession {
 
         switch updateKind {
         case "agent_message_chunk",
-             "agent_thought_chunk",
-             "user_message_chunk",
-             "plan":
+             "agent_thought_chunk":
             itemStore.applySessionUpdate(tabID: tabID, update: update)
+
+        case "plan":
+            itemStore.applySessionUpdate(tabID: tabID, update: update)
+            if isWorking && !isLoadingHistory {
+                let progress = CodexTurnProgress(acpEntries: update["entries"]?.arrayValue ?? [])
+                turnProgress = progress.steps.isEmpty ? nil : progress
+            }
+
+        case "user_message_chunk":
+            itemStore.applySessionUpdate(tabID: tabID, update: update)
+            let messageText = AntigravityBackgroundTaskTracker.extractText(from: update["content"] ?? update["text"])
+            if !messageText.isEmpty {
+                backgroundTaskTracker.receiveMessageText(tabID: tabID, text: messageText)
+            }
+
+        case "system_message_chunk":
+            let messageText = AntigravityBackgroundTaskTracker.extractText(from: update["content"] ?? update["text"])
+            if !messageText.isEmpty {
+                backgroundTaskTracker.receiveMessageText(tabID: tabID, text: messageText)
+            }
 
         case "tool_call",
              "tool_call_update":
@@ -1276,6 +1546,7 @@ final class AntigravitySession: AgentSession {
                 latestPlanFilePath = detectedPlanPath
             }
             subagentStore.receiveToolCall(tabID: tabID, update: update)
+            backgroundTaskTracker.receiveToolCall(tabID: tabID, update: update)
 
         case "available_commands_update":
             let commands = (update["availableCommands"]?.arrayValue ?? []).compactMap { entry -> SlashCommand? in
@@ -1307,8 +1578,7 @@ final class AntigravitySession: AgentSession {
 
         case "usage_update":
             if let used = update["used"]?.intValue
-                ?? update["contextUsedTokens"]?.intValue
-                ?? update["totalTokens"]?.intValue {
+                ?? update["contextUsedTokens"]?.intValue {
                 contextUsedTokens = used
             }
             if let size = update["size"]?.intValue
@@ -1503,16 +1773,22 @@ final class AntigravitySession: AgentSession {
         let wasWorking = isWorking
         itemStore.restoreReplay(tabID: tabID)
         itemStore.finishAssistantTurn(tabID: tabID)
+        Task { [itemStore, tabID] in
+            await itemStore.flush(tabID: tabID)
+        }
         subagentStore.restoreReplay(tabID: tabID)
         subagentStore.connectionClosed(tabID: tabID)
+        backgroundTaskTracker.connectionClosed(tabID: tabID)
         pendingPermissions.removeAll()
         permissionRequestIDs.removeAll()
         permissionOptionsByID.removeAll()
         elicitationRequests.removeAll()
         isLoadingHistory = false
 
+        clearPendingRestart()
         hasExited = true
         exitStatus = status
+        turnProgress = nil
         isWorking = false
         workingSince = nil
         isReady = false
@@ -1553,7 +1829,7 @@ final class AntigravitySession: AgentSession {
             midTurnOutcome = nil
         }
         returnUndeliveredHostMessages(includeQueue: true)
-        StatusEngine.shared.setStatus(.error, taskID: taskID, tabID: tabID, notifiable: hasUserSubmitted)
+        statusEngine.setStatus(.error, taskID: taskID, tabID: tabID, notifiable: hasUserSubmitted)
         if let midTurnOutcome {
             onTurnFinished?(midTurnOutcome)
         }
@@ -1779,11 +2055,14 @@ final class AntigravitySession: AgentSession {
 
     private enum SessionFailure: LocalizedError {
         case missingSessionID
+        case cannotReopenConversation
 
         var errorDescription: String? {
             switch self {
             case .missingSessionID:
                 return "Antigravity did not return a session ID."
+            case .cannotReopenConversation:
+                return "This version of Antigravity cannot reopen a conversation."
             }
         }
     }

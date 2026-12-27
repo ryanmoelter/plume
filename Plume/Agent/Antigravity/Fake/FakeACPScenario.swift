@@ -41,10 +41,13 @@ nonisolated enum FakeACPScenario: String, CaseIterable, Identifiable, Sendable {
 nonisolated struct FakeACPKnobs: Equatable, Hashable, Sendable {
     static let scenarioKey = "PLUME_ACP_FAKE"
     static let delayKey = "PLUME_ACP_FAKE_DELAY_MS"
+    static let connectDelayKey = "PLUME_ACP_FAKE_CONNECT_DELAY_MS"
     static let failKey = "PLUME_ACP_FAKE_FAIL"
 
     var scenario: FakeACPScenario
     var delayMS: Int
+    /// How long `initialize` waits for its reply.
+    var connectDelayMS = 0
     /// ACP JSON-RPC method names that should fail with `-32000`
     /// (e.g. `"initialize"`, `"session/new"`, `"session/prompt"`, `"session/set_config_option"`).
     var failingMethods: Set<String>
@@ -88,12 +91,14 @@ nonisolated struct FakeACPKnobs: Equatable, Hashable, Sendable {
                 .filter { !$0.isEmpty }
         )
 
-        return FakeACPKnobs(
+        var knobs = FakeACPKnobs(
             scenario: scenario,
             delayMS: explicitDelay,
             failingMethods: failing,
             unknownScenarioName: unknownName
         )
+        knobs.connectDelayMS = max(0, environment[connectDelayKey].flatMap(Int.init) ?? 0)
+        return knobs
     }
 }
 #endif
