@@ -376,7 +376,7 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         else { return .init(lines: [], spans: []) }
         let origin = textView.textContainerOrigin
         let documentStart = layoutManager.documentRange.location
-        let startLocation = layoutManager.textLayoutFragment(for: CGPoint(x: 0, y: max(0, rect.minY - origin.y)))?
+        let startLocation = layoutManager.liveFragment(at: CGPoint(x: 0, y: max(0, rect.minY - origin.y)))?
             .rangeInElement.location ?? documentStart
         var lines: [ComposerChipTransition.LineGeometry] = []
         var fragments: [(line: NSTextLineFragment, x: CGFloat)] = []

@@ -148,7 +148,7 @@ class MarkdownTextCoordinator: NSObject, NSTextViewDelegate {
         let documentEnd = layoutManager.documentRange.endLocation
         guard let markdown = textView as? MarkdownTextView, !markdown.laysOutWholeText else { return documentEnd }
         let bottom = CGPoint(x: 0, y: markdown.visibleLayoutRect.maxY)
-        return layoutManager.textLayoutFragment(for: bottom)?.rangeInElement.endLocation ?? documentEnd
+        return layoutManager.liveFragment(at: bottom)?.rangeInElement.endLocation ?? documentEnd
     }
 
     private let titleFitter = ComposerReferenceTitleFitter()

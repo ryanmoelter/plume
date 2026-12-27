@@ -158,6 +158,38 @@ struct ComposerHostedTypingTests {
         #expect(harness.draft.planModeToggleCount == 0)
     }
 
+    /// At this height the view ends in the space just below the text.
+    @Test func outdentingAParentKeepsEveryBullet() throws {
+        let frame = NSRect(x: 0, y: 0, width: 400, height: 98)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = ScrollableComposerTextView(frame: frame)
+        window.contentView = host
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+        let coordinator = MarkdownComposerTextView.Coordinator(
+            text: .constant(""), isFocused: .constant(true), onSend: {}, placeholder: "", onTextChange: { _ in }
+        )
+        let view = host.composerTextView
+        view.delegate = coordinator
+        view.composerCoordinator = coordinator
+        coordinator.textView = view
+        coordinator.host = host
+        window.makeFirstResponder(view)
+        coordinator.apply(text: "- one\n  - two\n    - three\n    - four\n- five", fontSize: 13, to: view, caret: 10)
+        window.layoutIfNeeded()
+        window.displayIfNeeded()
+
+        view.insertBacktab(nil)
+        window.layoutIfNeeded()
+
+        #expect(view.string == "- one\n- two\n  - three\n  - four\n- five")
+        let metrics = try #require(view.markdownMetrics)
+        #expect(ComposerDecorations.rects(in: view, metrics: metrics, visibleRect: view.visibleRect).bullets.count == 5)
+    }
+
     @Test func shiftTabTogglesPlanModeInPlainText() async throws {
         let harness = try await Self.makeHarness()
         defer { harness.close() }
