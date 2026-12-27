@@ -405,7 +405,8 @@ final class AntigravitySession: AgentSession {
                 exitStatus: exitStatus,
                 provider: .antigravity
             )
-            startFailure?.offersNewChat = wasRefusedReopening && !ChatStartFailure.isSignInOrConnectionProblem(message)
+            startFailure?.offersNewChat = wasRefusedReopening
+                && !ChatStartFailure.isSignInOrConnectionProblem(message, code: (error as? ACPClient.Failure)?.serverCode)
             mcpServer?.cancelAllCalls()
             stopMCPBridge()
             backgroundTaskTracker.connectionClosed(tabID: tabID)

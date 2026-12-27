@@ -224,14 +224,80 @@ nonisolated struct ChatStartFailure: Equatable {
     }
 
     /// Whether the agent refused because of the sign-in or the network, which
-    /// a new chat wouldn't get past either. The protocol gives these no code
-    /// of their own, so this goes by the wording.
-    static func isSignInOrConnectionProblem(_ error: String) -> Bool {
-        [
-            "sign in", "sign-in", "signed in", "signed out", "log in", "login", "logged in", "logged out",
-            "authenticat", "unauthorized", "credential", "network", "connection", "offline",
-            "timed out", "timeout", "unreachable",
-        ].contains { error.localizedCaseInsensitiveContains($0) }
+    /// a new chat wouldn't get past either. ACP has a code for a missing
+    /// conversation and one for a missing sign-in, though an agent may send the
+    /// second for either. Anything else goes by the wording.
+    static func isSignInOrConnectionProblem(_ error: String, code: Int? = nil) -> Bool {
+        if code == ACPRPC.ErrorCode.resourceNotFound { return false }
+        let wording = agentWording(in: error)
+        if wording.contains(signInOrConnectionWording) { return true }
+        return code == ACPRPC.ErrorCode.authenticationRequired && !wording.contains(lostConversationWording)
+    }
+
+    /// The error in lowercase without the paths and quoted names in it, which
+    /// can hold any word. A JSON error is read for its message and codes.
+    private static func agentWording(in error: String) -> String {
+        jsonMessage(in: error)
+            .replacing("\u{2019}", with: "'")
+            .replacing("_", with: " ")
+            .lowercased()
+            .replacing(/"([^"]*)"|`([^`]*)`/) { match in
+                let quoted = match.1 ?? match.2 ?? ""
+                return quoted.hasPrefix("agy ") ? " \(quoted) " : " "
+            }
+            .replacing(/\S*\/\S*/) { match in
+                let words = match.0.split(separator: "/", omittingEmptySubsequences: false)
+                return words.allSatisfy(connectionWords.contains) ? words.joined(separator: " ") : " "
+            }
+    }
+
+    /// Words written with a slash between them, as in "network/connection".
+    private static let connectionWords: Set<Substring> = ["network", "connection", "internet", "sign-in", "login", "auth"]
+
+    private static func jsonMessage(in error: String) -> String {
+        guard let start = error.firstIndex(of: "{"), let end = error.lastIndex(of: "}"), start < end,
+              let json = try? JSONDecoder().decode(JSONValue.self, from: Data(error[start...end].utf8))
+        else { return error }
+        var parts = [String(error[..<start]), String(error[error.index(after: end)...])]
+        func read(_ value: JSONValue) {
+            if let items = value.arrayValue { return items.forEach(read) }
+            for key in ["message", "status", "reason", "detail", "error", "code"] {
+                guard let field = value[key] else { continue }
+                if let text = field.stringValue {
+                    parts.append(text)
+                } else if let number = field.intValue {
+                    parts.append("code \(number)")
+                } else {
+                    read(field)
+                }
+            }
+        }
+        read(json)
+        return parts.joined(separator: " . ")
+    }
+
+    private static var signInOrConnectionWording: Regex<Substring> {
+        #/
+            \b(?:
+                sign(?:ed)?[\ \-](?:in|into|out) | log(?:ged)?[\ \-](?:in|into|out)
+                | login\ (?:(?:has|is|was)\ )?(?:required|expired|failed|again|to|needed)
+                | (?:please|must|(?:need|have)\ to)\ login | agy\ (?:auth|login)
+                | (?:re\-?|un)?authenticat\w* | unauthori[sz]ed | credentials? | (?:code|status|http|error)[\ :]+401
+                | (?:access|auth|oauth|bearer|refresh|id)\ token
+                | token\ (?:has\ |is\ |was\ )?(?:expired|revoked) | (?:expired|revoked)\ token
+                | (?:network|connection)(?:error|failed|failure|refused|reset|closed|timeout)?
+                | offline | timed\ out | timeout(?:error)? | unreachable
+            )\b
+        /#
+    }
+
+    private static var lostConversationWording: Regex<Substring> {
+        #/
+            \b(?:conversation|session|chat|thread)\b .{0,80}?
+                \b(?:not\ (?:be\ )?found|(?:doesn't|does\ not|no\ longer)\ exists?)\b
+            | \b(?:no|unknown|(?:couldn't|could\ not|can't|cannot|unable\ to)\ find)\ (?:\S+\ ){0,2}?
+                (?:conversation|session|chat|thread)\b
+        /#
     }
 
     /// The shell's own wording, which differs per shell and per locale of

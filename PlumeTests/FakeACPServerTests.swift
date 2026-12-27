@@ -324,7 +324,7 @@ struct FakeACPServerTests {
             #expect(try decodeResult(try #require(lines.last))["stopReason"] == .string("end_turn"))
         }
 
-        // error scenario default -> -32000 on session/prompt
+        // error scenario default -> -32603 on session/prompt
         do {
             var server = FakeACPServer(scenario: .error)
             _ = server.handle(line: requestLine(id: 1, method: "initialize", params: ACPRPC.initializeParams()))
@@ -334,7 +334,7 @@ struct FakeACPServerTests {
                 prompt: [.object(["type": .string("text"), "text": .string("Boom")])]
             )))
             let err = try decodeError(lines[0])
-            #expect(err.code == -32000)
+            #expect(err.code == -32603)
         }
 
         // slow scenario with step-by-step streaming and mid-stream cancel
@@ -936,7 +936,7 @@ struct FakeACPServerTests {
         ))[0]))
         #expect(allSessions.sessions.map(\.sessionID) == [firstID, otherID, secondID])
 
-        // PLUME_ACP_FAKE_FAIL=session/list returns a JSON-RPC -32000 error.
+        // PLUME_ACP_FAKE_FAIL=session/list returns a JSON-RPC -32603 error.
         let failKnobs = try #require(FakeACPKnobs.fromEnvironment([
             "PLUME_ACP_FAKE": "default",
             "PLUME_ACP_FAKE_FAIL": "session/list"
@@ -948,7 +948,7 @@ struct FakeACPServerTests {
             method: "session/list",
             params: ACPRPC.sessionListParams(cwd: "/tmp/repo-a")
         ))[0])
-        #expect(err.code == -32000)
+        #expect(err.code == -32603)
         #expect(err.message.contains("session/list"))
     }
 

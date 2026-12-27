@@ -242,7 +242,7 @@ nonisolated struct FakeACPServer: Sendable {
         }
 
         if knobs.failingMethods.contains(method) {
-            return [encodeError(id: id, code: -32000, message: "Simulated ACP failure for \(method)")]
+            return [encodeError(id: id, code: knobs.failureCode, message: "Simulated ACP failure for \(method)")]
         }
 
         switch method {
@@ -276,7 +276,7 @@ nonisolated struct FakeACPServer: Sendable {
             )]
         }
         if knobs.failingMethods.contains("initialize") {
-            return [encodeError(id: id, code: -32000, message: "Simulated ACP failure for initialize")]
+            return [encodeError(id: id, code: knobs.failureCode, message: "Simulated ACP failure for initialize")]
         }
 
         isInitialized = true
@@ -537,7 +537,7 @@ nonisolated struct FakeACPServer: Sendable {
         }
 
         if knobs.scenario == .error && knobs.failingMethods.isEmpty {
-            return [encodeError(id: id, code: -32000, message: "Simulated ACP prompt failure")]
+            return [encodeError(id: id, code: knobs.failureCode, message: "Simulated ACP prompt failure")]
         }
 
         let userText = Self.extractPromptText(from: params["prompt"])

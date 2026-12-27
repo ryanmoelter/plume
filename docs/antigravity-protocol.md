@@ -33,7 +33,8 @@ Envelope handling lives in `ACPRPC` and `ACPClient` (`Plume/Agent/Antigravity/`)
    - With no `resumeSessionID`: calls `session/new` with `{cwd, mcpServers: [], additionalDirectories?}` and `_meta.antigravity.systemPrompt.append` populated from `ACPCommand.systemPromptAppend()` when Plume's bundled formatting rule exists.
    - If `session/load` or `session/resume` fails, or the agent supports neither, Plume never replaces a conversation that has had a turn. The chat keeps its history, session ID and queued messages and shows the start failure, on a cold launch, a Reconnect and a restart alike (`keepsConversation`). Reconnect tries the same conversation again.
    - A conversation Plume opened and has sent nothing to may never have been saved by the agent, so a server error there falls back to `session/new` and the queued messages go to the new conversation. `TaskTab.unusedAgentSessionID` names such a conversation and persists across a relaunch. The first prompt clears it. A conversation from the resume picker is never unused. `discardReplayAndClear` drops the old one's cache only once `session/new` succeeds and the session is still running.
-   - When the agent refuses the reload, the failure also offers Start New Chat beside Reconnect (`ChatStartFailure.offersNewChat`). It closes the dead session, drops the history and puts the queued messages back in the composer. An error that reads like a sign-in or connection problem offers only Reconnect, since a new chat would fail the same way.
+   - When the agent refuses the reload, the failure also offers Start New Chat beside Reconnect (`ChatStartFailure.offersNewChat`). It closes the dead session, drops the history and puts the queued messages back in the composer.
+   - A sign-in or connection problem offers only Reconnect, since a new chat would fail the same way. `-32002` is always a missing conversation (`ACPRPC.ErrorCode`). `-32000` is a missing sign-in unless the wording names a lost conversation. Any other code goes by the wording: a JSON error's message and codes, without paths and quoted names. Which codes the real `agy` sends here is unverified.
    - `additionalDirectories` is included on `session/new`, `session/load`, and `session/resume` only when `agentCapabilities.supportsAdditionalDirectories` is `true` and the normalized list (excluding `cwd`) is non-empty.
 3. Configuration hydration — parses `configOptions` (falling back to legacy `modes` / `models`), applies any launch-requested model, mode, or effort, marks `isReady = true`, and flushes queued messages.
 
@@ -202,7 +203,7 @@ Select with `PLUME_ACP_FAKE=<scenario>` (`1` is an alias for `default`; an unkno
 | `plan_approval` | Emits an `ExitPlanMode` tool call + `session/request_permission` carrying inline plan markdown (`allow_once` / `reject_once`), pauses until approved/rejected/cancelled, and echoes the chosen outcome in the reply. |
 | `tools-and-diffs` | Emits `plan` entries, `read`, `execute`, and `edit` (with `FileDiff`) tool calls, completes the plan, and sends a final summary reply. |
 | `subagents` | Emits an `invoke_subagent` tool call + completion update (`conversationId: "fake-subagent-1"`), a `run_workflow` tool call (`Scan` and `Verify` phases) + completion update, and a final assistant summary reply. |
-| `error` | Fails `session/prompt` with `-32000` by default, or fails whichever method(s) `PLUME_ACP_FAKE_FAIL` names. |
+| `error` | Fails `session/prompt` with `-32603` by default, or fails whichever method(s) `PLUME_ACP_FAKE_FAIL` names. |
 | `slow` | Streams thought + 5 incremental chunks with a default 150 ms per-frame delay so `session/cancel` interruption can be exercised deterministically. |
 
 ### Environment knobs
@@ -210,7 +211,8 @@ Select with `PLUME_ACP_FAKE=<scenario>` (`1` is an alias for `default`; an unkno
 - `PLUME_ACP_FAKE=<scenario>` — enables the fake backend and selects a scenario.
 - `PLUME_ACP_FAKE_DELAY_MS=<ms>` — overrides per-frame streaming delay (defaults to `150` for `slow`, `0` for all other scenarios).
 - `PLUME_ACP_FAKE_CONNECT_DELAY_MS=<ms>` — delays the reply to `initialize`, so a chat stays connecting that long.
-- `PLUME_ACP_FAKE_FAIL=<method>[,<method>...]` — forces JSON-RPC `-32000` errors on the named method(s), e.g. `initialize`, `session/new`, `session/prompt`, `session/set_config_option`.
+- `PLUME_ACP_FAKE_FAIL=<method>[,<method>...]` — forces JSON-RPC errors on the named method(s), e.g. `initialize`, `session/new`, `session/load`, `session/prompt`, `session/set_config_option`.
+- `PLUME_ACP_FAKE_FAIL_CODE=<code>` — the code those errors carry, `-32603` (internal error) by default. `-32000` is a missing sign-in and `-32002` a missing conversation.
 
 ### Launch command
 
@@ -231,4 +233,4 @@ Add `--env PLUME_ACP_FAKE_DELAY_MS=100` or `--env PLUME_ACP_FAKE_FAIL=session/pr
 
 ### Error message provenance
 
-The fake enforces JSON-RPC 2.0 / ACP v1 error codes (`-32601` Method not found, `-32602` Invalid params, `-32002` Not initialized, `-32000` server error). Exact human-readable error strings (`"Not initialized"`, `"Unknown session"`, `"Turn already in progress"`, `"Invalid config option"`, `"Simulated ACP prompt failure"`) are **approximations** until captured from a live `agy acp` binary.
+The fake enforces JSON-RPC 2.0 / ACP v1 error codes (`-32601` Method not found, `-32602` Invalid params, `-32603` Internal error, `-32002` Not initialized, `-32000` Turn already in progress). Exact human-readable error strings (`"Not initialized"`, `"Unknown session"`, `"Turn already in progress"`, `"Invalid config option"`, `"Simulated ACP prompt failure"`) are **approximations** until captured from a live `agy acp` binary.

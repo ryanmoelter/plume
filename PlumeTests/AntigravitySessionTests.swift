@@ -3920,6 +3920,21 @@ struct AntigravitySessionTests {
         #expect(DraftStore.shared.draft(forTab: restart.tab.id) == "Held message")
     }
 
+    @Test func aRefusalForAMissingSignInOffersOnlyReconnect() async throws {
+        var knobs = FakeACPKnobs()
+        knobs.failureCode = ACPRPC.ErrorCode.authenticationRequired
+        let restart = try ReopenedTab(knobs: knobs, failingMethods: ["session/load"])
+        defer { restart.cleanUp() }
+        try await waitUntil { restart.session.isReady }
+        restart.session.submit(text: "Saved")
+        try await waitUntil { !restart.session.isWorking }
+
+        restart.launchAgain()
+        try await waitUntil { restart.hasSettled }
+        #expect(restart.current?.startFailure?.remedy == .retry)
+        #expect(restart.current?.startFailure?.offersNewChat == false)
+    }
+
     @Test func folderAddedWhileConnectingStillSendsTheFirstMessage() async throws {
         let restart = try ReopenedTab(knobs: FakeACPKnobs(scenario: .slow), failingMethods: ["session/load"])
         defer { restart.cleanUp() }
