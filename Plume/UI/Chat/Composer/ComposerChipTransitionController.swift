@@ -70,10 +70,16 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
     private(set) var coveredAtCapture: [Bool] = []
     #endif
 
+    #if DEBUG
     /// Stands in for the system's Reduce Motion setting in a test.
     var reducesMotionOverride: Bool?
+    #endif
+
     private var reducesMotion: Bool {
-        reducesMotionOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        #if DEBUG
+        if let reducesMotionOverride { return reducesMotionOverride }
+        #endif
+        return NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 
     var isEnabled: Bool {
