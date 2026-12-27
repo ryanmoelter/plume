@@ -382,6 +382,39 @@ struct ControlInputTests {
         #expect(!blocks.ranInsideTheClick)
     }
 
+    @Test func aClickSeesAMouseUpThatATrackingLoopTakes() async throws {
+        let view = TrackingView(frame: CGRect(x: 0, y: 0, width: 200, height: 100))
+        let window = makeWindow(content: view, size: view.frame.size)
+        defer { window.close() }
+        try await Task.sleep(for: .milliseconds(100))
+
+        let sawMouseUp = await SyntheticClick.perform(at: CGPoint(x: 100, y: 50), in: window)
+
+        #expect(view.tookMouseUp)
+        #expect(sawMouseUp)
+    }
+
+    private final class TrackingView: NSView {
+        var tookMouseUp = false
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        /// The queue is the whole app's, so a test running beside this one
+        /// can have its mouse-up there, which goes back once ours arrives.
+        override func mouseDown(with event: NSEvent) {
+            var others: [NSEvent] = []
+            defer { others.forEach { NSApp.postEvent($0, atStart: false) } }
+            let deadline = Date(timeIntervalSinceNow: 5)
+            while let next = window?.nextEvent(matching: .leftMouseUp, until: deadline, inMode: .eventTracking, dequeue: true) {
+                if next.windowNumber == window?.windowNumber {
+                    tookMouseUp = true
+                    return
+                }
+                others.append(next)
+            }
+        }
+    }
+
     @Test func aLiveResizeBracketsEverySize() async throws {
         let probe = LiveResizeProbe(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
         probe.autoresizingMask = [.width, .height]
