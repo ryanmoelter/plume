@@ -195,13 +195,12 @@ private struct SidebarTintPicker: View {
     let plumeLabel: String
 
     @Environment(\.theme) private var theme
+    /// Keeps the extended wheel until the popover closes, so picking another
+    /// color doesn't rearrange it under the pointer.
+    @State private var openedExtended = false
 
     private var extended: Bool {
-        theme.colors.usesExtendedPalette || selection?.isExtended == true
-    }
-
-    private var swatchSize: CGFloat {
-        extended ? PaletteSwatchGrid.compactSwatchSize : PaletteSwatchGrid.swatchSize
+        theme.colors.usesExtendedPalette || openedExtended || selection?.isExtended == true
     }
 
     var body: some View {
@@ -209,53 +208,58 @@ private struct SidebarTintPicker: View {
             Text("Color")
                 .font(.subheadline.weight(.semibold))
                 .emphasis(.secondary)
-            HStack(spacing: 14) {
-                CaptionedSwatch(inherited == nil ? "None" : "Group color") {
-                    PaletteSwatch(
-                        color: inherited.flatMap(theme.colors.color(for:)),
-                        ringColor: .primary,
-                        isSelected: selection == nil,
-                        help: inherited == nil ? "No color" : "The group's color",
-                        plumeID: AccessibilityID.sidebarTintSwatch,
-                        plumeLabel: "\(plumeLabel) none",
-                        size: swatchSize,
-                        select: { selection = nil }
-                    ) {
-                        if inherited == nil {
-                            Rectangle()
-                                .fill(.secondary)
-                                .frame(width: 1, height: swatchSize)
-                                .rotationEffect(.degrees(45))
-                        }
+            HStack(spacing: 18) {
+                PaletteWheel(
+                    color: theme.colors.color(for:),
+                    ringColor: .primary,
+                    selection: selection,
+                    extended: extended,
+                    lumNames: theme.colors.isLum,
+                    plumeID: AccessibilityID.sidebarTintSwatch,
+                    plumeLabel: plumeLabel,
+                    onSelect: { selection = $0 }
+                )
+                VStack(alignment: .leading, spacing: 14) {
+                    CaptionedSwatch(inherited == nil ? "None" : "Group color") {
+                        noColorSwatch
+                    }
+                    CaptionedSwatch("Text") {
+                        PaletteSwatch(
+                            color: theme.colors.foreground,
+                            ringColor: .primary,
+                            isSelected: selection == .text,
+                            help: "The theme's text color",
+                            plumeID: AccessibilityID.sidebarTintSwatch,
+                            plumeLabel: "\(plumeLabel) text",
+                            size: SwatchMetrics.compact,
+                            select: { selection = .text }
+                        )
                     }
                 }
-                CaptionedSwatch("Text") {
-                    PaletteSwatch(
-                        color: theme.colors.foreground,
-                        ringColor: .primary,
-                        isSelected: selection == .text,
-                        help: "The theme's text color",
-                        plumeID: AccessibilityID.sidebarTintSwatch,
-                        plumeLabel: "\(plumeLabel) text",
-                        size: swatchSize,
-                        select: { selection = .text }
-                    )
-                }
             }
-            PaletteSwatchGrid(
-                color: theme.colors.color(for:),
-                ringColor: .primary,
-                selection: selection,
-                extended: extended,
-                lumNames: theme.colors.isLum,
-                swatchSize: swatchSize,
-                plumeID: AccessibilityID.sidebarTintSwatch,
-                plumeLabel: plumeLabel,
-                onSelect: { selection = $0 }
-            )
         }
+        .onAppear { openedExtended = selection?.isExtended == true }
     }
 
+    private var noColorSwatch: some View {
+        PaletteSwatch(
+            color: inherited.flatMap(theme.colors.color(for:)),
+            ringColor: .primary,
+            isSelected: selection == nil,
+            help: inherited == nil ? "No color" : "The group's color",
+            plumeID: AccessibilityID.sidebarTintSwatch,
+            plumeLabel: "\(plumeLabel) none",
+            size: SwatchMetrics.compact,
+            select: { selection = nil }
+        ) {
+            if inherited == nil {
+                Rectangle()
+                    .fill(.secondary)
+                    .frame(width: 1, height: SwatchMetrics.compact)
+                    .rotationEffect(.degrees(45))
+            }
+        }
+    }
 }
 
 /// A field for any SF Symbol's name, the recently used custom icons and a grid of popular ones.
