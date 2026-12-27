@@ -145,6 +145,16 @@ final class SyntheticDraggingInfo: NSObject, NSDraggingInfo {
     ) {}
     func resetSpringLoading() {}
 
+    /// SwiftUI reads a `Transferable` payload off the item's data, so the item
+    /// carries both `public.utf8-plain-text` and the legacy string type an
+    /// `NSString` write would produce on its own.
+    static func write(_ text: String, to pasteboard: NSPasteboard) {
+        let item = NSPasteboardItem()
+        item.setData(Data(text.utf8), forType: .init(UTType.utf8PlainText.identifier))
+        item.setString(text, forType: .string)
+        pasteboard.writeObjects([item])
+    }
+
     /// The real drag pasteboard, because a destination may read it by name
     /// rather than through `draggingPasteboard` — `DropInfo` does. It is not
     /// the user's clipboard, so a synthetic drag leaves that alone.

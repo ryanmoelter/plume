@@ -459,18 +459,27 @@ final class ComposerNSTextView: MarkdownTextView {
     /// Claims a drag only when it actually carries images, so a text drag
     /// still lands as an insertion.
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        carriesAttachableImages(sender.draggingPasteboard) ? .copy : super.draggingEntered(sender)
+        if carriesSidebarItem(sender) { return [] }
+        return carriesAttachableImages(sender.draggingPasteboard) ? .copy : super.draggingEntered(sender)
     }
 
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        carriesAttachableImages(sender.draggingPasteboard) ? .copy : super.draggingUpdated(sender)
+        if carriesSidebarItem(sender) { return [] }
+        return carriesAttachableImages(sender.draggingPasteboard) ? .copy : super.draggingUpdated(sender)
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        if carriesSidebarItem(sender) { return false }
         let images = attachableImages(on: sender.draggingPasteboard)
         guard !images.isEmpty else { return super.performDragOperation(sender) }
         onAttachImages?(images)
         return true
+    }
+
+    /// A tab, task or group on its way elsewhere, whose payload is plain text
+    /// `NSTextView` would insert.
+    private func carriesSidebarItem(_ sender: any NSDraggingInfo) -> Bool {
+        sender.draggingPasteboard.string(forType: .string).flatMap(SidebarDragItem.init(payload:)) != nil
     }
 
     override var nestsPastedLinks: Bool { false }

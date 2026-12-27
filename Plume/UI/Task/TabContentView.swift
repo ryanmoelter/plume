@@ -20,7 +20,9 @@ struct TabContentView: View {
     let dividerDrag: SplitDividerDrag?
     @Environment(\.colorScheme) private var colorScheme
 
-    @State private var dropSide: TaskStore.SplitSide?
+    /// The side the drop highlight is on, kept while it fades out.
+    @State private var dropSide = TaskStore.SplitSide.right
+    @State private var showsDropHighlight = false
     @State private var drag = InAppDrag.shared
 
     nonisolated static let coordinateSpace = "tabContent"
@@ -55,28 +57,13 @@ struct TabContentView: View {
                     .frame(height: proxy.size.height)
                     .offset(x: dividerX - SplitDivider.hitWidth / 2)
                 }
-                if let dropSide {
-                    dropHighlight(side: dropSide, size: proxy.size)
-                }
-                // A row dragged from the sidebar opens nothing here, but the
-                // catcher still has to keep it off the terminals.
+                dropHighlight(side: dropSide, size: proxy.size)
+                    .animation(DragMotion.reveal) { $0.opacity(showsDropHighlight ? 1 : 0) }
+                // A terminal takes text drops and would paste the item's
+                // payload, so this area sits above every pane for the length
+                // of any in-app drag, one it refuses included.
                 if drag.item != nil {
-                    SplitDropCatcher(
-                        update: { x in
-                            guard let draggedTab else { return false }
-                            let side = layout.side(forX: x)
-                            let accepts = TaskStore.canOpenInSplit(draggedTab, side: side, in: task)
-                            dropSide = accepts ? side : nil
-                            return accepts
-                        },
-                        exit: { dropSide = nil },
-                        perform: { item, x in
-                            guard case .tab(let id) = item,
-                                  let tab = task.tabs.first(where: { $0.id == id })
-                            else { return }
-                            TaskStore.openInSplit(tab, side: layout.side(forX: x), in: task)
-                        }
-                    )
+                    InAppDropArea(update: previewSplit, exit: clearSplitPreview, drop: dropInSplit)
                     .frame(width: proxy.size.width, height: proxy.size.height)
                 }
             }
@@ -84,13 +71,60 @@ struct TabContentView: View {
         .coordinateSpace(.named(Self.coordinateSpace))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: draggedTab == nil) { _, notDragging in
-            if notDragging { dropSide = nil }
+            if notDragging { showsDropHighlight = false }
         }
     }
 
     private var draggedTab: TaskTab? {
         guard case .tab(let id) = drag.item else { return nil }
         return task.tabs.first { $0.id == id }
+    }
+
+    /// Previews where the tab would show: a new pane beside this one, or the
+    /// end of the strip of the pane under it.
+    private func previewSplit(_ item: SidebarDragItem, at location: CGPoint) -> Bool {
+        let side = layout.side(forX: location.x)
+        guard let draggedTab, TaskStore.canOpenInSplit(draggedTab, side: side, in: task) else {
+            clearSplitPreview()
+            return false
+        }
+        withAnimation(showsDropHighlight ? DragMotion.reflow : nil) { dropSide = side }
+        showsDropHighlight = true
+        guard task.isSplit else {
+            drag.showSplit(of: task.id)
+            return true
+        }
+        let pane = side == .left ? 0 : task.paneCount - 1
+        if pane != draggedTab.paneIndex,
+           let position = TaskStore.landingIndex(of: draggedTab, toPane: pane, at: nil, in: task) {
+            drag.showTabPlacement(TabStripPlacement(taskID: task.id, pane: pane, position: position))
+        } else {
+            clearStripPreview()
+        }
+        return true
+    }
+
+    private func clearSplitPreview() {
+        showsDropHighlight = false
+        drag.showSplit(of: nil)
+        clearStripPreview()
+    }
+
+    private func clearStripPreview() {
+        for pane in 0..<task.paneCount { drag.clearTabPlacement(in: task.id, pane: pane) }
+    }
+
+    private func dropInSplit(_ item: SidebarDragItem, at location: CGPoint, imageCenter: CGPoint?) -> Bool {
+        let side = layout.side(forX: location.x)
+        guard case .tab(let id) = item, let tab = task.tabs.first(where: { $0.id == id }),
+              TaskStore.canOpenInSplit(tab, side: side, in: task)
+        else { return false }
+        showsDropHighlight = false
+        // A new split resizes every chip at once, so only a chip joining an
+        // existing strip fades in.
+        withAnimation(task.isSplit ? DragMotion.reveal : nil) { drag.end() }
+        TaskStore.openInSplit(tab, side: side, in: task)
+        return true
     }
 
     /// Off-screen tabs keep their pane's committed frame, the size they next

@@ -132,20 +132,6 @@ nonisolated struct TabStripGrouping: Equatable {
         return ids[group.range].dropFirst().count { !shownExempt.contains($0) }
     }
 
-    /// The position in the whole pane of the gap before visible chip `gap`,
-    /// or the pane's end past the last chip. A drop never lands among a
-    /// collapsed group's hidden chips.
-    func paneIndex(forVisibleGap gap: Int) -> Int {
-        let visible = visibleIDs
-        guard visible.indices.contains(gap) else { return ids.count }
-        return ids.firstIndex(of: visible[gap]) ?? ids.count
-    }
-
-    /// How many shown chips come before pane position `index`.
-    func visibleGap(forPaneIndex index: Int) -> Int {
-        ids.prefix(max(index, 0)).count { !hidden.contains($0) }
-    }
-
     /// The positions `id` and its group fill, which move as one.
     func block(of id: UUID) -> ClosedRange<Int>? {
         guard let index = ids.firstIndex(of: id) else { return nil }

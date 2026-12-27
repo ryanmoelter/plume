@@ -481,7 +481,7 @@ enum TaskStore {
     }
 
     /// `tab` and the children attached to it, in strip order.
-    private static func subtree(of tab: TaskTab, in tabs: [TaskTab]) -> [TaskTab] {
+    static func subtree(of tab: TaskTab, in tabs: [TaskTab]) -> [TaskTab] {
         guard let block = grouping(of: tabs).block(of: tab.id) else { return [tab] }
         return Array(tabs[block])
     }
@@ -774,25 +774,32 @@ enum TaskStore {
     /// takes focus, and a pane left empty closes; a reorder within one strip
     /// leaves focus alone.
     static func moveTab(_ tab: TaskTab, toPane pane: Int, at position: Int? = nil, in task: WorkTask) {
-        guard !tab.isPinned else { return }
+        guard let (panes, isReorder) = rearranged(task, moving: tab, toPane: pane, at: position) else { return }
+        commit(panes, to: task, focusing: isReorder ? task.selectedTabID : tab.id)
+        if !isReorder { selectTab(tab, in: task) }
+    }
+
+    /// `task`'s panes as `moveTab(_:toPane:at:in:)` would leave them, before
+    /// an emptied pane closes, or nil when it would do nothing.
+    static func panes(of task: WorkTask, moving tab: TaskTab, toPane pane: Int, at position: Int?) -> [[TaskTab]]? {
+        rearranged(task, moving: tab, toPane: pane, at: position)?.panes.map(\.tabs)
+    }
+
+    private static func rearranged(
+        _ task: WorkTask, moving tab: TaskTab, toPane pane: Int, at position: Int?
+    ) -> (panes: [PaneState], isReorder: Bool)? {
         var panes = paneStates(of: task)
         guard panes.indices.contains(pane),
               let source = panes.firstIndex(where: { $0.tabs.contains { $0.id == tab.id } }),
               let move = plannedMove(
                 of: tab, from: panes[source].tabs, to: source == pane ? nil : panes[pane].tabs, at: position
               )
-        else { return }
+        else { return nil }
         let shownBefore = panes[pane].shown
         let moved = take(move.ids, from: &panes[source])
         panes[pane].tabs.insert(contentsOf: moved, at: min(move.gap, panes[pane].tabs.count))
-        if source == pane {
-            panes[pane].shown = shownBefore
-            commit(panes, to: task, focusing: task.selectedTabID)
-            return
-        }
-        panes[pane].shown = tab.id
-        commit(panes, to: task, focusing: tab.id)
-        selectTab(tab, in: task)
+        panes[pane].shown = source == pane ? shownBefore : tab.id
+        return (panes, source == pane)
     }
 
     /// Where dropping `tab` at `position` would put it in `pane`'s strip,
@@ -1351,21 +1358,43 @@ enum TaskStore {
 
     // MARK: - Reorder
 
-    static func move(_ tasks: [WorkTask], from offsets: IndexSet, to destination: Int) {
-        var ordered = tasks.sorted { $0.orderIndex < $1.orderIndex }
-        ordered.move(fromOffsets: offsets, toOffset: destination)
-        reindex(ordered)
+    /// The order the sidebar shows `groups` and `tasks` in, with the groups
+    /// in `opened` open and the one in `folded` closed, whatever their own
+    /// state.
+    static func sidebarOrder(
+        of tasks: [WorkTask],
+        in groups: [TaskGroup],
+        opened: Set<UUID> = [],
+        folded: UUID? = nil
+    ) -> SidebarOrder {
+        let byGroup = Dictionary(grouping: tasks.sorted { $0.orderIndex < $1.orderIndex }) { $0.group?.id }
+        let sections = groups.sorted { $0.orderIndex < $1.orderIndex }.map { group in
+            SidebarOrder.Section(
+                group: group.id,
+                tasks: (byGroup[group.id] ?? []).map(\.id),
+                isOpen: folded != group.id && (group.isExpanded || opened.contains(group.id))
+            )
+        }
+        return SidebarOrder(sections: sections + [SidebarOrder.Section(group: nil, tasks: (byGroup[nil] ?? []).map(\.id))])
+    }
+
+    /// Puts `tasks` and `groups` in `order`, moving a task whose section
+    /// changed into its new group.
+    static func arrange(_ tasks: [WorkTask], in groups: [TaskGroup], as order: SidebarOrder) {
+        let tasksByID = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0) })
+        let groupsByID = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, $0) })
+        for section in order.sections {
+            let group = section.group.flatMap { groupsByID[$0] }
+            let members = section.tasks.compactMap { tasksByID[$0] }
+            for task in members where task.group?.id != group?.id { task.group = group }
+            reindex(members)
+        }
+        reindex(order.sections.compactMap { $0.group.flatMap { groupsByID[$0] } })
     }
 
     static func move(_ task: WorkTask, to group: TaskGroup?, siblings: [WorkTask]) {
         task.group = group
         task.orderIndex = nextIndex(after: siblings.filter { $0.id != task.id })
-    }
-
-    static func moveGroups(_ groups: [TaskGroup], from offsets: IndexSet, to destination: Int) {
-        var ordered = groups.sorted { $0.orderIndex < $1.orderIndex }
-        ordered.move(fromOffsets: offsets, toOffset: destination)
-        reindex(ordered)
     }
 
     // MARK: - Cross-task tab moves

@@ -45,7 +45,11 @@ extension View {
             .padding(.vertical, SidebarMetrics.rowVerticalPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
-                if let tintBar { SidebarTintBar(color: tintBar) }
+                if let tintBar {
+                    SidebarTintBar(color: tintBar)
+                        .id(tintBar)
+                        .transition(.opacity.animation(DragMotion.reveal))
+                }
             }
             .modifier(SidebarSelectionBackground(isSelected: isSelected, tint: washTint, washID: washID))
             .contentShape(.rect)
@@ -71,19 +75,21 @@ private struct SidebarSelectionBackground: ViewModifier {
     let washID: AnyHashable?
 
     func body(content: Content) -> some View {
-        if let washID {
-            content.transformAnchorPreference(key: SidebarWashPreference.self, value: .bounds) { source, row in
-                source = isSelected
-                    ? SidebarWashSource(lines: source.lines, group: source.group, row: row, rowID: washID, tint: tint)
-                    : SidebarWashSource()
-            }
-        } else {
-            content
-                .backgroundPreferenceValue(SidebarWashPreference.self) { source in
+        // One structure for both, so a row changing hands keeps its state.
+        content
+            .backgroundPreferenceValue(SidebarWashPreference.self) { source in
+                if washID == nil {
                     SidebarSelectionFill(isSelected: isSelected, tint: tint, lines: source.lines)
+                        .transition(.identity)
                 }
-                .transformPreference(SidebarWashPreference.self) { $0 = SidebarWashSource() }
-        }
+            }
+            .transformAnchorPreference(key: SidebarWashPreference.self, value: .bounds) { source, row in
+                source = washID.flatMap { washID in
+                    isSelected
+                        ? SidebarWashSource(lines: source.lines, group: source.group, row: row, rowID: washID, tint: tint)
+                        : nil
+                } ?? SidebarWashSource()
+            }
     }
 }
 

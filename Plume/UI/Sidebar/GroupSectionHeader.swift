@@ -2,6 +2,7 @@ import SwiftUI
 
 struct GroupSectionHeader: View {
     @Bindable var group: TaskGroup
+    let isExpanded: Bool
     /// An empty group has no other prompt, so its buttons stay shown.
     let isEmpty: Bool
     let onOpenHome: () -> Void
@@ -23,7 +24,7 @@ struct GroupSectionHeader: View {
                 group.isExpanded.toggle()
             } label: {
                 Image(systemName: "chevron.right")
-                    .rotationEffect(.degrees(group.isExpanded ? 90 : 0))
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
                     .font(.caption.weight(.semibold))
             }
             .buttonStyle(.plain)
