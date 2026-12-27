@@ -303,7 +303,7 @@ final class InAppDrag {
         springing = Task { [weak self, springDelay] in
             try? await Task.sleep(for: springDelay)
             guard !Task.isCancelled, let self, item != nil, sidebarPlacement?.target == .group(group) else { return }
-            withAnimation(DragMotion.reflow) { sprungGroups.insert(group) }
+            withAnimation(DragMotion.reflow) { _ = sprungGroups.insert(group) }
             showSidebarPlacement(SidebarPlacement(slot: .task(group: group, index: 0)))
         }
     }

@@ -108,7 +108,7 @@ struct TabDragPreviewTests {
         let context = container.mainContext
         let task = TaskStore.createTask(in: context, siblings: [])
         let parent = try #require(task.tabs.first)
-        TaskStore.addChildTab(to: task, parent: parent, in: context)
+        _ = TaskStore.addChildTab(to: task, parent: parent, in: context)
         TaskStore.addTab(to: task, kind: .terminal, in: context)
         let elsewhere = TaskStore.addTab(to: task, kind: .terminal, in: context)
         TaskStore.openInSplit(elsewhere, side: .right, in: task)
