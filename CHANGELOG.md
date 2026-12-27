@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.23.0-beta.2 (56)
+
+- Fix a crash when a macOS VM shuts down
+- Update Claude Code, Codex and Antigravity from Plume
+  - Check for updates in the sidebar or Settings > Agents
+- Open image links in a split beside the chat
+  - Turn on for Markdown links too, in Settings > General
+- Reveal any linked file in Finder from its context menu
+- Fold and unfold iPhone Duo simulators
+  - Use the buttons in the simulator's tab, or `plume devices fold` and `plume devices unfold`
+  - Typing into a Duo doesn't work yet
+
 ## 0.23.0-beta.1 (55)
 
 - Save terminal tab output across restarts
