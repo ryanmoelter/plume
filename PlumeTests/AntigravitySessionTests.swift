@@ -3917,7 +3917,90 @@ struct AntigravitySessionTests {
         TaskStore.startNewChat(restart.tab)
         #expect(restart.current == nil)
         #expect(restart.tab.agentSessionID == nil)
-        #expect(DraftStore.shared.draft(forTab: restart.tab.id) == "Held message")
+        // The relaunch cut off the first message's turn, so it goes back too.
+        #expect(DraftStore.shared.draft(forTab: restart.tab.id) == "Before the relaunch\n\nHeld message")
+    }
+
+    @Test(arguments: [-32603, -32002])
+    func startNewChatReturnsAFirstMessageAntigravityNeverSaved(reopenCode: Int) async throws {
+        var knobs = FakeACPKnobs(failingMethods: ["session/prompt"])
+        knobs.failureCode = reopenCode
+        let restart = try ReopenedTab(knobs: knobs, failingMethods: ["session/load"])
+        defer { restart.cleanUp() }
+        try await waitUntil { restart.session.isReady }
+        restart.session.submit(text: "Never saved")
+        try await waitUntil { !restart.session.isWorking }
+
+        restart.launchAgain()
+        try await waitUntil { restart.hasSettled }
+        #expect(restart.current?.startFailure?.offersNewChat == true)
+        restart.current?.submit(text: "Held message")
+
+        TaskStore.startNewChat(restart.tab)
+        #expect(DraftStore.shared.draft(forTab: restart.tab.id) == "Never saved\n\nHeld message")
+    }
+
+    @Test(arguments: [false, true])
+    func aMessageMissingFromAReopenedChatGoesBackToTheComposer(isSaved: Bool) async throws {
+        let restart = try ReopenedTab(knobs: FakeACPKnobs(failingMethods: ["session/prompt"]))
+        defer { restart.cleanUp() }
+        try await waitUntil { restart.session.isReady }
+        restart.session.submit(text: "First message")
+        try await waitUntil { !restart.session.isWorking }
+        let sessionID = try #require(restart.tab.agentSessionID)
+        DraftStore.shared.setDraft("A draft", forTab: restart.tab.id)
+        // As after a relaunch, only the saved copy knows about the message.
+        await AntigravityItemStore.shared.flush(tabID: restart.tab.id)
+        AgentSessionManager.shared.closeSession(for: restart.tab.id)
+        AntigravityItemStore.shared.forget(tabID: restart.tab.id, removeCachedHistory: false)
+        ACPClient.debugClientFactory = {
+            FakeACPBackend.makeClient(knobs: FakeACPKnobs(), seededSessions: [.init(
+                id: sessionID, history: isSaved ? [.init(userText: "First message", assistantText: "")] : []
+            )])
+        }
+
+        restart.launchAgain()
+        try await waitUntil { restart.hasSettled }
+        #expect(restart.current?.startFailure == nil)
+        #expect(restart.shows("First message") == isSaved)
+        #expect(DraftStore.shared.draft(forTab: restart.tab.id) == (isSaved ? "A draft" : "First message\n\nA draft"))
+    }
+
+    @Test(arguments: [false, true])
+    func aStoppedMessageCountsAsAnsweredOnlyAfterSomeOutput(waitsForOutput: Bool) async throws {
+        let (session, store) = makeSession(knobs: FakeACPKnobs(scenario: .slow, delayMS: waitsForOutput ? 40 : 400))
+        defer { cleanup(session) }
+        session.start(workingDirectory: "/tmp/stopped")
+        try await waitUntil { session.isReady }
+        var items: Int { store.transcript(forTab: session.tabID)?.messages.count ?? 0 }
+
+        session.submit(text: "Stop this")
+        if waitsForOutput { try await waitUntil { items > 1 } }
+        // A cancel sent before the prompt itself is ignored.
+        try await waitUntil {
+            session.interrupt()
+            return !session.isWorking
+        }
+
+        #expect(StatusEngine.shared.agentStatus(forTab: session.tabID) == .interrupted)
+        #expect((items > 1) == waitsForOutput)
+        #expect(store.unansweredMessages(forTab: session.tabID) == (waitsForOutput ? [] : [[.text("Stop this")]]))
+    }
+
+    /// A turn answers only what it sent, so an earlier failure stays returnable.
+    @Test func aTurnLeavesAnEarlierFailedMessageUnanswered() async throws {
+        let (session, store) = makeSession(knobs: FakeACPKnobs())
+        defer { cleanup(session) }
+        session.start(workingDirectory: "/tmp/earlier-failure")
+        try await waitUntil { session.isReady }
+        store.recordUserMessage(tabID: session.tabID, blocks: [.text("Failed")], written: [.text("Failed")])
+
+        session.submit(QueuedMessage(parts: [.host(HostMessage(display: [.text("Note")], wire: [.text("Note")]))]))
+        try await waitUntil { !session.isWorking }
+        #expect(store.unansweredMessages(forTab: session.tabID) == [[.text("Failed")]])
+        session.submit(text: "Answered")
+        try await waitUntil { !session.isWorking }
+        #expect(store.unansweredMessages(forTab: session.tabID) == [[.text("Failed")]])
     }
 
     @Test func aRefusalForAMissingSignInOffersOnlyReconnect() async throws {
@@ -3972,6 +4055,17 @@ struct AntigravitySessionTests {
         try await waitUntil { restart.hasSettled }
         #expect(restart.current?.startFailure == nil)
         #expect(restart.current?.effort == expected)
+    }
+
+    @Test func anAnsweredMessageIsNotReturnedByStartNewChat() async throws {
+        let restart = try ReopenedTab(knobs: FakeACPKnobs(), failingMethods: ["session/load"])
+        defer { restart.cleanUp() }
+        try await waitUntil { restart.session.isReady }
+        restart.session.submit(text: "Answered")
+        try await waitUntil { !restart.session.isWorking }
+
+        TaskStore.startNewChat(restart.tab)
+        #expect(DraftStore.shared.draft(forTab: restart.tab.id).isEmpty)
     }
 
     @Test func anEmptyConversationThatReopensStaysUnused() async throws {

@@ -1207,4 +1207,131 @@ struct AntigravityItemStoreTests {
         #expect(store.contentRevisions[tabB] == nil)
         #expect(!tabAViewInvalidated.withLock { $0 })
     }
+
+    /// An unanswered message outlives a relaunch, without a note another
+    /// session put in front of it.
+    @Test func unansweredMessagesSurviveARelaunch() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plume-ag-unanswered-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = AntigravityHistoryCache(directory: directory, debounce: .neverInATest)
+        let tabID = UUID()
+        let store = AntigravityItemStore(cache: cache)
+        store.bind(tabID: tabID, sessionID: "sess")
+        store.recordUserMessage(tabID: tabID, blocks: [.text("A note\n\nMine")], written: [.text("Mine")])
+        await store.flush(tabID: tabID)
+
+        let relaunched = AntigravityItemStore(cache: cache)
+        await relaunched.restore(tabID: tabID, sessionID: "sess")
+        #expect(relaunched.unansweredMessages(forTab: tabID) == [[.text("Mine")]])
+
+        let messageID = try #require(relaunched.latestItemID(forTab: tabID))
+        relaunched.markMessageAnswered(tabID: tabID, id: messageID)
+        #expect(relaunched.unansweredMessages(forTab: tabID).isEmpty)
+    }
+
+    /// Each case is what the tab holds, what the replay holds, and which
+    /// unanswered messages go back. `<` marks a reply, `?` an unanswered
+    /// message and `#` an image.
+    @Test(arguments: [
+        (["go", "<one", "?go"], ["go", "<one"], ["go"]),
+        (["go", "<two", "?go"], ["go", "<one", "go", "<two", "go"], []),
+        (["go", "<two", "?go"], ["go", "<one", "go", "<two"], ["go"]),
+        (["Hi", "<Hello", "?A", "?B"], ["Hi", "<Hello", "A"], ["B"]),
+        (["?Lost"], [], ["Lost"]),
+        (["?yes"], ["yesterday", "<Done"], ["yes"]),
+        (["?A\n\nline", "?B"], ["A line", "B"], []),
+        (["?A", "B", "<Done"], ["A", "B", "<Done"], []),
+        (["?Refactor X", "Refactor X", "<Done"], ["Refactor X", "<Done"], []),
+        (["?Refactor X", "?Refactor X"], ["Refactor X"], []),
+        (["?Refactor X", "?Refactor X"], [], ["Refactor X"]),
+        (["?fix it", "?please fix it"], ["please fix it"], ["fix it"]),
+        (["?fix it", "please fix it", "<Done"], ["please fix it", "<Done"], ["fix it"]),
+        (["continue", "<one", "#", "<two", "?continue"], ["continue", "<one", "#", "<two"], ["continue"]),
+        (["continue", "<one", "#", "<two", "?continue"], ["continue", "<one", "<two"], ["continue"]),
+        (["continue", "<one", "#", "<two", "?continue"], ["continue", "<one", "#", "<two", "continue"], []),
+        (["X", "<Done", "?A"], ["X", "<Done", "A", "<Done"], []),
+    ] as [([String], [String], [String])])
+    func onlyMessagesMissingFromTheReplayAreReturned(tab: [String], replay: [String], missing: [String]) {
+        let store = AntigravityItemStore()
+        let tabID = UUID()
+        func apply(_ line: String) {
+            let isReply = line.hasPrefix("<")
+            store.applySessionUpdate(tabID: tabID, update: .object([
+                "sessionUpdate": .string(isReply ? "agent_message_chunk" : "user_message_chunk"),
+                "content": line == "#"
+                    ? .object(["type": .string("image"), "mimeType": .string("image/png"), "data": .string("abc")])
+                    : .object(["type": .string("text"), "text": .string(isReply ? String(line.dropFirst()) : line)]),
+            ]))
+        }
+        for line in tab {
+            let isUnanswered = line.hasPrefix("?")
+            if line.hasPrefix("<") || line == "#" { apply(line); continue }
+            let blocks: [UserContentBlock] = [.text(isUnanswered ? String(line.dropFirst()) : line)]
+            store.recordUserMessage(tabID: tabID, blocks: blocks, written: isUnanswered ? blocks : nil)
+        }
+
+        store.beginReplay(tabID: tabID)
+        replay.forEach(apply)
+        #expect(store.takeMessagesMissingFromReplay(tabID: tabID) == missing.map { [.text($0)] })
+    }
+
+    /// Notes from other sessions and hidden context reach Antigravity with the
+    /// message, so its copy reads differently from what the chat shows.
+    @Test func aMessageMatchesByWhatWasSentWithIt() {
+        let store = AntigravityItemStore()
+        let tabID = UUID()
+        store.recordUserMessage(
+            tabID: tabID, blocks: [.text("A"), .text("A note"), .text("B")], written: [.text("A"), .text("B")],
+            sent: [.text("Hidden context"), .text("A"), .text("A note"), .text("B")]
+        )
+        store.beginReplay(tabID: tabID)
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("user_message_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("Hidden context\nA\nA note\nB")]),
+        ]))
+        #expect(store.takeMessagesMissingFromReplay(tabID: tabID).isEmpty)
+        store.commitReplay(tabID: tabID)
+        // Still unanswered in the replay, so a later refusal can return it.
+        #expect(store.unansweredMessages(forTab: tabID) == [[.text([UserContentBlock.text("A"), .text("B")].plainText)]])
+    }
+
+    /// Each case is what the message says, which of its two images still have
+    /// data, which images the replay holds, and whether the message is held.
+    @Test(arguments: [
+        ("Look", ["one", "two"], ["one", "two"], true), ("Look", ["one", "two"], ["one"], false),
+        ("Look", ["one", "two"], [], false), ("Look", ["one", ""], ["one"], true), ("Look", ["", ""], [], true),
+        ("", ["one", "two"], ["one", "two"], true), ("", ["one", "two"], ["one"], false),
+        ("", ["one", ""], ["one"], true),
+    ] as [(String, [String], [String], Bool)])
+    func aMessageIsHeldOnlyWithItsImages(text: String, images: [String], replayed: [String], isHeld: Bool) {
+        func image(_ data: String) -> ChatImage { ChatImage(mediaType: "image/png", base64: data) }
+        func entry(_ images: [String], unanswered: Bool) -> AntigravityItemStore.Entry {
+            let blocks = (text.isEmpty ? [] : [AntigravityItemStore.UserBlock.markdown(text)]) + images.map { .image(image($0)) }
+            return .init(id: "user-1", kind: .user(blocks: blocks), isLive: false, unanswered: unanswered ? .init() : nil)
+        }
+        let match = AntigravityReplayMatch(
+            current: [entry(images, unanswered: true)], replayed: [entry(replayed, unanswered: false)]
+        )
+        let returned = (text.isEmpty ? [] : [UserContentBlock.text(text)])
+            + images.filter { !$0.isEmpty }.map { .image(image($0)) }
+        #expect(match.missing == (isHeld ? [] : [returned]))
+        #expect(match.found.isEmpty == !isHeld)
+    }
+
+    /// Antigravity runs two messages it never answered into one.
+    @Test func messagesJoinedInTheReplayStayUnansweredApart() {
+        let store = AntigravityItemStore()
+        let tabID = UUID()
+        for text in ["First", "Second"] {
+            store.recordUserMessage(tabID: tabID, blocks: [.text(text)], written: [.text(text)])
+        }
+        store.beginReplay(tabID: tabID)
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("user_message_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("FirstSecond")]),
+        ]))
+        #expect(store.takeMessagesMissingFromReplay(tabID: tabID).isEmpty)
+        store.commitReplay(tabID: tabID)
+        #expect(store.unansweredMessages(forTab: tabID) == [[.text("First\n\nSecond")]])
+    }
 }

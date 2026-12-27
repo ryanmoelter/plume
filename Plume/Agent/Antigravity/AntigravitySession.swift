@@ -73,6 +73,8 @@ final class AntigravitySession: AgentSession {
     var hasPendingParentBrief: Bool { !hasExited && !isReady && unreadHostMessages.contains(where: \.isFromParent) }
     private var activeHosts: [HostMessage] = []
     private var activePreamble: [HostMessage] = []
+    /// The chat message the last prompt sent, if it shows one.
+    private var activeMessageID: String?
     private var activeHostsDelivered = false
     private var turnBaselineMessageIDs: Set<String> = []
     @ObservationIgnored var onTurnFinished: ((AgentTurnOutcome) -> Void)?
@@ -116,6 +118,9 @@ final class AntigravitySession: AgentSession {
     /// before a relaunch.
     private(set) var isConversationUnused = false
     @ObservationIgnored private var onConversationUsed: (() -> Void)?
+    /// Handed the user's unanswered messages that a reopened chat turned out
+    /// not to hold.
+    @ObservationIgnored private var onMessagesNotSaved: (([[UserContentBlock]]) -> Void)?
     private var wasRefusedReopening = false
 
     private var hasStartedHandshake = false
@@ -212,11 +217,13 @@ final class AntigravitySession: AgentSession {
         keepsConversation: Bool = false,
         replacementSettings: ConversationSettings? = nil,
         onSessionID: @escaping (String) -> Void = { _ in },
-        onConversationUsed: (() -> Void)? = nil
+        onConversationUsed: (() -> Void)? = nil,
+        onMessagesNotSaved: (([[UserContentBlock]]) -> Void)? = nil
     ) {
         guard !hasStartedHandshake else { return }
         hasStartedHandshake = true
         self.onConversationUsed = onConversationUsed
+        self.onMessagesNotSaved = onMessagesNotSaved
         self.keepsConversation = keepsConversation
         self.replacementSettings = replacementSettings
         let normalizedDirectory = workingDirectory.isEmpty ? nil : workingDirectory
@@ -453,6 +460,8 @@ final class AntigravitySession: AgentSession {
         let trimmedResume = resumeSessionID?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let resumeID = trimmedResume, !resumeID.isEmpty {
             if capabilities.loadSession {
+                await itemStore.restoreBeforeReplay(tabID: tabID, sessionID: resumeID)
+                guard !hasExited, !Task.isCancelled else { throw CancellationError() }
                 itemStore.beginReplay(tabID: tabID)
                 subagentStore.beginReplay(tabID: tabID)
                 backgroundTaskTracker.beginReplay(tabID: tabID)
@@ -474,8 +483,10 @@ final class AntigravitySession: AgentSession {
                         throw CancellationError()
                     }
                     let resolvedID = result["sessionId"]?.stringValue ?? resumeID
+                    let notSaved = itemStore.takeMessagesMissingFromReplay(tabID: tabID)
                     itemStore.bind(tabID: tabID, sessionID: resolvedID)
                     itemStore.commitReplay(tabID: tabID)
+                    if !notSaved.isEmpty { onMessagesNotSaved?(notSaved) }
                     itemStore.finishAssistantTurn(tabID: tabID)
                     itemStore.historyHydrated(tabID: tabID)
                     subagentStore.commitReplay(tabID: tabID)
@@ -842,9 +853,9 @@ final class AntigravitySession: AgentSession {
             turn.preamble = [preamble]
         }
         let shown = turn.transcriptBlocks
-        if shown.hasContent {
-            itemStore.recordUserMessage(tabID: tabID, blocks: shown)
-        }
+        activeMessageID = shown.hasContent
+            ? itemStore.recordUserMessage(tabID: tabID, blocks: shown, written: turn.userBlocks, sent: turn.wire)
+            : nil
         if turn.userBlocks != nil {
             recordFallbackTitleIfNeeded(from: turn.display.plainText)
             hasUserSubmitted = true
@@ -918,6 +929,14 @@ final class AntigravitySession: AgentSession {
         AntigravityUsagePoller.shared.turnEnded()
 
         let stopReason = response.stopReason ?? "end_turn"
+        if let activeMessageID {
+            let isAnswered = switch stopReason {
+            case "error": false
+            case "cancelled": itemStore.hasOutput(afterMessage: activeMessageID, forTab: tabID)
+            default: true
+            }
+            if isAnswered { itemStore.markMessageAnswered(tabID: tabID, id: activeMessageID) }
+        }
         let reply = lastAssistantReplySinceTurnStart()
         let askedTurnFollows = stopReason == "cancelled"
             && (sendsQueueAsOneTurn || hasPendingPlanFeedback)

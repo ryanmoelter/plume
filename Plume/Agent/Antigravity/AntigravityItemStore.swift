@@ -47,10 +47,57 @@ final class AntigravityItemStore {
         let id: String
         var kind: EntryKind
         var isLive: Bool
+        /// Set on a message the user wrote until a turn answers it.
+        /// Antigravity may not have saved it.
+        var unanswered: Unanswered? = nil
+        /// A user message's text as Antigravity got it, when the chat shows
+        /// something else.
+        var sentText: String? = nil
 
         func normalizedForCache() -> Entry {
-            Entry(id: id, kind: kind, isLive: false)
+            var entry = self
+            entry.isLive = false
+            return entry
         }
+
+        /// What the user wrote here, if nothing answered it. An image the
+        /// history cache had no room for is left out.
+        var unansweredBlocks: [UserContentBlock]? {
+            guard let unanswered, case .user(let blocks) = kind else { return nil }
+            let shown = blocks.compactMap { block -> UserContentBlock? in
+                switch block {
+                case .markdown(let text): .text(text)
+                case .image(let image): image.isNotSaved ? nil : .image(image)
+                }
+            }
+            guard let text = unanswered.text else { return shown }
+            return (text.isEmpty ? [] : [.text(text)]) + shown.images.map { .image($0) }
+        }
+
+        /// Without its image data, for a snapshot with no room for it. Nil
+        /// when it has none.
+        var withoutImageData: Entry? {
+            func emptied(_ image: ChatImage) -> ChatImage { ChatImage(mediaType: image.mediaType, base64: "") }
+            var entry = self
+            switch kind {
+            case .user(let blocks):
+                entry.kind = .user(blocks: blocks.map { block in
+                    if case .image(let image) = block { .image(emptied(image)) } else { block }
+                })
+            case .assistantText(let text, let images):
+                entry.kind = .assistantText(text: text, images: images.map(emptied))
+            case .thought, .toolCall, .plan:
+                return nil
+            }
+            return entry.kind == kind ? nil : entry
+        }
+    }
+
+    /// A message no turn has answered.
+    nonisolated struct Unanswered: Codable, Sendable, Equatable {
+        /// The user's own text, when the message shows notes from other
+        /// sessions around it. Nil when the user wrote everything shown.
+        var text: String?
     }
 
     fileprivate nonisolated struct TabState: Sendable {
@@ -62,6 +109,14 @@ final class AntigravityItemStore {
         var activeUserID: String?
         var activePlanID: String?
         var planFilePath: String?
+
+        var orderedEntries: [Entry] { order.compactMap { entries[$0] } }
+
+        func hasOutput(after index: Int) -> Bool {
+            order[(index + 1)...].contains { id in
+                if case .user? = entries[id]?.kind { false } else { true }
+            }
+        }
 
         mutating func nextID(prefix: String) -> String {
             nextSequence += 1
@@ -312,7 +367,10 @@ final class AntigravityItemStore {
                 targetID = id
             }
             merged.order.append(targetID)
-            merged.entries[targetID] = Entry(id: targetID, kind: liveEntry.kind, isLive: liveEntry.isLive)
+            merged.entries[targetID] = Entry(
+                id: targetID, kind: liveEntry.kind, isLive: liveEntry.isLive, unanswered: liveEntry.unanswered,
+                sentText: liveEntry.sentText
+            )
         }
 
         merged.activeAssistantID = existing.activeAssistantID.map { remappedIDs[$0] ?? $0 }
@@ -567,9 +625,16 @@ final class AntigravityItemStore {
         return transcript
     }
 
-    func recordUserMessage(tabID: UUID, blocks: [UserContentBlock], id: String? = nil) {
+    /// `written` is the part of `blocks` the user wrote, which Start New Chat
+    /// returns if no turn answers it. `sent` is what Antigravity gets, if it
+    /// isn't `blocks`. Returns the message's ID.
+    @discardableResult
+    func recordUserMessage(
+        tabID: UUID, blocks: [UserContentBlock], written: [UserContentBlock]? = nil,
+        sent: [UserContentBlock]? = nil, id: String? = nil
+    ) -> String? {
         let userBlocks = Self.userBlocks(from: blocks)
-        guard !userBlocks.isEmpty else { return }
+        guard !userBlocks.isEmpty else { return nil }
 
         var state = tabs[tabID]?.state ?? TabState()
         var changedIDs = state.closeActiveStreaming(keepPlan: false)
@@ -577,9 +642,32 @@ final class AntigravityItemStore {
         if state.entries[entryID] == nil {
             state.order.append(entryID)
         }
-        state.entries[entryID] = Entry(id: entryID, kind: .user(blocks: userBlocks), isLive: false)
+        state.entries[entryID] = Entry(
+            id: entryID, kind: .user(blocks: userBlocks), isLive: false,
+            unanswered: written.map { Unanswered(text: Self.userBlocks(from: $0) == userBlocks ? nil : $0.plainText) },
+            sentText: sent.map(\.plainText).flatMap { $0 == blocks.plainText ? nil : $0 }
+        )
         changedIDs.append(entryID)
         commit(state, forTab: tabID, changedIDs: changedIDs)
+        return entryID
+    }
+
+    /// What the user wrote in `tabID` that no turn has answered.
+    func unansweredMessages(forTab tabID: UUID) -> [[UserContentBlock]] {
+        guard let state = tabs[tabID]?.state else { return [] }
+        return state.order.compactMap { state.entries[$0]?.unansweredBlocks }
+    }
+
+    /// Whether anything came back after message `id`.
+    func hasOutput(afterMessage id: String, forTab tabID: UUID) -> Bool {
+        guard let state = tabs[tabID]?.state, let index = state.order.lastIndex(of: id) else { return false }
+        return state.hasOutput(after: index)
+    }
+
+    func markMessageAnswered(tabID: UUID, id: String) {
+        guard var state = tabs[tabID]?.state, state.entries[id]?.unanswered != nil else { return }
+        state.entries[id]?.unanswered = nil
+        commit(state, forTab: tabID, changedIDs: [id])
     }
 
     func holdsMessages(forTab tabID: UUID) -> Bool {
@@ -627,8 +715,30 @@ final class AntigravityItemStore {
         }
     }
 
+    /// Reads the saved copy of `sessionID` unless the tab already shows it. An
+    /// unanswered message may be nowhere else.
+    func restoreBeforeReplay(tabID: UUID, sessionID: String) async {
+        bind(tabID: tabID, sessionID: sessionID)
+        guard !holdsMessages(forTab: tabID) else { return }
+        await restore(tabID: tabID, sessionID: sessionID)
+    }
+
     func beginReplay(tabID: UUID) {
         replayStaging[tabID] = TabState()
+    }
+
+    /// The unanswered messages the replay about to be committed lacks, which
+    /// the commit drops. One the replay does hold, still without a reply, stays
+    /// unanswered.
+    func takeMessagesMissingFromReplay(tabID: UUID) -> [[UserContentBlock]] {
+        guard let current = tabs[tabID]?.state, var staged = replayStaging[tabID] else { return [] }
+        let match = AntigravityReplayMatch(current: current.orderedEntries, replayed: staged.orderedEntries)
+        for (id, unanswered) in match.found {
+            guard let index = staged.order.firstIndex(of: id), !staged.hasOutput(after: index) else { continue }
+            staged.entries[id]?.unanswered = unanswered
+        }
+        replayStaging[tabID] = staged
+        return match.missing
     }
 
     func commitReplay(tabID: UUID) {

@@ -20,7 +20,7 @@ struct ChatImageGroupView: View {
     var body: some View {
         ChatImageGroupTiles(
             images: decoded.images(for: group.images),
-            oversized: group.images.map(\.isOversized),
+            missingReasons: group.images.map(\.missingReason),
             isFolded: group.isFolded,
             pieceID: pieceID,
             containerState: containerState,
@@ -51,7 +51,7 @@ private struct ChatImageGroupTiles: View, ThemedView {
     @Environment(\.theme) var theme
 
     let images: [NSImage?]
-    let oversized: [Bool]
+    let missingReasons: [String]
     let isFolded: Bool
     let pieceID: String
     let containerState: ChatListItemState?
@@ -92,7 +92,7 @@ private struct ChatImageGroupTiles: View, ThemedView {
     private func tile(at index: Int, openness: CGFloat, openWidth: CGFloat) -> some View {
         ChatImageTile(
             image: images[index],
-            missingReason: oversized[index] ? "Image too large to show" : "Image could not be decoded",
+            missingReason: missingReasons[index],
             position: "Image \(index + 1) of \(images.count)",
             controlLabel: "\(pieceID) \(index + 1)",
             openness: openness,

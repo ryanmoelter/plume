@@ -907,6 +907,10 @@ enum AgentLauncher {
                 // A crash before the next autosave would leave a used
                 // conversation open to replacement.
                 try? tab.modelContext?.save()
+            },
+            onMessagesNotSaved: { [weak tab] written in
+                guard let tab, tab.isSessionOpen else { return }
+                TaskStore.returnToComposer(written, of: tab)
             }
         )
     }

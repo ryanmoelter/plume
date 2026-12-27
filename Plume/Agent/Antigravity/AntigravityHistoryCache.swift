@@ -197,11 +197,12 @@ actor AntigravityHistoryCache {
     }
 
     /// Retains the newest whole entries in order, normalized with `isLive = false`.
-    /// Never truncates markdown or tool payloads into partial data.
+    /// Never truncates markdown or tool payloads into partial data. Images give
+    /// up their data before any entry is dropped.
     private func bounded(_ snapshot: Snapshot) -> (snapshot: Snapshot, data: Data)? {
         guard snapshot.version == Snapshot.currentVersion, !snapshot.sessionID.isEmpty else { return nil }
         let ordered = snapshot.orderedEntries
-        let capped = Array(ordered.suffix(max(0, limits.maximumEntries)))
+        var capped = Array(ordered.suffix(max(0, limits.maximumEntries)))
         let budget = max(0, min(limits.maximumFileBytes, limits.maximumTotalBytes))
         let encoder = JSONEncoder()
         func encode(_ count: Int) -> (snapshot: Snapshot, data: Data)? {
@@ -217,6 +218,7 @@ actor AntigravityHistoryCache {
         }
         if let entire = encode(capped.count) { return entire }
         guard var best = encode(0) else { return nil }
+        capped = Self.fitting(capped, into: budget - best.data.count, encoder: encoder)
         var low = 0, high = capped.count
         while low < high {
             let count = (low + high + 1) / 2
@@ -228,6 +230,41 @@ actor AntigravityHistoryCache {
             }
         }
         return best
+    }
+
+    /// Keeps the newest entries that fit `budget` without their image data,
+    /// then puts back what image data fits, unanswered messages first and then
+    /// the newest. Half the budget is held for the unanswered messages' images
+    /// and the newest one, or the oldest text would crowd them out. An entry
+    /// too large to be kept even alone is skipped.
+    private static func fitting(
+        _ entries: [AntigravityItemStore.Entry], into budget: Int, encoder: JSONEncoder
+    ) -> [AntigravityItemStore.Entry] {
+        // An entry's ID is written twice more, as its key and in the order.
+        func size(_ entry: AntigravityItemStore.Entry) -> Int {
+            ((try? encoder.encode(entry).count) ?? 0) + 2 * entry.id.utf8.count + 8
+        }
+        var fitted = entries.map { $0.withoutImageData ?? $0 }
+        let sizes = fitted.map(size)
+        let withImages = entries.indices.reversed().filter { fitted[$0] != entries[$0] }
+        let unanswered = withImages.filter { entries[$0].unanswered != nil }
+        let imageData = (unanswered + withImages.filter { entries[$0].unanswered == nil })
+            .map { (index: $0, size: size(entries[$0]) - sizes[$0]) }
+
+        var held = 0
+        for image in imageData.prefix(unanswered.count + 1) where held + image.size <= budget / 2 { held += image.size }
+        var kept: Set<Int> = []
+        var total = 0
+        for index in entries.indices.reversed() where sizes[index] <= budget {
+            guard kept.isEmpty || total + sizes[index] <= budget - held else { break }
+            total += sizes[index]
+            kept.insert(index)
+        }
+        for image in imageData where kept.contains(image.index) && total + image.size <= budget {
+            fitted[image.index] = entries[image.index]
+            total += image.size
+        }
+        return fitted.indices.filter(kept.contains).map { fitted[$0] }
     }
 
     private func trimDirectory(keeping newest: URL) {
