@@ -575,6 +575,56 @@ struct HeldMessageTests {
         }
     }
 
+    // MARK: - Settings changed while a message is held
+
+    @Test func aRetryLaunchesWithTheTabsCurrentSettings() throws {
+        try withTab { (task, tab) throws in
+            AgentLauncher.launch(blocks: [.text("Hello")], task: task, tab: tab, sessionID: "new-id", effort: .low, preflight: Self.missingCLI)
+            let settings = ComposerSettings(session: try session(of: tab), tab: tab, defaults: .resolved(task: task))
+            settings.setEffort(.high)
+            settings.setModel(.opus)
+            settings.setPermissionMode(.plan)
+            #expect(try session(of: tab).queuedMessages.map(\.plainText) == ["Hello"])
+
+            AgentLauncher.retryFailedStart(task: task, tab: tab, preflight: Self.missingCLI)
+
+            #expect(try session(of: tab).launch?.effort == .high)
+            #expect(tab.model == .opus)
+            #expect(tab.permissionMode == .plan)
+            #expect(try session(of: tab).queuedMessages.map(\.plainText) == ["Hello"])
+        }
+    }
+
+    /// Sent while idle, or behind a message, before the process exits.
+    @Test(arguments: [true, false], [true, false])
+    func aSettingsCommandIsNeverHeldOrReturned(hasPrinted: Bool, isBehindAMessage: Bool) throws {
+        try withTab { (_, tab) throws in
+            let session = startedSession(in: tab)
+            if isBehindAMessage { session.submit(text: "Hello") }
+            session.setEffort(.high)
+            if hasPrinted { session.debugAnswerInitialize() }
+
+            session.debugExit(status: 1, errorLine: "boom")
+
+            let isReturned = hasPrinted && isBehindAMessage
+            #expect(session.queuedMessages.map(\.plainText) == (isBehindAMessage && !hasPrinted ? ["Hello"] : []))
+            #expect(DraftStore.shared.draft(forTab: tab.id) == (isReturned ? "Hello" : ""))
+            #expect(session.unansweredMessages.isEmpty)
+        }
+    }
+
+    @Test func sendNowLeavesASettingsCommandToRunAlone() throws {
+        let session = makeSession()
+        session.submit(text: "First")
+        session.setEffort(.high)
+        session.submit(text: "Second")
+
+        session.sendNow(appending: [])
+
+        #expect(session.deliveringMessages.map(\.blocks.plainText) == ["Second"])
+        #expect(session.queuedMessages.map(\.plainText) == ["/effort high"])
+    }
+
     // MARK: - Send Now on a held first message
 
     @Test(arguments: [AgentProviderKind.claudeCode, .codex, .antigravity])

@@ -201,7 +201,7 @@ nonisolated struct ChatStartFailure: Equatable {
     /// user wrote if they wrote any of it. Nil for a queue that holds only
     /// Plume's own continue.
     @MainActor static func heldNotice(for queue: [QueuedMessage]) -> String? {
-        let waiting = queue.filter { !$0.isRecoveryContinue }
+        let waiting = queue.filter { !$0.isPlumesOwn }
         guard !waiting.isEmpty else { return nil }
         let written = waiting.count { $0.parts.userBlocks != nil }
         return switch (written, waiting.count) {

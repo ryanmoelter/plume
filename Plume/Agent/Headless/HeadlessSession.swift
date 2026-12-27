@@ -338,7 +338,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// that finds no transcript never succeeds, so nothing retires these.
     var unansweredMessages: [[UserContentBlock]] { unanswered.compactMap(\.userBlocks) }
     var queuedUserMessages: [[UserContentBlock]] {
-        queue.compactMap { $0.isRecoveryContinue ? nil : $0.parts.userBlocks }
+        queue.compactMap { $0.isPlumesOwn ? nil : $0.parts.userBlocks }
     }
     /// Each line written since the last turn that succeeded. One that goes back
     /// to the queue, or is withdrawn, leaves this list.
@@ -775,6 +775,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     private func outgoing(_ messages: [QueuedMessage]) -> OutgoingTurn {
         var turn = OutgoingTurn(parts: messages.flatMap(\.parts))
         turn.isRecoveryContinue = messages.allSatisfy(\.isRecoveryContinue)
+        turn.isSettingsCommand = messages.allSatisfy(\.isSettingsCommand)
         turn.opensChat = messages.contains(where: \.opensChat)
         // A note in front of a slash command would stop the CLI reading it as one.
         guard turn.userBlocks != nil,
@@ -791,7 +792,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// waits for the next message the user sends.
     private func requeue(_ turn: OutgoingTurn, atFront: Bool) {
         let message = QueuedMessage(
-            parts: turn.parts, isRecoveryContinue: turn.isRecoveryContinue, opensChat: turn.opensChat
+            parts: turn.parts, isRecoveryContinue: turn.isRecoveryContinue,
+            isSettingsCommand: turn.isSettingsCommand, opensChat: turn.opensChat
         )
         if atFront {
             queue.insert(message, at: 0)
@@ -819,8 +821,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
 
     private func recordUnanswered(_ turn: OutgoingTurn, id: String, continuing: HostMessageTally = HostMessageTally()) {
         unanswered.append(UnansweredLine(
-            // Plume's own continue is not something the user wrote.
-            id: id, userBlocks: turn.isRecoveryContinue ? nil : turn.userBlocks, hosts: turn.preamble + turn.hosts,
+            // Plume's own messages are not something the user wrote.
+            id: id, userBlocks: turn.isRecoveryContinue || turn.isSettingsCommand ? nil : turn.userBlocks, hosts: turn.preamble + turn.hosts,
             turn: turn, continuing: continuing
         ))
     }
@@ -844,7 +846,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         var returned: [QueuedMessage] = []
         var unreturnable: [UnansweredLine] = []
         for line in unread.reversed() {
-            guard var turn = line.turn else { continue }
+            guard var turn = line.turn, !turn.isSettingsCommand else { continue }
             if turn.isRecoveryContinue, !wasInterrupted {
                 hostMessagesToContinue = line.continuing
             } else if hasStarted || wasInterrupted, let message = turn.userMessage {
@@ -946,8 +948,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     }
 
     private func startTurn(carryingQueue messages: [QueuedMessage], requeueAtFront: Bool) -> Delivery {
-        // Plume's own continue is not the user speaking, so it never titles the tab.
-        if !messages.allSatisfy(\.isRecoveryContinue) {
+        // Plume's own message is not the user speaking, so it never titles the tab.
+        if !messages.allSatisfy(\.isPlumesOwn) {
             if openingMessage == nil { openingMessage = messages.map(\.display).mergedIntoOneTurn.plainText }
             hasUserSubmitted = true
         }
@@ -1001,11 +1003,13 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     }
 
     /// Writes the whole queue as one `priority: "next"` line. False leaves
-    /// the queue as it was, for a process that could not take the line.
+    /// the queue as it was, for a process that could not take the line. The
+    /// CLI runs a settings command only on its own, so one waits its turn.
     @discardableResult
     private func sendQueueIntoRunningTurn() -> Bool {
-        let messages = queue
-        queue = []
+        let waiting = queue.filter(\.isSettingsCommand)
+        let messages = waiting.count == queue.count ? queue : queue.filter { !$0.isSettingsCommand }
+        queue = waiting.count == queue.count ? [] : waiting
         return sendIntoRunningTurn(messages, requeueAtFront: true)
     }
 
@@ -1160,7 +1164,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         let leftIDs = Set(leftInPlace.map(\.id))
         keepUndelivered(deliveringMessages.filter { !leftIDs.contains($0.id) })
         guard hasReportedModeAndModel, let onUserMessagesReturned else { return }
-        let returned = leftInPlace.compactMap(\.turn.userMessage)
+        let returned = leftInPlace.filter { !$0.turn.isSettingsCommand }.compactMap(\.turn.userMessage)
         guard !returned.isEmpty else { return }
         for index in unanswered.indices where leftIDs.contains(unanswered[index].id) { unanswered[index].userBlocks = nil }
         onUserMessagesReturned(returned)
@@ -1764,10 +1768,13 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// as an ordinary user turn — the same path a typed `/effort` command
     /// would take — which is why changing effort is visible as a message in
     /// the chat. The value is tracked here regardless, so the composer's
-    /// control reflects it immediately rather than waiting on that turn.
+    /// control reflects it immediately rather than waiting on that turn. With
+    /// no process to tell, the relaunch passes it as `--effort`.
     func setEffort(_ newEffort: AgentEffort) {
         effort = newEffort
-        submit(text: ModelEffortCommand.setEffort(newEffort))
+        guard !hasExited else { return }
+        let command: [UserContentBlock] = [.text(ModelEffortCommand.setEffort(newEffort))]
+        _ = submit(QueuedMessage(parts: [.user(command)], isSettingsCommand: true), midTurn: queuedMessageDelivery())
     }
 
     func resolve(_ permission: PendingPermission, with decision: PermissionDecision) {
@@ -2316,7 +2323,13 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// whose new process failed to launch: a reconnect delivers them.
     func requeue(_ messages: [QueuedMessage]) {
         queue.append(contentsOf: messages)
+        dropSettingsCommands()
         if queue.contains(where: { !$0.isRecoveryContinue }) { hasUserSubmitted = true }
+    }
+
+    /// The next launch passes the setting itself.
+    private func dropSettingsCommands() {
+        if queue.contains(where: \.isSettingsCommand) { queue.removeAll(where: \.isSettingsCommand) }
     }
 
     /// Shown for an error result that carries no text, until the CLI's own
@@ -2525,6 +2538,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         updateRemoteControl(.disconnected, notify: false)
         // First, so a relaunch without the cut carries them too.
         let unread = settleUnread()
+        dropSettingsCommands()
         if refusedCut, onCutRefused?() == true {
             Log.agent.info("The CLI refused the fork's cut for tab \(self.tabID, privacy: .public); relaunched without it")
             return
@@ -2771,18 +2785,26 @@ struct QueuedMessage: Identifiable, Equatable {
     let parts: [Part]
     /// A continue `TurnRecovery` sent, whose turn doesn't reset its cap.
     var isRecoveryContinue = false
+    /// Sets one of the session's settings, which a relaunch passes itself.
+    var isSettingsCommand = false
     /// The chat's first message, which `PendingFirstMessageStore` shows until
     /// the transcript has it.
     var opensChat = false
 
-    init(id: UUID = UUID(), parts: [Part], isRecoveryContinue: Bool = false, opensChat: Bool = false) {
+    init(
+        id: UUID = UUID(), parts: [Part], isRecoveryContinue: Bool = false,
+        isSettingsCommand: Bool = false, opensChat: Bool = false
+    ) {
         self.id = id
         self.parts = parts
         self.isRecoveryContinue = isRecoveryContinue
+        self.isSettingsCommand = isSettingsCommand
         self.opensChat = opensChat
     }
 
     var display: [UserContentBlock] { parts.map(\.display).mergedIntoOneTurn }
+    /// Written by neither the user nor another session.
+    var isPlumesOwn: Bool { isRecoveryContinue || isSettingsCommand }
 }
 
 extension [QueuedMessage] {
@@ -2817,6 +2839,7 @@ struct OutgoingTurn: Equatable {
     /// Host text carried in front of what the user wrote.
     var preamble: [HostMessage] = []
     var isRecoveryContinue = false
+    var isSettingsCommand = false
     var opensChat = false
 
     /// Only what the user wrote, as a message of its own.

@@ -789,6 +789,8 @@ If the user interrupted the message, their part goes back in the composer in the
 
 Without `init`, nothing is saved under the session id the launch would have created, so a retry repeats that launch: the same `--session-id`, or the same fork (`HeadlessSession.unstartedLaunch`). If the transcript exists anyway, the retry resumes it. A `generate_session_title` request that the process never answered is sent again by the next one.
 
+The retry launches with the tab's current model, mode and effort, the effort as `--effort`. A `/effort` command that Plume queued is dropped when the process exits, so it is never held, counted or returned as a message.
+
 ## Resuming a deleted transcript
 
 Claude Code deletes transcripts older than `cleanupPeriodDays`, which defaults to 30 ([settings reference](https://code.claude.com/docs/en/settings-reference.md)). `--resume` of a deleted session exits 1, prints `No conversation found with session ID: <id>` to stderr, and emits a `result` with `subtype: "error_during_execution"`, that line in `errors`, and no `result` text. `ChatStartFailure.isMissingSession` matches the line, and the chat says it is no longer saved and offers Start New Chat (`TaskStore.startNewChat`). It puts back in the composer what the user sent since the last turn that succeeded (`HeadlessSession.unansweredMessages`), what is still queued and the draft, with a sent shell command back as `!command`. Messages from other agents stay out of the composer: `ChildSessionCoordinator.chatStartingOver` returns the unread ones as from a failed send, so notes wait for the tab's next turn and a parent hears its message was not delivered.

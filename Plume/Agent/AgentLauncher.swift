@@ -51,8 +51,8 @@ enum AgentLauncher {
     /// `fork` branches the resumed conversation into a new session instead of
     /// continuing it, and `sessionID` names a new conversation up front. Both
     /// are honoured on Claude Code's headless transport only — no other path
-    /// has a way to pass them through. So is `effort`, which only a child
-    /// session launches with; every other launch sets effort with `/effort`.
+    /// has a way to pass them through. So is `effort`, which a child session
+    /// and a relaunch start with; a running session changes it with `/effort`.
     ///
     /// `isOpening` marks a resume that only shows the chat. A missing folder
     /// then leaves the tab's status alone, since nothing asked for has failed.
@@ -173,14 +173,18 @@ enum AgentLauncher {
                 keepsCutOffTurn: (previous as? HeadlessSession)?.neverLaunched == true
             )
         }
+        let effort = tab.isEffortUserChosen ? tab.effort : nil
         let resumed = resume(task: task, tab: tab, inheriting: previous, queued: queued, returning: unsent) {
             if let unstarted = (previous as? HeadlessSession)?.unstartedLaunch, !hasTranscript(tab) {
                 launch(
                     blocks: [], task: task, tab: tab, resumeSessionID: unstarted.resumeSessionID,
-                    fork: unstarted.fork, sessionID: unstarted.sessionID, effort: unstarted.effort, preflight: preflight
+                    fork: unstarted.fork, sessionID: unstarted.sessionID, effort: effort, preflight: preflight
                 )
             } else {
-                launch(blocks: [], task: task, tab: tab, resumeSessionID: tab.agentSessionID, preflight: preflight)
+                launch(
+                    blocks: [], task: task, tab: tab, resumeSessionID: tab.agentSessionID,
+                    effort: effort, preflight: preflight
+                )
             }
         }
         // The new session already holds the unsent messages. Only now tell
