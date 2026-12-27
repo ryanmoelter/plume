@@ -111,6 +111,7 @@ final class AntigravitySession: AgentSession {
     /// While true, failing to reopen the conversation ends this session with
     /// an error rather than opening a new conversation in its place.
     private var keepsConversation = false
+    private var replacementSettings: ConversationSettings?
     /// Whether nothing has been sent in the open conversation yet, here or
     /// before a relaunch.
     private(set) var isConversationUnused = false
@@ -190,6 +191,13 @@ final class AntigravitySession: AgentSession {
         }
     }
 
+    /// The settings a new conversation opens with.
+    struct ConversationSettings {
+        var model: AgentModel?
+        var modeID: String?
+        var effort: AgentEffort?
+    }
+
     // MARK: - Lifecycle
 
     func start(
@@ -202,6 +210,7 @@ final class AntigravitySession: AgentSession {
         additionalDirectories: [String] = [],
         cliTabID: UUID? = nil,
         keepsConversation: Bool = false,
+        replacementSettings: ConversationSettings? = nil,
         onSessionID: @escaping (String) -> Void = { _ in },
         onConversationUsed: (() -> Void)? = nil
     ) {
@@ -209,6 +218,7 @@ final class AntigravitySession: AgentSession {
         hasStartedHandshake = true
         self.onConversationUsed = onConversationUsed
         self.keepsConversation = keepsConversation
+        self.replacementSettings = replacementSettings
         let normalizedDirectory = workingDirectory.isEmpty ? nil : workingDirectory
         launchDirectory = normalizedDirectory
         let resolvedAdditionalDirectories = AdditionalDirectories.list(
@@ -331,6 +341,11 @@ final class AntigravitySession: AgentSession {
             isConversationUnused = isFreshSession || (!keepsConversation && isKnownEmpty)
             onSessionID(resolvedID)
             if !keepsConversation, !isConversationUnused { onConversationUsed?() }
+            if isFreshSession, let replacementSettings {
+                desiredModel = desiredModel ?? replacementSettings.model
+                desiredModeID = desiredModeID ?? replacementSettings.modeID
+                desiredEffort = desiredEffort ?? replacementSettings.effort
+            }
             if latestPlanFilePath == nil, let restoredPlanPath = itemStore.planFilePath(forTab: tabID) {
                 latestPlanFilePath = restoredPlanPath
             }

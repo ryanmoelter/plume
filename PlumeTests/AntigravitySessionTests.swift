@@ -3959,6 +3959,21 @@ struct AntigravitySessionTests {
         #expect(restart.shows("Long turn"))
     }
 
+    @Test func aReplacementConversationTakesTheDefaultEffort() async throws {
+        var knobs = FakeACPKnobs()
+        knobs.newSessionThoughtLevel = "low"
+        let restart = try ReopenedTab(knobs: knobs, failingMethods: ["session/load"])
+        defer { restart.cleanUp() }
+        try await waitUntil { restart.session.isReady }
+        let expected = AppSettings.shared.resolvedDefaultEffort(for: .antigravity)
+        #expect(restart.session.effort == expected)
+
+        restart.launchAgain()
+        try await waitUntil { restart.hasSettled }
+        #expect(restart.current?.startFailure == nil)
+        #expect(restart.current?.effort == expected)
+    }
+
     @Test func anEmptyConversationThatReopensStaysUnused() async throws {
         let restart = try ReopenedTab(knobs: FakeACPKnobs())
         defer { restart.cleanUp() }

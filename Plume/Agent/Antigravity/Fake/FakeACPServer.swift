@@ -321,7 +321,7 @@ nonisolated struct FakeACPServer: Sendable {
             additionalDirectories: additionalDirectories,
             currentModel: "gemini-4-neon",
             currentMode: "default",
-            currentThoughtLevel: "medium",
+            currentThoughtLevel: knobs.newSessionThoughtLevel,
             turnCount: 0,
             contextUsedTokens: 0,
             totalCostUSD: 0,
