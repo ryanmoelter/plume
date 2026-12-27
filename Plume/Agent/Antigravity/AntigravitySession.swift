@@ -612,6 +612,7 @@ final class AntigravitySession: AgentSession {
         itemStore.finishAssistantTurn(tabID: tabID)
         subagentStore.restoreReplay(tabID: tabID)
         subagentStore.connectionClosed(tabID: tabID)
+        backgroundTaskTracker.connectionClosed(tabID: tabID)
 
         if !activeHostsDelivered {
             let undelivered = activePreamble + activeHosts

@@ -3498,6 +3498,84 @@ struct AntigravitySessionTests {
         #expect(session.queuedMessages == [[.text("sent in gap")]])
     }
 
+    @Test func stopForRestartReleasesBackgroundWork() async throws {
+        let backgroundTasks = BackgroundTaskTracker()
+        let session = AntigravitySession(
+            tabID: UUID(),
+            taskID: UUID(),
+            client: FakeACPBackend.makeClient(knobs: FakeACPKnobs(scenario: .default), seededSessions: []),
+            itemStore: AntigravityItemStore(),
+            catalogStore: AntigravityCatalogStore(),
+            backgroundTaskTracker: AntigravityBackgroundTaskTracker(tracker: backgroundTasks),
+            backgroundTasks: backgroundTasks
+        )
+        defer { cleanup(session) }
+        session.start(workingDirectory: "/tmp/stop-for-restart-background")
+        try await waitUntil { session.isReady }
+
+        session.backgroundTaskTracker.receiveToolCall(tabID: session.tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("call_server"),
+            "name": .string("run_command"),
+            "status": .string("completed"),
+            "rawInput": .object(["CommandLine": .string("npm run dev")]),
+            "rawOutput": .string("Tool is running as a background task with task id: server-1"),
+        ]))
+        #expect(session.restartBlockers == [.backgroundTasks])
+
+        _ = session.stopForRestart()
+        #expect(backgroundTasks.inFlight(tabID: session.tabID).isEmpty)
+
+        @MainActor final class ReplayingTransport {
+            weak var client: ACPClient?
+
+            func write(_ line: String) -> Bool {
+                guard case .serverRequest(let id, let method, _)? = ACPRPC.decode(line: line) else { return true }
+                var lines: [String?] = []
+                if method == "session/load" {
+                    lines.append(ACPRPC.encodeNotification(method: "session/update", params: .object([
+                        "sessionId": .string("sess_background"),
+                        "update": .object([
+                            "sessionUpdate": .string("tool_call"),
+                            "toolCallId": .string("call_server"),
+                            "name": .string("run_command"),
+                            "status": .string("completed"),
+                            "rawInput": .object(["CommandLine": .string("npm run dev")]),
+                            "rawOutput": .string("Tool is running as a background task with task id: server-1"),
+                        ])
+                    ])))
+                }
+                lines.append(ACPRPC.encodeResponse(id: id, result: .object([
+                    "agentCapabilities": .object(["loadSession": .bool(true)])
+                ])))
+                Task { @MainActor [weak self] in
+                    for case let line? in lines { self?.client?.receive(line: line) }
+                }
+                return true
+            }
+        }
+
+        let transport = ReplayingTransport()
+        let client = ACPClient { transport.write($0) }
+        transport.client = client
+        let reloaded = AntigravitySession(
+            tabID: session.tabID,
+            taskID: session.taskID,
+            client: client,
+            itemStore: session.itemStore,
+            catalogStore: session.catalogStore,
+            backgroundTaskTracker: session.backgroundTaskTracker,
+            backgroundTasks: backgroundTasks
+        )
+        defer { cleanup(reloaded) }
+        reloaded.start(workingDirectory: "/tmp/stop-for-restart-background", resumeSessionID: "sess_background")
+        try await waitUntil { reloaded.isReady }
+
+        #expect(reloaded.itemStore.transcript(forTab: reloaded.tabID)?.messages.isEmpty == false)
+        #expect(backgroundTasks.inFlight(tabID: reloaded.tabID).isEmpty)
+        #expect(!reloaded.isBusy)
+    }
+
     @Test func additionalDirectoryStoreRestartsAntigravitySessionAndCancelsWhenReverted() async throws {
         let tempRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("plume-agy-dirs-\(UUID().uuidString)", isDirectory: true)
