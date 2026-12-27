@@ -44,7 +44,7 @@ struct ChatTurnSummaryRow: View, ThemedView {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.xxxs) {
             ForEach(bullets, id: \.self) { bullet in
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
                     Text("•")
                     Text(bullet)
                         .lineLimit(2)

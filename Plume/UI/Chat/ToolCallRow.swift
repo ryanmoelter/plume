@@ -216,7 +216,7 @@ struct ToolCallRow: View, ThemedView {
                 }
                 .frame(maxHeight: ChatPieceMetrics.maxDisclosedHeight)
                 .background(colors.surfaceTint, in: .rect(cornerRadius: 6))
-                .padding(6)
+                .padding(Spacing.xs)
             }
         }
     }
@@ -271,8 +271,8 @@ struct ToolCallRow: View, ThemedView {
                 LinkOpenIcon(isFilled: true, opensInPlume: ChatLinkOpener.opensInWebTab(url))
             }
             .font(typography.body.font)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.horizontal, Spacing.s)
+            .padding(.vertical, Spacing.xs)
             .background(isHoveringArtifact ? colors.surfaceTint : .clear, in: .rect(cornerRadius: 6))
             .overlay {
                 RoundedRectangle(cornerRadius: 6)

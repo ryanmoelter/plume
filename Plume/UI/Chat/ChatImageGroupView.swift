@@ -201,7 +201,7 @@ nonisolated struct ChatImageGroupFrames {
     static let maxOpenHeight: CGFloat = 320
     /// Images past this many rows are counted in the last cell instead.
     static let maxThumbnailRows = 2
-    private static let thumbnailSpacing: CGFloat = 6
+    private static let thumbnailSpacing: CGFloat = Spacing.xs
     private static let openSpacing: CGFloat = Spacing.xs
     private static let missingWidth: CGFloat = 220
 

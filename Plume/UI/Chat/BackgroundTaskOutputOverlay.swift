@@ -215,7 +215,7 @@ struct BackgroundTaskOutputOverlay: View, ThemedView {
             Image(systemName: target.kind.symbol.name)
                 .emphasis(.secondary)
                 .frame(width: InfoPaneLayout.iconColumnWidth)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: Spacing.xxxs) {
                 Text(target.title)
                     .font(.headline)
                     .lineLimit(1)
@@ -358,7 +358,7 @@ private struct BackgroundTaskOutputText: NSViewRepresentable {
         textView.isSelectable = true
         textView.isRichText = false
         textView.drawsBackground = false
-        textView.textContainerInset = NSSize(width: 8, height: 10)
+        textView.textContainerInset = NSSize(width: Spacing.xs, height: Spacing.s)
         scrollView.alphaValue = 0
         apply(to: scrollView, context: context)
         fade(scrollView, context: context)

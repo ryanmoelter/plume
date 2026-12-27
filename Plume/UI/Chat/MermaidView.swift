@@ -69,7 +69,7 @@ struct MermaidBlock<Fallback: View>: View, ThemedView {
                 MermaidExpandButton(isRevealed: isRevealed) { isFullScreen = true }
                     // Clear of the copy button the markdown block pins to the
                     // same corner.
-                    .padding(.trailing, 34)
+                    .padding(.trailing, Spacing.xs + 28)
             }
         }
         .sheet(isPresented: $isFullScreen) {
@@ -127,7 +127,7 @@ private struct MermaidExpandButton: View, ThemedView {
                 .background(colors.surface(.backgroundTint), in: .circle)
         }
         .buttonStyle(.plain)
-        .padding(6)
+        .padding(Spacing.xs)
         .opacity(isRevealed ? 1 : 0)
         .help("Open diagram full screen")
         .accessibilityLabel("Open diagram full screen")

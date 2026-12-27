@@ -124,13 +124,13 @@ private struct SentFileCard: View, ThemedView {
     private var isMissing: Bool { facts?.exists == false }
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Spacing.xs) {
             Button { SentFileActions.open(file, besideTab: linkTabID) } label: {
-                HStack(spacing: 10) {
+                HStack(spacing: Spacing.s) {
                     Image(nsImage: SentFileActions.icon(for: file))
                         .resizable()
                         .frame(width: 28, height: 28)
-                    VStack(alignment: .leading, spacing: 1) {
+                    VStack(alignment: .leading, spacing: Spacing.xxxs) {
                         Text(file.lastPathComponent)
                             .font(typography.body.font)
                             .lineLimit(1)

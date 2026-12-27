@@ -331,7 +331,7 @@ struct MarkdownMediaView: View, ThemedView {
             }
         }
         .font(typography.caption.font)
-        .padding(.horizontal, 10)
+        .padding(.horizontal, Spacing.s)
         .padding(.vertical, Spacing.xs)
         .background(colors.surfaceTint, in: .rect(cornerRadius: radius))
         .help(media.source)

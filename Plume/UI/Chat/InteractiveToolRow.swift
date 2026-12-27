@@ -204,7 +204,7 @@ struct InteractiveToolRow: View, ThemedView {
         let recordedAnswers = resultText.map { InteractiveToolPayload.answers(from: $0, for: questions) } ?? [:]
         VStack(alignment: .leading, spacing: DecisionCard.rowSpacing) {
             ForEach(questions) { question in
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: Spacing.xxxs) {
                     Text(question.question)
                         .font(typography.caption.font)
                         .emphasis(.secondary)

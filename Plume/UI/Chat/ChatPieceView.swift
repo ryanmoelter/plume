@@ -316,7 +316,7 @@ struct ChatPieceView: View, ThemedView {
         piece.wash == .bubble ? .trailing : .leading
     }
 
-    private var washPadding: CGFloat { piece.wash == .none ? 0 : 10 }
+    private var washPadding: CGFloat { piece.wash == .none ? 0 : Spacing.s }
     private var washRadius: CGFloat { 10 }
 }
 

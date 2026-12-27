@@ -10,9 +10,9 @@ import SwiftUI
 /// the agent asking — which shows as the accent hue, and nothing else.
 enum DecisionCard {
     /// The gap between a card's stacked sections.
-    static let sectionSpacing: CGFloat = 10
+    static let sectionSpacing: CGFloat = Spacing.s
     /// The gap between lines within one section.
-    static let rowSpacing: CGFloat = 6
+    static let rowSpacing: CGFloat = Spacing.xs
     static let cornerRadius: CGFloat = 10
     static let padding: CGFloat = Spacing.s
     /// Inset and radius for a box nested inside a card — an option row, the

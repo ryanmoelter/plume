@@ -176,8 +176,8 @@ struct MarkdownBlockView: View, ThemedView {
         fill: Color
     ) -> some View {
         tableCellContent(text, font: font)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.horizontal, Spacing.s)
+            .padding(.vertical, Spacing.xs)
             // Fills the width and height `TableLayout` hands down, which is
             // what makes the fill and the rules cover the whole cell rather
             // than just its text. The layout sizes the column itself, so this
@@ -358,7 +358,7 @@ struct ListSegmentView: View, ThemedView {
         VStack(alignment: .leading, spacing: dimensions.listItemSpacing) {
             ForEach(segment.items.indices, id: \.self) { index in
                 let item = segment.items[index]
-                HStack(alignment: .top, spacing: 6) {
+                HStack(alignment: .top, spacing: Spacing.xs) {
                     // Outside the transcript only, whose reveal and selection
                     // count the item's characters as written.
                     if span == nil, let task = TaskListItem(item.text) {
@@ -490,7 +490,7 @@ struct CodeSegmentView: View, ThemedView {
             if segment.isMermaid {
                 // Copying still yields the source, not the drawn diagram.
                 MermaidBlock(source: segment.code, isRevealed: isHovered) { reason in
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: Spacing.xs) {
                         if let reason {
                             Text(reason)
                                 .font(typography.body.font)
@@ -546,7 +546,7 @@ struct CodeSegmentView: View, ThemedView {
     /// An untagged fence says so rather than going blank, which keeps the
     /// copy button from sitting alone and every block in a reply lined up.
     private var header: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: Spacing.xxs) {
             Group {
                 Image(systemName: isFailure ? "exclamationmark.triangle" : "chevron.left.forwardslash.chevron.right")
                 Text(title ?? CodeSyntax.displayName(for: segment.language) ?? "no language")
@@ -558,7 +558,7 @@ struct CodeSegmentView: View, ThemedView {
         }
         // The icon's leading edge meets the first character of code below.
         .padding(.leading, padding)
-        .padding(.trailing, 6)
+        .padding(.trailing, Spacing.xs)
         .frame(height: ChatPieceMetrics.codeHeaderHeight)
         // The clip empties the band but reserves no room, so without this
         // the outline crops the top of a header of fixed height.
@@ -595,7 +595,7 @@ struct CodeSegmentView: View, ThemedView {
         )
     }
 
-    private var padding: CGFloat { 14 }
+    private var padding: CGFloat { Spacing.s }
     private var radius: CGFloat { 6 }
     private var outlineWidth: CGFloat { 3 }
 }

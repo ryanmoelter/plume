@@ -18,8 +18,8 @@ struct FileDiffView: View, ThemedView {
                         Text("… \(diff.truncatedLineCount) more lines")
                             .font(typography.caption.font)
                             .emphasis(.subtle)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 3)
+                            .padding(.horizontal, Spacing.xs)
+                            .padding(.vertical, Spacing.xxs)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -51,7 +51,7 @@ struct FileDiffView: View, ThemedView {
             .foregroundStyle(foreground(line.kind))
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 6)
+            .padding(.horizontal, Spacing.xs)
             .padding(.vertical, 1)
             .background(background(line.kind))
     }

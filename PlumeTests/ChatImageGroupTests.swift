@@ -11,8 +11,8 @@ struct ChatImageGroupTests {
 
     private nonisolated static let tall = CGSize(width: 390, height: 844)
     private nonisolated static let wide = CGSize(width: 900, height: 200)
-    /// Fits ten thumbnails across: ten of 52 points and nine gaps of 6.
-    private static let tenColumns: CGFloat = 574
+    /// Fits ten thumbnails across: ten of 52 points and nine gaps of 8.
+    private static let tenColumns: CGFloat = 592
 
     // MARK: - Layout
 
@@ -30,23 +30,23 @@ struct ChatImageGroupTests {
         let full = Frames(sizes: Array(repeating: Self.tall, count: 20), width: Self.tenColumns)
         #expect(full.thumbnailCount == 20)
         #expect(full.hiddenCount == 0)
-        #expect(full.foldedHeight == 110)
+        #expect(full.foldedHeight == 112)
 
         let over = Frames(sizes: Array(repeating: Self.tall, count: 21), width: Self.tenColumns)
         #expect(over.thumbnailCount == 19)
         #expect(over.hiddenCount == 2)
-        #expect(over.foldedHeight == 110)
-        #expect(over.foldedFrame(at: 19) == CGRect(x: 522, y: 58, width: 52, height: 52))
+        #expect(over.foldedHeight == 112)
+        #expect(over.foldedFrame(at: 19) == CGRect(x: 540, y: 60, width: 52, height: 52))
         #expect(over.foldedFrame(at: 20) == over.foldedFrame(at: 19))
     }
 
-    @Test(arguments: [20, 52, 110, 168, 240, 400, 574, 900] as [CGFloat])
+    @Test(arguments: [20, 52, 112, 172, 240, 400, 592, 900] as [CGFloat])
     func theCountIsRightAtEveryWidth(width: CGFloat) {
         for count in 1...30 {
             let frames = Frames(sizes: Array(repeating: Self.tall, count: count), width: width)
             #expect(frames.thumbnailCount + frames.hiddenCount == count)
             #expect(frames.hiddenCount != 1)
-            #expect(frames.foldedHeight <= 110)
+            #expect(frames.foldedHeight <= 112)
             let cells = (0..<count).map(frames.foldedFrame(at:))
             #expect(Set(cells.map { "\($0.origin)" }).count == frames.thumbnailCount + min(frames.hiddenCount, 1))
             #expect(cells.allSatisfy { $0.maxX <= max(width, 52) && $0.maxY <= frames.foldedHeight })
@@ -97,7 +97,7 @@ struct ChatImageGroupTests {
     @Test func slimImagesAsTallOpenAsFoldedStillRestAsThumbnails() {
         let frames = Frames(sizes: Array(repeating: CGSize(width: 480, height: 12), count: 3), width: 480)
         #expect(frames.foldedHeight == frames.openHeight)
-        #expect((0..<3).map { frames.frame(at: $0, openness: 0).minX } == [0, 58, 116])
+        #expect((0..<3).map { frames.frame(at: $0, openness: 0).minX } == [0, 60, 120])
         #expect((0..<3).allSatisfy { frames.frame(at: $0, openness: 0).size == CGSize(width: 52, height: 52) })
     }
 
@@ -190,8 +190,8 @@ struct ChatImageGroupTests {
 
     @Test func aNarrowBubbleStillFoldsToTwoRows() throws {
         let images = Array(repeating: try ChatImage.blank(Self.tall), count: 12)
-        #expect(height(images, isFolded: true, width: 200) == 110)
-        #expect(height(images, isFolded: true, width: 30) == 110)
+        #expect(height(images, isFolded: true, width: 200) == 112)
+        #expect(height(images, isFolded: true, width: 30) == 112)
     }
 }
 

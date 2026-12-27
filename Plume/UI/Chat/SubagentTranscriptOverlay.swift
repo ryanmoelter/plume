@@ -38,7 +38,7 @@ struct SubagentTranscriptOverlay: View, ThemedView {
         HStack(spacing: Spacing.s) {
             StatusBadge(status: subagent.status)
                 .frame(width: 12)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: Spacing.xxxs) {
                 Text(subagent.title)
                     .font(.headline)
                     .lineLimit(1)

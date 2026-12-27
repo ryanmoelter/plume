@@ -367,7 +367,7 @@ struct ChatMinimap: View, ThemedView {
         }
         .animation(.easeOut(duration: values.crossfadeDuration), value: previewRowID)
         .padding(.horizontal, Spacing.xs)
-        .padding(.vertical, 5)
+        .padding(.vertical, Spacing.xxs)
         .glassEffect(previewGlass, in: .rect(cornerRadius: 8))
         // A fixed width rather than a cap, so the overlay's rail-wide
         // proposal cannot squeeze it. The glass hugs the text inside it, so
@@ -380,7 +380,7 @@ struct ChatMinimap: View, ThemedView {
         .allowsHitTesting(false)
     }
 
-    private static let previewGap: CGFloat = 6
+    private static let previewGap: CGFloat = Spacing.xs
     /// Kept between the preview and the pane's far edge.
     private static let previewFarMargin: CGFloat = Spacing.xs
 
