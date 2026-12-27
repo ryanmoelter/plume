@@ -78,6 +78,26 @@ struct ChatStartFailureTests {
         #expect(failure.detail == line)
     }
 
+    @Test(arguments: [
+        "zsh: command not found: agy", "bash: exec: agy: not found", "sh: 1: agy: not found",
+        "env: \u{2018}agy\u{2019}: No such file or directory", "zsh: no such file or directory: /opt/bin/agy",
+    ])
+    func aMissingAntigravityAsksForAnInstall(line: String) {
+        let failure = ChatStartFailure.classify(error: line, exitStatus: 127, provider: .antigravity)
+        #expect(failure?.remedy == .installCLI)
+    }
+
+    /// Antigravity's own error can name its command.
+    @Test(arguments: [
+        "agy: conversation 1234 not found", "Conversation not found. Run agy --list to see saved ones.",
+        "agy could not open the session: no such file or directory",
+    ])
+    func anErrorFromAnInstalledAntigravityIsNotAMissingCLI(line: String) {
+        let failure = ChatStartFailure.classify(error: line, exitStatus: nil, provider: .antigravity)
+        #expect(failure?.remedy == .retry)
+        #expect(failure?.title == "Antigravity couldn't start")
+    }
+
     /// A different missing binary must not claim the CLI is the absent one.
     @Test func anUnrelatedMissingBinaryStaysARetry() throws {
         let failure = try #require(

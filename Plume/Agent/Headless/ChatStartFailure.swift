@@ -302,14 +302,13 @@ nonisolated struct ChatStartFailure: Equatable {
 
     /// The shell's own wording, which differs per shell and per locale of
     /// phrasing: `zsh: command not found: claude`, `sh: claude: command not
-    /// found`, `… : No such file or directory`. Matching the command name
-    /// alongside the phrase keeps an unrelated missing binary from claiming
-    /// the CLI is the thing that's absent.
+    /// found`, `… : No such file or directory`. The command name has to sit
+    /// right beside the phrase: another binary can be the missing one, and an
+    /// installed CLI names itself in errors about things it couldn't find.
     private static func isCommandNotFound(_ error: String, command: String) -> Bool {
-        let lowered = error.lowercased()
-        guard lowered.contains(command) else { return false }
-        return lowered.contains("command not found")
-            || lowered.contains("no such file or directory")
-            || lowered.contains("not found")
+        let name = #"(?:\S*/)?["'`‘’]?\#(NSRegularExpression.escapedPattern(for: command))["'`‘’]?"#
+        let phrase = "(?:command not found|no such file or directory|not found)"
+        let pattern = #"(?:^|\s)\#(name): \#(phrase)|\#(phrase): \#(name)(?:\s|$)"#
+        return error.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
     }
 }
