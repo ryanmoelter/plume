@@ -131,6 +131,14 @@ final class AgentSessionManager {
         }
     }
 
+    /// Puts what a failed start holds in its tab's saved draft, for a quit.
+    func moveHeldMessagesToDrafts(_ drafts: DraftStore = .shared) {
+        for session in sessions.values {
+            let held = session.messagesHeldByFailedStart
+            if !held.isEmpty { TaskStore.returnToComposer(held, ofTab: session.tabID, drafts: drafts) }
+        }
+    }
+
     var activeSessionCount: Int { sessions.count }
 
 #if DEBUG

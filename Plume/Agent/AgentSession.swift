@@ -109,6 +109,17 @@ extension AgentSession {
         return removeQueuedMessage(at: index, .withdrawnByUser)
     }
 
+    /// What the user wrote that waits for a chat that couldn't start, or that
+    /// a missing chat never answered.
+    var messagesHeldByFailedStart: [[UserContentBlock]] {
+        guard hasExited, let startFailure else { return [] }
+        guard let claude = self as? HeadlessSession else {
+            return AgentLauncher.queue(of: self).compactMap(\.parts.userBlocks)
+        }
+        guard !claude.hasReportedModeAndModel else { return [] }
+        return (startFailure.remedy == .startNewChat ? claude.unansweredMessages : []) + claude.queuedUserMessages
+    }
+
     var holdsOpeningMessage: Bool { AgentLauncher.queue(of: self).contains(where: \.opensChat) }
 
     func canEditQueuedMessage(at index: Int) -> Bool {

@@ -712,4 +712,38 @@ struct HeldMessageTests {
             #expect(TaskStore.unsentContent(of: tab).text.isEmpty)
         }
     }
+
+    // MARK: - Quitting
+
+    @Test func quittingSavesHeldMessagesAheadOfTheDraft() throws {
+        try withTab { (task, tab) throws in
+            AgentLauncher.launch(
+                blocks: [.text("First"), .image(Self.image)], task: task, tab: tab, preflight: Self.missingCLI
+            )
+            try session(of: tab).submit(text: "Second")
+            DraftStore.shared.setDraft("typed since", forTab: tab.id)
+
+            AgentSessionManager.shared.moveHeldMessagesToDrafts()
+
+            #expect(DraftStore.shared.draft(forTab: tab.id) == "First\n\nSecond\n\ntyped since")
+            #expect(DraftStore.shared.attachments(forTab: tab.id) == [Self.image])
+        }
+    }
+
+    /// Only a start that failed holds its queue for the draft.
+    @Test(arguments: [true, false])
+    func quittingLeavesTheQueueOfAConversationAlone(exits: Bool) throws {
+        try withTab { (_, tab) throws in
+            let session = startedSession(in: tab)
+            session.submit(text: "First")
+            session.submit(text: "Second")
+            try begin(session)
+            if exits { session.debugExit(status: 1, errorLine: "boom") }
+
+            AgentSessionManager.shared.moveHeldMessagesToDrafts()
+
+            #expect(session.queuedMessages.map(\.plainText) == ["Second"])
+            #expect(DraftStore.shared.draft(forTab: tab.id).isEmpty)
+        }
+    }
 }

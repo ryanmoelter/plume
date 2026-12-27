@@ -1063,7 +1063,11 @@ enum TaskStore {
     /// Puts messages ahead of the composer's own draft, for the user to send
     /// or change.
     static func returnToComposer(_ written: [[UserContentBlock]], of tab: TaskTab, drafts: DraftStore = .shared) {
-        restore(unsentContent(written, ofTab: tab.id, drafts: drafts), toTab: tab.id, drafts: drafts)
+        returnToComposer(written, ofTab: tab.id, drafts: drafts)
+    }
+
+    static func returnToComposer(_ written: [[UserContentBlock]], ofTab tabID: UUID, drafts: DraftStore) {
+        restore(unsentContent(written, ofTab: tabID, drafts: drafts), toTab: tabID, drafts: drafts)
     }
 
     private static func restore(
