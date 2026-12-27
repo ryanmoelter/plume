@@ -18,6 +18,8 @@ struct PaletteSwatch<Content: View>: View {
     /// Drawn over the fill, as a "None" swatch's slash is.
     @ViewBuilder var overlay: () -> Content
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         Button(action: select) {
             ZStack {
@@ -27,11 +29,11 @@ struct PaletteSwatch<Content: View>: View {
                     Circle().strokeBorder(ringColor.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
                 }
                 overlay()
-                if isSelected {
-                    Circle()
-                        .strokeBorder(ringColor, lineWidth: 2)
-                        .padding(size < SwatchMetrics.regular ? -3 : -4)
-                }
+                Circle()
+                    .strokeBorder(ringColor, lineWidth: 2)
+                    .padding(size < SwatchMetrics.regular ? -3 : -4)
+                    .opacity(isSelected ? 1 : 0)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isSelected)
             }
             .frame(width: size, height: size)
             .contentShape(.circle)
@@ -39,6 +41,7 @@ struct PaletteSwatch<Content: View>: View {
         .buttonStyle(.plain)
         .help(help)
         .accessibilityLabel(help)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .plumeID(
             plumeID,
             label: plumeLabel,
