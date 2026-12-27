@@ -35,8 +35,8 @@ struct FileImageCanvas: View, ThemedView {
             Text("\(zoom.percent)%")
                 .font(typography.caption.font)
                 .monospacedDigit()
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
+                .padding(.horizontal, Spacing.s)
+                .padding(.vertical, Spacing.xxs)
                 .contentShape(.capsule)
         }
         .buttonStyle(.plain)

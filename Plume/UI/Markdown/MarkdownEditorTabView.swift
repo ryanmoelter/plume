@@ -99,7 +99,7 @@ private struct MarkdownDiskBanner: View {
         .font(.callout)
         .controlSize(.small)
         .padding(.horizontal, Spacing.s)
-        .padding(.vertical, 6)
+        .padding(.vertical, Spacing.xs)
         .frame(maxWidth: .infinity)
         .background(.bar)
         .overlay(alignment: .bottom) { Divider() }

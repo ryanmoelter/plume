@@ -36,7 +36,7 @@ struct TabStripView: View {
     /// The strip's top-left corner in the global space.
     @State private var stripOrigin: CGPoint = .zero
 
-    private static let chipSpacing: CGFloat = 6
+    private static let chipSpacing: CGFloat = Spacing.xs
     private nonisolated static let coordinateSpace = "tabStrip"
 
     private func addTab(_ kind: TabKind) {
@@ -129,7 +129,7 @@ struct TabStripView: View {
             Spacer()
         }
         .padding(.horizontal, Spacing.xs)
-        .padding(.vertical, 6)
+        .padding(.vertical, Spacing.xs)
         .plumeID(AccessibilityID.tabStrip, label: paneLabel)
         .coordinateSpace(.named(Self.coordinateSpace))
         .background(alignment: .topLeading) {
@@ -471,7 +471,7 @@ private struct TabChip: View {
     }
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: Spacing.xxs) {
             if isDetachedChild {
                 Image(systemName: "arrow.turn.down.right")
                     .font(.callout)
@@ -861,7 +861,7 @@ private struct IssueTabLabel: View {
 
         let title = state?.issueTitle
         let fullLabel = title.map { "\(identifier) — \($0)" } ?? identifier
-        HStack(spacing: 5) {
+        HStack(spacing: Spacing.xs) {
             Text(identifier).layoutPriority(1)
             if let title {
                 Text(title).foregroundStyle(.secondary)

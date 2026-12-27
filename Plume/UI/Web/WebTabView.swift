@@ -188,7 +188,7 @@ private struct WebNavigationBar: View {
             .disabled(shownURL == nil)
         }
         .padding(.horizontal, Spacing.xs)
-        .padding(.vertical, 5)
+        .padding(.vertical, Spacing.xs)
         .background { WebChromeBackground() }
         .animation(.easeInOut(duration: 0.25), value: page.showsDownloadNotice)
         .animation(.easeInOut(duration: 0.25), value: page.lastDownload)
@@ -234,7 +234,7 @@ private struct WebNavigationBar: View {
                 page.focusPage()
             }
             .padding(.horizontal, Spacing.xs)
-            .padding(.vertical, 3)
+            .padding(.vertical, Spacing.xxs)
             .background(.quaternary.opacity(addressFocused ? 0.9 : 0.5), in: .rect(cornerRadius: 6))
             .overlay {
                 RoundedRectangle(cornerRadius: 6)
@@ -333,7 +333,7 @@ private struct WebDownloadNotice: View {
     @State private var paused: (id: UUID, remaining: Duration)?
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.xxs) {
             icon
             // The icon carries the state, so a narrow pane spends its width on the name.
             Text(download.state == .failed ? message : download.name)
@@ -431,7 +431,7 @@ private struct WebRequestBar: View {
         HStack(spacing: Spacing.xs) {
             Image(systemName: request.kind == .openApp ? "arrow.up.forward.app" : "arrow.down.circle")
                 .foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: Spacing.xxxs) {
                 Text(request.message)
                 if let target = request.target {
                     Text(target)
@@ -451,7 +451,7 @@ private struct WebRequestBar: View {
         .font(.callout)
         .controlSize(.small)
         .padding(.horizontal, Spacing.s)
-        .padding(.vertical, 6)
+        .padding(.vertical, Spacing.xs)
         .frame(maxWidth: .infinity)
         .background { WebChromeBackground() }
         .overlay(alignment: .bottom) { Divider() }
@@ -477,7 +477,7 @@ private struct WebSignInOffer: View {
         HStack(spacing: Spacing.xs) {
             Image(systemName: actions.error == nil ? "person.crop.circle.badge.questionmark" : "exclamationmark.triangle")
                 .foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: Spacing.xxxs) {
                 Text("You're signed out of Claude here")
                 Text(actions.error ?? "Google sign-in doesn't work in Plume.")
                     .font(.caption)
@@ -496,7 +496,7 @@ private struct WebSignInOffer: View {
         .font(.callout)
         .controlSize(.small)
         .padding(.horizontal, Spacing.s)
-        .padding(.vertical, 6)
+        .padding(.vertical, Spacing.xs)
         .frame(maxWidth: .infinity)
         .background { WebChromeBackground() }
         .overlay(alignment: .bottom) { Divider() }
@@ -623,7 +623,7 @@ private struct WebLoadFailure: View {
     let tryAgain: () -> Void
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: Spacing.s) {
             Image(systemName: "exclamationmark.triangle")
                 .font(.title)
                 .foregroundStyle(.secondary)

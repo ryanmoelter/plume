@@ -290,7 +290,7 @@ struct MarkdownOpenPalette: View {
                     .foregroundStyle(.red)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Spacing.base)
-                    .padding(.vertical, 10)
+                    .padding(.vertical, Spacing.xs)
                     .plumeID(AccessibilityID.markdownOpenError, value: error)
             }
         }
@@ -322,7 +322,7 @@ struct MarkdownOpenPalette: View {
     }
 
     private var field: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Spacing.xs) {
             Image(systemName: "magnifyingglass")
                 .font(.title2)
                 .foregroundStyle(.secondary)
@@ -353,7 +353,7 @@ struct MarkdownOpenPalette: View {
             .plumeID(AccessibilityID.markdownOpenFolder, invoke: chooseInFinder)
         }
         .padding(.horizontal, Spacing.base)
-        .padding(.vertical, 14)
+        .padding(.vertical, Spacing.s)
     }
 
     private var list: some View {
@@ -365,12 +365,12 @@ struct MarkdownOpenPalette: View {
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 10)
+                            .padding(.horizontal, Spacing.s)
                             .padding(.vertical, Spacing.xs)
                     }
                     ForEach(Array(model.rows.enumerated()), id: \.element.id) { index, row in
                         if !row.isFile, index > 0 {
-                            Divider().padding(.vertical, 3)
+                            Divider().padding(.vertical, Spacing.xxs)
                         }
                         MarkdownOpenRowView(
                             row: row,
@@ -382,7 +382,7 @@ struct MarkdownOpenPalette: View {
                         .id(row.id)
                     }
                 }
-                .padding(6)
+                .padding(Spacing.xxs)
             }
             .scrollBounceBehavior(.basedOnSize)
             .frame(maxHeight: 340)
@@ -461,8 +461,8 @@ private struct MarkdownOpenRowView: View {
     var body: some View {
         content
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.horizontal, Spacing.s)
+            .padding(.vertical, Spacing.xs)
             .background(
                 RoundedRectangle(cornerRadius: 8)
                     .fill(isSelected ? AnyShapeStyle(.tint.opacity(0.2)) : AnyShapeStyle(.clear))
@@ -476,11 +476,11 @@ private struct MarkdownOpenRowView: View {
     @ViewBuilder private var content: some View {
         switch row {
         case .file(let path):
-            HStack(spacing: 10) {
+            HStack(spacing: Spacing.xs) {
                 Image(systemName: FileTabContent.shown(for: path).symbol)
                     .foregroundStyle(.secondary)
                     .frame(width: 18)
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: Spacing.xxxs) {
                     Text(highlightedName((path as NSString).lastPathComponent))
                         .lineLimit(1)
                     let folder = (path as NSString).deletingLastPathComponent
@@ -494,7 +494,7 @@ private struct MarkdownOpenRowView: View {
                 }
             }
         case .create(let path):
-            HStack(spacing: 10) {
+            HStack(spacing: Spacing.xs) {
                 Image(systemName: "plus")
                     .foregroundStyle(.tint)
                     .frame(width: 18)
@@ -503,11 +503,11 @@ private struct MarkdownOpenRowView: View {
                     .truncationMode(.middle)
             }
         case .cannotCreate(let problem):
-            HStack(spacing: 10) {
+            HStack(spacing: Spacing.xs) {
                 Image(systemName: "nosign")
                     .foregroundStyle(.secondary)
                     .frame(width: 18)
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: Spacing.xxxs) {
                     Text("Can't create this file")
                         .foregroundStyle(.secondary)
                     Text(problem.message)
