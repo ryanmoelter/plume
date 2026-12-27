@@ -894,7 +894,7 @@ struct ChatTabView: View, ThemedView {
         let isTrustQuestion = if case .trustDirectory = failure?.remedy { true } else { false }
         return ChatErrorBannerLayout(stacksWhenNarrow: !isTrustQuestion) {
             Label {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: Spacing.xxs) {
                     Text(shown)
                         .textSelection(.enabled)
                         .plumeID(AccessibilityID.chatErrorBanner, value: shown)
@@ -1325,11 +1325,11 @@ struct ChatTabView: View, ThemedView {
 
     private func planPanel(path: String?) -> some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
+            HStack(spacing: Spacing.s) {
                 // The whole row dismisses, not just the trailing chevron;
                 // close stays a sibling so it isn't a nested button.
                 Button(action: dismissPlanPanel) {
-                    HStack(spacing: 12) {
+                    HStack(spacing: Spacing.s) {
                         Text(path.map { ($0 as NSString).lastPathComponent } ?? "Proposed plan")
                             .font(.headline)
                         Spacer()
@@ -1340,7 +1340,7 @@ struct ChatTabView: View, ThemedView {
                 .plumeID(AccessibilityID.planTitleRow)
                 hidePlanButton
             }
-            .padding(12)
+            .padding(Spacing.s)
             Divider()
             PlanDocumentView(markdown: displayedPlanMarkdown)
             planFooter
@@ -1394,9 +1394,9 @@ struct ChatTabView: View, ThemedView {
             }
         }
         .chatTextColumn()
-        .padding(.top, 16)
-        .padding(.bottom, 12)
-        .padding(.horizontal, 12)
+        .padding(.top, Spacing.base)
+        .padding(.bottom, Spacing.s)
+        .padding(.horizontal, Spacing.s)
     }
 
     /// Feedback and the two decisions, right-aligned with Approve last —
@@ -1411,7 +1411,7 @@ struct ChatTabView: View, ThemedView {
     /// it, and it is the only way to reach approve-with-feedback.
     @ViewBuilder
     private var planApprovalOptions: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Spacing.xxs) {
             HStack(alignment: .center, spacing: DecisionCard.nestedPadding) {
                 feedbackField
                 ReservedWidthButton(
@@ -1517,13 +1517,13 @@ struct ChatTabView: View, ThemedView {
     }
 
     private func planDockBar(path: String?) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.xs) {
             // The whole row expands, so the target is the bar rather than just
             // the chevron; close stays a sibling so it isn't a nested button.
             Button {
                 planPresentation = .expanded
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: Spacing.xs) {
                     Image(systemName: "doc.text")
                         .emphasis(.secondary)
                     if let title = displayedPlanMarkdown.flatMap(PlanSummary.title(of:)) {
@@ -1855,7 +1855,7 @@ struct ChatTabView: View, ThemedView {
     }
 
     private func emptyStateContent(isComposerEnabled: Bool) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: Spacing.s) {
             Spacer()
             // The composer's own column, so the sentence is as wide as the
             // panel below it and shares its leading edge rather than running
@@ -1913,7 +1913,7 @@ struct ChatTabView: View, ThemedView {
     }
 
     private func agentErrorState(_ message: String) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: Spacing.s) {
             Spacer()
             Image(systemName: "exclamationmark.triangle")
                 .font(.system(size: 28))
@@ -1946,7 +1946,7 @@ struct ChatTabView: View, ThemedView {
     /// headless transport can't surface the real folder-trust prompt, so the
     /// user grants trust here or answers the prompt in a terminal tab.
     private func untrustedDirectoryState(path: String) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: Spacing.s) {
             Spacer()
             Image(systemName: "lock.trianglebadge.exclamationmark")
                 .font(.system(size: 28))
@@ -1972,7 +1972,7 @@ struct ChatTabView: View, ThemedView {
     /// process's own last stderr line, which is the only account of what
     /// happened.
     private func startFailureState(_ failure: ChatStartFailure) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: Spacing.s) {
             Spacer()
             Image(systemName: "exclamationmark.triangle")
                 .font(.system(size: 28))
@@ -2000,7 +2000,7 @@ struct ChatTabView: View, ThemedView {
                     .frame(maxWidth: 360)
             }
             if !failure.replacesConversation { heldMessagesNotice }
-            HStack(spacing: 12) {
+            HStack(spacing: Spacing.s) {
                 // The CLI would usually refuse the fork again, so this offers
                 // to drop the empty fork tab instead.
                 if failure.replacesInheritedHistory {

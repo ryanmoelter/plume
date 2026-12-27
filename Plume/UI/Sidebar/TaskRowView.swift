@@ -422,7 +422,7 @@ struct TaskRowView: View {
                             .transition(.rowLine(change))
                     }
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: Spacing.xxs)
                 StatusBadge(
                     status: status,
                     workStartedAt: StatusEngine.shared.workStarted(forTask: task.id),
@@ -448,7 +448,7 @@ struct TaskRowView: View {
             }
 
             if let progress, let step = progress.sidebarStep {
-                HStack(spacing: 4) {
+                HStack(spacing: Spacing.xxs) {
                     Text(step.text).lineLimit(1)
                     Text(progress.count).monospacedDigit().fixedSize()
                 }
@@ -468,7 +468,7 @@ struct TaskRowView: View {
         }
         .rowLines(change)
         .agentGroupBars(isEnabled: hasSeveralAgents, style: barStyle(groups))
-        .padding(.vertical, 2)
+        .padding(.vertical, Spacing.xxxs)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilityLabel(
@@ -577,7 +577,7 @@ struct TaskRowView: View {
             iconMinWidth: SidebarMetrics.taskIconMinWidth,
             spacing: 5
         ) {
-            HStack(spacing: 4) {
+            HStack(spacing: Spacing.xxs) {
                 if isDetachedChild {
                     detachedChildMarker(label: TitleStore.shared.displayTitle(for: task))
                 }
@@ -804,7 +804,7 @@ struct TaskRowView: View {
     /// Folding never changes the selected tab, so the toggle claims its click
     /// from the row.
     private func agentCapToggle(title: String, symbol: String) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Spacing.xxs) {
             Image(systemName: symbol)
                 .imageScale(.small)
                 .fontWeight(isHoveringCapToggle ? .bold : .regular)
@@ -872,7 +872,7 @@ struct TaskRowView: View {
     }
 
     private func agentHeaderTitleLine(_ header: TaskRowDetails.AgentHeader, wipeKey: String, titleEmphasis: Emphasis, isBold: Bool) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Spacing.xxs) {
             if header.isDetachedChild {
                 detachedChildMarker(label: header.label)
             }
@@ -943,7 +943,7 @@ struct TaskRowView: View {
                 isEmphasized: groups.isEmphasized(index)
             )
         case .project(let name):
-            HStack(spacing: 4) {
+            HStack(spacing: Spacing.xxs) {
                 FadeWipeText(name, key: wipeKey) {
                     Text($0)
                         .font(.caption)
@@ -969,7 +969,7 @@ struct TaskRowView: View {
                 value: TaskRowDetails.controlValue(line, owner: owner)
             )
         case .branch(let branch, let isWorktree, let companion):
-            HStack(spacing: 4) {
+            HStack(spacing: Spacing.xxs) {
                 if isWorktree {
                     Image(systemName: "tree")
                         .font(.caption)

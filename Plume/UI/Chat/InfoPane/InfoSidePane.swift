@@ -136,8 +136,8 @@ struct InfoSidePane: View, ThemedView {
     private var collapsed: some View {
         Button(action: toggle) {
             InfoPaneCollapsedIcons(facts: facts)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+                .padding(.horizontal, Spacing.s)
+                .padding(.vertical, Spacing.xs)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)

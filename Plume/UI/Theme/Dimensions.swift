@@ -30,20 +30,20 @@ struct Dimensions: Equatable {
     /// column's clamp, so it costs nothing once the window can seat the full
     /// width and only bites when the window is narrower than that. Prose
     /// inside a bleed row pays this on top of the row's own padding.
-    let horizontalEdgePadding: CGFloat = 12
+    let horizontalEdgePadding: CGFloat = Spacing.s
 
     /// The same, for a bleed item, so a bleed row reaches closer to the
     /// window edge than the prose inside it. The minimap's rail, at rest, has
     /// to fit within this band, since it overlays the list rather than taking a
     /// column of its own.
-    let horizontalBleedPadding: CGFloat = 12
+    let horizontalBleedPadding: CGFloat = Spacing.s
 
     /// The widest a chat row lays out. A row given more only centers its
     /// bleed column in the extra, so its layout and height stop changing here.
     var bleedRowWidth: CGFloat { bleedWidth + 2 * horizontalBleedPadding }
 
     /// Vertical breathing room around a list item.
-    let verticalPadding: CGFloat = 16
+    let verticalPadding: CGFloat = Spacing.base
 
     /// The gap between the composer panel and the pane's bottom edge. Its
     /// horizontal inset comes from the content column instead, so the panel
@@ -62,7 +62,7 @@ struct Dimensions: Equatable {
     /// (the autocomplete popup, the composer, the statusline), and inset
     /// within a row (the plan dock bar, the slash-command popup's own rows,
     /// the controls row's items).
-    let panelContentInset: CGFloat = 8
+    let panelContentInset: CGFloat = Spacing.xs
 
     /// The composer's inset from the glass panel's edge, on every side —
     /// shared by its text, its control strip, and the queued-messages strip
@@ -149,12 +149,12 @@ struct Dimensions: Equatable {
     /// Between the meters and Remote Control's antenna — wider than
     /// `panelContentInset` so the antenna doesn't read as one more segment of
     /// the group it's actually reporting on.
-    let statuslineTrailingGap: CGFloat = 16
+    let statuslineTrailingGap: CGFloat = Spacing.base
 
     /// Between one stacked bar and the next. Tight enough that three bars
     /// stand no taller than one meter's reading-over-bar, so the fallback
     /// layout doesn't grow the row.
-    let statuslineStackedBarSpacing: CGFloat = 4
+    let statuslineStackedBarSpacing: CGFloat = Spacing.xxs
 
     /// Between the clauses of the inline empty-state sentence, which stacks
     /// each dropdown on its own line. Wide enough that where the agent runs
@@ -168,7 +168,7 @@ struct Dimensions: Equatable {
 
     /// Added above a dropdown whose glyph sits higher than the text beside
     /// it, so the optical gap matches the one above a plain line.
-    let inlineGlyphLeading: CGFloat = 4
+    let inlineGlyphLeading: CGFloat = Spacing.xxs
 
     /// How far the branch chip may shrink before the row gives up on the
     /// side-by-side meters — still enough for a few characters and the

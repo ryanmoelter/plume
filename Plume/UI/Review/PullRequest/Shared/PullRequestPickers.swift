@@ -38,7 +38,7 @@ struct PullRequestPeoplePicker: View, ThemedView {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             Text(title).font(typography.body.semibold)
             TextField("Search people", text: $query)
                 .textFieldStyle(.roundedBorder)
@@ -55,9 +55,9 @@ struct PullRequestPeoplePicker: View, ThemedView {
                             .padding(.vertical, 6)
                     }
                 }
-                .padding(.horizontal, 4)
+                .padding(.horizontal, Spacing.xxs)
             }
-            .padding(.horizontal, -4)
+            .padding(.horizontal, -Spacing.xxs)
             .frame(height: 220)
             if let error {
                 Text(error)
@@ -72,7 +72,7 @@ struct PullRequestPeoplePicker: View, ThemedView {
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button(action: applySelection) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: Spacing.xxs) {
                         if isApplying { ProgressView().controlSize(.mini) }
                         Text("Apply")
                     }
@@ -82,7 +82,7 @@ struct PullRequestPeoplePicker: View, ThemedView {
                 .disabled(isApplying)
             }
         }
-        .padding(12)
+        .padding(Spacing.s)
         .frame(width: 280)
         .task(id: query) { await search() }
     }
@@ -91,7 +91,7 @@ struct PullRequestPeoplePicker: View, ThemedView {
         let isSelected = selected.contains(actor.login)
         let toggle = { toggle(actor.login) }
         return Button(action: toggle) {
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.xs) {
                 Image(systemName: "checkmark")
                     .opacity(isSelected ? 1 : 0)
                     .frame(width: 12)
@@ -173,7 +173,7 @@ struct PullRequestLabelPicker: View, ThemedView {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             Text("Apply labels").font(typography.body.semibold)
             TextField("Filter labels", text: $query)
                 .textFieldStyle(.roundedBorder)
@@ -190,9 +190,9 @@ struct PullRequestLabelPicker: View, ThemedView {
                             .padding(.vertical, 6)
                     }
                 }
-                .padding(.horizontal, 4)
+                .padding(.horizontal, Spacing.xxs)
             }
-            .padding(.horizontal, -4)
+            .padding(.horizontal, -Spacing.xxs)
             .frame(height: 260)
             if let error {
                 Text(error)
@@ -211,7 +211,7 @@ struct PullRequestLabelPicker: View, ThemedView {
                     .plumeID(AccessibilityID.prLabelsApply, value: selection.map(\.name).joined(separator: ","), invoke: { isPresented = false })
             }
         }
-        .padding(12)
+        .padding(Spacing.s)
         .frame(width: 300)
         .task { await load() }
     }
@@ -220,7 +220,7 @@ struct PullRequestLabelPicker: View, ThemedView {
         let isSelected = selection.contains { $0.id == label.id }
         let toggle = { toggle(label) }
         return Button(action: toggle) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
                 Image(systemName: "checkmark")
                     .opacity(isSelected ? 1 : 0)
                     .frame(width: 12)

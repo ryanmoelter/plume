@@ -56,9 +56,9 @@ struct TaskActivityRow: View, ThemedView {
             // Centred, not baseline-aligned. Every SF Symbol reports the same
             // ascent whatever its ink, so a baseline puts `ellipsis` — 3pt of
             // ink centred in a 14pt box — visibly low against taller symbols.
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.xs) {
                 if !rows.isEmpty {
-                    HStack(spacing: 4) {
+                    HStack(spacing: Spacing.xxs) {
                         // Also sets the row's height, which a row of only
                         // ellipses would otherwise leave shorter than its
                         // neighbours.
@@ -74,7 +74,7 @@ struct TaskActivityRow: View, ThemedView {
                     }
                 }
                 if !background.isEmpty {
-                    BackgroundWorkCountGlyphs(count: background, symbol: \.filled, spacing: 8)
+                    BackgroundWorkCountGlyphs(count: background, symbol: \.filled, spacing: Spacing.xs)
                         .imageScale(.small)
                         .emphasis(.secondary)
                 }

@@ -38,7 +38,7 @@ struct AndroidDeviceView: View, ThemedView {
                     .transition(.opacity)
             }
         }
-        .padding(8)
+        .padding(Spacing.xs)
         .animation(.easeInOut(duration: 0.25), value: session.turnFailure?.id)
         .animation(.easeInOut(duration: 0.25), value: session.foldFailure?.id)
         .plumeTheme(bodySize: CGFloat(AppSettings.defaultChatFontSize), setsAmbientFont: false)
@@ -103,40 +103,40 @@ struct AndroidDeviceView: View, ThemedView {
 
     private var toolbar: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 2) {
+            HStack(spacing: Spacing.xxxs) {
                 identity
-                Spacer(minLength: 8)
+                Spacer(minLength: Spacing.xs)
                 controls(vertical: false)
             }
-            VStack(spacing: 2) {
-                HStack(spacing: 2) {
+            VStack(spacing: Spacing.xxxs) {
+                HStack(spacing: Spacing.xxxs) {
                     identity
-                    Spacer(minLength: 8)
+                    Spacer(minLength: Spacing.xs)
                 }
-                HStack(spacing: 2) {
-                    Spacer(minLength: 8)
+                HStack(spacing: Spacing.xxxs) {
+                    Spacer(minLength: Spacing.xs)
                     controls(vertical: false)
                 }
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, Spacing.xxs)
     }
 
     private var sideToolbar: some View {
-        VStack(spacing: 2) {
+        VStack(spacing: Spacing.xxxs) {
             controls(vertical: true)
             Spacer(minLength: 0)
         }
         .frame(width: DeviceToolbarPlacement.leadingThickness)
-        .padding(.vertical, 4)
+        .padding(.vertical, Spacing.xxs)
     }
 
     private var identity: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: Spacing.xxxs) {
             Text(deviceName)
                 .font(.callout.weight(.medium))
                 .lineLimit(1)
-                .padding(.leading, 8)
+                .padding(.leading, Spacing.xs)
             if session.hasLiveReservation {
                 reservationControls
             }
@@ -144,7 +144,7 @@ struct AndroidDeviceView: View, ThemedView {
     }
 
     private func controls(vertical: Bool) -> some View {
-        let axis = vertical ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 2))
+        let axis = vertical ? AnyLayout(VStackLayout(spacing: Spacing.xxxs)) : AnyLayout(HStackLayout(spacing: Spacing.xxxs))
         return axis {
             Group {
                 if session.isSimulator {
@@ -228,9 +228,9 @@ struct AndroidDeviceView: View, ThemedView {
     @ViewBuilder
     private func separator(vertical: Bool) -> some View {
         if vertical {
-            Divider().frame(width: 14).padding(.vertical, 4)
+            Divider().frame(width: 14).padding(.vertical, Spacing.xxs)
         } else {
-            Divider().frame(height: 14).padding(.horizontal, 4)
+            Divider().frame(height: 14).padding(.horizontal, Spacing.xxs)
         }
     }
 
@@ -254,7 +254,7 @@ struct AndroidDeviceView: View, ThemedView {
     }
 
     private var reservationControls: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Spacing.xxs) {
             TimelineView(.periodic(from: .now, by: 15)) { context in
                 let minutes = session.reservation?.expiresAt.map { Self.minutesLeft(until: $0, now: context.date) }
                 Text(minutes.map { "\($0) min left" } ?? "Reserved")
@@ -415,12 +415,12 @@ struct AndroidDeviceView: View, ThemedView {
                 actions()
                     .buttonStyle(.borderedProminent)
             }
-            .padding(.top, 4)
+            .padding(.top, Spacing.xxs)
         }
         .frame(maxWidth: 420, alignment: .leading)
         .padding(20)
         .glassEffect(statusGlass, in: .rect(cornerRadius: 10))
-        .padding(.horizontal, 24)
+        .padding(.horizontal, Spacing.l)
     }
 
     private var statusGlass: Glass {

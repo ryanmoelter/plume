@@ -9,7 +9,7 @@ struct HomeSideWorkRow: View, ThemedView {
     private static let limit = 6
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Spacing.xxs) {
             ForEach(items.prefix(Self.limit)) { item in
                 HomeSideWorkChip(item: item)
                     .transition(.opacity)
@@ -29,7 +29,7 @@ private struct HomeSideWorkChip: View, ThemedView {
     @Environment(\.theme) var theme
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Spacing.xxs) {
             icon
             Text(item.typeName)
                 .emphasis(.secondary)

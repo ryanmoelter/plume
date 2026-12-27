@@ -166,7 +166,7 @@ private struct MermaidFullScreenView: View, ThemedView {
             // space it collapses and the page's percentage heights resolve
             // against nothing — a sheet that opens on a blank diagram.
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(16)
+            .padding(Spacing.base)
             .id(colorScheme)
         }
         .frame(
@@ -201,11 +201,11 @@ private struct MermaidFullScreenView: View, ThemedView {
             .accessibilityLabel("Close")
             .plumeID(AccessibilityID.mermaidFullScreenClose)
         }
-        .padding(12)
+        .padding(Spacing.s)
     }
 
     private var zoomControls: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Spacing.xxs) {
             Button(action: { zoomController.zoomOut() }) {
                 Image(systemName: "minus")
             }
@@ -227,7 +227,7 @@ private struct MermaidFullScreenView: View, ThemedView {
         .buttonStyle(.plain)
         .font(.system(size: 11, weight: .medium))
         .foregroundStyle(colors.foreground)
-        .padding(.horizontal, 8)
+        .padding(.horizontal, Spacing.xs)
     }
 }
 

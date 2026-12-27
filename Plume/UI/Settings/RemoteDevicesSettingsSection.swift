@@ -13,7 +13,7 @@ struct RemoteDevicesSettingsSection: View {
             case .cliMissing:
                 LabeledContent {
                     Link(destination: AndroidCLI.installURL) {
-                        HStack(spacing: 4) {
+                        HStack(spacing: Spacing.xxs) {
                             Text("Install")
                             Image(systemName: "arrow.up.right.square")
                         }

@@ -28,7 +28,7 @@ struct ThinkingRow: View, ThemedView {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: ChatPieceMetrics.maxDisclosedHeight)
-                .padding(.top, 4)
+                .padding(.top, Spacing.xxs)
             } label: {
                 HStack(alignment: .firstTextBaseline, spacing: ToolCallRow.iconSpacing) {
                     Image(systemName: "brain").frame(width: ToolCallRow.iconWidth)

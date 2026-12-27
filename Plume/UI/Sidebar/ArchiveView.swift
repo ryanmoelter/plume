@@ -31,8 +31,8 @@ struct ArchiveView: View {
             // uniform and cheap, so there's no case for a LazyVStack, which
             // carries its own scroll-hang risk (docs/chat-list.md).
             List(sortedTasks) { task in
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: Spacing.s) {
+                    VStack(alignment: .leading, spacing: Spacing.xxxs) {
                         Text(TitleStore.shared.displayTitle(for: task))
                             .lineLimit(2)
                             .truncationMode(.tail)
@@ -68,7 +68,7 @@ struct ArchiveView: View {
                     .buttonStyle(.borderless)
                     .help("Delete")
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, Spacing.xxs)
             }
             .overlay {
                 if sortedTasks.isEmpty {
@@ -86,7 +86,7 @@ struct ArchiveView: View {
                 Button("Done") { dismiss() }
                     .keyboardShortcut(.defaultAction)
             }
-            .padding(12)
+            .padding(Spacing.s)
         }
         .frame(width: 420, height: 360)
         .navigationTitle("Archive")

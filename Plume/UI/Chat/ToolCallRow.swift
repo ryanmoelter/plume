@@ -75,7 +75,7 @@ struct ToolCallRow: View, ThemedView {
 
     private var collapsibleBody: some View {
         DisclosureGroup(isExpanded: $expanded) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
                 if let shell = shellTranscript {
                     ShellCommandRow(
                         shell: shell,
@@ -94,10 +94,10 @@ struct ToolCallRow: View, ThemedView {
                     ChatImageView(image: call.resultImages[index])
                 }
             }
-            .padding(.top, 4)
+            .padding(.top, Spacing.xxs)
         } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: Spacing.xxxs) {
+                HStack(spacing: Spacing.xxs) {
                     HStack(alignment: .firstTextBaseline, spacing: Self.iconSpacing) {
                         icon.frame(width: Self.iconWidth)
                         Text(summaryText)
@@ -168,7 +168,7 @@ struct ToolCallRow: View, ThemedView {
     }
 
     static let iconWidth: CGFloat = 16
-    static let iconSpacing: CGFloat = 4
+    static let iconSpacing: CGFloat = Spacing.xxs
 
     /// Whether the call has been sent and nothing has come back, which the
     /// collapsed line says with a working indicator so a slow command reads
@@ -196,7 +196,7 @@ struct ToolCallRow: View, ThemedView {
 
     @ViewBuilder
     private var inputBody: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Spacing.xxs) {
             fieldLabel(inputTitle)
             switch call.input {
             case .diff(let diff):
@@ -232,7 +232,7 @@ struct ToolCallRow: View, ThemedView {
     /// rather than filled, so an input and its result never read as one pair
     /// of matching blocks.
     private func resultBody(_ text: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Spacing.xxs) {
             fieldLabel("Result")
             ScrollView {
                 Text(text)
@@ -240,7 +240,7 @@ struct ToolCallRow: View, ThemedView {
                     .emphasis(.secondary)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(8)
+                    .padding(Spacing.xs)
             }
             .frame(maxHeight: ChatPieceMetrics.maxDisclosedHeight)
             .overlay {
@@ -262,7 +262,7 @@ struct ToolCallRow: View, ThemedView {
         Button {
             ChatLinkOpener.open(.web(url), besideTab: linkTabID)
         } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.xs) {
                 Image(systemName: ArtifactSymbol.filled)
                     .emphasis(.secondary)
                 Text(call.artifact?.title ?? "Untitled artifact")
@@ -324,7 +324,7 @@ struct FirstLineChevronStyle: DisclosureGroupStyle {
             Button {
                 configuration.isExpanded.toggle()
             } label: {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: Spacing.xxs) {
                     Image(systemName: "chevron.right")
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(.secondary)
@@ -348,7 +348,7 @@ struct FirstLineChevronStyle: DisclosureGroupStyle {
             )
             if configuration.isExpanded {
                 configuration.content
-                    .padding(.leading, 16)
+                    .padding(.leading, Spacing.base)
             }
         }
     }
@@ -366,14 +366,14 @@ struct FirstLineChevronStyle: DisclosureGroupStyle {
         input: .code(language: "sh", text: "xcodebuild -scheme Plume test"),
         result: "Test run passed"
     )
-    return VStack(alignment: .leading, spacing: 16) {
+    return VStack(alignment: .leading, spacing: Spacing.base) {
         ToolCallRow(call: call)
     }
     .padding()
 }
 
 #Preview {
-    VStack(alignment: .leading, spacing: 16) {
+    VStack(alignment: .leading, spacing: Spacing.base) {
         ToolCallRow(call: ToolCall(
             id: "1",
             name: "Bash",

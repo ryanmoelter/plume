@@ -28,7 +28,7 @@ struct AgentToolsSection: View {
                         Text(name)
                             .lineLimit(1)
                             .truncationMode(.middle)
-                        Spacer(minLength: 4)
+                        Spacer(minLength: Spacing.xxs)
                     }
                     .padding(.vertical, InfoPaneLayout.rowVerticalPadding)
                     .plumeID(AccessibilityID.infoPaneToolRow, label: name)

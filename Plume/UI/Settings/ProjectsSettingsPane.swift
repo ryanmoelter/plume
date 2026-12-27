@@ -128,7 +128,7 @@ struct ProjectsSettingsPane: View {
     }
 
     private var projectList: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Spacing.xxxs) {
             projectRow(.defaults, title: "Defaults", subtitle: "Every project unless it sets its own")
             ForEach(projectRoots, id: \.self) { root in
                 projectRow(
@@ -138,12 +138,12 @@ struct ProjectsSettingsPane: View {
                 )
             }
             Button(action: addProject) {
-                HStack(spacing: 8) {
+                HStack(spacing: Spacing.xs) {
                     Image(systemName: "plus").frame(width: Self.leadingIconWidth)
                     Text("Add Project…")
                 }
                 .padding(.horizontal, Self.rowPadding)
-                .padding(.vertical, 4)
+                .padding(.vertical, Spacing.xxs)
             }
             .buttonStyle(.borderless)
             .foregroundStyle(Self.accent)
@@ -165,9 +165,9 @@ struct ProjectsSettingsPane: View {
 
     private func projectRow(_ rowScope: Scope, title: String, subtitle: String) -> some View {
         let isSelected = scope == rowScope
-        return HStack(spacing: 8) {
+        return HStack(spacing: Spacing.xs) {
             removeButton(for: rowScope)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Spacing.xxxs) {
                 Text(title)
                 Text(subtitle)
                     .font(.caption)
@@ -176,7 +176,7 @@ struct ProjectsSettingsPane: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, Self.rowPadding)
-        .padding(.vertical, 4)
+        .padding(.vertical, Spacing.xxs)
         .background(
             RoundedRectangle(cornerRadius: 6)
                 .fill(isSelected ? Self.accent.opacity(0.15) : .clear)

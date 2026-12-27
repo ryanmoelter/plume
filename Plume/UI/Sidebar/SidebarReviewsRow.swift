@@ -15,7 +15,7 @@ struct SidebarReviewsRow: View {
             ) {
                 Text("Reviews")
             }
-            Spacer(minLength: 4)
+            Spacer(minLength: Spacing.xxs)
         }
         .padding(.vertical, SidebarMetrics.pinnedRowContentPadding)
         .accessibilityElement(children: .combine)

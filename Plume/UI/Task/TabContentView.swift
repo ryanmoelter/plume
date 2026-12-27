@@ -195,7 +195,7 @@ struct TabContentView: View {
         return RoundedRectangle(cornerRadius: 6)
             .strokeBorder(.tint, lineWidth: 2)
             .background(.tint.opacity(0.15), in: .rect(cornerRadius: 6))
-            .padding(4)
+            .padding(Spacing.xxs)
             .frame(width: width, height: size.height)
             .offset(x: x)
             .allowsHitTesting(false)

@@ -44,7 +44,7 @@ private struct SidebarSection<Content: View>: View, ThemedView {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 4) {
+            HStack(spacing: Spacing.xxs) {
                 Text(title)
                     .font(typography.caption.semibold)
                     .emphasis(.secondary)
@@ -62,7 +62,7 @@ private struct SidebarSection<Content: View>: View, ThemedView {
                 }
             }
             content()
-            Divider().padding(.top, 4)
+            Divider().padding(.top, Spacing.xxs)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -196,7 +196,7 @@ private struct LabelsSection: View, ThemedView {
             if detail.labels.isEmpty {
                 EmptyLine(text: "None yet")
             } else {
-                FlowLayout(spacing: 4, lineSpacing: 4) {
+                FlowLayout(spacing: Spacing.xxs, lineSpacing: Spacing.xxs) {
                     ForEach(detail.labels) { LabelPill(label: $0) }
                 }
             }
@@ -246,12 +246,12 @@ private struct ChecksSection: View, ThemedView {
             .popover(isPresented: $showsList, arrowEdge: .leading) {
                 ScrollView {
                     PullRequestChecksList(checks: detail.checks)
-                        .padding(.horizontal, 4)
+                        .padding(.horizontal, Spacing.xxs)
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(maxHeight: 360)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(12)
+                .padding(Spacing.s)
                 .frame(width: 320)
             }
         }
@@ -267,8 +267,8 @@ private struct DetailsSection: View, ThemedView {
 
     var body: some View {
         SidebarSection(title: "Details") {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: Spacing.xxs) {
+                HStack(spacing: Spacing.xxs) {
                     branch(detail.headRefName)
                     Image(systemName: "arrow.right").emphasis(.subtle)
                     branch(detail.baseRefName)
@@ -310,7 +310,7 @@ private struct DetailsSection: View, ThemedView {
     }
 
     private func fact(_ title: String, _ date: Date) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Spacing.xxs) {
             Text(title).emphasis(.subtle)
             RelativeTimeText(date: date).emphasis(.secondary)
         }

@@ -5,7 +5,7 @@ struct AboutSettingsPane: View {
     var body: some View {
         Form {
             Section {
-                VStack(spacing: 8) {
+                VStack(spacing: Spacing.xs) {
                     Image(nsImage: NSApp.applicationIconImage)
                         .resizable()
                         .frame(width: 64, height: 64)
@@ -19,7 +19,7 @@ struct AboutSettingsPane: View {
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
+                .padding(.vertical, Spacing.xs)
             }
 
             Section {

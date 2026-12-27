@@ -46,14 +46,14 @@ struct CodexPairingQRCode: View {
                     .interpolation(.none)
                     .resizable()
                     .scaledToFit()
-                    .padding(12)
+                    .padding(Spacing.s)
                     .accessibilityLabel("Scan this pairing code with your phone to connect ChatGPT")
             } else if failed {
                 Text("QR code unavailable. Use Copy Pairing Link.")
                     .font(.caption)
                     .foregroundStyle(.black)
                     .multilineTextAlignment(.center)
-                    .padding(12)
+                    .padding(Spacing.s)
             } else {
                 ProgressView().controlSize(.small)
             }

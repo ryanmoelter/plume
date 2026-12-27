@@ -24,7 +24,7 @@ struct OpenPullRequestSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Spacing.s) {
             Text("Open Pull Request")
                 .font(.headline)
             TextField("owner/repo#123 or a pull request URL", text: $text)

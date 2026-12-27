@@ -38,7 +38,7 @@ private struct ReviewQueueTabContent: View, ThemedView {
                     .emphasis(.primary)
                     .padding(.horizontal, ReviewQueueRow.horizontalPadding)
                     .accessibilityAddTraits(.isHeader)
-                    .padding(.bottom, 4)
+                    .padding(.bottom, Spacing.xxs)
                 if store.hasRepositories {
                     ReviewQueueList(
                         store: store,

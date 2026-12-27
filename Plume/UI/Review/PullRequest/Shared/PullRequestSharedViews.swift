@@ -61,7 +61,7 @@ struct LabelPill: View, ThemedView {
             .lineLimit(1)
             .foregroundStyle(Color(text))
             .padding(.horizontal, 7)
-            .padding(.vertical, 2)
+            .padding(.vertical, Spacing.xxxs)
             .background(Color(rgb).opacity(LabelPillStyle.fillOpacity(isDark: isDark)), in: Capsule())
             .overlay(Capsule().strokeBorder(Color(rgb).opacity(LabelPillStyle.borderOpacity(isDark: isDark)), lineWidth: 1))
             .help(label.description ?? label.name)
@@ -206,7 +206,7 @@ struct PullRequestAuthorLine: View, ThemedView {
                 Text("bot")
                     .font(typography.caption.font)
                     .emphasis(.subtle)
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, Spacing.xxs)
                     .overlay(Capsule().strokeBorder(colors.divider))
             }
             if let phrase {

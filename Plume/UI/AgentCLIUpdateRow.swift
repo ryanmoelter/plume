@@ -15,8 +15,8 @@ struct AgentCLIUpdateRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
+                VStack(alignment: .leading, spacing: Spacing.xxs) {
                     Label {
                         Text(title)
                     } icon: {
@@ -28,7 +28,7 @@ struct AgentCLIUpdateRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                Spacer(minLength: 4)
+                Spacer(minLength: Spacing.xxs)
                 action
             }
 

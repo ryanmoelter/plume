@@ -7,12 +7,12 @@ enum SidebarMetrics {
     /// From the column edge to a row's selection fill.
     static let listHorizontalInset: CGFloat = SidebarFooterMetrics.inset
     /// From the selection fill to the row's content.
-    static let rowHorizontalPadding: CGFloat = 12
+    static let rowHorizontalPadding: CGFloat = Spacing.s
     /// Above and below a row's content, inside its fill.
     static let rowVerticalPadding: CGFloat = 6
     /// Above and below the Home and Reviews rows' content, inside their
     /// `rowVerticalPadding`.
-    static let pinnedRowContentPadding: CGFloat = 2
+    static let pinnedRowContentPadding: CGFloat = Spacing.xxxs
     /// Below the pinned rows, so the last one's content sits as far from the
     /// bar's edge as it does from the row above it.
     static let pinnedBarBottomPadding: CGFloat = rowVerticalPadding

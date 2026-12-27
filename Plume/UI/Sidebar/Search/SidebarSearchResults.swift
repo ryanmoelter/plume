@@ -48,8 +48,8 @@ struct SidebarSearchResults: View {
     private func groupRows(_ group: ConversationSearchGroup, followsHeader: Bool) -> some View {
         SidebarSearchGroupHeader(group: group)
             .padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
-            .padding(.top, followsHeader ? 0 : SidebarMetrics.rowVerticalPadding + 4)
-            .padding(.bottom, 2)
+            .padding(.top, followsHeader ? 0 : SidebarMetrics.rowVerticalPadding + Spacing.xxs)
+            .padding(.bottom, Spacing.xxxs)
             .frame(maxWidth: .infinity, alignment: .leading)
             .plumeID(
                 AccessibilityID.sidebarSearchGroupHeader,
@@ -132,7 +132,7 @@ private struct SidebarSearchGroupHeader: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
-            Spacer(minLength: 4)
+            Spacer(minLength: Spacing.xxs)
             if let task {
                 StatusBadge(
                     status: status,
@@ -152,7 +152,7 @@ private struct SidebarSearchHitRow: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Spacing.xxxs) {
             Text(snippet)
                 .font(.callout)
                 .lineLimit(2)

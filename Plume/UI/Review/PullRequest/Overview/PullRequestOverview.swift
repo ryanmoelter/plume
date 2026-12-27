@@ -36,7 +36,7 @@ struct PullRequestOverview: View, ThemedView {
         ScrollView {
             if let detail = reviewing.detail {
                 content(detail)
-                    .padding(16)
+                    .padding(Spacing.base)
                     .frame(maxWidth: .infinity, alignment: .top)
             }
         }
@@ -50,17 +50,17 @@ struct PullRequestOverview: View, ThemedView {
     @ViewBuilder
     private func content(_ detail: PullRequestDetail) -> some View {
         if width >= Self.sideBySideMinimumWidth {
-            HStack(alignment: .top, spacing: 24) {
+            HStack(alignment: .top, spacing: Spacing.l) {
                 mainColumn(detail)
                     .frame(maxWidth: Self.mainColumnMaxWidth, alignment: .leading)
                 PullRequestOverviewSidebar(detail: detail, reviewing: reviewing, onShowFiles: onShowFiles)
                     .frame(width: Self.sidebarWidth, alignment: .leading)
             }
         } else {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: Spacing.base) {
                 PullRequestOverviewSidebar(detail: detail, reviewing: reviewing, isCompact: true, onShowFiles: onShowFiles)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
+                    .padding(Spacing.s)
                     .pullRequestCard()
                 mainColumn(detail)
             }
@@ -69,7 +69,7 @@ struct PullRequestOverview: View, ThemedView {
     }
 
     private func mainColumn(_ detail: PullRequestDetail) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: Spacing.base) {
             description(detail)
             PullRequestTimeline(detail: detail, reviewing: reviewing, onOpenThread: onOpenThread)
             PullRequestMergeBox(detail: detail, reviewing: reviewing)
@@ -95,7 +95,7 @@ struct PullRequestOverview: View, ThemedView {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
+        .padding(Spacing.s)
         .pullRequestCard()
         .plumeID(AccessibilityID.prDescription, value: isEmpty ? "empty" : "\(detail.body.count) characters")
     }
@@ -104,7 +104,7 @@ struct PullRequestOverview: View, ThemedView {
     private var banner: some View {
         if let message = bannerMessage {
             let dismiss = { bannerMessage = nil }
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(ChatRole.danger(for: colorScheme))
                 Text(message)
@@ -118,8 +118,8 @@ struct PullRequestOverview: View, ThemedView {
                 .plumeID(AccessibilityID.prErrorDismiss, invoke: dismiss)
             }
             .font(typography.caption.font)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.horizontal, Spacing.s)
+            .padding(.vertical, Spacing.xs)
             .background(ChatRole.danger(for: colorScheme).opacity(0.12))
             .overlay(alignment: .bottom) { Divider() }
             .plumeID(AccessibilityID.prErrorBanner, value: message)

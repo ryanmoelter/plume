@@ -47,7 +47,7 @@ struct ChatPieceView: View, ThemedView {
     // here would give the branches different identities, and every expanded
     // disclosure inside would collapse the moment the status changed.
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Spacing.xxs) {
             if case .imageGroup = piece.content {
                 // The fade's mask is as tall as the row ends up, which would
                 // cut off images still shrinking to that height.
@@ -109,7 +109,7 @@ struct ChatPieceView: View, ThemedView {
     private var copyButtons: some View {
         if let table = piece.tableCopySource {
             ChatCopyButton(markdown: table, isRevealed: isHovered, label: "Copy table as markdown")
-                .padding(4)
+                .padding(Spacing.xxs)
                 // A hidden button still takes clicks, which would swallow a
                 // tap on the text under it.
                 .allowsHitTesting(isHovered)
@@ -126,7 +126,7 @@ struct ChatPieceView: View, ThemedView {
     @ViewBuilder
     private var footer: some View {
         if piece.offersMessageCopy, let message = piece.messageCopySource {
-            HStack(spacing: 4) {
+            HStack(spacing: Spacing.xxs) {
                 ChatCopyButton(
                     markdown: message,
                     isRevealed: true,

@@ -500,7 +500,7 @@ struct PullRequestDetailLines: View {
 
     var body: some View {
         ForEach(Array(lines.enumerated()), id: \.offset) { offset, line in
-            HStack(spacing: 4) {
+            HStack(spacing: Spacing.xxs) {
                 Text(line)
                     .lineLimit(1)
                     // A branch name's ends tell branches apart.
@@ -567,8 +567,8 @@ private struct PullRequestRow: View, ThemedView {
                 InfoPaneIcon {
                     if leadsWithForge { forgeMark } else { leadingGlyph }
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 4) {
+                VStack(alignment: .leading, spacing: Spacing.xxxs) {
+                    HStack(spacing: Spacing.xxs) {
                         if leadsWithForge { leadingGlyph }
                         FadeWipeText(item.title) {
                             Text($0)
@@ -583,7 +583,7 @@ private struct PullRequestRow: View, ThemedView {
                         branch: item.headBranch
                     ))
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: Spacing.xxs)
                 LinkOpenIcon()
                     .frame(width: InfoPaneLayout.iconColumnWidth)
                     .opacity(opensPullRequest ? 1 : 0)
@@ -707,7 +707,7 @@ struct PullRequestChecksRow: View, ThemedView {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .emphasis(.subtle)
-                Spacer(minLength: 4)
+                Spacer(minLength: Spacing.xxs)
                 Image(systemName: "info.circle")
                     .foregroundStyle(colors.selection)
                     .frame(width: InfoPaneLayout.iconColumnWidth)
@@ -737,7 +737,7 @@ private struct PullRequestChecksPopover: View, ThemedView {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Spacing.xxxs) {
                 Text(title)
                     .emphasis(.primary)
                 Text(CheckListContent.summary(entries))
@@ -760,7 +760,7 @@ private struct PullRequestChecksPopover: View, ThemedView {
             .frame(maxHeight: 360)
             .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(12)
+        .padding(Spacing.s)
         .frame(width: 320, alignment: .leading)
     }
 
@@ -829,7 +829,7 @@ private struct PinPullRequestPopover: View, ThemedView {
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(12)
+        .padding(Spacing.s)
         .onAppear { fieldFocused = true }
         .onChange(of: text) { showsError = false }
     }

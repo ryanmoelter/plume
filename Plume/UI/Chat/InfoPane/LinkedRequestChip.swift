@@ -28,7 +28,7 @@ struct LinkedRequestChip: View, ThemedView {
             RequestChipContent(model: model)
                 .imageScale(.small)
                 .padding(.horizontal, 6)
-                .padding(.vertical, 2)
+                .padding(.vertical, Spacing.xxxs)
                 .background(isHovering ? colors.selection.opacity(0.2) : colors.surfaceTint, in: .capsule)
                 .contentShape(.capsule)
         }
@@ -135,7 +135,7 @@ struct LinkedRequestChips: View {
     let expand: () -> Void
 
     var body: some View {
-        FlowLayout(spacing: 4, lineSpacing: 4) {
+        FlowLayout(spacing: Spacing.xxs, lineSpacing: Spacing.xxs) {
             ForEach(chips) { LinkedRequestChip(model: $0, expand: expand) }
         }
         .padding(.leading, indent + InfoPaneLayout.iconColumnWidth + InfoPaneLayout.columnSpacing)
@@ -235,7 +235,7 @@ struct LinkedIssueChip: View, ThemedView {
             IssueChipContent(issue: issue)
                 .imageScale(.small)
                 .padding(.horizontal, 6)
-                .padding(.vertical, 2)
+                .padding(.vertical, Spacing.xxxs)
                 .background(isHovering ? colors.selection.opacity(0.2) : colors.surfaceTint, in: .capsule)
                 .contentShape(.capsule)
         }
@@ -296,7 +296,7 @@ struct LinkedIssueChips: View {
     let expand: () -> Void
 
     var body: some View {
-        FlowLayout(spacing: 4, lineSpacing: 4) {
+        FlowLayout(spacing: Spacing.xxs, lineSpacing: Spacing.xxs) {
             ForEach(issues) {
                 LinkedIssueChip(issue: $0.issue, requestLabel: requestLabel, showsBubble: showsBubble, actions: actions, expand: expand)
             }

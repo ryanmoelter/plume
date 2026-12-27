@@ -86,7 +86,7 @@ private struct ReviewTabContent: View, ThemedView {
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.xs) {
             ReviewFileListToggle()
             ReviewBasePicker(model: model)
             Text(summary)
@@ -228,7 +228,7 @@ private struct ReviewFileList: View, ThemedView {
                         row(file)
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, Spacing.xxs)
             }
             .onChange(of: model.selectedPath) { _, path in
                 guard let path else { return }
@@ -265,19 +265,19 @@ private struct ReviewFileList: View, ThemedView {
                             .truncationMode(.head)
                     }
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: Spacing.xxs)
                 ReviewChangeMagnitudeView(file: file)
                 ReviewLineCounts(file: file)
                     .fixedSize()
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
+            .padding(.horizontal, Spacing.xs)
+            .padding(.vertical, Spacing.xxs)
             .contentShape(.rect)
             // The unemphasized selection keeps the colored counts readable.
             .background(isSelected ? Color(nsColor: .unemphasizedSelectedContentBackgroundColor) : .clear, in: .rect(cornerRadius: 5))
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 4)
+        .padding(.horizontal, Spacing.xxs)
         .id(file.path)
         .plumeID(
             AccessibilityID.reviewFileRow,
@@ -348,7 +348,7 @@ struct ReviewLineCounts: View, ThemedView {
                 .font(typography.caption.mono)
                 .emphasis(.subtle)
         } else {
-            HStack(spacing: 4) {
+            HStack(spacing: Spacing.xxs) {
                 Text("+\(file.addedLines)").foregroundStyle(colors.success)
                 Text("−\(file.removedLines)").foregroundStyle(colors.danger)
             }

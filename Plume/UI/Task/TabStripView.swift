@@ -128,7 +128,7 @@ struct TabStripView: View {
 
             Spacer()
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, Spacing.xs)
         .padding(.vertical, 6)
         .plumeID(AccessibilityID.tabStrip, label: paneLabel)
         .coordinateSpace(.named(Self.coordinateSpace))
@@ -581,8 +581,8 @@ private struct TabChip: View {
         .animation(IconTransition<String, EmptyView>.change, value: backgroundStatus?.status)
         .animation(IconTransition<String, EmptyView>.change, value: unseenHelp != nil)
         .foregroundStyle(themeForeground ?? .primary)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
+        .padding(.horizontal, Spacing.xs)
+        .padding(.vertical, Spacing.xxs)
         .background { TabChipWash(kind: TabChipWashKind(isSelected: isSelected, isShown: isShown), cornerRadius: 6) }
         .contentShape(.rect)
         // A press on the close button would otherwise switch to the tab it closes.
@@ -900,7 +900,7 @@ private struct TabChildrenToggle: View {
 
     var body: some View {
         Button(action: toggle) {
-            HStack(spacing: 2) {
+            HStack(spacing: Spacing.xxxs) {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .bold))
                     .rotationEffect(.degrees(isCollapsed ? 0 : 180))
@@ -913,7 +913,7 @@ private struct TabChildrenToggle: View {
             }
             .animation(reduceMotion ? nil : HomeSectionReveal.chevron, value: isCollapsed)
             .foregroundStyle(accent)
-            .padding(.horizontal, 4)
+            .padding(.horizontal, Spacing.xxs)
             .frame(minWidth: 18, minHeight: 22)
             .background(accent.opacity(isHovering ? 0.18 : 0), in: .rect(cornerRadius: 5))
             .contentShape(.rect)

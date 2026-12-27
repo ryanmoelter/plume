@@ -203,7 +203,7 @@ struct CommandLineSettingsPane: View {
                     .disabled(initLine == nil)
                 }
                 if zshrcHasInitLine {
-                    HStack(spacing: 4) {
+                    HStack(spacing: Spacing.xxs) {
                         Image(systemName: "checkmark")
                         Text("in \(zshrcDisplayPath)")
                     }
@@ -240,7 +240,7 @@ struct CommandLineSettingsPane: View {
 
     private var nerdFontStatus: some View {
         let availability = settings.nerdFontMode.iconAvailability
-        return HStack(spacing: 12) {
+        return HStack(spacing: Spacing.s) {
             statusLine("Plume and Ghostty", isOn: availability.plumeAndGhostty)
             statusLine("Other terminals", isOn: availability.otherTerminals)
         }
@@ -248,7 +248,7 @@ struct CommandLineSettingsPane: View {
     }
 
     private func statusLine(_ title: String, isOn: Bool) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Spacing.xxs) {
             Text(title)
             Image(systemName: isOn ? "checkmark" : "xmark")
         }
@@ -361,7 +361,7 @@ private struct NerdFontPreview: View {
         let colors = ThemeChrome.terminalColors(for: colorScheme)
         let nerd = TerminalUI(glyphSet: .nerd).listGlyphSlots
         let plain = TerminalUI(glyphSet: .plain).listGlyphSlots
-        Grid(alignment: .center, horizontalSpacing: 6, verticalSpacing: 4) {
+        Grid(alignment: .center, horizontalSpacing: 6, verticalSpacing: Spacing.xxs) {
             row("Nerd Font", nerd, colors)
             row("Plain", plain, colors)
         }

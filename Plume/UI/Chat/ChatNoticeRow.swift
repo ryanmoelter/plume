@@ -12,7 +12,7 @@ struct ChatNoticeRow: View, ThemedView {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Spacing.xxxs) {
                 header
                 if let subtitle = notice.subtitle {
                     Text(subtitle)
@@ -116,7 +116,7 @@ struct ChatNoticeRow: View, ThemedView {
 }
 
 #Preview {
-    VStack(alignment: .leading, spacing: 12) {
+    VStack(alignment: .leading, spacing: Spacing.s) {
         ChatNoticeRow(notice: ChatNotice(
             kind: .error,
             title: "API error",

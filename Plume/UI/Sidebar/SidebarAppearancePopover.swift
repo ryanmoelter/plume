@@ -162,7 +162,7 @@ private struct SidebarAppearanceEditor<Fields: View>: View {
                 Divider()
                 Link(destination: URL(string: "https://developer.apple.com/sf-symbols/")!) {
                     HStack {
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: Spacing.xxxs) {
                             HStack {
                                 Text("Download SF Symbols from Apple")
                                 Image(systemName: "arrow.up.forward.square")
@@ -568,7 +568,7 @@ enum SymbolFieldMetrics {
     static let iconWidth: CGFloat = 28
     static let fieldSpacing: CGFloat = 6
     /// Keeps the list, which steps out past the field, clear of the popover's edge.
-    static let rowPadding: CGFloat = 4
+    static let rowPadding: CGFloat = Spacing.xxs
 
     /// Where a rounded field starts its text. AppKit decides this, so ask it.
     static let fieldTextInset: CGFloat = {

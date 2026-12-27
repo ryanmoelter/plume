@@ -158,7 +158,7 @@ struct PermissionRequestRow: View, ThemedView {
 
     @ViewBuilder
     private func fieldRow(_ field: PermissionInputDetails.Field) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Spacing.xxxs) {
             Text(field.key)
                 .font(typography.caption.font)
                 .emphasis(.subtle)

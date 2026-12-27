@@ -30,7 +30,7 @@ struct SidebarBuildLabel: View, ThemedView {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, Spacing.s)
                 .padding(.vertical, 5)
                 .padding(.horizontal, SidebarFooterMetrics.inset)
                 .help(helpText)

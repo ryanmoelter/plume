@@ -266,7 +266,7 @@ struct IssueRow: View, ThemedView {
         Button(action: activate) {
             HStack(alignment: .top, spacing: InfoPaneLayout.columnSpacing) {
                 if let graphRow { StackNode(graphRow: graphRow) { icon } } else { InfoPaneIcon { icon } }
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Spacing.xxxs) {
                     FadeWipeText(issue.title ?? issue.identifier) {
                         Text($0)
                             .lineLimit(1)
@@ -276,7 +276,7 @@ struct IssueRow: View, ThemedView {
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { titleHeight = $0 }
                     detailLine
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: Spacing.xxs)
                 LinkOpenIcon()
                     .frame(width: InfoPaneLayout.iconColumnWidth)
                     .opacity(opensIssue ? 1 : 0)
@@ -483,7 +483,7 @@ private struct LinkIssuePopover: View, ThemedView {
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(12)
+        .padding(Spacing.s)
         .onAppear { fieldFocused = true }
         .onChange(of: text) { showsError = false }
     }

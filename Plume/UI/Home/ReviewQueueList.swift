@@ -92,7 +92,7 @@ struct ReviewQueueList: View, ThemedView {
             let groups = Self.groups(of: queue)
             if queue.hasNothingToReview, store.failureMessage == nil {
                 message("Nothing to review.", id: AccessibilityID.homeReviewsEmptyState)
-                    .padding(.bottom, 8)
+                    .padding(.bottom, Spacing.xs)
             }
             let showsOwner = (settings.projectsConfiguration.reviewQueueOwnerPrefix ?? .auto)
                 .showsOwner(amongNamesWithOwner: store.repositories.map(\.nameWithOwner))
@@ -107,7 +107,7 @@ struct ReviewQueueList: View, ThemedView {
                     store.isStale ? "Couldn't refresh reviews: \(failure)" : "Some reviews couldn't load: \(failure)",
                     id: AccessibilityID.homeReviewsError
                 )
-                .padding(.top, 8)
+                .padding(.top, Spacing.xs)
             }
         } else if store.queue != nil, store.failureMessage == nil {
             message("Nothing to review.", id: AccessibilityID.homeReviewsEmptyState)
@@ -244,13 +244,13 @@ struct ReviewQueueRow: View, ThemedView {
                     PullRequestGlyphImage(glyph: PullRequestRowContent.leading(summary))
                 }
                 .font(typography.caption.font)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                VStack(alignment: .leading, spacing: Spacing.xxxs) {
+                    HStack(alignment: .firstTextBaseline, spacing: Spacing.xxs) {
                         Text(pull.entry.title)
                             .font(typography.body.font)
                             .lineLimit(1)
                             .truncationMode(.tail)
-                        HStack(spacing: 4) {
+                        HStack(spacing: Spacing.xxs) {
                             ForEach(PullRequestRowContent.trailing(summary), id: \.self) { glyph in
                                 PullRequestGlyphImage(glyph: glyph)
                             }
@@ -264,7 +264,7 @@ struct ReviewQueueRow: View, ThemedView {
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: Spacing.xxs)
                 Image(systemName: openSymbol)
                     .foregroundStyle(colors.selection)
                     .font(typography.caption.font)

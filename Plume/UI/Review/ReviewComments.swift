@@ -529,12 +529,12 @@ struct ReviewCommentEditor: View, ThemedView {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(8)
+        .padding(Spacing.xs)
         .background(colors.attention.opacity(0.08), in: .rect(cornerRadius: 6))
         .overlay(RoundedRectangle(cornerRadius: 6).stroke(colors.attention.opacity(0.3)))
         .padding(.leading, ReviewDocumentMetrics.gutterWidth)
-        .padding(.trailing, 12)
-        .padding(.vertical, 4)
+        .padding(.trailing, Spacing.s)
+        .padding(.vertical, Spacing.xxs)
     }
 
     private func editor(_ text: String, comment: ReviewComment) -> some View {
@@ -553,15 +553,15 @@ struct ReviewCommentEditor: View, ThemedView {
                         .font(typography.body.font)
                         .emphasis(.subtle)
                         .padding(.leading, 5)
-                        .padding(.top, 2)
+                        .padding(.top, Spacing.xxxs)
                         .allowsHitTesting(false)
                 }
             }
-            .padding(4)
+            .padding(Spacing.xxs)
             .background(colors.background ?? Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 4))
             .overlay(RoundedRectangle(cornerRadius: 4).stroke(colors.divider))
             .plumeID(AccessibilityID.reviewCommentField, label: label, value: text, setValue: { model.setEditingText($0, for: id) })
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.xs) {
                 Text("⌘↩ to save, Esc to cancel")
                     .font(typography.caption.font)
                     .emphasis(.subtle)

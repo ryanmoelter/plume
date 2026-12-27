@@ -75,7 +75,7 @@ private struct WebTabPageView: View {
                 if let dialog = page.pendingDialog {
                     WebDialogCard(label: label, dialog: dialog, focusRequest: page.dialogFocusRequest, answer: page.answerDialog)
                         .id(dialog.id)
-                        .padding(24)
+                        .padding(Spacing.l)
                         .transition(.scale(scale: 0.96).combined(with: .opacity))
                 }
             }
@@ -153,7 +153,7 @@ private struct WebNavigationBar: View {
     @FocusState private var addressFocused: Bool
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: Spacing.xxxs) {
             barButton("chevron.backward", help: "Back", id: AccessibilityID.webBackButton, action: page.goBack)
                 .disabled(!state.canGoBack)
             barButton("chevron.forward", help: "Forward", id: AccessibilityID.webForwardButton, action: page.goForward)
@@ -169,7 +169,7 @@ private struct WebNavigationBar: View {
             addressField
                 .frame(minWidth: 120)
                 .clipped()
-                .padding(.horizontal, 4)
+                .padding(.horizontal, Spacing.xxs)
             if page.showsDownloadNotice, let download = page.lastDownload {
                 // The address field yields first, so a long file name keeps
                 // its start and extension.
@@ -178,7 +178,7 @@ private struct WebNavigationBar: View {
                     dismiss: page.dismissDownloadNotice
                 )
                 .layoutPriority(1)
-                .padding(.trailing, 4)
+                .padding(.trailing, Spacing.xxs)
                 .transition(.opacity.combined(with: .move(edge: .trailing)))
             }
             barButton(
@@ -187,7 +187,7 @@ private struct WebNavigationBar: View {
             )
             .disabled(shownURL == nil)
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, Spacing.xs)
         .padding(.vertical, 5)
         .background { WebChromeBackground() }
         .animation(.easeInOut(duration: 0.25), value: page.showsDownloadNotice)
@@ -233,7 +233,7 @@ private struct WebNavigationBar: View {
                 showCurrentAddress()
                 page.focusPage()
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, Spacing.xs)
             .padding(.vertical, 3)
             .background(.quaternary.opacity(addressFocused ? 0.9 : 0.5), in: .rect(cornerRadius: 6))
             .overlay {
@@ -428,7 +428,7 @@ private struct WebRequestBar: View {
     @State private var armedRequest: UUID?
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.xs) {
             Image(systemName: request.kind == .openApp ? "arrow.up.forward.app" : "arrow.down.circle")
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 1) {
@@ -441,7 +441,7 @@ private struct WebRequestBar: View {
             }
             .lineLimit(1)
             .truncationMode(.middle)
-            Spacer(minLength: 8)
+            Spacer(minLength: Spacing.xs)
             Button("Ignore", action: ignore)
                 .plumeID(AccessibilityID.webRequestIgnoreButton, label: label, invoke: ignore)
             Button(request.allowTitle, action: allow)
@@ -450,7 +450,7 @@ private struct WebRequestBar: View {
         }
         .font(.callout)
         .controlSize(.small)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, Spacing.s)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity)
         .background { WebChromeBackground() }
@@ -474,7 +474,7 @@ private struct WebSignInOffer: View {
     let label: String
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.xs) {
             Image(systemName: actions.error == nil ? "person.crop.circle.badge.questionmark" : "exclamationmark.triangle")
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 1) {
@@ -486,7 +486,7 @@ private struct WebSignInOffer: View {
             }
             .lineLimit(1)
             .truncationMode(.tail)
-            Spacer(minLength: 8)
+            Spacer(minLength: Spacing.xs)
             Button("Use Firefox Sign-In", action: importSignIn)
                 .plumeID(AccessibilityID.webImportSignInButton, label: label, invoke: importSignIn)
                 .disabled(actions.isWorking)
@@ -495,7 +495,7 @@ private struct WebSignInOffer: View {
         }
         .font(.callout)
         .controlSize(.small)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, Spacing.s)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity)
         .background { WebChromeBackground() }
@@ -566,7 +566,7 @@ private struct WebDialogCard: View {
     @FocusState private var focus: Focus?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Spacing.s) {
             Text(dialog.title)
                 .font(.headline)
                 .lineLimit(1)
@@ -582,7 +582,7 @@ private struct WebDialogCard: View {
                     .onExitCommand(perform: cancel)
                     .plumeID(AccessibilityID.webDialogTextField, label: label, value: text, setValue: { text = $0 })
             }
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.xs) {
                 Spacer()
                 if dialog.hasCancel {
                     Button("Cancel", action: cancel)
@@ -593,7 +593,7 @@ private struct WebDialogCard: View {
                     .plumeID(AccessibilityID.webDialogOKButton, label: label, invoke: ok)
             }
         }
-        .padding(16)
+        .padding(Spacing.base)
         .frame(maxWidth: 340)
         .background(.regularMaterial, in: .rect(cornerRadius: 12))
         .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.separator) }
@@ -636,7 +636,7 @@ private struct WebLoadFailure: View {
             Button("Try Again", action: tryAgain)
                 .plumeID(AccessibilityID.webTryAgainButton, label: label, invoke: tryAgain)
         }
-        .padding(24)
+        .padding(Spacing.l)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { WebChromeBackground() }
         .plumeID(AccessibilityID.webLoadError, label: label, value: message)

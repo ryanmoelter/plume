@@ -594,10 +594,10 @@ enum InfoPaneLayout {
     /// rows, so its indent line doesn't seem to reach the next issue.
     static let expandedIssueSpacing: CGFloat = rowVerticalPadding
     static let sectionAnimation: Animation = .snappy(duration: 0.22)
-    static let panePadding: CGFloat = 12
+    static let panePadding: CGFloat = Spacing.s
     /// Above and below a section, and above a subgroup, which always ends
     /// its section, so a bar still ends on the section's last row.
-    static let groupVerticalPadding: CGFloat = 4
+    static let groupVerticalPadding: CGFloat = Spacing.xxs
     /// Brackets sit in the pane's padding, measured from the content edge.
     static let sectionBarX: CGFloat = 6 - panePadding
     static let nestedBarX: CGFloat = sectionBarX + 2.5

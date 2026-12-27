@@ -342,7 +342,7 @@ private struct PinLinkPopover: View, ThemedView {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(12)
+        .padding(Spacing.s)
         .frame(width: 320, alignment: .leading)
         .onAppear { fieldFocused = true }
         .onChange(of: text) { showsError = false }

@@ -33,7 +33,7 @@ struct IssuePropertiesView: View, ThemedView {
     }
 
     private var properties: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: Spacing.l) {
             VStack(alignment: .leading, spacing: 7) {
                 section("Properties")
                 menus.disabled(saving)
@@ -46,7 +46,7 @@ struct IssuePropertiesView: View, ThemedView {
                 }
             }
             labels.disabled(saving)
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
                 section("Project")
                 IssuePropertyMenu(
                     id: "issues-project", title: "Project",
@@ -57,7 +57,7 @@ struct IssuePropertiesView: View, ThemedView {
                 .disabled(saving)
             }
             if !detail.related.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: Spacing.s) {
                     section("Related")
                     ForEach(detail.related) { other in
                         let chevron = Text(Image(systemName: "chevron.right"))
@@ -157,7 +157,7 @@ struct IssuePropertiesView: View, ThemedView {
 
     private var labels: some View {
         let selected = Set(row.labelIDs)
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: Spacing.xs) {
             section("Labels")
             if !detail.selectedLabels.isEmpty {
                 FlowLayout {
@@ -169,7 +169,7 @@ struct IssuePropertiesView: View, ThemedView {
                                 Image(systemName: "xmark").font(.caption2).foregroundStyle(.secondary)
                             }
                             .font(.callout)
-                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .padding(.horizontal, Spacing.xs).padding(.vertical, 3)
                             .overlay(Capsule().strokeBorder(.primary.opacity(0.12)))
                         }
                         .buttonStyle(.plain)

@@ -19,7 +19,7 @@ struct GroupSectionHeader: View {
     }
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Spacing.xxs) {
             Button {
                 group.isExpanded.toggle()
             } label: {
@@ -38,7 +38,7 @@ struct GroupSectionHeader: View {
                         .foregroundStyle(labelStyle)
                 },
                 iconMinWidth: SidebarMetrics.headerIconMinWidth,
-                spacing: 4
+                spacing: Spacing.xxs
             ) {
                 Text(group.name)
                     .foregroundStyle(labelStyle)
@@ -50,7 +50,7 @@ struct GroupSectionHeader: View {
 
             Spacer(minLength: 0)
 
-            HStack(spacing: 4) {
+            HStack(spacing: Spacing.xxs) {
                 Button(action: onOpenHome) {
                     Image(systemName: "plus")
                         .font(.caption.weight(.semibold))

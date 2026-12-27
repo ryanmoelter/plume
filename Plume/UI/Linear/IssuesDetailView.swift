@@ -17,7 +17,7 @@ struct IssuesDetailView: View, ThemedView {
 
     var body: some View {
         VStack(spacing: 0) {
-            actions.padding(.horizontal, 18).padding(.vertical, 12)
+            actions.padding(.horizontal, 18).padding(.vertical, Spacing.s)
             if let error = state.saveError {
                 Text(error).foregroundStyle(.red).padding(.horizontal)
                     .plumeID("issues-error", label: "Save", value: error)
@@ -26,9 +26,9 @@ struct IssuesDetailView: View, ThemedView {
                 let stacked = geometry.size.width < 500
                 let narrow = geometry.size.width < 600
                 ScrollView {
-                    HStack(alignment: .top, spacing: narrow ? 16 : 32) {
+                    HStack(alignment: .top, spacing: narrow ? Spacing.base : Spacing.xl) {
                         VStack(alignment: .leading, spacing: 18) {
-                            VStack(alignment: .leading, spacing: 8) {
+                            VStack(alignment: .leading, spacing: Spacing.xs) {
                                 Text(issue.title)
                                     .font(.title.bold())
                                     .textSelection(.enabled)
@@ -41,7 +41,7 @@ struct IssuesDetailView: View, ThemedView {
                             }
                             if !detail.links.isEmpty { links }
                             if stacked { properties(.stacked) }
-                            Divider().padding(.top, 8)
+                            Divider().padding(.top, Spacing.xs)
                             IssueActivityView(detail: detail)
                             composer
                         }
@@ -51,7 +51,7 @@ struct IssuesDetailView: View, ThemedView {
                                 .frame(width: min(290, geometry.size.width * 0.3), alignment: .leading)
                         }
                     }
-                    .padding(narrow ? 16 : 24)
+                    .padding(narrow ? Spacing.base : Spacing.l)
                     .frame(maxWidth: 1150)
                     .frame(maxWidth: .infinity)
                 }
@@ -120,7 +120,7 @@ struct IssuesDetailView: View, ThemedView {
     }
 
     private var links: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             ForEach(detail.links.indices, id: \.self) { index in
                 let link = detail.links[index]
                 let url = Self.webURL(link.url)
@@ -143,7 +143,7 @@ struct IssuesDetailView: View, ThemedView {
             TextField("Add a comment…", text: $state.draft, axis: .vertical)
                 .lineLimit(1...6)
                 .textFieldStyle(.plain)
-                .padding(.vertical, 4)
+                .padding(.vertical, Spacing.xxs)
                 .focused($editingComment)
                 .plumeID(
                     "issues-comment-field", value: state.draft,
@@ -153,7 +153,7 @@ struct IssuesDetailView: View, ThemedView {
                 .plumeID("issues-post-comment", invoke: state.post)
                 .disabled(state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        .padding(12)
+        .padding(Spacing.s)
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.14)))
         .disabled(state.saving || state.loading)
     }

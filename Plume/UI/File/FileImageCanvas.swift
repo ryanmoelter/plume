@@ -24,7 +24,7 @@ struct FileImageCanvas: View, ThemedView {
                         badge.transition(.opacity.combined(with: .scale(scale: 0.9)))
                     }
                 }
-                .padding(16)
+                .padding(Spacing.base)
                 .animation(.easeOut(duration: 0.2), value: zoom.isFitted)
             }
     }

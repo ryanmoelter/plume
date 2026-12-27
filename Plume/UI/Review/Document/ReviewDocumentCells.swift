@@ -588,7 +588,7 @@ final class ReviewExpanderCell: ReviewDocumentCell {
 /// it, except its buttons, folds or unfolds the file.
 final class ReviewFileHeaderCell: ReviewDocumentCell {
     static let reuseIdentifier = NSUserInterfaceItemIdentifier("review-file-header")
-    static let topGap: CGFloat = 8
+    static let topGap: CGFloat = Spacing.xs
 
     private var file: DiffFileSummary?
     private var collapsed = false

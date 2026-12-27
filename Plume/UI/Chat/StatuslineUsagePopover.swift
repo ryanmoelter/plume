@@ -38,7 +38,7 @@ struct StatuslineUsagePopover: View, ThemedView {
     var alertTab: TaskTab?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             if hasContext {
                 ContextUsageSection(
                     usedTokens: contextUsedTokens,
@@ -119,7 +119,7 @@ struct ContextUsageSection: View, ThemedView {
 
     var body: some View {
         let attention = StatuslineAttention.attention(contextTokens: usedTokens, percent: percent)
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Spacing.xxxs) {
             Text("Context window").font(.headline)
             MeterView(
                 fraction: StatuslineMeterMath.fraction(percent: percent),
@@ -128,14 +128,14 @@ struct ContextUsageSection: View, ThemedView {
                 height: PacingMark.barHeight * 2
             )
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 4)
+            .padding(.vertical, Spacing.xxs)
             if let percent {
                 Text("\(Int(percent.rounded()))%").bold() + Text(" used")
             }
             Text(usedTokens.map(TokenCount.formatted) ?? "0").bold()
                 + Text(" of \(maxTokens.map(TokenCount.formatted) ?? "—") tokens")
             if let categories = breakdown?.displayedCategories, !categories.isEmpty {
-                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 2) {
+                Grid(alignment: .leading, horizontalSpacing: Spacing.s, verticalSpacing: Spacing.xxxs) {
                     ForEach(Array(categories.enumerated()), id: \.offset) { _, category in
                         let level: Emphasis = category.kind == "buffer" ? .subtle : .secondary
                         GridRow {
@@ -147,7 +147,7 @@ struct ContextUsageSection: View, ThemedView {
                         .foregroundStyle(colors.foreground.opacity(colors.emphasis[level]))
                     }
                 }
-                .padding(.top, 4)
+                .padding(.top, Spacing.xxs)
             }
             if let compact { compactButton(compact) }
         }

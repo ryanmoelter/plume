@@ -50,7 +50,7 @@ struct ComposerAttachmentStrip: View, ThemedView {
                     .foregroundStyle(colors.foreground)
             }
             .buttonStyle(.plain)
-            .padding(2)
+            .padding(Spacing.xxxs)
             .help("Remove")
             .accessibilityLabel("Remove image")
             .plumeID(AccessibilityID.composerAttachmentRemoveButton, label: "\(index + 1)", invoke: { onRemove(index) })

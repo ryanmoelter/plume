@@ -13,7 +13,7 @@ enum ComposerPanelMetrics {
     }
 
     /// How far a suggestion panel's rows sit inside its box.
-    static let suggestionRowInset: CGFloat = 4
+    static let suggestionRowInset: CGFloat = Spacing.xxs
 
     /// What a suggestion row's text pays inside the box before it starts,
     /// which is also how far the box steps out past the composer's content.

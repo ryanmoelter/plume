@@ -11,7 +11,7 @@ struct SentFilesView: View, ThemedView {
     let sent: SentUserFiles
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             if let caption = sent.caption {
                 Label {
                     Text(caption)
@@ -37,7 +37,7 @@ struct SentFilesView: View, ThemedView {
         if images.count == 1 {
             SentFileImage(file: images[0], maxHeight: 320)
         } else if !images.isEmpty {
-            Grid(alignment: .topLeading, horizontalSpacing: 8, verticalSpacing: 8) {
+            Grid(alignment: .topLeading, horizontalSpacing: Spacing.xs, verticalSpacing: Spacing.xs) {
                 ForEach(Array(stride(from: 0, to: images.count, by: 2)), id: \.self) { start in
                     GridRow {
                         SentFileImage(file: images[start], maxHeight: 200)
@@ -168,8 +168,8 @@ private struct SentFileCard: View, ThemedView {
             )
             .disabled(isMissing)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, Spacing.s)
+        .padding(.vertical, Spacing.xs)
         .frame(maxWidth: 420, alignment: .leading)
         .background(isHovering && !isMissing ? colors.surfaceTint : .clear, in: .rect(cornerRadius: 6))
         .overlay {

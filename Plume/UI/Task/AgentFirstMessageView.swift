@@ -27,7 +27,7 @@ struct AgentFirstMessageView: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: Spacing.s) {
             Spacer()
 
             Image(systemName: "bubble.left.and.bubble.right")
@@ -50,7 +50,7 @@ struct AgentFirstMessageView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                HStack(spacing: 8) {
+                HStack(spacing: Spacing.xs) {
                     TextField("Message…", text: $message, axis: .vertical)
                         .textFieldStyle(.roundedBorder)
                         .lineLimit(1...6)

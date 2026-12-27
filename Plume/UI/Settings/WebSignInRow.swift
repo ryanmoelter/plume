@@ -17,7 +17,7 @@ struct WebSignInRow: View {
 
     var body: some View {
         LabeledContent {
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.xs) {
                 if actions.canImport {
                     Button("Import from Firefox", action: importSignIn)
                         .plumeID(AccessibilityID.labsWebImportSignInButton, value: actions.error ?? status, invoke: importSignIn)

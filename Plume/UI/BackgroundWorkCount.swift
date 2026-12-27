@@ -62,7 +62,7 @@ struct BackgroundWorkCountGlyphs: View {
     }
 
     private func item(_ kind: StatusSymbol, _ count: Int) -> some View {
-        HStack(spacing: 2) {
+        HStack(spacing: Spacing.xxxs) {
             Image(systemName: kind[keyPath: symbol])
             if let countEmphasis {
                 Text("\(count)").emphasis(countEmphasis)

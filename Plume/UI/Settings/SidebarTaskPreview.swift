@@ -48,7 +48,7 @@ private struct SidebarTaskPreviewContent: View {
                 .font(.caption)
                 .emphasis(.secondary)
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, Spacing.xxxs)
         .sidebarRow(isSelected: false, tintBar: color(appearance.barTint))
         .frame(width: SidebarTaskPreview.width)
         .background(theme.colors.background ?? Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: 12))

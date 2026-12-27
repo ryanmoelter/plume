@@ -123,13 +123,13 @@ struct SubagentRow: View, ThemedView {
 /// column can line the row up with it.
 struct StatusRowColumns {
     var badgeWidth: CGFloat = 12
-    var spacing: CGFloat = 8
+    var spacing: CGFloat = Spacing.xs
     var leadingWashInset: CGFloat = StatusRowColumns.washInset
     var trailingWashInset: CGFloat = StatusRowColumns.washInset
     var washCornerRadius: CGFloat = 6
 
     /// How far the hover wash reaches past the badge and the chevron.
-    static let washInset: CGFloat = 8
+    static let washInset: CGFloat = Spacing.xs
     static let verticalPadding: CGFloat = 5
 
     /// The badge in the info pane's icon column, under its section's icon.
@@ -199,7 +199,7 @@ struct StatusRow<Badge: View>: View, ThemedView {
                     .emphasis(.subtle)
                     .lineLimit(1)
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: Spacing.xs)
             if let detail {
                 detail
                     .font(typography.caption.font)

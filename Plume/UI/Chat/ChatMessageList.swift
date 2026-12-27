@@ -657,7 +657,7 @@ private struct ChatJumpToBottomButton: View {
         }
         .buttonStyle(.plain)
         .glassEffect(.regular, in: .circle)
-        .padding(.bottom, bottomInset + 12)
+        .padding(.bottom, bottomInset + Spacing.s)
         .help("Jump to the newest message")
         .plumeID(AccessibilityID.chatJumpToBottomButton, value: visibility.isDetached ? "shown" : "hidden", invoke: action)
         .opacity(visibility.isDetached ? 1 : 0)

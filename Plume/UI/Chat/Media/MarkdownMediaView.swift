@@ -11,7 +11,7 @@ struct MarkdownMediaGroup: View {
     var defaultWidth: CGFloat?
 
     var body: some View {
-        MediaFlowLayout(spacing: 8) {
+        MediaFlowLayout(spacing: Spacing.xs) {
             ForEach(items.indices, id: \.self) { index in
                 MarkdownMediaView(media: items[index], defaultWidth: defaultWidth)
                     .id(items[index])
@@ -245,7 +245,7 @@ struct MarkdownMediaView: View, ThemedView {
             .modifier(RevealLocalMediaMenu(entries: menuEntries(revealing: file, isVideo: false), label: media.label))
             .transition(.opacity)
         case let .loaded(.video(file, naturalSize)):
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Spacing.xxs) {
                 InlineVideoPlayer(file: file, menuEntries: menuEntries(revealing: file, isVideo: true))
                     .fittedMedia(size(natural: naturalSize))
                     .clipShape(.rect(cornerRadius: radius))
@@ -296,7 +296,7 @@ struct MarkdownMediaView: View, ThemedView {
 
     private func blockedCard(host: String) -> some View {
         card(symbol: media.kind == .video ? "video" : "photo") {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Spacing.xxxs) {
                 Button {
                     update { $0.consent() }
                 } label: {
@@ -322,7 +322,7 @@ struct MarkdownMediaView: View, ThemedView {
     }
 
     private func card(symbol: String, @ViewBuilder label: () -> some View) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.xs) {
             Image(systemName: symbol)
                 .emphasis(.secondary)
             label()
@@ -332,7 +332,7 @@ struct MarkdownMediaView: View, ThemedView {
         }
         .font(typography.caption.font)
         .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.vertical, Spacing.xs)
         .background(colors.surfaceTint, in: .rect(cornerRadius: radius))
         .help(media.source)
     }

@@ -137,7 +137,7 @@ final class MarkdownEditorView: NSView {
 /// whatever width it has.
 final class MarkdownEditorTextView: MarkdownTextView {
     static let readableWidth: CGFloat = 720
-    static let minimumSideInset: CGFloat = 24
+    static let minimumSideInset: CGFloat = Spacing.l
     static let verticalInset: CGFloat = 20
 
     override func setFrameSize(_ newSize: NSSize) {

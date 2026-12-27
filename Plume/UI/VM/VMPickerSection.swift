@@ -33,10 +33,10 @@ struct VMPickerSection: View {
 
     private func slotRow(_ slot: VMManager.Slot) -> some View {
         let row = VMPickerRow(slot)
-        return HStack(spacing: 12) {
+        return HStack(spacing: Spacing.s) {
             Image(systemName: "desktopcomputer")
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Spacing.xxxs) {
                 Text(slot.key).font(.body.monospaced())
                 Text(row.summary).font(.caption).foregroundStyle(.secondary)
             }

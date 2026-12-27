@@ -26,7 +26,7 @@ struct SidebarHomeRow: View {
             ) {
                 Text("Home")
             }
-            Spacer(minLength: 4)
+            Spacer(minLength: Spacing.xxs)
             if count > 0 {
                 Text(count, format: .number)
                     .font(.caption.weight(.semibold))

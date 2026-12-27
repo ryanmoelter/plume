@@ -45,7 +45,7 @@ struct EmptyStateFolders: View, ThemedView {
     private func chip(_ path: String) -> some View {
         let name = (path as NSString).lastPathComponent
         let remove = { AdditionalDirectoryStore.remove(path, from: tab) }
-        return HStack(spacing: 4) {
+        return HStack(spacing: Spacing.xxs) {
             Image(systemName: "folder")
                 .emphasis(.secondary)
             Text(name)
@@ -61,7 +61,7 @@ struct EmptyStateFolders: View, ThemedView {
             .accessibilityLabel("Remove \(name)")
             .plumeID(AccessibilityID.emptyStateFolderRemoveButton, label: path, invoke: remove)
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, Spacing.xs)
         .padding(.vertical, 3)
         .background(colors.surfaceTint, in: .capsule)
         .help(FolderActions.abbreviated(path))

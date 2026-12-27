@@ -190,7 +190,7 @@ struct ImportSheet: View {
     private func row(_ candidate: ImportCandidate) -> some View {
         let isOn = binding(for: candidate)
         return Toggle(isOn: isOn) {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Spacing.xxxs) {
                 HStack(spacing: 6) {
                     Text(candidate.title).lineLimit(1)
                     if candidate.workspace.kind == .worktree, let branch = candidate.workspace.branchName {

@@ -85,20 +85,20 @@ private struct PullRequestTabContent: View {
     }
 
     private func refreshFailureStrip(_ message: String) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.xs) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange)
             Text("Couldn't refresh: \(message)")
                 .lineLimit(1)
                 .truncationMode(.tail)
-            Spacer(minLength: 8)
+            Spacer(minLength: Spacing.xs)
             Button("Retry", action: refresh)
                 .buttonStyle(.borderless)
                 .disabled(reviewing.isRefreshing)
                 .plumeID(AccessibilityID.prRetryButton, invoke: refresh)
         }
         .font(.caption)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, Spacing.s)
         .padding(.vertical, 5)
         .background(.quaternary)
         .plumeID(AccessibilityID.prRefreshFailureStrip, value: message)
@@ -129,7 +129,7 @@ private struct PullRequestTabContent: View {
                     .plumeID(AccessibilityID.prRetryButton, invoke: refresh)
                     .disabled(reviewing.isRefreshing)
             }
-            .padding(24)
+            .padding(Spacing.l)
         }
     }
 
@@ -147,10 +147,10 @@ private struct PullRequestTabContent: View {
                         .fixedSize()
                 }
                 if let detail = reviewing.detail {
-                    HStack(spacing: 8) {
+                    HStack(spacing: Spacing.xs) {
                         PullRequestStateBadge(state: detail.state, isDraft: detail.isDraft)
                         if detail.state == .open { statusGlyphs(detail) }
-                        HStack(spacing: 4) {
+                        HStack(spacing: Spacing.xxs) {
                             Text(detail.headRefName).truncationMode(.middle)
                             Text(verbatim: "→").fixedSize()
                             Text(detail.baseRefName).truncationMode(.middle)
@@ -168,7 +168,7 @@ private struct PullRequestTabContent: View {
                     }
                 }
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: Spacing.xs)
             Picker("Mode", selection: modeBinding) {
                 ForEach(ReviewMode.allCases, id: \.self) { mode in
                     Text(title(for: mode)).tag(mode)
@@ -212,8 +212,8 @@ private struct PullRequestTabContent: View {
             #endif
             .plumeID(AccessibilityID.prMoreMenu)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, Spacing.s)
+        .padding(.vertical, Spacing.xs)
     }
 
     @ViewBuilder
@@ -272,7 +272,7 @@ struct PullRequestStateBadge: View {
         }
         .font(.caption.weight(.medium))
         .padding(.horizontal, 6)
-        .padding(.vertical, 2)
+        .padding(.vertical, Spacing.xxxs)
         .background(.quaternary, in: Capsule())
     }
 }

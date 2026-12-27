@@ -68,7 +68,7 @@ struct MarkdownBlockView: View, ThemedView {
             // the first, so several pieces read as one quote. The gap is the
             // piece's top inset, paid inside the bar rather than above it —
             // the same trick a joined bubble's wash uses.
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.xs) {
                 Rectangle()
                     .fill(quoteBarColor)
                     .frame(width: 3)
@@ -576,7 +576,7 @@ struct CodeSegmentView: View, ThemedView {
                 .padding(.horizontal, padding)
                 .padding(.bottom, padding)
                 // The header already pays the gap above the first line.
-                .padding(.top, 2)
+                .padding(.top, Spacing.xxxs)
         }
         // A scroll view that scrolls both axes centers content smaller than
         // itself, where one that scrolls a single axis pins it to the

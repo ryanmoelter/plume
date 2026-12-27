@@ -558,7 +558,7 @@ private struct QueuedMessageChip: View, ThemedView {
                 .foregroundStyle(supportingColor)
                 .accessibilityLabel(item.symbolLabel)
             if !item.text.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Spacing.xxxs) {
                     if let sender = item.sender {
                         senderLine(sender)
                     }

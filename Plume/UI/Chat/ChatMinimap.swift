@@ -366,7 +366,7 @@ struct ChatMinimap: View, ThemedView {
             }
         }
         .animation(.easeOut(duration: values.crossfadeDuration), value: previewRowID)
-        .padding(.horizontal, 8)
+        .padding(.horizontal, Spacing.xs)
         .padding(.vertical, 5)
         .glassEffect(previewGlass, in: .rect(cornerRadius: 8))
         // A fixed width rather than a cap, so the overlay's rail-wide
@@ -382,7 +382,7 @@ struct ChatMinimap: View, ThemedView {
 
     private static let previewGap: CGFloat = 6
     /// Kept between the preview and the pane's far edge.
-    private static let previewFarMargin: CGFloat = 8
+    private static let previewFarMargin: CGFloat = Spacing.xs
 
     /// The preview's width, capped so it stays inside the chat pane.
     static func previewWidth(maximum: CGFloat, viewportWidth: CGFloat, railInset: CGFloat, gap: CGFloat) -> CGFloat {
@@ -858,7 +858,7 @@ private struct MinimapPreviewLabel: View, ThemedView {
     let maxLines: Int
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.xxs) {
             if let symbol = row.symbol {
                 Image(systemName: symbol)
                     .imageScale(.small)

@@ -14,7 +14,7 @@ struct PlanDocumentView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: Spacing.xs) {
             Image(systemName: "doc.text")
                 .font(.system(size: 24))
                 .foregroundStyle(.secondary)

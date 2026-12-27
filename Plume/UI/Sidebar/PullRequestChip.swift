@@ -176,7 +176,7 @@ struct PullRequestChip: View {
     var body: some View {
         let glyphs = PullRequestChipContent.glyphs(for: state, forge: forge, checkRollup: checkRollup)
             .filter { showsNumber || $0.text == nil }
-        HStack(spacing: 4) {
+        HStack(spacing: Spacing.xxs) {
             if let forge, forge.markImageName != nil, !glyphs.isEmpty {
                 ForgeMarkCell(forge: forge)
                     .foregroundStyle(emphasis.textHierarchy)

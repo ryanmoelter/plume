@@ -37,7 +37,7 @@ struct DiffHunkSnippet: View, ThemedView {
                         .truncationMode(.tail)
                 }
                 .font(typography.caption.mono)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, Spacing.xs)
                 .padding(.vertical, 1)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(line.isMarked ? colors.attention.opacity(0.16) : wash(line.kind))

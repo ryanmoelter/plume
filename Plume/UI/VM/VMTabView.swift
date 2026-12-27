@@ -71,7 +71,7 @@ struct VMTabView: View {
                 Text(actionError)
                     .font(.caption)
                     .foregroundStyle(.red)
-                    .padding(8)
+                    .padding(Spacing.xs)
                     .plumeID(AccessibilityID.vmActionError, value: actionError)
             }
         }
@@ -83,7 +83,7 @@ struct VMTabView: View {
     private func toolbar(_ slot: VMManager.Slot) -> some View {
         let lease = slot.lease
         let canReset = lease == nil && (slot.state == .idle || slot.state == .failed) && !isResetting
-        return HStack(spacing: 12) {
+        return HStack(spacing: Spacing.s) {
             Text(slot.key)
                 .font(.callout.monospaced().weight(.semibold))
                 .plumeID(AccessibilityID.vmToolbarSlot, value: slot.key)
@@ -106,7 +106,7 @@ struct VMTabView: View {
                     .foregroundStyle(.secondary)
                     .plumeID(AccessibilityID.vmToolbarExpiry, value: lease.expiresAt.ISO8601Format())
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: Spacing.xs)
             Toggle("Capture system keys", isOn: $capturesSystemKeys)
                 .toggleStyle(.checkbox)
                 .help("Send ⌘Tab, ⌘Space and other system shortcuts to the VM")

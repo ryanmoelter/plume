@@ -12,7 +12,7 @@ struct KeepAwakePanel: View {
     @Query private var tasks: [WorkTask]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Spacing.s) {
             LabeledContent("Keep awake") {
                 KeepAwakeModeMenu(selection: $settings.keepAwakeMode)
             }
@@ -24,7 +24,7 @@ struct KeepAwakePanel: View {
             if settings.keepAwakeMode != .never, !coordinator.reasons.isEmpty {
                 Divider()
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: Spacing.xxxs) {
                         ForEach(coordinator.reasons) { reason in
                             KeepAwakeReasonRow(reason: reason, title: title(for: reason)) {
                                 Notifier.shared.pendingRoute = Notifier.Route(
@@ -48,7 +48,7 @@ struct KeepAwakePanel: View {
                     Toggle("Even while on battery", isOn: $settings.keepsAwakeForRemoteControlOnBattery)
                         .help("Off, a session being driven remotely stops holding the Mac awake on battery.")
                         .padding(.leading, 20)
-                        .padding(.top, 8)
+                        .padding(.top, Spacing.xs)
                 }
                 .animation(.default, value: showsBatteryRemoteControl)
             }
@@ -64,7 +64,7 @@ struct KeepAwakePanel: View {
                         step: 5
                     )
                     .help("The hold releases once the battery drops to or below this percentage, unless it's charging.")
-                    .padding(.top, 12)
+                    .padding(.top, Spacing.s)
                 }
                 .animation(.default, value: settings.keepsAwakeOnBattery)
             }
@@ -91,7 +91,7 @@ struct KeepAwakePanel: View {
                     LabeledContent("Allow sleep when temperature is") {
                         ThermalCutoffMenu(selection: $settings.lidClosedThermalCutoff)
                     }
-                    .padding(.top, 12)
+                    .padding(.top, Spacing.s)
                 }
                 .animation(.default, value: settings.keepsAwakeWithLidClosed)
             }
@@ -107,7 +107,7 @@ struct KeepAwakePanel: View {
             }
             #endif
         }
-        .padding(12)
+        .padding(Spacing.s)
         .frame(width: 340)
         .plumeID(AccessibilityID.keepAwakePanel)
         .onAppear { coordinator.verifyLidHelper() }

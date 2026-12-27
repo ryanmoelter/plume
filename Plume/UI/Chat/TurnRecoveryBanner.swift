@@ -27,8 +27,8 @@ struct TurnRecoveryBanner: View, ThemedView {
             }
             .font(typography.caption.font)
             .controlSize(.small)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.horizontal, Spacing.s)
+            .padding(.vertical, Spacing.xs)
             .glassEffect(Glass.regular.tint(colors.surfaceTint), in: .rect(cornerRadius: 12))
             .frame(maxWidth: .infinity, alignment: .leading)
             .transition(.opacity)
@@ -56,7 +56,7 @@ struct TurnRecoveryBanner: View, ThemedView {
             }
         } actions: {
             Button(action: openReset) {
-                HStack(spacing: 4) {
+                HStack(spacing: Spacing.xxs) {
                     Text("Use a reset")
                     LinkOpenIcon()
                         .accessibilityHidden(true)
@@ -88,18 +88,18 @@ struct TurnRecoveryBanner: View, ThemedView {
         @ViewBuilder actions: () -> some View
     ) -> some View {
         let icon = icon()
-        let lines = VStack(alignment: .leading, spacing: 2, content: message)
+        let lines = VStack(alignment: .leading, spacing: Spacing.xxxs, content: message)
             .frame(maxWidth: .infinity, alignment: .leading)
-        let buttons = HStack(spacing: 8, content: actions).fixedSize()
+        let buttons = HStack(spacing: Spacing.xs, content: actions).fixedSize()
         return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.xs) {
                 icon
                 lines
                 buttons
             }
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
                 icon
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: Spacing.xs) {
                     lines
                     buttons.frame(maxWidth: .infinity, alignment: .trailing)
                 }
@@ -116,7 +116,7 @@ struct TurnRecoveryBanner: View, ThemedView {
     }
 
     private func classifierAbort(_ recovery: TurnRecovery) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.xs) {
             Image(systemName: "hand.raised")
                 .imageScale(.small)
                 .foregroundStyle(colors.danger)

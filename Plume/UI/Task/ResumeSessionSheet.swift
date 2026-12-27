@@ -37,7 +37,7 @@ struct ResumeSessionSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Spacing.s) {
             Text("Resume a Conversation").font(.headline)
 
             TextField("Search", text: $query)
@@ -136,7 +136,7 @@ struct ResumeSessionSheet: View {
     }
 
     private func row(for session: StoredSession) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Spacing.xxxs) {
             Text(session.displayTitle)
                 .lineLimit(1)
             HStack(spacing: 6) {

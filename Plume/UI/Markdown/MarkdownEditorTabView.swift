@@ -71,7 +71,7 @@ private struct MarkdownDiskBanner: View {
     let document: MarkdownDocument
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.xs) {
             Image(systemName: symbol)
                 .foregroundStyle(.secondary)
             switch document.diskState {
@@ -98,7 +98,7 @@ private struct MarkdownDiskBanner: View {
         }
         .font(.callout)
         .controlSize(.small)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, Spacing.s)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity)
         .background(.bar)

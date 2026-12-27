@@ -42,7 +42,7 @@ struct ChatTurnSummaryRow: View, ThemedView {
     let key: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Spacing.xxxs) {
             ForEach(bullets, id: \.self) { bullet in
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text("•")

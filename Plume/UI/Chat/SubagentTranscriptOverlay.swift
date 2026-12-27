@@ -31,11 +31,11 @@ struct SubagentTranscriptOverlay: View, ThemedView {
         }
         .glassEffect(glass, in: .rect(cornerRadius: 12))
         .listItemPadding(bleed: true)
-        .padding(.vertical, 8)
+        .padding(.vertical, Spacing.xs)
     }
 
     private var header: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Spacing.s) {
             StatusBadge(status: subagent.status)
                 .frame(width: 12)
             VStack(alignment: .leading, spacing: 1) {
@@ -56,6 +56,6 @@ struct SubagentTranscriptOverlay: View, ThemedView {
             .help("Close")
             .plumeID(AccessibilityID.subagentTranscriptClose)
         }
-        .padding(12)
+        .padding(Spacing.s)
     }
 }

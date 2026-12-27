@@ -7,7 +7,7 @@ struct FileDiffView: View, ThemedView {
     let diff: FileDiff
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Spacing.xxs) {
             counts
             ScrollView([.vertical, .horizontal]) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -30,7 +30,7 @@ struct FileDiffView: View, ThemedView {
     }
 
     private var counts: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.xs) {
             Text("+\(diff.addedCount)")
                 .foregroundStyle(colors.success)
             Text("−\(diff.removedCount)")

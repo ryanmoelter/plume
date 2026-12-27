@@ -17,7 +17,7 @@ struct ThemePaletteView: View {
     private var foreground: Color { Color(hex: definition.foreground) ?? .primary }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             Text(definition.name)
                 .font(.subheadline)
                 .foregroundStyle(foreground.opacity(0.7))
@@ -33,12 +33,12 @@ struct ThemePaletteView: View {
                     plumeLabel: label,
                     onSelect: { onSelect($0) }
                 )
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: Spacing.base) {
                     captions
                 }
             }
         }
-        .padding(12)
+        .padding(Spacing.s)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             Color(hex: definition.background) ?? .clear,

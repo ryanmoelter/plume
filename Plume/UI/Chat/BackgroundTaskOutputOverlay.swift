@@ -195,7 +195,7 @@ struct BackgroundTaskOutputOverlay: View, ThemedView {
         }
         .glassEffect(glass, in: .rect(cornerRadius: 12))
         .listItemPadding(bleed: true)
-        .padding(.vertical, 8)
+        .padding(.vertical, Spacing.xs)
         .onAppear {
             let store = BackgroundTaskOutputStore(candidates: target.outputPaths)
             self.store = store
@@ -211,7 +211,7 @@ struct BackgroundTaskOutputOverlay: View, ThemedView {
     }
 
     private var header: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Spacing.s) {
             Image(systemName: target.kind.symbol.name)
                 .emphasis(.secondary)
                 .frame(width: InfoPaneLayout.iconColumnWidth)
@@ -239,7 +239,7 @@ struct BackgroundTaskOutputOverlay: View, ThemedView {
             .help("Close")
             .plumeID(AccessibilityID.backgroundTaskOutputClose, invoke: onClose)
         }
-        .padding(12)
+        .padding(Spacing.s)
     }
 
     @ViewBuilder
@@ -258,8 +258,8 @@ struct BackgroundTaskOutputOverlay: View, ThemedView {
                         .font(typography.caption.font)
                         .emphasis(.subtle)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12)
-                        .padding(.top, 8)
+                        .padding(.horizontal, Spacing.s)
+                        .padding(.top, Spacing.xs)
                 }
                 BackgroundTaskOutputText(
                     output: output,
@@ -273,7 +273,7 @@ struct BackgroundTaskOutputOverlay: View, ThemedView {
     }
 
     private func notice(_ message: String, detail: String?) -> some View {
-        VStack(spacing: 4) {
+        VStack(spacing: Spacing.xxs) {
             Text(message)
                 .font(typography.body.font)
                 .emphasis(.subtle)
@@ -286,7 +286,7 @@ struct BackgroundTaskOutputOverlay: View, ThemedView {
             }
         }
         .multilineTextAlignment(.center)
-        .padding(24)
+        .padding(Spacing.l)
     }
 
     private var outputPath: String {

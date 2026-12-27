@@ -40,7 +40,7 @@ struct PullRequestThreadView: View, ThemedView {
                 if !compact {
                     hunk
                 }
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: Spacing.s) {
                     ForEach(thread.comments) { comment in
                         PullRequestCommentBody(comment: comment, avatarSize: 18)
                     }
@@ -79,14 +79,14 @@ struct PullRequestThreadView: View, ThemedView {
 
             if thread.isOutdated { tag("Outdated", tint: .attention) }
             if thread.isResolved { tag("Resolved", tint: .success) }
-            Spacer(minLength: 4)
+            Spacer(minLength: Spacing.xxs)
             if !expanded {
                 Text("\(thread.comments.count) \(thread.comments.count == 1 ? "comment" : "comments")")
                     .font(typography.caption.font)
                     .emphasis(.subtle)
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, Spacing.xs)
         .padding(.vertical, 6)
     }
 
@@ -104,7 +104,7 @@ struct PullRequestThreadView: View, ThemedView {
         let lines = DiffHunkTail.lines(thread.diffHunk)
         if !lines.isEmpty {
             DiffHunkSnippet(lines: lines.map { DiffHunkSnippet.Line(text: $0.text, kind: $0.kind) })
-                .padding(.vertical, 4)
+                .padding(.vertical, Spacing.xxs)
             Divider()
         }
     }
@@ -121,10 +121,10 @@ struct PullRequestThreadView: View, ThemedView {
                         .plumeID(AccessibilityID.prThreadReplyField, label: thread.id, value: reply, setValue: { replyBinding.wrappedValue = $0 })
                         .disabled(isReplying)
                 }
-                HStack(spacing: 8) {
+                HStack(spacing: Spacing.xs) {
                     if thread.viewerCanResolve {
                         Button(action: toggleResolved) {
-                            HStack(spacing: 4) {
+                            HStack(spacing: Spacing.xxs) {
                                 if isResolving { ProgressView().controlSize(.mini) }
                                 Text(thread.isResolved ? "Unresolve" : "Resolve")
                             }
@@ -136,7 +136,7 @@ struct PullRequestThreadView: View, ThemedView {
                     Spacer(minLength: 0)
                     if thread.viewerCanReply {
                         Button(action: sendReply) {
-                            HStack(spacing: 4) {
+                            HStack(spacing: Spacing.xxs) {
                                 if isReplying { ProgressView().controlSize(.mini) }
                                 Text("Reply")
                             }

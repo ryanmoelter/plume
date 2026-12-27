@@ -242,8 +242,8 @@ struct MarkdownOpenPaletteHost: View {
                 if let request {
                     MarkdownOpenPalette(task: task, request: request)
                         .id(request.id)
-                        .padding(.top, max(16, height * 0.16))
-                        .padding(.horizontal, 24)
+                        .padding(.top, max(Spacing.base, height * 0.16))
+                        .padding(.horizontal, Spacing.l)
                         .transition(
                             reduceMotion
                                 ? .opacity
@@ -289,7 +289,7 @@ struct MarkdownOpenPalette: View {
                     .font(.callout)
                     .foregroundStyle(.red)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, Spacing.base)
                     .padding(.vertical, 10)
                     .plumeID(AccessibilityID.markdownOpenError, value: error)
             }
@@ -326,7 +326,7 @@ struct MarkdownOpenPalette: View {
             Image(systemName: "magnifyingglass")
                 .font(.title2)
                 .foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Spacing.xxxs) {
                 TextField("Search markdown, images and videos", text: $model.query)
                     .textFieldStyle(.plain)
                     .font(.title2)
@@ -352,21 +352,21 @@ struct MarkdownOpenPalette: View {
             .accessibilityLabel("Choose a File in Finder…")
             .plumeID(AccessibilityID.markdownOpenFolder, invoke: chooseInFinder)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, Spacing.base)
         .padding(.vertical, 14)
     }
 
     private var list: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(spacing: 2) {
+                VStack(spacing: Spacing.xxxs) {
                     if model.rows.isEmpty {
                         Text(model.isSearching ? "Searching…" : emptyMessage)
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
+                            .padding(.vertical, Spacing.xs)
                     }
                     ForEach(Array(model.rows.enumerated()), id: \.element.id) { index, row in
                         if !row.isFile, index > 0 {

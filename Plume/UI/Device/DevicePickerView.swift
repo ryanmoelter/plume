@@ -31,7 +31,7 @@ struct DevicePickerView: View {
                 content
             }
             .frame(maxWidth: 460, alignment: .leading)
-            .padding(32)
+            .padding(Spacing.xl)
             .frame(maxWidth: .infinity)
         }
         .onAppear {
@@ -65,7 +65,7 @@ struct DevicePickerView: View {
         case nil:
             ProgressView().controlSize(.small)
         case .notFound(let searched):
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
                 Text("No Android SDK or adb was found.").font(.headline)
                 Text("Plume looked in:").foregroundStyle(.secondary)
                 ForEach(searched, id: \.self) { path in
@@ -249,7 +249,7 @@ struct DevicePickerView: View {
             .foregroundStyle(.secondary)
             .padding(.horizontal, 10)
             .padding(.top, 10)
-            .padding(.bottom, 2)
+            .padding(.bottom, Spacing.xxxs)
     }
 
     private func modelRow(_ model: RemoteDeviceModel, project: String, isRecent: Bool = false) -> some View {
@@ -394,7 +394,7 @@ struct DevicePickerView: View {
         perform: @escaping () -> Void
     ) -> some View {
         HStack {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Spacing.xxxs) {
                 if let symbol {
                     Label(title, systemImage: symbol)
                 } else {

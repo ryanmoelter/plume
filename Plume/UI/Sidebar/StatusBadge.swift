@@ -38,7 +38,7 @@ struct StatusBadge: View {
         )
         Group {
             if glyph != .blank {
-                HStack(spacing: 4) {
+                HStack(spacing: Spacing.xxs) {
                     if showsElapsed, status.showsElapsed, let workStartedAt {
                         ElapsedLabel(since: workStartedAt)
                             .font(.caption)
@@ -198,7 +198,7 @@ struct ElapsedLabel: View {
 }
 
 #Preview {
-    VStack(alignment: .leading, spacing: 8) {
+    VStack(alignment: .leading, spacing: Spacing.xs) {
         ForEach(TaskStatus.allCases, id: \.self) { status in
             HStack { StatusBadge(status: status); Text(status.rawValue) }
         }

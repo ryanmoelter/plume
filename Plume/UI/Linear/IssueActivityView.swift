@@ -42,7 +42,7 @@ struct IssueActivityView: View {
                     .plumeID("issues-activity", label: event.author, value: event.action)
                 case .comment(let comment):
                     VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 8) {
+                        HStack(spacing: Spacing.xs) {
                             avatar(comment.author)
                             Text(comment.author).fontWeight(.medium)
                             TimelineView(.everyMinute) { _ in

@@ -138,7 +138,7 @@ private struct HomeContent: View, ThemedView {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 32) {
+            VStack(alignment: .leading, spacing: Spacing.xl) {
                 HomeGreetingHeader()
                 composer
                 HomeSkillsOfferSlot(status: skills, isWanted: wantsSkillsOffer)
@@ -255,7 +255,7 @@ private struct HomeContent: View, ThemedView {
             } else {
                 ForEach(Array(feed.needsYou.enumerated()), id: \.element.id) { index, item in
                     HomeRow(item: item, isProminent: true, hangsMarkers: hangsMarkers) { open(item.taskID, item.tabID) }
-                        .padding(.top, index == 0 ? 0 : 4)
+                        .padding(.top, index == 0 ? 0 : Spacing.xxs)
                         .transition(transition(index))
                 }
             }
@@ -372,12 +372,12 @@ struct HomeSection<Rows: View>: View, ThemedView {
                     .emphasis(emphasis)
                     .padding(.horizontal, HomeRow.horizontalPadding)
                     .accessibilityAddTraits(.isHeader)
-                    .padding(.bottom, 4)
+                    .padding(.bottom, Spacing.xxs)
             case .collapsible(let collapse):
                 CollapsibleSectionHeader(
                     title: title, collapse: collapse, isExpanded: isOpen, bleed: style.bleed
                 ) { toggle(collapse.isExpanded) }
-                .padding(.bottom, 4)
+                .padding(.bottom, Spacing.xxs)
             }
             if isShown {
                 rows { index in
@@ -463,7 +463,7 @@ private struct CollapsibleSectionHeader: View, ThemedView {
             .animation(reduceMotion ? nil : HomeSectionReveal.chevron, value: isExpanded)
             .emphasis(collapse.emphasis)
             .padding(.horizontal, HomeRow.horizontalPadding + bleed)
-            .padding(.vertical, 2)
+            .padding(.vertical, Spacing.xxxs)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 RoundedRectangle(cornerRadius: SidebarMetrics.selectionCornerRadius)
@@ -485,7 +485,7 @@ private struct CollapsibleSectionHeader: View, ThemedView {
                 .font(typography.bodyLarge.font)
                 .monospacedDigit()
                 .emphasis(.subtle)
-                .padding(.leading, 2)
+                .padding(.leading, Spacing.xxxs)
                 .transition(.opacity)
         }
         if collapse.marksUnread {
@@ -547,9 +547,9 @@ private struct HomeGreetingHeader: View, ThemedView {
 struct HomeRow: View, ThemedView {
     static let horizontalPadding: CGFloat = 10
     private nonisolated static let markerWidth: CGFloat = 18
-    private nonisolated static let markerSpacing: CGFloat = 8
+    private nonisolated static let markerSpacing: CGFloat = Spacing.xs
     private nonisolated static let barWidth: CGFloat = 3
-    private nonisolated static let barTextGap: CGFloat = 8
+    private nonisolated static let barTextGap: CGFloat = Spacing.xs
     /// What sits left of the keyline: the status marker and the color bar.
     nonisolated static let gutterWidth = markerWidth + markerSpacing + barWidth + barTextGap
     private static let contextSeparator = "  •  "
@@ -572,7 +572,7 @@ struct HomeRow: View, ThemedView {
                 if !collapsesMarkerSlot {
                     leadingMarker
                 }
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Spacing.xxxs) {
                     titleLine
                     if isProminent, let reason = item.reason {
                         Text(reasonText(reason))
@@ -586,14 +586,14 @@ struct HomeRow: View, ThemedView {
                     contextLine
                     if !item.sideWork.isEmpty {
                         HomeSideWorkRow(items: item.sideWork)
-                            .padding(.top, 2)
+                            .padding(.top, Spacing.xxxs)
                             .transition(.opacity)
                     }
                 }
                 .animation(reduceMotion ? nil : .default, value: item.sideWork.map(\.id))
                 .padding(.leading, Self.barWidth + Self.barTextGap)
                 .overlay(alignment: .leading) { colorBar }
-                Spacer(minLength: 8)
+                Spacer(minLength: Spacing.xs)
                 if item.status.showsElapsed, let workStartedAt = item.workStartedAt {
                     ElapsedLabel(since: workStartedAt)
                         .font(typography.caption.font)
@@ -602,7 +602,7 @@ struct HomeRow: View, ThemedView {
             }
             .padding(.horizontal, Self.horizontalPadding)
             .padding(.trailing, bleed)
-            .padding(.vertical, isProminent ? 8 : 4)
+            .padding(.vertical, isProminent ? Spacing.xs : Spacing.xxs)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 RoundedRectangle(cornerRadius: SidebarMetrics.selectionCornerRadius)

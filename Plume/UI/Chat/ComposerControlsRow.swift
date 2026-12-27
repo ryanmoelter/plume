@@ -125,7 +125,7 @@ enum ComposerControlsMetrics {
     static let iconWidth: CGFloat = 15
     /// The chevron a segment draws after its label.
     static let chevronWidth: CGFloat = 13
-    static let iconToLabelGap: CGFloat = 4
+    static let iconToLabelGap: CGFloat = Spacing.xxs
 
     static func segmentWidth(label: String) -> CGFloat {
         iconWidth + iconToLabelGap + CGFloat(label.count) * glyphWidth + chevronWidth
@@ -351,7 +351,7 @@ private struct CustomModelIDField: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             Text("Model ID").font(.caption)
             TextField("Model ID", text: $id)
                 .textFieldStyle(.roundedBorder)
@@ -364,7 +364,7 @@ private struct CustomModelIDField: View {
                     .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(12)
+        .padding(Spacing.s)
     }
 
     private func submit() {
