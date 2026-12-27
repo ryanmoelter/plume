@@ -25,10 +25,16 @@ nonisolated struct ChatStartFailure: Equatable {
         /// Nothing can start this tab: a fork that never launched has no
         /// conversation to reconnect to.
         case closeTab
+        /// Nothing to resume, so the tab starts over.
+        case startNewChat
     }
 
     /// Whether the chat shows this in place of the history a fork inherited.
     var replacesInheritedHistory: Bool { remedy == .redoInstead || remedy == .closeTab }
+
+    /// Whether this shows in place of the conversation while there is no
+    /// transcript, rather than beside the messages sent into it.
+    var replacesConversation: Bool { replacesInheritedHistory || remedy == .startNewChat }
 
     /// The refusal `AgentLauncher` reports when it will not spawn into a
     /// directory Claude Code has no record of trusting.
@@ -152,7 +158,25 @@ nonisolated struct ChatStartFailure: Equatable {
                 remedy: .installCLI
             )
         }
+        if isMissingSession(error) { return missingChat }
         return ChatStartFailure(title: "\(name) couldn't start", detail: error, remedy: .retry)
+    }
+
+    /// The transcript is gone, or was never written, as with an unused fork.
+    static let missingChat = ChatStartFailure(
+        title: "This chat is no longer saved",
+        detail: "Claude Code may have deleted it. It deletes chats that haven't been used for a while. See how long it keeps them in Settings\u{00A0}▸\u{00A0}Agents.",
+        remedy: .startNewChat
+    )
+
+    static let unsentNotice = "Your message wasn't sent. Start New Chat puts it back in the composer."
+
+    /// Said over a conversation still on screen.
+    static let missingChatBanner = "This chat is no longer saved, so Claude can't continue it. Copy anything you need before you start a new chat."
+
+    /// The CLI's line for a session with no transcript on disk.
+    static func isMissingSession(_ error: String) -> Bool {
+        error.localizedCaseInsensitiveContains("no conversation found with session ID")
     }
 
     /// The shell's own wording, which differs per shell and per locale of

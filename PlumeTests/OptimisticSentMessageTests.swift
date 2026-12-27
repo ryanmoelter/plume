@@ -667,6 +667,93 @@ struct HeadlessSentMessageTests {
         return try #require(root["uuid"]?.stringValue)
     }
 
+    private static let missingSession = #"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["No conversation found with session ID: 1111"]}"#
+
+    @Test func aResumeWithNoTranscriptKeepsWhatWasSentPastItsExit() throws {
+        let (session, _) = makeSession()
+        session.submit(blocks: [.text("hello")])
+
+        try handle(Self.missingSession, in: session)
+        session.debugExit(status: 1, errorLine: nil)
+
+        #expect(session.sentMessages.isEmpty)
+        #expect(session.unansweredMessages == [[.text("hello")]])
+    }
+
+    @Test func whatWasSentOutlivesTheGraceThatRetiresItsRow() async throws {
+        let (session, _) = makeSession()
+        session.sentSettleGrace = .zero
+        session.submit(blocks: [.text("hello")])
+
+        try handle(Self.missingSession, in: session)
+        await session.sentRetirement?.value
+
+        #expect(session.sentMessages.isEmpty)
+        #expect(session.unansweredMessages == [[.text("hello")]])
+    }
+
+    @Test func aRelaunchThatFailsTooKeepsBothMessages() throws {
+        let (first, _) = makeSession()
+        first.submit(blocks: [.text("A")])
+        try handle(Self.missingSession, in: first)
+        first.debugExit(status: 1, errorLine: nil)
+
+        let (second, _) = makeSession()
+        second.inherit(from: first)
+        second.submit(blocks: [.text("B")])
+        try handle(Self.missingSession, in: second)
+        second.debugExit(status: 1, errorLine: nil)
+
+        #expect(second.unansweredMessages == [[.text("A")], [.text("B")]])
+    }
+
+    @Test func aTurnThatSucceedsAnswersWhatWasSent() throws {
+        let (session, _) = makeSession()
+        session.submit(blocks: [.text("hello")])
+
+        try handle(Self.result, in: session)
+
+        #expect(session.unansweredMessages.isEmpty)
+    }
+
+    @Test func aMidTurnMessageThatWentBackToTheQueueIsCountedOnce() throws {
+        let (session, _) = makeSession(delivery: .afterToolCall)
+        session.submit(blocks: [.text("A")])
+        session.submit(blocks: [.text("B")])
+        #expect(session.unansweredMessages == [[.text("A")], [.text("B")]])
+
+        try handle(Self.missingSession, in: session)
+        session.debugExit(status: 1, errorLine: nil)
+        session.sendNow(appending: [.text("C")])
+
+        #expect(session.unansweredMessages == [[.text("A")]])
+        #expect(session.queuedUserMessages == [[.text("B\n\nC")]])
+    }
+
+    @Test func anInterruptedTurnKeepsWhatWasSentIntoIt() throws {
+        let (session, _) = makeSession(delivery: .afterToolCall)
+        session.submit(blocks: [.text("A")])
+        session.submit(blocks: [.text("B")])
+
+        session.interrupt()
+        try handle(Self.missingSession, in: session)
+
+        #expect(session.unansweredMessages + session.queuedUserMessages == [[.text("A")], [.text("B")]])
+    }
+
+    @Test func aWithdrawnMessageIsNoLongerUnanswered() throws {
+        let (session, lines) = makeSession(delivery: .afterToolCall)
+        session.submit(blocks: [.text("A")])
+        session.submit(blocks: [.text("B")])
+
+        session.withdrawDeliveringMessage(id: try #require(session.deliveringMessages.first).id)
+        let request = try JSONDecoder().decode(JSONValue.self, from: Data(try #require(lines.all.last).utf8))
+        let id = try #require(request["request_id"]?.stringValue)
+        try handle(#"{"type":"control_response","response":{"subtype":"success","request_id":"\#(id)","response":{"cancelled":true}}}"#, in: session)
+
+        #expect(session.unansweredMessages == [[.text("A")]])
+    }
+
     @Test func aStartedTurnRecordsTheMessageUnderTheUUIDItWasSentWith() throws {
         let (session, lines) = makeSession()
 

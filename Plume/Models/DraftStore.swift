@@ -522,3 +522,15 @@ final class DraftStore {
         }
     }
 }
+
+/// Messages that never reached an agent, as one draft. A message can be held
+/// in more than one place at once, so a repeat is dropped.
+nonisolated enum UnsentText {
+    static func joined(_ messages: [String]) -> String {
+        var seen: Set<String> = []
+        return messages
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+            .joined(separator: "\n\n")
+    }
+}

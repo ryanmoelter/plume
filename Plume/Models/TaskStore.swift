@@ -993,6 +993,73 @@ enum TaskStore {
         TitleStore.shared.beginNewConversation(forTab: tab.id)
     }
 
+    /// What the user wrote into `tab` that Claude never answered, in the
+    /// order written, the composer's own draft last.
+    static func unsentContent(
+        of tab: TaskTab, drafts: DraftStore = .shared
+    ) -> (text: String, images: [ChatImage], isCommand: Bool) {
+        let session = AgentSessionManager.shared.existingSession(for: tab.id) as? HeadlessSession
+        let written = (session?.unansweredMessages ?? []) + (session?.queuedUserMessages ?? [])
+        let messages = [PendingFirstMessageStore.shared.message(forTab: tab.id)?.text ?? ""] + written.map(\.plainText)
+        var sent = UnsentText.joined(messages.map(asTyped))
+        var draft = drafts.draft(forTab: tab.id)
+        let images = (written.flatMap(\.images) + drafts.attachments(forTab: tab.id))
+            .reduce(into: [ChatImage]()) { if !$0.contains($1) { $0.append($1) } }
+        if draft.isEmpty, images.isEmpty, let command = loneCommand(messages) {
+            return (command, images, true)
+        }
+        if !sent.isEmpty {
+            // A leading `!` would turn the restored prose into a shell command.
+            if sent.hasPrefix("!") { sent = "\\" + sent }
+            if drafts.isCommandMode(forTab: tab.id), !draft.isEmpty { draft = "!" + draft }
+        }
+        return (UnsentText.joined([sent, draft]), images, false)
+    }
+
+    private static var shellTranscript: Regex<(Substring, Substring)> {
+        /<bash-input>((?s:.)*?)<\/bash-input>\n<bash-stdout>(?s:.)*?<\/bash-exit>/
+    }
+
+    /// A sent shell command with its output, back as the `!ls` the user typed.
+    private static func asTyped(_ message: String) -> String {
+        message.replacing(shellTranscript) { "!\($0.1)" }
+    }
+
+    /// The command, when the only message is a shell command that ran. Text
+    /// that merely starts with `!` was sent as prose.
+    private static func loneCommand(_ messages: [String]) -> String? {
+        let distinct = Set(messages.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }).subtracting([""])
+        guard distinct.count == 1, let match = distinct.first?.wholeMatch(of: shellTranscript) else { return nil }
+        return String(match.1)
+    }
+
+    /// Starts over a chat whose transcript is gone. The dead session is closed
+    /// first, and what never reached Claude goes back into the composer.
+    static func startNewChat(
+        _ tab: TaskTab, drafts: DraftStore = .shared,
+        startingOver: (TaskTab) -> Void = { ChildSessionCoordinator.shared.chatStartingOver($0) }
+    ) {
+        let unsent = unsentContent(of: tab, drafts: drafts)
+        // A shell command on its own stays one.
+        if unsent.isCommand {
+            drafts.setCommandMode(true, forTab: tab.id)
+        } else if unsent.text != drafts.draft(forTab: tab.id).trimmingCharacters(in: .whitespacesAndNewlines) {
+            drafts.setCommandMode(false, forTab: tab.id)
+        }
+
+        startingOver(tab)
+        AgentSessionManager.shared.closeSession(for: tab.id)
+        UntrustedDirectoryStore.shared.clear(tabID: tab.id)
+        InheritedForkHistory.shared.forget(tabID: tab.id)
+        startFresh(tab)
+        if let task = tab.task {
+            StatusEngine.shared.setStatus(.notStarted, taskID: task.id, tabID: tab.id)
+        }
+        drafts.setDraft(unsent.text, forTab: tab.id)
+        drafts.clearAttachments(forTab: tab.id)
+        drafts.attach(unsent.images, toTab: tab.id)
+    }
+
     // MARK: - Delete
 
     /// The cascade delete removes the tabs, but their terminals are held

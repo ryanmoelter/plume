@@ -150,6 +150,8 @@ nonisolated enum StreamJSONDecoder {
             outputTokens: usage["output_tokens"]?.doubleValue.map(Int.init),
             permissionDenials: (root["permission_denials"]?.arrayValue ?? []).compactMap(permissionDenial(from:)),
             stopReason: root["stop_reason"]?.stringValue,
+            missingSessionError: (root["errors"]?.arrayValue ?? []).compactMap(\.stringValue)
+                .first(where: ChatStartFailure.isMissingSession),
             terminalReason: root["terminal_reason"]?.stringValue,
             apiErrorStatus: root["api_error_status"]?.doubleValue.map(Int.init),
             apiError: root["api_error"]?.stringValue

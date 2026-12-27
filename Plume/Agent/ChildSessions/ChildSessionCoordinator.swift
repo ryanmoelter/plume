@@ -217,6 +217,14 @@ final class ChildSessionCoordinator {
         recheckWake(of: parent, excluding: child.id)
     }
 
+    /// A chat starting over keeps its tab, so what its agent never read goes
+    /// back as it does after a failed send. Call before the session is discarded.
+    func chatStartingOver(_ tab: TaskTab) {
+        guard let session = AgentSessionManager.shared.existingSession(for: tab.id) as? HeadlessSession else { return }
+        hostMessagesReturned(session.hostMessagesLostWithChat, by: tab, .undelivered)
+        if let parent = parent(of: tab) { recheckWake(of: parent, excluding: tab.id) }
+    }
+
     /// A restart stops the child's old process without finishing its turn,
     /// so nothing else tells the parent the child stopped working. Call once
     /// the resumed session has replaced it.

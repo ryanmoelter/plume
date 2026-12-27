@@ -333,6 +333,16 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     private(set) var deliveringMessages: [DeliveringMessage] = []
 
     private(set) var sentMessages: [OptimisticSentMessage] = []
+    /// What the user sent since the last turn that succeeded, images and all
+    /// and without host messages, for Start New Chat to hand back. A resume
+    /// that finds no transcript never succeeds, so nothing retires these.
+    var unansweredMessages: [[UserContentBlock]] { unanswered.compactMap(\.userBlocks) }
+    var queuedUserMessages: [[UserContentBlock]] {
+        queue.compactMap { $0.isRecoveryContinue ? nil : $0.parts.userBlocks }
+    }
+    /// Each line written since the last turn that succeeded. One that goes back
+    /// to the queue, or is withdrawn, leaves this list.
+    private var unanswered: [UnansweredLine] = []
     /// How long after a turn ends its sent messages wait for the transcript
     /// read that settles them. One still unsettled after that never will be:
     /// its line is on disk in a form the match misses, or not at all, as for
@@ -691,6 +701,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// meaningful before any transcript exists: a session that ran and later
     /// exited has its history on disk to explain itself.
     var startFailure: ChatStartFailure? {
+        // A resume that finds no transcript says so before the process exits.
+        if !didRequestFork, lastError.map(ChatStartFailure.isMissingSession) == true { return .missingChat }
         guard hasExited else { return nil }
         if let preflightFailure { return preflightFailure }
         // Before the generic classification, which would render a fork that
@@ -780,6 +792,19 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         deliveringMessages.filter { $0.state != .absorbed }.flatMap(\.turn.hosts) + queue.flatMap(\.parts.hosts)
     }
 
+    /// Every host message that would go with a chat whose transcript is gone.
+    var hostMessagesLostWithChat: [HostMessage] {
+        let delivering = Set(deliveringMessages.filter { $0.state != .absorbed }.map(\.id))
+        return unanswered.filter { !delivering.contains($0.id) }.flatMap(\.hosts) + unsentPreamble + unreadHostMessages
+    }
+
+    private func recordUnanswered(_ turn: OutgoingTurn, id: String) {
+        unanswered.append(UnansweredLine(
+            // Plume's own continue is not something the user wrote.
+            id: id, userBlocks: turn.isRecoveryContinue ? nil : turn.userBlocks, hosts: turn.preamble + turn.hosts
+        ))
+    }
+
     private func reportMissedTurn(_ messages: [HostMessage]) {
         guard !messages.isEmpty else { return }
         onHostMessagesMissedTurn?(messages)
@@ -819,6 +844,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         if !turn.wire.plainText.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/") {
             forkCutPoint.promptSent(uuid)
         }
+        recordUnanswered(turn, id: uuid)
         recordSent(turn, uuid: uuid, liveMessageID: liveMessageID)
         turnHostMessages += HostMessageTally(turn.hosts)
         if turn.isRecoveryContinue { turnHostMessages += hostMessagesToContinue }
@@ -977,6 +1003,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     private func writeIntoRunningTurn(_ turn: OutgoingTurn) -> Bool {
         let message = DeliveringMessage(id: UUID().uuidString.lowercased(), turn: turn)
         guard send(StreamJSONEncoder.userTurn(blocks: turn.wire, priority: .next, uuid: message.id)) else { return false }
+        recordUnanswered(turn, id: message.id)
         turnHostMessages += HostMessageTally(turn.hosts)
         deliveringMessages.append(message)
         onHostMessagesWritten?(turn.preamble + turn.hosts)
@@ -1065,6 +1092,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         }
         deliveringMessages = []
         discardedMessageIDs = []
+        let returned = Set(messages.map(\.id))
+        unanswered.removeAll { returned.contains($0.id) }
         returnToHost(discarded.flatMap(\.turn.preamble) + stopped, .undelivered)
         reportDiscarded(discarded.filter { $0.state != .absorbed }.flatMap(\.turn.hosts))
     }
@@ -1124,6 +1153,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             return
         }
         if let index { deliveringMessages.remove(at: index) }
+        unanswered.removeAll { $0.id == message.id }
         let isDiscarded = discardedMessageIDs.remove(message.id) != nil
         // A request may have recorded it as sent before the reply arrived.
         sentMessages.removeAll { $0.transcriptID == message.id }
@@ -1335,6 +1365,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             }
         } + sideQuestions
         openingMessage = openingMessage ?? previous.openingMessage
+        unanswered = previous.unanswered + unanswered
         if unsentPreamble.isEmpty { unsentPreamble = previous.unsentPreamble }
         titleRequester = previous.titleRequester
         hasUserSubmitted = hasUserSubmitted || previous.hasUserSubmitted
@@ -2266,8 +2297,11 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         // Last, so a message the observer sends finds the queue already moved on.
         defer { onTurnFinished?(outcome) }
         isWorking = false
-        if result.isError, !wasInterrupted { lastError = result.text ?? Self.unexplainedTurnFailure }
-        if !result.isError { transcriptRetention.claudeTurnFinished() }
+        if result.isError, !wasInterrupted { lastError = result.text ?? result.missingSessionError ?? Self.unexplainedTurnFailure }
+        if !result.isError {
+            unanswered = []
+            transcriptRetention.claudeTurnFinished()
+        }
         // Before the status, which says whether Claude will continue on its own.
         turnRecovery.turnEnded(result, wasInterrupted: wasInterrupted, rejectedLimit: quotaStore.rejectedLimit(at: Date()), error: lastError)
         keepHostMessagesToContinue(endedHostMessages)
@@ -2295,7 +2329,10 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         if firePendingRestartIfIdle() { return }
         restartedAtTurnEnd = false
         requestTitleIfDue()
-        outcome.askedTurnFollows = sendNextQueuedMessage()
+        // With no transcript to resume, a queued message would only fail too.
+        if result.missingSessionError == nil {
+            outcome.askedTurnFollows = sendNextQueuedMessage()
+        }
     }
 
     /// Called when the opening message is sent, and again at the end of
@@ -2529,6 +2566,12 @@ struct HostMessage: Equatable {
     var isFromParent: Bool {
         if case .fromParent = origin { true } else { false }
     }
+}
+
+private struct UnansweredLine {
+    let id: String
+    let userBlocks: [UserContentBlock]?
+    let hosts: [HostMessage]
 }
 
 /// How many host messages a turn carries, and how many of them its parent
