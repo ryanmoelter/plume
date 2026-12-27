@@ -64,7 +64,8 @@ enum AgentLauncher {
         fork: HeadlessCommand.Fork? = nil,
         sessionID: String? = nil,
         effort: AgentEffort? = nil,
-        isOpening: Bool = false
+        isOpening: Bool = false,
+        preflight: ClaudePreflight = .live
     ) {
         let normalized = blocks.normalized
         let text = normalized.plainText
@@ -72,7 +73,7 @@ enum AgentLauncher {
         case (.claudeCode, .headless):
             launchClaudeHeadless(
                 blocks: normalized, task: task, tab: tab, resumeSessionID: resumeSessionID, fork: fork,
-                sessionID: sessionID, effort: effort, isOpening: isOpening
+                sessionID: sessionID, effort: effort, isOpening: isOpening, preflight: preflight
             )
         case (.claudeCode, .terminal):
             launchClaudeTerminal(message: text.isEmpty ? nil : text, task: task, tab: tab, resumeSessionID: resumeSessionID)
@@ -148,7 +149,8 @@ enum AgentLauncher {
         task: WorkTask,
         tab: TaskTab,
         opening: [UserContentBlock] = [],
-        requiresEmptyQueue: Bool = false
+        requiresEmptyQueue: Bool = false,
+        preflight: ClaudePreflight = .live
     ) -> (any AgentSession)? {
         let previous = AgentSessionManager.shared.existingSession(for: tab.id)
         if previous?.startFailure?.remedy == .installCLI {
@@ -172,14 +174,29 @@ enum AgentLauncher {
                 keepsCutOffTurn: (previous as? HeadlessSession)?.neverLaunched == true
             )
         }
-        let launching: (() -> Void)? = opening.hasContent
-            ? { launch(blocks: opening, task: task, tab: tab, resumeSessionID: tab.agentSessionID) }
-            : nil
-        let resumed = resume(task: task, tab: tab, inheriting: previous, queued: queued, launching: launching)
+        let resumed = resume(task: task, tab: tab, inheriting: previous, queued: queued) {
+            launch(blocks: opening, task: task, tab: tab, resumeSessionID: tab.agentSessionID, preflight: preflight)
+        }
         // The new session already holds the unsent messages. Only now tell
         // the parent the previous turn stopped, so wake checks see the queue.
         (previous as? CodexSession)?.reportInterruptedParentTurn()
         return resumed
+    }
+
+    /// Tries again to start a chat that never did. With nothing to resume, the
+    /// tab returns to its empty state, ready for a message.
+    static func retryFailedStart(task: WorkTask, tab: TaskTab, preflight: ClaudePreflight = .live) {
+        // Installing the CLI is the fix a failed start may offer.
+        ClaudeCLILocator.invalidate()
+        let hasUnsent = !queue(of: AgentSessionManager.shared.existingSession(for: tab.id)).isEmpty
+        let resumes = tab.provider == .antigravity && (hasUnsent || tab.agentSessionID?.isEmpty == false)
+        guard tab.provider != .codex, !resumes else {
+            relaunchHeadless(task: task, tab: tab, preflight: preflight)
+            return
+        }
+        AgentSessionManager.shared.closeSession(for: tab.id)
+        UntrustedDirectoryStore.shared.clear(tabID: tab.id)
+        StatusEngine.shared.setStatus(.notStarted, taskID: task.id, tabID: tab.id)
     }
 
     /// Relaunches a fork whose cut the CLI refused, keeping the whole
@@ -389,7 +406,8 @@ enum AgentLauncher {
         fork: HeadlessCommand.Fork? = nil,
         sessionID: String? = nil,
         effort: AgentEffort? = nil,
-        isOpening: Bool = false
+        isOpening: Bool = false,
+        preflight: ClaudePreflight
     ) {
         // `claude -p` skips the folder-trust prompt outright rather than
         // blocking on it, so a directory the user never accepted would run
@@ -418,7 +436,7 @@ enum AgentLauncher {
             return
         }
 
-        guard ClaudeTrustStore.isTrusted(workingDirectory) else {
+        guard preflight.isTrusted(workingDirectory) else {
             UntrustedDirectoryStore.shared.markUntrusted(tabID: tab.id, path: workingDirectory, message: blocks)
             // Also reported through the session, so a refusal that follows a
             // sent message lands in the conversation beside it. The full-pane
@@ -438,7 +456,7 @@ enum AgentLauncher {
         // "command not found", which reaches the user only as a dead session.
         // Reporting it before the process exists says the same thing with the
         // remedy attached.
-        guard ClaudeCLILocator.isAvailable() else {
+        guard preflight.isCLIAvailable() else {
             let existing = AgentSessionManager.shared.session(
                 for: tab.id,
                 taskID: task.id,
@@ -787,4 +805,15 @@ enum AgentLauncher {
             return TabDirectoryStore.existingFolder(directory) == nil
         }.value
     }
+}
+
+/// What has to hold before Plume starts Claude Code in a folder.
+struct ClaudePreflight {
+    var isTrusted: (String) -> Bool
+    var isCLIAvailable: () -> Bool
+
+    static let live = ClaudePreflight(
+        isTrusted: { ClaudeTrustStore.isTrusted($0) },
+        isCLIAvailable: { ClaudeCLILocator.isAvailable() }
+    )
 }

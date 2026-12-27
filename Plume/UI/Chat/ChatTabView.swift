@@ -2022,27 +2022,8 @@ struct ChatTabView: View, ThemedView {
         TaskStore.addTab(to: task, kind: .terminal, pane: tab.paneIndex, in: modelContext)
     }
 
-    /// Drops the dead session so the tab returns to its empty state, ready to
-    /// launch again on the next message. The PATH probe is re-run because
-    /// installing the CLI is the fix this offers.
     private func retryAfterStartFailure() {
-        switch tab.provider {
-        case .codex:
-            reconnectAgent()
-        case .antigravity:
-            ClaudeCLILocator.invalidate()
-            if tab.agentSessionID?.isEmpty == false || !(headlessSession?.queuedMessages.isEmpty ?? true) {
-                reconnectAgent()
-            } else {
-                AgentSessionManager.shared.closeSession(for: tab.id)
-                StatusEngine.shared.setStatus(.notStarted, taskID: task.id, tabID: tab.id)
-            }
-        case .claudeCode:
-            ClaudeCLILocator.invalidate()
-            AgentSessionManager.shared.closeSession(for: tab.id)
-            UntrustedDirectoryStore.shared.clear(tabID: tab.id)
-            StatusEngine.shared.setStatus(.notStarted, taskID: task.id, tabID: tab.id)
-        }
+        AgentLauncher.retryFailedStart(task: tab.task ?? task, tab: tab)
     }
 
     /// The terminal transport gets both watches from `MainWindow`'s hook
