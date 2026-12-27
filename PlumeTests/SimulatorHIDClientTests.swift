@@ -92,10 +92,13 @@ private nonisolated final class FakeSimulator: NSObject, SimulatorInputDevice, @
 
     @objc(sendWithMessage:freeWhenDone:completionQueue:completion:)
     func send(_ message: UnsafeMutableRawPointer, freeWhenDone: Bool, queue: AnyObject?, completion: ((NSError?) -> Void)?) {
-        lock.withLock { messages.append(message.load(as: IndigoMessage.self)) }
+        let isGone = lock.withLock {
+            messages.append(message.load(as: IndigoMessage.self))
+            return failures > 0
+        }
         free(message)
         // As after the device went away: the next send makes a new client.
-        if lock.withLock({ failures > 0 }) { completion?(NSError(domain: "test", code: 1)) }
+        if isGone { completion?(NSError(domain: "test", code: 1)) }
     }
 }
 
