@@ -228,6 +228,7 @@ For performance, measure first. `scripts/profile-chat-scroll.sh <seconds>` recor
 ## Conventions
 
 - **`docs/ux-guidelines.md` is the reference for UI/UX decisions**, and all new work follows it. A human owns it: never edit it without approval before and after.
+- **Gaps and insets in views are steps of `Spacing`** (`Plume/UI/Theme/Spacing.swift`), whose doc comment says which step each kind of gap takes. Never write a spacing literal other than 0. Hairlines, control sizes, corner radii and offsets measured from text or AppKit keep their own numbers. The chat list's rhythm comes from `Dimensions`, which grows with the chat's font.
 - **SwiftData models are the persisted skeleton only.** Live process/terminal state belongs in in-memory `@Observable` objects keyed by model UUID. Never persist anything about a running PTY.
 - **Every external service a feature depends on gets a stateful `#if DEBUG` fake behind the feature's protocol**, picked by a launch variable, so agents build, test and drive it offline. `docs/fake-backends.md` is the rule and recipe; the fake GitHub backend in `docs/review.md` is the example.
 - **Every SwiftData stored property needs a default value**, so lightweight migration keeps working as the schema grows.
