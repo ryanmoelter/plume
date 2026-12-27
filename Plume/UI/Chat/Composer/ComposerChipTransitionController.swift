@@ -9,6 +9,7 @@ import os
 @MainActor
 protocol ComposerChipTransitioning: AnyObject {
     var isEnabled: Bool { get }
+    var isRunning: Bool { get }
     /// Called before an edit reaches the text storage, while the layout
     /// still shows the old text.
     func prepare(edit: ComposerChipTransition.Edit, replacement: String, in textView: MarkdownTextView)
@@ -85,7 +86,7 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
     var isEnabled: Bool {
         guard let textView else { return false }
         return textView.markdownMetrics != nil && textView.window != nil
-            && !reducesMotion && AppSettings.shared.animateChatMotion
+            && !reducesMotion && AppSettings.shared.animateTypedText
     }
 
     var isRunning: Bool { running != nil }
@@ -376,7 +377,7 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         else { return .init(lines: [], spans: []) }
         let origin = textView.textContainerOrigin
         let documentStart = layoutManager.documentRange.location
-        let startLocation = layoutManager.textLayoutFragment(for: CGPoint(x: 0, y: max(0, rect.minY - origin.y)))?
+        let startLocation = layoutManager.liveFragment(at: CGPoint(x: 0, y: max(0, rect.minY - origin.y)))?
             .rangeInElement.location ?? documentStart
         var lines: [ComposerChipTransition.LineGeometry] = []
         var fragments: [(line: NSTextLineFragment, x: CGFloat)] = []

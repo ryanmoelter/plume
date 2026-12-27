@@ -11,6 +11,9 @@ struct ComposerFieldStack<Rows: View, Field: View, Controls: View>: View {
     let animation: Animation?
     /// Replaces `animation` for a height change that rewrapped text fades with.
     let crossfadeAnimation: Animation?
+    /// Replaces `animation` for a height change that lines slide with, so the
+    /// lines the edit didn't move stay where they are.
+    let slideAnimation: Animation?
     /// Whether the panel is pinned by its bottom edge.
     let growsUp: Bool
     @ViewBuilder let rows: Rows
@@ -24,7 +27,7 @@ struct ComposerFieldStack<Rows: View, Field: View, Controls: View>: View {
                 .animatedHeight(animation, alignment: growsUp ? .bottom : .top)
             field
                 .environment(\.composerFieldEdge, fieldEdge)
-                .animatedHeight(animation, alignment: .top, changing: { fieldEdge.isCrossfading ? crossfadeAnimation : animation })
+                .animatedHeight(animation, alignment: .top, drawsPastEdge: true, changing: { heightAnimation })
                 .overlay {
                     ComposerFieldEdgeOverlay(edge: fieldEdge, eases: animation != nil)
                         .allowsHitTesting(false)
@@ -36,6 +39,13 @@ struct ComposerFieldStack<Rows: View, Field: View, Controls: View>: View {
             controls
         }
     }
+
+    private var heightAnimation: Animation? {
+        if fieldEdge.isCrossfading { return crossfadeAnimation }
+        guard let lineMotion = fieldEdge.lineMotion, lineMotion.isRunning else { return animation }
+        lineMotion.heightWillEase()
+        return slideAnimation
+    }
 }
 
 enum ComposerHeightMotion {
@@ -45,6 +55,10 @@ enum ComposerHeightMotion {
     /// since a fade as quick as an edit looks like a cut.
     static let crossfadeDuration: TimeInterval = 0.3
 
+    /// The spring composer lines slide on.
+    static let slideDuration: TimeInterval = 0.28
+    static let slideBounce = 0.2
+
     private static let crossfadeCurve = UnitCurve.easeInOut
 
     /// How far `crossfadeAnimation` has moved the height, from 0 to 1, at even
@@ -53,20 +67,29 @@ enum ComposerHeightMotion {
 
     static func editAnimation(
         reducesMotion: Bool,
-        animatesChatMotion: Bool,
+        animatesTypedText: Bool,
         slowFactor: Double = SwitchTransitionStyle.slowFactor
     ) -> Animation? {
-        guard animatesChatMotion, !reducesMotion else { return nil }
+        guard animatesTypedText, !reducesMotion else { return nil }
         return .snappy(duration: editDuration * slowFactor)
     }
 
     static func crossfadeAnimation(
         reducesMotion: Bool,
-        animatesChatMotion: Bool,
+        animatesTypedText: Bool,
         slowFactor: Double = SwitchTransitionStyle.slowFactor
     ) -> Animation? {
-        guard animatesChatMotion, !reducesMotion else { return nil }
+        guard animatesTypedText, !reducesMotion else { return nil }
         return .timingCurve(crossfadeCurve, duration: crossfadeDuration * slowFactor)
+    }
+
+    static func slideAnimation(
+        reducesMotion: Bool,
+        animatesTypedText: Bool,
+        slowFactor: Double = SwitchTransitionStyle.slowFactor
+    ) -> Animation? {
+        guard animatesTypedText, !reducesMotion else { return nil }
+        return .spring(duration: slideDuration * slowFactor, bounce: slideBounce)
     }
 }
 
@@ -78,6 +101,8 @@ final class ComposerFieldEdge {
     fileprivate(set) var eases = false
     /// Whether rewrapped text is fading, so a height change is its own.
     var isCrossfading = false
+    /// What slides the field's lines.
+    weak var lineMotion: ComposerLineMotionController?
 }
 
 extension EnvironmentValues {
@@ -94,6 +119,7 @@ private struct ComposerFieldEdgeOverlay: NSViewRepresentable {
     func updateNSView(_ view: ComposerFieldEdgeView, context: Context) {
         edge.view = view
         edge.eases = eases
+        view.onHeightChange = { [weak edge] in edge?.lineMotion?.heightDidMove() }
     }
 }
 
@@ -104,6 +130,7 @@ final class ComposerFieldEdgeView: NSView {
     private var pinnedCaret: (view: NSView, live: NSView, belowTop: CGFloat, hiding: NSKeyValueObservation)?
     /// Called as the edge moves, with the pinned layer's new top.
     var onMove: ((_ top: CGFloat) -> Void)?
+    var onHeightChange: () -> Void = {}
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -178,7 +205,9 @@ final class ComposerFieldEdgeView: NSView {
     }
 
     override func setFrameSize(_ newSize: NSSize) {
+        let changesHeight = newSize.height != frame.height
         super.setFrameSize(newSize)
+        if changesHeight { onHeightChange() }
         guard let pinned else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)

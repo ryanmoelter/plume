@@ -75,6 +75,16 @@ struct AppSettingsTests {
         #expect(reloaded.animateCharacterReveal)
     }
 
+    @Test(arguments: [true, false]) func typedTextAnimationStartsAsChatMotionWas(animatesChat: Bool) {
+        let defaults = makeDefaults()
+        defaults.set(animatesChat, forKey: "animateRowHeight")
+        AppSettings(defaults: defaults).animateChatMotion = !animatesChat
+
+        let reloaded = AppSettings(defaults: defaults)
+        #expect(reloaded.animateTypedText == animatesChat)
+        #expect(reloaded.animateChatMotion != animatesChat)
+    }
+
     @Test func composerSendKeyDefaultsToReturnOnAFreshInstall() {
         let (defaults, domainName) = makeDefaultsWithDomainName()
         let settings = AppSettings(defaults: defaults, domainName: domainName)

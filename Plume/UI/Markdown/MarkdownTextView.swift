@@ -14,6 +14,12 @@ class MarkdownTextView: NSTextView {
     /// Animates chips changing. Nil draws every change at once.
     weak var chipTransition: ComposerChipTransitioning?
 
+    /// Slides lines an edit moved. Nil moves them at once.
+    weak var lineMotion: ComposerLineMotionController?
+
+    /// Whether the edit under way is one `apply(_:scrollsToSelection:)` makes.
+    private var isApplyingMarkdownEdit = false
+
     /// The metrics markdown is presented with, or nil in command mode, which
     /// draws no decorations and edits as plain text.
     var markdownMetrics: ComposerMarkdownMetrics? {
@@ -143,7 +149,7 @@ class MarkdownTextView: NSTextView {
         return false
     }
 
-    private func currentDecorationStructure() -> ComposerDecorations.Structure {
+    func currentDecorationStructure() -> ComposerDecorations.Structure {
         let version = textVersion
         if let decorationStructure, decorationStructure.textVersion == version {
             return decorationStructure.structure
@@ -157,6 +163,11 @@ class MarkdownTextView: NSTextView {
         guard let textStorage, textStorage.editedMask.contains(.editedCharacters) else { return }
         editCount += 1
         unchangedEnds?.exclude(textStorage.editedRange, length: textStorage.length)
+        let edited = textStorage.editedRange
+        lineMotion?.textDidChange(.init(
+            range: NSRange(location: edited.location, length: edited.length - textStorage.changeInLength),
+            replacementLength: edited.length
+        ))
     }
 
     private func decorations(metrics: ComposerMarkdownMetrics, in rect: NSRect) -> ComposerDecorations.Decorations {
@@ -171,10 +182,11 @@ class MarkdownTextView: NSTextView {
         super.drawBackground(in: rect)
         var decorations: ComposerDecorations.Decorations?
         lastDecorationCost = debugDuration {
-            decorations = markdownMetrics.map { self.decorations(metrics: $0, in: rect.union(visibleRect)) }
+            decorations = markdownMetrics.map { self.decorations(metrics: $0, in: withVisibleLines(rect)) }
         }
         if var decorations, let markdownMetrics {
             decorations.referenceChips.removeAll { isSelected($0.range) }
+            if let lineMotion { decorations = lineMotion.still(decorations) }
             ComposerDecorations.draw(decorations, in: rect, metrics: markdownMetrics, drawsChipWashes: drawsChipWashes)
         }
         selectedChips.needsDisplay = true
@@ -186,6 +198,89 @@ class MarkdownTextView: NSTextView {
         ]
         let origin = NSPoint(x: textContainerInset.width + 5, y: textContainerInset.height)
         placeholderText.draw(at: origin, withAttributes: attributes)
+    }
+
+    /// The decorations of the lines `rect` shows.
+    func decorations(in rect: NSRect) -> ComposerDecorations.Decorations {
+        markdownMetrics.map { decorations(metrics: $0, in: rect) } ?? .init()
+    }
+
+    func drawMovingDecorations(in band: NSRect) {
+        guard let markdownMetrics else { return }
+        var decorations = decorations(metrics: markdownMetrics, in: withVisibleLines(band)).moving(in: band)
+        if let lineMotion { decorations = lineMotion.withoutFadingMarks(decorations) }
+        decorations.referenceChips.removeAll { isSelected($0.range) }
+        ComposerDecorations.draw(decorations, in: band, metrics: markdownMetrics, drawsChipWashes: drawsChipWashes)
+    }
+
+    /// What the scroll view shows. `visibleRect` grows while sliding lines
+    /// may draw past the text view.
+    var scrolledRect: CGRect { enclosingScrollView?.documentVisibleRect ?? visibleRect }
+
+    /// The top of the text TextKit has laid out for the viewport, or of what
+    /// shows if the viewport hasn't followed a scroll up yet. Reading anything
+    /// above it replaces estimated heights with real ones, which moves the
+    /// visible lines.
+    var laidOutTop: CGFloat {
+        let shown = scrolledRect.minY
+        guard let layoutManager = textLayoutManager, let start = layoutManager.textViewportLayoutController.viewportRange?.location,
+              let fragment = layoutManager.textLayoutFragment(for: start)
+        else { return shown }
+        // A rect that starts right at its edge takes in the paragraph above.
+        let top = fragment.layoutFragmentFrame.minY + textContainerOrigin.y + 1
+        // An estimated height can leave a gap above the first paragraph.
+        return top < shown + fragment.layoutFragmentFrame.height ? top : shown
+    }
+
+    /// In the text container's coordinates. Reaches past the bottom while
+    /// lines slide, so the ones an edit pushed out of view are still drawn.
+    override func viewportBounds(for textViewportLayoutController: NSTextViewportLayoutController) -> CGRect {
+        let bounds = super.viewportBounds(for: textViewportLayoutController)
+        guard let lineMotion, lineMotion.isRunning else { return bounds }
+        let origin = textContainerOrigin.y
+        var lines = belowLaidOutTop(bounds.offsetBy(dx: 0, dy: origin))
+        lines.size.height += lineMotion.reachBelow
+        return lines.offsetBy(dx: 0, dy: -origin)
+    }
+
+    private func withVisibleLines(_ rect: CGRect) -> CGRect {
+        let union = rect.union(visibleRect)
+        return lineMotion?.isRunning == true ? belowLaidOutTop(union) : union
+    }
+
+    private func belowLaidOutTop(_ rect: CGRect) -> CGRect {
+        let cut = max(0, laidOutTop - rect.minY)
+        return CGRect(x: rect.minX, y: rect.minY + cut, width: rect.width, height: max(0, rect.height - cut))
+    }
+
+    override func layout() {
+        super.layout()
+        lineMotion?.textViewDidLayout()
+    }
+
+    override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?) -> Bool {
+        guard super.shouldChangeText(in: affectedCharRange, replacementString: replacementString) else { return false }
+        if isApplyingMarkdownEdit || mayMoveLines(replacing: affectedCharRange, with: replacementString) {
+            lineMotion?.prepare()
+        } else {
+            lineMotion?.cancelPrepared()
+        }
+        return true
+    }
+
+    private func mayMoveLines(replacing range: NSRange, with replacement: String?) -> Bool {
+        guard let replacement, editsMarkdown else { return false }
+        return ComposerLineMotion.mayChangeStyle(at: range.location, replacing: range.length, with: replacement, in: string as NSString)
+    }
+
+    override func didChangeText() {
+        super.didChangeText()
+        lineMotion?.settle()
+    }
+
+    override func scrollRangeToVisible(_ range: NSRange) {
+        guard let lineMotion else { return super.scrollRangeToVisible(range) }
+        lineMotion.whileClipping { super.scrollRangeToVisible(range) }
     }
 
     // MARK: - Selected chips
@@ -208,15 +303,24 @@ class MarkdownTextView: NSTextView {
             return selectedChips.removeFromSuperview()
         }
         // TextKit 2's lowest view paints the selection, and the ones above it the text.
-        guard let selection = subviews.first(where: { $0 !== selectedChips }) else { return }
+        guard let selection = subviews.first(where: { $0 !== selectedChips && !($0 is ComposerMotionView) }) else { return }
         selectedChipRanges = ranges
         selectedChips.frame = bounds
         addSubview(selectedChips, positioned: .above, relativeTo: selection)
     }
 
-    fileprivate func drawSelectedChips(in rect: NSRect) {
+    /// Gives the selected chips in each of `bands` a view that can slide.
+    func slideSelectedChips(in bands: [CGRect]) {
+        selectedChips.slidingBands = selectedChipRanges.isEmpty ? [] : bands
+    }
+
+    /// `isSliding` picks the chips in `rect`, a sliding band. Otherwise the
+    /// chips outside every sliding band draw.
+    fileprivate func drawSelectedChips(in rect: NSRect, isSliding: Bool) {
         guard let markdownMetrics else { return }
-        let chips = decorations(metrics: markdownMetrics, in: rect.union(visibleRect)).referenceChips.filter { isSelected($0.range) }
+        let found = decorations(metrics: markdownMetrics, in: withVisibleLines(rect))
+        let drawn = isSliding ? found.moving(in: rect) : found.still(outside: selectedChips.slidingBands)
+        let chips = drawn.referenceChips.filter { isSelected($0.range) }
         ComposerDecorations.draw(.init(referenceChips: chips), in: rect, metrics: markdownMetrics, drawsChipWashes: drawsChipWashes)
     }
 
@@ -240,11 +344,14 @@ class MarkdownTextView: NSTextView {
             return
         }
         if typed == "`" || typed == "~" {
-            super.insertText(string, replacementRange: replacementRange)
-            let caret = selectedRange()
-            if caret.length == 0, let result = ComposerFenceClosing.closing(in: self.string, caret: caret.location) {
-                apply(result)
+            func insertFence() {
+                super.insertText(string, replacementRange: replacementRange)
+                let caret = selectedRange()
+                if caret.length == 0, let result = ComposerFenceClosing.closing(in: self.string, caret: caret.location) {
+                    apply(result)
+                }
             }
+            if let lineMotion { lineMotion.group(insertFence) } else { insertFence() }
             return
         }
         guard typed == " ", let result = ComposerMarkdownEditing.insertSpace(in: self.string, selection: selectedRange()) else {
@@ -329,26 +436,24 @@ class MarkdownTextView: NSTextView {
         return true
     }
 
-    #if DEBUG
-    /// The checkboxes a click in the visible area can toggle, for the debug
-    /// control server.
+    /// The checkboxes a click in the visible area can toggle.
     var visibleCheckboxes: [ComposerDecorations.Checkbox] {
         guard let markdownMetrics else { return [] }
-        return decorations(metrics: markdownMetrics, in: visibleRect).checkboxes
+        return decorations(metrics: markdownMetrics, in: scrolledRect).checkboxes
     }
 
+    #if DEBUG
     /// The reference chips in the visible area, for the debug control server.
     var visibleReferenceChips: [ComposerDecorations.ReferenceChip] {
         guard let markdownMetrics else { return [] }
-        return decorations(metrics: markdownMetrics, in: visibleRect).referenceChips
+        return decorations(metrics: markdownMetrics, in: scrolledRect).referenceChips
     }
     #endif
 
     override func mouseDown(with event: NSEvent) {
-        if let markdownMetrics, editsMarkdown {
+        if editsMarkdown {
             let point = convert(event.locationInWindow, from: nil)
-            let checkboxes = decorations(metrics: markdownMetrics, in: visibleRect).checkboxes
-            if let hit = checkboxes.first(where: { $0.rect.insetBy(dx: -3, dy: -3).contains(point) }),
+            if let hit = visibleCheckboxes.first(where: { $0.rect.insetBy(dx: -3, dy: -3).contains(point) }),
                let result = ComposerMarkdownEditing.toggleCheckbox(hit.box, in: string, selection: selectedRange()) {
                 apply(result, scrollsToSelection: false)
                 return
@@ -362,6 +467,7 @@ class MarkdownTextView: NSTextView {
         defer {
             showSelectedChips()
             chipTransition?.selectionDidChange(selectedRanges)
+            if lineMotion?.isRunning == true { needsLayout = true }
             if !stillSelectingFlag { markdownCoordinator?.dragSelectionDidEnd() }
         }
         guard editsMarkdown, !stillSelectingFlag, ranges.count == 1, let proposed = ranges.first?.rangeValue else {
@@ -396,6 +502,8 @@ class MarkdownTextView: NSTextView {
         let replacement = new.substring(with: NSRange(location: prefix, length: new.length - prefix - suffix))
         if range.length > 0 || !replacement.isEmpty {
             breakUndoCoalescing()
+            isApplyingMarkdownEdit = true
+            defer { isApplyingMarkdownEdit = false }
             guard shouldChangeText(in: range, replacementString: replacement) else { return }
             textStorage?.replaceCharacters(in: range, with: replacement)
             didChangeText()
@@ -427,8 +535,45 @@ private final class SelectedChipsView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    /// Where lines slide. Each has a subview that slides with them and
+    /// draws their chips.
+    var slidingBands: [CGRect] = [] {
+        didSet {
+            if slidingBands != oldValue {
+                while subviews.count > slidingBands.count { subviews.last?.removeFromSuperview() }
+                while subviews.count < slidingBands.count { addSubview(SlidingChipsView()) }
+                needsDisplay = true
+            }
+            for (view, band) in zip(subviews, slidingBands) {
+                view.frame = band
+                view.needsDisplay = true
+            }
+        }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        (superview as? MarkdownTextView)?.drawSelectedChips(in: dirtyRect)
+        (superview as? MarkdownTextView)?.drawSelectedChips(in: dirtyRect, isSliding: false)
+    }
+}
+
+private final class SlidingChipsView: NSView {
+    init() {
+        super.init(frame: .zero)
+        // Its slide goes on before the window would give it a layer.
+        wantsLayer = true
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let textView = superview?.superview as? MarkdownTextView, let context = NSGraphicsContext.current?.cgContext else { return }
+        context.translateBy(x: -frame.minX, y: -frame.minY)
+        textView.drawSelectedChips(in: frame, isSliding: true)
     }
 }
 

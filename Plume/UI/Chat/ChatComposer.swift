@@ -456,8 +456,9 @@ struct ChatComposer: View, ThemedView {
             }
 
             ComposerFieldStack(
-                animation: ComposerHeightMotion.editAnimation(reducesMotion: reducesMotion, animatesChatMotion: settings.animateChatMotion),
-                crossfadeAnimation: ComposerHeightMotion.crossfadeAnimation(reducesMotion: reducesMotion, animatesChatMotion: settings.animateChatMotion),
+                animation: ComposerHeightMotion.editAnimation(reducesMotion: reducesMotion, animatesTypedText: settings.animateTypedText),
+                crossfadeAnimation: ComposerHeightMotion.crossfadeAnimation(reducesMotion: reducesMotion, animatesTypedText: settings.animateTypedText),
+                slideAnimation: ComposerHeightMotion.slideAnimation(reducesMotion: reducesMotion, animatesTypedText: settings.animateTypedText),
                 growsUp: opensUp
             ) {
                 if let aboveField {
