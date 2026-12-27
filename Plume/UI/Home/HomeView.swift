@@ -177,7 +177,7 @@ private struct HomeContent: View, ThemedView {
             }
             .frame(maxWidth: dimensions.contentWidth, alignment: .leading)
             .padding(.horizontal, dimensions.horizontalEdgePadding)
-            .padding(.vertical, 40)
+            .padding(.vertical, Spacing.xxl)
             .padding(.bottom, scrollReserve)
             .frame(maxWidth: .infinity)
             .coordinateSpace(.named(HomeScrollGeometry.contentSpace))
@@ -449,7 +449,7 @@ private struct CollapsibleSectionHeader: View, ThemedView {
 
     var body: some View {
         Button(action: toggle) {
-            HStack(spacing: 6) {
+            HStack(spacing: Spacing.xxs) {
                 Text(title)
                     .font(typography.bodyLarge.font)
                 Image(systemName: "chevron.right")
@@ -527,7 +527,7 @@ private struct HomeGreetingHeader: View, ThemedView {
     var body: some View {
         TimelineView(.everyMinute) { context in
             let greeting = greeting(at: context.date)
-            HStack(spacing: 6) {
+            HStack(spacing: Spacing.xs) {
                 Text(greeting.title)
                 if let rgb = greeting.glyphRGB(in: colors) {
                     glyph(greeting, color: Color(rgb))
@@ -545,7 +545,7 @@ private struct HomeGreetingHeader: View, ThemedView {
 }
 
 struct HomeRow: View, ThemedView {
-    static let horizontalPadding: CGFloat = 10
+    static let horizontalPadding: CGFloat = Spacing.s
     private nonisolated static let markerWidth: CGFloat = 18
     private nonisolated static let markerSpacing: CGFloat = Spacing.xs
     private nonisolated static let barWidth: CGFloat = 3
@@ -664,7 +664,7 @@ struct HomeRow: View, ThemedView {
 
     @ViewBuilder
     private var titleLine: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.xxs) {
             if let iconName = item.iconName {
                 taskIcon(iconName)
             }
@@ -676,6 +676,7 @@ struct HomeRow: View, ThemedView {
                 Text(item.taskTitle)
                     .font(typography.caption.font)
                     .emphasis(item.isInactive ? .subtle : .secondary)
+                    .padding(.leading, Spacing.xs - Spacing.xxs)
             } else {
                 Text(item.taskTitle)
                     .font(isProminent ? typography.body.semibold : typography.caption.font)
@@ -724,7 +725,7 @@ struct HomeRow: View, ThemedView {
         case .project(let name):
             Text(name)
         case .branch(let branch, let isWorktree, let isLocalOnly):
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.xxs) {
                 if isWorktree { Image(systemName: "tree") }
                 Text(branch)
                 if isLocalOnly, let glyph = PullRequestChipContent.glyphs(for: .localOnly).first,
@@ -733,7 +734,7 @@ struct HomeRow: View, ThemedView {
                 }
             }
         case .issue(let reference, let more), .pullRequest(let reference, let more):
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.xxs) {
                 if let icon = reference.icon {
                     StatusGlyphView(icon.glyph)
                         .foregroundStyle(chipPalette.color(for: icon.tint))

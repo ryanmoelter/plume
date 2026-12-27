@@ -45,7 +45,7 @@ struct IssueDueDateButton: View {
             .fixedSize()
             .padding()
         }
-        .padding(.horizontal, -5)
+        .padding(.horizontal, -Spacing.xxs)
     }
 
     private func show() {

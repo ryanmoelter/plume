@@ -35,8 +35,8 @@ private struct HomeSideWorkChip: View, ThemedView {
                 .emphasis(.secondary)
                 .truncationMode(.tail)
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 1)
+        .padding(.horizontal, Spacing.xs)
+        .padding(.vertical, Spacing.xxxs)
         .overlay {
             RoundedRectangle(cornerRadius: 5)
                 .strokeBorder(colors.divider)

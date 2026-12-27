@@ -25,7 +25,7 @@ struct IssuePropertiesView: View, ThemedView {
     }
 
     private var statusAndAssignee: some View {
-        FlowLayout(spacing: 18, lineSpacing: 7) {
+        FlowLayout(spacing: Spacing.base, lineSpacing: Spacing.xs) {
             statusMenu
             assigneeMenu
         }
@@ -34,7 +34,7 @@ struct IssuePropertiesView: View, ThemedView {
 
     private var properties: some View {
         VStack(alignment: .leading, spacing: Spacing.l) {
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
                 section("Properties")
                 menus.disabled(saving)
                 IssueDueDateButton(value: issue.dueDate) { update(.dueDate($0)) }
@@ -64,7 +64,7 @@ struct IssuePropertiesView: View, ThemedView {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                         Button { openIssue(other) } label: {
-                            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                            HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
                                 LinearIssueGlyph(resolveIssue(other), changeKey: other.id).frame(width: 16)
                                 Text("\(Text(verbatim: other.issue.title))\u{00A0}\(chevron)")
                                     .multilineTextAlignment(.leading)
@@ -87,7 +87,7 @@ struct IssuePropertiesView: View, ThemedView {
     }
 
     private func property(_ title: String, _ value: String, _ symbol: String) -> some View {
-        HStack(spacing: 7) {
+        HStack(spacing: Spacing.xs) {
             Image(systemName: symbol).frame(width: 16)
             Text(value).lineLimit(2)
         }
@@ -163,13 +163,13 @@ struct IssuePropertiesView: View, ThemedView {
                 FlowLayout {
                     ForEach(detail.selectedLabels, id: \.id) { label in
                         Button { update(.removeLabel(label.id)) } label: {
-                            HStack(spacing: 6) {
+                            HStack(spacing: Spacing.xxs) {
                                 Circle().fill(tint(label.color)).frame(width: 8, height: 8)
                                 Text(label.name).lineLimit(1)
                                 Image(systemName: "xmark").font(.caption2).foregroundStyle(.secondary)
                             }
                             .font(.callout)
-                            .padding(.horizontal, Spacing.xs).padding(.vertical, 3)
+                            .padding(.horizontal, Spacing.xs).padding(.vertical, Spacing.xxxs)
                             .overlay(Capsule().strokeBorder(.primary.opacity(0.12)))
                         }
                         .buttonStyle(.plain)

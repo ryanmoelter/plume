@@ -17,7 +17,7 @@ struct IssuesDetailView: View, ThemedView {
 
     var body: some View {
         VStack(spacing: 0) {
-            actions.padding(.horizontal, 18).padding(.vertical, Spacing.s)
+            actions.padding(.horizontal, Spacing.base).padding(.vertical, Spacing.s)
             if let error = state.saveError {
                 Text(error).foregroundStyle(.red).padding(.horizontal)
                     .plumeID("issues-error", label: "Save", value: error)
@@ -27,7 +27,7 @@ struct IssuesDetailView: View, ThemedView {
                 let narrow = geometry.size.width < 600
                 ScrollView {
                     HStack(alignment: .top, spacing: narrow ? Spacing.base : Spacing.xl) {
-                        VStack(alignment: .leading, spacing: 18) {
+                        VStack(alignment: .leading, spacing: Spacing.base) {
                             VStack(alignment: .leading, spacing: Spacing.xs) {
                                 Text(issue.title)
                                     .font(.title.bold())
@@ -73,7 +73,7 @@ struct IssuesDetailView: View, ThemedView {
     }
 
     private var actions: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: Spacing.s) {
             Text(issue.identifier).font(.headline).foregroundStyle(.secondary).lineLimit(1)
             Spacer(minLength: 0)
             refreshButton

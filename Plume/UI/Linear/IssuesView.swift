@@ -93,7 +93,7 @@ private struct IssuesList: View, ThemedView {
             VStack(spacing: 0) {
                 listColumn(header(account))
                     .plumeID("issues-list-controls")
-                    .padding(.top, 40)
+                    .padding(.top, Spacing.xxl)
                 ScrollViewReader { proxy in
                     ScrollView {
                         listColumn(
@@ -129,7 +129,7 @@ private struct IssuesList: View, ThemedView {
                                 inset: ReviewQueueRow.horizontalPadding, cornerRadius: SidebarMetrics.selectionCornerRadius
                             ))
                         )
-                        .padding(.bottom, 40)
+                        .padding(.bottom, Spacing.xxl)
                     }
                     .modifier(IssueLoadReveal(loading: state.loadingFirstPage, label: "Loading issues"))
                     .onMoveCommand { direction in
@@ -235,7 +235,7 @@ private struct IssuesList: View, ThemedView {
                         .font(.callout.weight(selected ? .semibold : .regular))
                         .lineLimit(1)
                         .padding(.horizontal, Spacing.xs)
-                        .padding(.vertical, 5)
+                        .padding(.vertical, Spacing.xxs)
                         .background(.primary.opacity(selected ? 0.1 : 0), in: Capsule())
                         .contentShape(Rectangle())
                 }
@@ -247,7 +247,7 @@ private struct IssuesList: View, ThemedView {
                 )
             }
         }
-        .padding(3)
+        .padding(Spacing.xxs)
         .background(.primary.opacity(0.04), in: Capsule())
     }
 

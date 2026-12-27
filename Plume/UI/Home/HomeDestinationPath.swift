@@ -40,7 +40,7 @@ struct HomeDestinationPath: View, ThemedView {
                 )
                 if let branch = model.workspaceBranch {
                     // The branch the worktree has out, not the worktree itself.
-                    HStack(spacing: 3) {
+                    HStack(spacing: Spacing.xxs) {
                         Image(systemName: "arrow.triangle.branch")
                             .imageScale(.small)
                         FadeWipeText(branch, key: wipeKey) { Text($0).lineLimit(1) }

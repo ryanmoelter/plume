@@ -211,7 +211,7 @@ private struct ReviewQueueGroupView: View, ThemedView {
 /// column, its status right after the title, and the info pane's open mark
 /// and actions menu at the trailing edge.
 struct ReviewQueueRow: View, ThemedView {
-    static let horizontalPadding: CGFloat = 10
+    static let horizontalPadding: CGFloat = Spacing.s
 
     let row: ReviewQueue.Row
     let group: ReviewQueue.Group

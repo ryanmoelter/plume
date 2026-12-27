@@ -97,7 +97,7 @@ struct IssuePropertyMenu: View {
         .plumeID(id, label: title, value: current.title)
         .plumeMenuItems(id + "-item", choices, label: { $0.title }, invoke: { select($0.id) })
         .disabled(choices.isEmpty)
-        .padding(.horizontal, -5)
+        .padding(.horizontal, -Spacing.xxs)
     }
 
     func makeMenu() -> NSMenu {
@@ -142,7 +142,7 @@ struct IssuePropertyLabel<Icon: View>: View {
     @ViewBuilder let icon: Icon
 
     var body: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: Spacing.xs) {
             icon.frame(width: 16, height: 16)
             Text(value).lineLimit(1)
             Image(systemName: "chevron.down")
@@ -151,7 +151,7 @@ struct IssuePropertyLabel<Icon: View>: View {
                 .accessibilityHidden(true)
         }
         .frame(minHeight: 24)
-        .padding(.horizontal, 5)
+        .padding(.horizontal, Spacing.xxs)
         .background(.primary.opacity(hovering && isEnabled ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 5))
         .contentShape(Rectangle())
     }
