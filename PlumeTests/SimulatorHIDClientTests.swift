@@ -300,4 +300,44 @@ struct SimulatorHIDClientTests {
         await waitUntil { simulator.indigo.count >= 7 }
         #expect(simulator.indigo.dropFirst(2) == [.key(caps, 1), .key(caps, 1), .key(caps, 2), .key(a, 1), .key(a, 2)])
     }
+
+    @Test func closingLiftsWhatAnUnsentUpLeftHeld() async throws {
+        let simulator = FakeSimulator(.indigo)
+        defer { simulator.guest.stop() }
+        let client = try client(for: simulator)
+        client.touch(.down, at: point, display: 1)
+        client.key(.down, usage: shift)
+        await waitUntil { simulator.indigo.count == 2 }
+        // The ups of the button, the touch and the key.
+        simulator.failNextClients(3)
+        client.press(.power)
+        await waitUntil { simulator.indigo.count == 3 }
+        simulator.inputPath = .guestDaemon
+        client.touch(.up, at: point, display: 1)
+        client.key(.up, usage: shift)
+        client.close()
+        await waitUntil { simulator.indigo.count == 6 }
+        #expect(simulator.indigo.dropFirst(2) == [.key(0x30, 1), .touch(2, x: 0.5), .key(shift, 2), .key(0x30, 2)])
+    }
+
+    @Test(arguments: [SimulatorInputPath.indigo, .guestDaemon])
+    func closingLiftsWhatIsHeld(path: SimulatorInputPath) async throws {
+        let simulator = FakeSimulator(path)
+        defer { simulator.guest.stop() }
+        let client = try client(for: simulator)
+        client.key(.down, usage: shift)
+        client.key(.down, usage: a)
+        client.touch(.down, at: point, display: 1)
+        client.touch(.move, at: CGPoint(x: 0.7, y: 0.5), display: 1)
+        await waitUntil { simulator.indigo.count + simulator.guest.taken.count == 4 }
+        client.close()
+        client.key(.down, usage: option)
+        await waitUntil { simulator.indigo.count + simulator.guest.taken.count == 7 }
+        if path == .indigo {
+            #expect(simulator.indigo.suffix(3) == [.touch(2, x: 0.7), .key(a, 2), .key(shift, 2)])
+        } else {
+            #expect(Set(keys(simulator.guest)) == [Int(a), -Int(a), Int(shift), -Int(shift)])
+            #expect(simulator.guest.taken.compactMap { $0["eventType"] } == [0, 1, 2])
+        }
+    }
 }

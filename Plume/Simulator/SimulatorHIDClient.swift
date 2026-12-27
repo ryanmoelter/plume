@@ -171,6 +171,8 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
     private let guest: SimulatorGuestInput
     private let isFoldable: Bool
     private var gesturePaths = SimulatorGesturePaths()
+    private var indigoTouch: (point: CGPoint, edge: SimulatorTouchEdge)?
+    private var indigoUsages: Set<SimulatorUsage> = []
     private var dropsTouch = false
     private var touchPace = SimulatorTouchPace()
     private let capsLock: SimulatorGuestCapsLock
@@ -318,9 +320,11 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
     }
 
     /// Calls already queued still run, except that none waits for the guest; later ones are dropped.
+    /// Lets go of everything still held.
     func close() {
         guest.stopWaiting()
         queue.async { [self] in
+            liftIndigoInput()
             closed = true
             client = nil
             guest.close()
@@ -329,6 +333,12 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
     }
 
     // MARK: - On queue
+
+    /// The guest keeps Indigo input held after its client goes away.
+    private func liftIndigoInput() {
+        if let (point, edge) = indigoTouch { sendIndigoTouch(.up, at: point, edge: edge) }
+        for usage in indigoUsages.sorted(by: { ($0.page, $0.code) < ($1.page, $1.code) }) { sendIndigo(usage, .up) }
+    }
 
     /// A foldable's cover takes no Indigo input, so a foldable always starts `dtuhidd`. On any other
     /// device that would stop Simulator.app's own input, so Plume only follows it there.
@@ -361,37 +371,48 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
     /// Whether it was sent.
     @discardableResult
     private func sendTouch(_ phase: SimulatorTouchPhase, at point: CGPoint, edge: SimulatorTouchEdge, display: UInt32?) -> Bool {
-        var point = CGPoint(x: min(max(point.x, 0), 1), y: min(max(point.y, 0), 1))
+        let point = CGPoint(x: min(max(point.x, 0), 1), y: min(max(point.y, 0), 1))
         if gesturePaths.path(for: phase, current: currentPath) == .guestDaemon {
             return !closed && guest.touch(phase, at: point, edge: edge, display: display)
         }
+        return sendIndigoTouch(phase, at: point, edge: edge)
+    }
+
+    @discardableResult
+    private func sendIndigoTouch(_ phase: SimulatorTouchPhase, at point: CGPoint, edge: SimulatorTouchEdge) -> Bool {
+        var ratio = point
         // The builder rejects a dragged event type, so a move is another down at the new point.
         let eventType: Int32 = phase == .up ? 2 : 1
         // A 1×1 size makes the point its own ratio, as Simulator.app passes it.
-        guard let message = functions.mouse(&point, nil, Self.digitizerTarget, eventType, 1, 1, edge.rawValue) else { return false }
-        return send(message)
+        guard let message = functions.mouse(&ratio, nil, Self.digitizerTarget, eventType, 1, 1, edge.rawValue),
+              send(message) else { return false }
+        indigoTouch = phase == .up ? nil : (point, edge)
+        return true
     }
 
-    /// An iOS 27 guest ignores `IndigoHIDMessageForKeyboardArbitrary` but takes the same usage on
-    /// the keyboard page sent to the digitizer, so that builder is only the fallback.
     @discardableResult
     private func sendKey(_ phase: SimulatorKeyPhase, usage: UInt32, by path: SimulatorInputPath, waitsUntilRead: Bool = false) -> Bool {
-        if path == .guestDaemon {
-            return !closed && guest.press(SimulatorUsage(page: SimulatorUsage.keyboardPage, code: usage), phase, waitsUntilRead: waitsUntilRead)
-        }
-        let message = functions.hidArbitrary?(Self.digitizerTarget, SimulatorUsage.keyboardPage, usage, phase.indigoDirection)
-            ?? functions.keyboard?(usage, phase.indigoDirection)
-        guard let message else { return false }
-        return send(message)
+        let usage = SimulatorUsage(page: SimulatorUsage.keyboardPage, code: usage)
+        if path == .guestDaemon { return !closed && guest.press(usage, phase, waitsUntilRead: waitsUntilRead) }
+        return sendIndigo(usage, phase)
     }
 
-    /// An iOS 27 guest ignores `IndigoHIDMessageForButton` for power, and its Siri source crashes
-    /// the guest's backboardd, so buttons go as their consumer page usages sent to the digitizer.
     @discardableResult
     private func sendButton(_ button: SimulatorButton, _ phase: SimulatorKeyPhase, by path: SimulatorInputPath) -> Bool {
         if path == .guestDaemon { return !closed && guest.press(button.usage, phase) }
-        let message = functions.hidArbitrary?(Self.digitizerTarget, button.usage.page, button.usage.code, phase.indigoDirection)
-        return message.map(send) ?? false
+        return sendIndigo(button.usage, phase)
+    }
+
+    /// An iOS 27 guest ignores `IndigoHIDMessageForKeyboardArbitrary` but takes the same usage on
+    /// the keyboard page sent to the digitizer, so that builder is only the fallback. It ignores
+    /// `IndigoHIDMessageForButton` for power too, whose Siri source crashes the guest's backboardd.
+    @discardableResult
+    private func sendIndigo(_ usage: SimulatorUsage, _ phase: SimulatorKeyPhase) -> Bool {
+        let message = functions.hidArbitrary?(Self.digitizerTarget, usage.page, usage.code, phase.indigoDirection)
+            ?? (usage.page == SimulatorUsage.keyboardPage ? functions.keyboard?(usage.code, phase.indigoDirection) : nil)
+        guard let message, send(message) else { return false }
+        if phase == .down { indigoUsages.insert(usage) } else { indigoUsages.remove(usage) }
+        return true
     }
 
     /// Hands `message` to the client, which frees it; frees it here when there is no client.
