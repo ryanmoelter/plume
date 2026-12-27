@@ -40,6 +40,8 @@ c screenshot
 
 `PLUME_SEED_PROVIDER` puts seeded agent tabs on one CLI. It takes an `AgentProviderKind` raw value, `claude-code`, `codex` or `antigravity`, and ignores anything else, `claude` included.
 
+**`PLUME_CLAUDE_SETTINGS_PATH=<file>` points transcript retention at a scratch settings file** in place of `~/.claude/settings.json`. It is `#if DEBUG` only. Set it for any check of Settings ▸ Agents ▸ "Keep chats for", since confirming writes the file. `PLUME_CLAUDE_MANAGED_DIR=<folder>` stands in for the system folder of `managed-settings.json`. The confirmation is a sheet, so drive it with `keep-transcripts-confirm-button`, whose value is its message, and `keep-transcripts-cancel-button`.
+
 To tear the instance down, capture its pid at launch — `open` reports none itself, so diff `pgrep -f "$APP/Contents/MacOS/Plume"` before and after — and `kill` that pid. Never `pkill -f` on the app's path: it matches every instance built from that DerivedData path, including a developer's own debug Plume. The `drive-plume` skill has the full launch-and-capture recipe.
 
 **`PLUME_SEED_CHILD_SESSIONS=<cases>` seeds sidebar rows with child sessions**, one task per comma-separated case, and selects the first. It works alongside `PLUME_SEED_TASKS`, which takes the selection when both are set:

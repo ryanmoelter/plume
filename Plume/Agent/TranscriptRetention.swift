@@ -30,9 +30,14 @@ nonisolated enum TranscriptRetention {
 
         static var current: Sources {
             var path = ClaudeCodeSettingsResolver.defaultSettingsPath
+            var managed = "/Library/Application Support/ClaudeCode"
             #if DEBUG
-            if let override = ProcessInfo.processInfo.environment["PLUME_CLAUDE_SETTINGS_PATH"], !override.isEmpty {
+            let environment = ProcessInfo.processInfo.environment
+            if let override = environment["PLUME_CLAUDE_SETTINGS_PATH"], !override.isEmpty {
                 path = override
+            }
+            if let override = environment["PLUME_CLAUDE_MANAGED_DIR"], !override.isEmpty {
+                managed = override
             }
             #endif
             // The test host never reads the developer's own settings.
@@ -43,7 +48,7 @@ nonisolated enum TranscriptRetention {
             let preferences = "/Library/Managed Preferences"
             return Sources(
                 userSettingsPath: path,
-                managedDirectory: "/Library/Application Support/ClaudeCode",
+                managedDirectory: managed,
                 serverManagedPath: (path as NSString).deletingLastPathComponent + "/remote-settings.json",
                 managedPreferencePaths: [
                     "\(preferences)/\(NSUserName())/com.anthropic.claudecode.plist",
@@ -257,7 +262,7 @@ nonisolated enum TranscriptRetention {
         var errorDescription: String? {
             switch self {
             case .managed(let days):
-                "Nothing changed. Your organization sets this to \(days) days, which overrides your settings."
+                "Nothing changed. Your organization sets this to \(TranscriptRetentionText.days(days)), which overrides your settings."
             case .movedConfig(let directory):
                 "Nothing changed. Your shell sets CLAUDE_CONFIG_DIR, so Claude Code reads its settings from \(directory), which Plume doesn't edit."
             case .unknownConfig:

@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import Plume
 
@@ -279,5 +280,224 @@ struct TranscriptRetentionTests {
     @Test func createsAMissingFile() throws {
         try write()
         #expect(TranscriptRetention.read(sources).user == .days(3650))
+    }
+}
+
+@MainActor
+struct TranscriptRetentionTextTests {
+    private func reading(
+        _ user: TranscriptRetention.FileValue, linkTarget: String? = nil,
+        overrides: [TranscriptRetention.ProjectOverride] = []
+    ) -> TranscriptRetention.Reading {
+        TranscriptRetention.Reading(
+            userSettingsPath: "/x/settings.json", linkTarget: linkTarget, user: user,
+            managedDays: nil, projectSettings: overrides
+        )
+    }
+
+    @Test func confirmationNamesTheFileAndTheChange() {
+        #expect(TranscriptRetentionText.confirmation(reading(.unset))
+            .hasPrefix("Plume will add \"cleanupPeriodDays\": 3650 to /x/settings.json and leave the rest"))
+        #expect(TranscriptRetentionText.confirmation(reading(.days(30), linkTarget: "/y/s.json"))
+            .hasPrefix("Plume will change \"cleanupPeriodDays\" from 30 to 3650 in /x/settings.json (a link to /y/s.json) and"))
+        let overridden = reading(.unset, overrides: [.init(path: "/p/.claude/settings.json", days: 1)])
+        #expect(TranscriptRetentionText.confirmation(overridden).contains("One project keeps chats for less time."))
+        #expect(TranscriptRetentionText.confirmation(reading(.unset))
+            .hasSuffix("A project with its own shorter setting can still delete chats sooner."))
+        #expect(TranscriptRetentionText.confirmation(overridden).hasSuffix("/p/.claude/settings.json (1 day)"))
+    }
+
+    @Test func wholeYearsReadAsYears() {
+        #expect(TranscriptRetentionText.days(3650) == "10 years")
+        #expect(TranscriptRetentionText.days(365) == "1 year")
+        #expect(TranscriptRetentionText.days(30) == "30 days")
+    }
+
+    @Test func aShorterProjectQualifiesTheTenYears() {
+        #expect(TranscriptRetentionText.status(reading(.days(3650)))
+            == "Claude Code keeps chats for 10 years after you last use them. To change this, edit cleanupPeriodDays in /x/settings.json.")
+        let overridden = reading(.days(3650), overrides: [.init(path: "/p", days: 7)])
+        #expect(TranscriptRetentionText.status(overridden).contains("unless you use it in a project below."))
+    }
+}
+
+/// The model's reads, confirmation and errors.
+@MainActor
+struct TranscriptRetentionModelTests {
+    private let root: URL
+    private let sources: TranscriptRetention.Sources
+
+    init() throws {
+        root = FileManager.default.temporaryDirectory.appending(path: "retention-model-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        sources = TranscriptRetention.Sources(
+            userSettingsPath: root.appending(path: "settings.json").path,
+            managedDirectory: root.appending(path: "managed").path,
+            serverManagedPath: root.appending(path: "remote-settings.json").path,
+            managedPreferencePaths: [],
+            shellConfigDirectory: { "" }
+        )
+    }
+
+    private func put(_ text: String) throws {
+        try Data(text.utf8).write(to: URL(fileURLWithPath: sources.userSettingsPath))
+    }
+
+    private var text: String? {
+        try? String(contentsOfFile: sources.userSettingsPath, encoding: .utf8)
+    }
+
+    @Test func nothingIsWrittenWithoutAConfirmation() async throws {
+        try put("{}")
+        let model = TranscriptRetentionModel(sources: sources)
+        await model.keepLonger()
+        #expect(text == "{}")
+        #expect(await model.ask())
+        await model.keepLonger()
+        #expect(model.reading?.user == .days(3650))
+    }
+
+    @Test func aChangeSinceTheConfirmationIsRefusedUntilAskedAgain() async throws {
+        try put("{}")
+        let model = TranscriptRetentionModel(sources: sources)
+        #expect(await model.ask())
+        try put(#"{"cleanupPeriodDays": 45}"#)
+        await model.keepLonger()
+        #expect(model.error?.contains("changed") == true)
+        #expect(model.reading?.user == .days(45))
+        #expect(text == #"{"cleanupPeriodDays": 45}"#)
+
+        #expect(await model.ask())
+        #expect(model.error == nil)
+    }
+
+    @Test func aMovedConfigIsRefusedBeforeAsking() async throws {
+        var moved = sources
+        moved.shellConfigDirectory = { "/elsewhere" }
+        let model = TranscriptRetentionModel(sources: moved)
+        #expect(await model.ask() == false)
+        #expect(model.error?.contains("CLAUDE_CONFIG_DIR") == true)
+    }
+
+    @Test func aNewReadingClearsTheError() async throws {
+        try put("{}")
+        let model = TranscriptRetentionModel(sources: sources)
+        #expect(await model.ask())
+        try put("{ ")
+        await model.keepLonger()
+        #expect(model.error != nil)
+        await model.refresh()
+        #expect(model.error != nil)
+        try put("{}")
+        await model.refresh()
+        #expect(model.error == nil)
+    }
+
+    @Test func aMovedConfigShowsNoValue() async {
+        var moved = sources
+        moved.shellConfigDirectory = { "/elsewhere" }
+        let model = TranscriptRetentionModel(sources: moved)
+        await model.refresh()
+        #expect(model.reading?.effectiveDays == nil)
+        #expect(model.reading?.canKeepLonger == false)
+        #expect(model.reading.map(TranscriptRetentionText.status)?.contains("/elsewhere") == true)
+    }
+
+    @Test func theShellIsAskedOnceForTheStatus() async {
+        let calls = Mutex(0)
+        var counted = sources
+        counted.shellConfigDirectory = { calls.withLock { $0 += 1 }; return "" }
+        let model = TranscriptRetentionModel(sources: counted)
+        await model.refresh()
+        await model.refresh()
+        #expect(calls.withLock { $0 } == 1)
+    }
+
+    @Test func aWriteIsBusyUntilItIsReported() async throws {
+        try put("{}")
+        let (asked, didAsk) = AsyncStream.makeStream(of: Void.self)
+        let (answers, answer) = AsyncStream.makeStream(of: Void.self)
+        let gates = Mutex(false)
+        var held = sources
+        held.shellConfigDirectory = {
+            if gates.withLock({ $0 }) {
+                didAsk.yield()
+                for await _ in answers { break }
+            }
+            return ""
+        }
+        let model = TranscriptRetentionModel(sources: held)
+        #expect(await model.ask())
+        #expect(!model.isBusy)
+
+        gates.withLock { $0 = true }
+        let write = Task { await model.keepLonger() }
+        for await _ in asked { break }
+        #expect(model.isBusy)
+        answer.yield()
+        await write.value
+
+        #expect(!model.isBusy)
+        #expect(model.confirmation == "Claude Code will keep chats for 10 years")
+        model.clearResult()
+        #expect(model.confirmation == nil)
+    }
+
+    @Test func activatingTheAppAsksAgainAfterARefusal() async {
+        let directory = Mutex("/elsewhere")
+        var moved = sources
+        moved.shellConfigDirectory = { directory.withLock { $0 } }
+        let model = TranscriptRetentionModel(sources: moved)
+        await model.refresh()
+        #expect(model.reading?.effectiveDays == nil)
+
+        directory.withLock { $0 = "" }
+        await model.appActivated()
+
+        #expect(model.reading?.effectiveDays == 30)
+    }
+
+    @Test func aShellThatDoesNotAnswerKeepsTheButton() async throws {
+        try put("{}")
+        var silent = sources
+        silent.shellConfigDirectory = { nil }
+        let model = TranscriptRetentionModel(sources: silent)
+
+        #expect(await !model.ask())
+
+        #expect(model.error != nil)
+        #expect(model.reading?.canKeepLonger == false)
+        #expect(model.reading?.offersToKeepLonger == true)
+    }
+
+    @Test func aMovedConfigOffersNoButton() async {
+        var moved = sources
+        moved.shellConfigDirectory = { "/elsewhere" }
+        let model = TranscriptRetentionModel(sources: moved)
+        await model.refresh()
+        #expect(model.reading?.offersToKeepLonger == false)
+    }
+
+    @Test func anOlderReadCannotLandLast() async {
+        let calls = Mutex(0)
+        let release = DispatchSemaphore(value: 0)
+        let (started, didStart) = AsyncStream.makeStream(of: Void.self)
+        let model = TranscriptRetentionModel(sources: sources) { sources, _ in
+            let call = calls.withLock { $0 += 1; return $0 }
+            if call == 1 {
+                didStart.yield()
+                release.wait()
+            }
+            return TranscriptRetention.Reading(
+                userSettingsPath: sources.userSettingsPath, linkTarget: nil, user: .days(call),
+                managedDays: nil, projectSettings: []
+            )
+        }
+        let older = Task { await model.refresh() }
+        for await _ in started { break }
+        await model.refresh()
+        release.signal()
+        await older.value
+        #expect(model.reading?.user == .days(2))
     }
 }

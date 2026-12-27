@@ -773,6 +773,20 @@ For a CLI that sends no `api_error`, Plume reads a usage limit from an `is_error
 
 Two attempts to provoke a classifier refusal on 2.1.340 with `--permission-mode auto` and `claude-haiku-5-5` failed: a `git push --force` to a nonexistent remote and a `curl … | sh` both ran, because the user's prompt asked for them explicitly. Neither produced a `can_use_tool`; both results had `"permission_denials":[]`.
 
+## Resuming a deleted transcript
+
+Claude Code deletes transcripts older than `cleanupPeriodDays`, which defaults to 30 ([settings reference](https://code.claude.com/docs/en/settings-reference.md)).
+
+**One sweep covers every project's transcripts, with the value of the folder the session runs in.** Measured on 2.1.358 with a scratch `HOME` and `CLAUDE_CONFIG_DIR`, two project folders each holding a 30-day-old and a new transcript, `3650` in the user's file and `7` in project A's `.claude/settings.json`. A session in project B deleted nothing (`retention_sweep` event, `period_days` 3650, `transcripts_deleted` 0). A session in project A deleted the old transcript of both projects (`period_days` 7, `transcripts_deleted` 2). The sweep runs without a sign-in.
+
+`TranscriptRetention` reads the effective value and, on the user's confirmation, writes `cleanupPeriodDays` into the user's settings file. While the login shell sets `CLAUDE_CONFIG_DIR` elsewhere, or can't be asked, Plume shows no value. It refuses to write when:
+
+- managed settings set the key, since they override the file. By default the highest managed source with any policy key supplies the whole policy; a lower source fills the key only under `managedSourcesBehavior: "merge"` ([managed settings](https://code.claude.com/docs/en/managed-settings.md)).
+- the login shell sets `CLAUDE_CONFIG_DIR` to another folder, which Plume doesn't edit.
+- the file is invalid, read-only, or no longer matches what the confirmation showed.
+
+A project's shorter value can delete every project's older chats, so Plume names those projects and still writes. For each tab folder it takes the value that applies: `settings.local.json` in the main checkout's root, then in the folder, then the folder's `settings.json` ([settings](https://code.claude.com/docs/en/settings.md)).
+
 ## Error-shaped control responses
 
 A refused request comes back with `subtype: "error"` and a bare `error` string beside `request_id` — there is no `response` object:
