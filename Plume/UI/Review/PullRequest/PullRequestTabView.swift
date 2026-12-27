@@ -99,7 +99,7 @@ private struct PullRequestTabContent: View {
         }
         .font(.caption)
         .padding(.horizontal, Spacing.s)
-        .padding(.vertical, 5)
+        .padding(.vertical, Spacing.xs)
         .background(.quaternary)
         .plumeID(AccessibilityID.prRefreshFailureStrip, value: message)
     }
@@ -119,7 +119,7 @@ private struct PullRequestTabContent: View {
         case .loading, .loaded:
             ProgressView("Loading \(reviewing.reference.shorthand)…")
         case .failed(let message):
-            VStack(spacing: 10) {
+            VStack(spacing: Spacing.s) {
                 Text("Couldn't load \(reviewing.reference.shorthand)")
                     .font(.headline)
                 Text(message)
@@ -134,9 +134,9 @@ private struct PullRequestTabContent: View {
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
+        HStack(spacing: Spacing.xs) {
+            VStack(alignment: .leading, spacing: Spacing.xxxs) {
+                HStack(spacing: Spacing.xs) {
                     Text(reviewing.detail?.title ?? "\(reviewing.reference.owner)/\(reviewing.reference.repo)")
                         .font(.headline)
                         .lineLimit(1)
@@ -266,12 +266,12 @@ struct PullRequestStateBadge: View {
     }
 
     var body: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: Spacing.xxs) {
             PullRequestGlyphImage(glyph: glyph)
             Text(ReferenceChipTooltip.stateLabel(state, isDraft: isDraft))
         }
         .font(.caption.weight(.medium))
-        .padding(.horizontal, 6)
+        .padding(.horizontal, Spacing.xs)
         .padding(.vertical, Spacing.xxxs)
         .background(.quaternary, in: Capsule())
     }

@@ -20,7 +20,7 @@ struct DiffHunkSnippet: View, ThemedView {
         let widestNumber = String(repeating: "0", count: String(lines.compactMap(\.number).max() ?? 0).count)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                HStack(spacing: 6) {
+                HStack(spacing: Spacing.xs) {
                     if let number = line.number {
                         ZStack(alignment: .trailing) {
                             Text(verbatim: widestNumber).hidden()

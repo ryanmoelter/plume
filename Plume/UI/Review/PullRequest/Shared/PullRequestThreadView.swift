@@ -46,7 +46,7 @@ struct PullRequestThreadView: View, ThemedView {
                     }
                     footer
                 }
-                .padding(10)
+                .padding(Spacing.s)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -56,7 +56,7 @@ struct PullRequestThreadView: View, ThemedView {
     }
 
     private var header: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.xs) {
             Button(action: toggle) {
                 Image(systemName: expanded ? "chevron.down" : "chevron.right")
                     .frame(width: 12)
@@ -87,15 +87,15 @@ struct PullRequestThreadView: View, ThemedView {
             }
         }
         .padding(.horizontal, Spacing.xs)
-        .padding(.vertical, 6)
+        .padding(.vertical, Spacing.xs)
     }
 
     private func tag(_ text: String, tint: PullRequestGlyph.Tint) -> some View {
         Text(text)
             .font(typography.caption.medium)
             .foregroundStyle(tint.color(for: colorScheme))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 1)
+            .padding(.horizontal, Spacing.xs)
+            .padding(.vertical, Spacing.xxxs)
             .overlay(Capsule().strokeBorder(colors.divider))
     }
 
@@ -112,7 +112,7 @@ struct PullRequestThreadView: View, ThemedView {
     @ViewBuilder
     private var footer: some View {
         if thread.viewerCanReply || thread.viewerCanResolve {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
                 if thread.viewerCanReply {
                     TextField("Reply…", text: replyBinding, axis: .vertical)
                         .textFieldStyle(.roundedBorder)

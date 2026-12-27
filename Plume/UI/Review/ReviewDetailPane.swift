@@ -91,14 +91,14 @@ private struct ReviewDetailPaneContent: View, ThemedView {
                         invoke: { changedOnly.toggle() }
                     )
             }
-            .padding(.horizontal, 10)
-            .padding(.top, 6)
+            .padding(.horizontal, Spacing.s)
+            .padding(.top, Spacing.xs)
             HStack {
                 ReviewBasePicker(model: model)
                 Spacer()
             }
-            .padding(.horizontal, 10)
-            .padding(.bottom, 6)
+            .padding(.horizontal, Spacing.s)
+            .padding(.bottom, Spacing.xs)
             Divider()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -157,7 +157,7 @@ private struct ReviewDetailPaneContent: View, ThemedView {
                 }
             }
             .font(typography.caption.font)
-            .padding(.leading, CGFloat(row.depth) * 12 + 6)
+            .padding(.leading, CGFloat(row.depth) * Spacing.s + Spacing.xs)
             .padding(.trailing, Spacing.xs)
             .padding(.vertical, Spacing.xxxs)
             .contentShape(.rect)

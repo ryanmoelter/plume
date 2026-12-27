@@ -10,15 +10,15 @@ struct PullRequestOverviewSidebar: View {
     var onShowFiles: () -> Void = {}
 
     private static let compactColumns = [
-        GridItem(.flexible(), spacing: 20, alignment: .topLeading),
+        GridItem(.flexible(), spacing: Spacing.l, alignment: .topLeading),
         GridItem(.flexible(), alignment: .topLeading),
     ]
 
     var body: some View {
         if isCompact {
-            LazyVGrid(columns: Self.compactColumns, alignment: .leading, spacing: 14) { sections }
+            LazyVGrid(columns: Self.compactColumns, alignment: .leading, spacing: Spacing.base) { sections }
         } else {
-            VStack(alignment: .leading, spacing: 18) { sections }
+            VStack(alignment: .leading, spacing: Spacing.base) { sections }
         }
     }
 
@@ -43,7 +43,7 @@ private struct SidebarSection<Content: View>: View, ThemedView {
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             HStack(spacing: Spacing.xxs) {
                 Text(title)
                     .font(typography.caption.semibold)
@@ -106,7 +106,7 @@ private struct ReviewersSection: View, ThemedView {
                 EmptyLine(text: "No reviews requested")
             }
             ForEach(detail.reviewers) { reviewer in
-                HStack(spacing: 6) {
+                HStack(spacing: Spacing.xs) {
                     switch reviewer.identity {
                     case .user(let actor): AvatarView(actor: actor, size: 18)
                     case .team: Image(systemName: "person.2.fill").frame(width: 18).emphasis(.subtle)
@@ -152,7 +152,7 @@ private struct AssigneesSection: View, ThemedView {
                 EmptyLine(text: "No one")
             }
             ForEach(detail.assignees) { actor in
-                HStack(spacing: 6) {
+                HStack(spacing: Spacing.xs) {
                     AvatarView(actor: actor, size: 18)
                     Text(actor.login)
                         .font(typography.caption.font)
@@ -274,7 +274,7 @@ private struct DetailsSection: View, ThemedView {
                     branch(detail.baseRefName)
                 }
                 Button(action: onShowFiles) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: Spacing.xs) {
                         Text("+\(detail.additions)").foregroundStyle(ChatRole.success(for: colorScheme))
                         Text("−\(detail.deletions)").foregroundStyle(ChatRole.danger(for: colorScheme))
                         Text("\(detail.changedFiles) \(detail.changedFiles == 1 ? "file" : "files")").emphasis(.secondary)

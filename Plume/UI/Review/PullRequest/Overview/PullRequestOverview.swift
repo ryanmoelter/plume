@@ -81,7 +81,7 @@ struct PullRequestOverview: View, ThemedView {
 
     private func description(_ detail: PullRequestDetail) -> some View {
         let isEmpty = detail.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: Spacing.xs) {
             PullRequestAuthorLine(author: detail.author, phrase: "opened this", date: detail.createdAt)
             if isEmpty {
                 Text("No description provided.")

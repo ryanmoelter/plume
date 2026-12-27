@@ -28,7 +28,7 @@ nonisolated struct ReviewImageLayout: Equatable, Sendable {
     static let noteHeight: CGFloat = 72
     static let margin: CGFloat = Spacing.base
     static let gap: CGFloat = Spacing.base
-    static let captionGap: CGFloat = 6
+    static let captionGap: CGFloat = Spacing.xs
     private static let verticalPadding: CGFloat = Spacing.s
 
     let slots: [Slot]

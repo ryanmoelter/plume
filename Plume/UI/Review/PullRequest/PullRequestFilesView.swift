@@ -57,7 +57,7 @@ struct PullRequestFilesView: View {
     }
 
     private var noClone: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: Spacing.s) {
             Image(systemName: "externaldrive.badge.questionmark")
                 .font(.largeTitle)
                 .foregroundStyle(.secondary)
@@ -79,7 +79,7 @@ struct PullRequestFilesView: View {
     }
 
     private func failed(_ message: String) -> some View {
-        VStack(spacing: 10) {
+        VStack(spacing: Spacing.s) {
             Text("Couldn't load the files")
                 .font(.headline)
             Text(message)
@@ -172,8 +172,8 @@ private struct PullRequestFilesLoaded: View, ThemedView {
                 PullRequestSubmitReviewButton(reviewing: reviewing, session: session, model: model)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.horizontal, Spacing.s)
+        .padding(.vertical, Spacing.xs)
     }
 
     @ViewBuilder
@@ -241,7 +241,7 @@ private struct PullRequestFilesLoaded: View, ThemedView {
         }
         .font(.caption)
         .padding(.horizontal, Spacing.s)
-        .padding(.vertical, 5)
+        .padding(.vertical, Spacing.xs)
         .background(.quaternary)
     }
 
@@ -353,7 +353,7 @@ private struct PullRequestReviewForm: View, ThemedView {
 
     var body: some View {
         let drafts = model.writtenComments.count
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Spacing.s) {
             Text("Finish your review")
                 .font(.headline)
             TextEditor(text: $summary)
@@ -367,14 +367,14 @@ private struct PullRequestReviewForm: View, ThemedView {
                     if summary.isEmpty {
                         Text("Leave a summary (optional)")
                             .foregroundStyle(.tertiary)
-                            .padding(.leading, 9)
+                            .padding(.leading, Spacing.xxs + 5)
                             .padding(.top, Spacing.xxs)
                             .allowsHitTesting(false)
                     }
                 }
                 .disabled(isSubmitting)
                 .plumeID(AccessibilityID.prReviewSummaryField, value: summary, setValue: { summary = $0 })
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
                 ForEach(PullRequestReviewEvent.allCases, id: \.self) { choice in
                     eventRow(choice)
                 }
@@ -411,7 +411,7 @@ private struct PullRequestReviewForm: View, ThemedView {
                 .disabled(blocker != nil || isSubmitting)
             }
         }
-        .padding(14)
+        .padding(Spacing.s)
         .frame(width: 388)
         .plumeID(AccessibilityID.prReviewForm, value: event.rawValue)
     }
@@ -423,7 +423,7 @@ private struct PullRequestReviewForm: View, ThemedView {
             HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
                 Image(systemName: event == choice ? "largecircle.fill.circle" : "circle")
                     .foregroundStyle(event == choice ? AnyShapeStyle(.tint) : AnyShapeStyle(reason == nil ? .secondary : .tertiary))
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: Spacing.xxxs) {
                     Text(choice.title)
                         .font(typography.body.font.weight(.medium))
                         .foregroundStyle(reason == nil ? .primary : .secondary)

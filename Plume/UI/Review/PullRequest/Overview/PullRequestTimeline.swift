@@ -9,9 +9,9 @@ struct PullRequestTimeline: View, ThemedView {
     let onOpenThread: (PullRequestDetail.ReviewThread) -> Void
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: 10) {
+        LazyVStack(alignment: .leading, spacing: Spacing.s) {
             if detail.isTimelineTruncated || detail.areThreadsTruncated {
-                HStack(spacing: 6) {
+                HStack(spacing: Spacing.xs) {
                     Text("Earlier activity isn't shown.")
                         .emphasis(.secondary)
                     Button("View on GitHub") { NSWorkspace.shared.open(detail.url) }
@@ -33,7 +33,7 @@ struct PullRequestTimeline: View, ThemedView {
                         PullRequestThreadView(thread: thread, reviewing: reviewing, onOpenThread: onOpenThread)
                     }
                 }
-                .padding(.top, 6)
+                .padding(.top, Spacing.xs)
             }
         }
     }
@@ -107,7 +107,7 @@ private struct ReviewCard: View, ThemedView {
             .background(headerWash(glyph.tint))
             if !review.body.isEmpty || !threads.isEmpty {
                 Divider()
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: Spacing.s) {
                     if !review.body.isEmpty {
                         MarkdownView(review.body)
                             .fixedSize(horizontal: false, vertical: true)
@@ -141,7 +141,7 @@ private struct CommitList: View, ThemedView {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.xxs) {
-            HStack(spacing: 6) {
+            HStack(spacing: Spacing.xs) {
                 Image(systemName: "arrow.up.circle")
                     .emphasis(.subtle)
                     .frame(width: 16)
@@ -185,11 +185,11 @@ private struct TimelineEventLine: View, ThemedView {
             index == 0 || phrases[index].verb != phrases[index - 1].verb || phrases[index].label == nil
         }
         let lastClause = startsClause.lastIndex(of: true) ?? 0
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
             Image(systemName: phrases.first?.symbol ?? "circle.fill")
                 .emphasis(.subtle)
                 .frame(width: 16)
-            FlowLayout(spacing: Spacing.xxs, lineSpacing: 3) {
+            FlowLayout(spacing: Spacing.xxs, lineSpacing: Spacing.xxs) {
                 AvatarView(actor: events.first?.actor, size: 16)
                 Text(events.first?.actor?.login ?? "ghost")
                     .font(typography.caption.semibold)

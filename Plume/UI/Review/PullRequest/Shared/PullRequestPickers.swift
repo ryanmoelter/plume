@@ -52,7 +52,7 @@ struct PullRequestPeoplePicker: View, ThemedView {
                         Text(isSearching ? "Searching…" : "No one matches")
                             .font(typography.caption.font)
                             .foregroundStyle(.secondary)
-                            .padding(.vertical, 6)
+                            .padding(.vertical, Spacing.xs)
                     }
                 }
                 .padding(.horizontal, Spacing.xxs)
@@ -187,7 +187,7 @@ struct PullRequestLabelPicker: View, ThemedView {
                         Text(isLoading ? "Loading labels…" : "No labels match")
                             .font(typography.caption.font)
                             .foregroundStyle(.secondary)
-                            .padding(.vertical, 6)
+                            .padding(.vertical, Spacing.xs)
                     }
                 }
                 .padding(.horizontal, Spacing.xxs)
@@ -229,7 +229,7 @@ struct PullRequestLabelPicker: View, ThemedView {
                     .frame(width: 10, height: 10)
                 // One line each, the description's kept even when empty, so
                 // every row is the same height.
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: Spacing.xxxs) {
                     Text(label.name).foregroundStyle(.primary).lineLimit(1)
                     Text(verbatim: label.description.flatMap { $0.isEmpty ? nil : $0 } ?? " ")
                         .foregroundStyle(.secondary)

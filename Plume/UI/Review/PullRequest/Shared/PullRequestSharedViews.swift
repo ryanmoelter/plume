@@ -60,7 +60,7 @@ struct LabelPill: View, ThemedView {
             .font(typography.caption.medium)
             .lineLimit(1)
             .foregroundStyle(Color(text))
-            .padding(.horizontal, 7)
+            .padding(.horizontal, Spacing.xs)
             .padding(.vertical, Spacing.xxxs)
             .background(Color(rgb).opacity(LabelPillStyle.fillOpacity(isDark: isDark)), in: Capsule())
             .overlay(Capsule().strokeBorder(Color(rgb).opacity(LabelPillStyle.borderOpacity(isDark: isDark)), lineWidth: 1))
@@ -71,8 +71,8 @@ struct LabelPill: View, ThemedView {
 
 /// Lays subviews left to right, wrapping onto new lines.
 struct FlowLayout: Layout {
-    var spacing: CGFloat = 6
-    var lineSpacing: CGFloat = 6
+    var spacing: CGFloat = Spacing.xxs
+    var lineSpacing: CGFloat = Spacing.xxs
     /// Centers each item on its line; otherwise items hang from the line's top.
     var centersLines = true
 
@@ -197,11 +197,13 @@ struct PullRequestAuthorLine: View, ThemedView {
     var avatarSize: CGFloat = 20
 
     var body: some View {
-        HStack(spacing: 6) {
-            AvatarView(actor: author, size: avatarSize)
-            Text(author?.login ?? "ghost")
-                .font(typography.caption.semibold)
-                .emphasis(.primary)
+        HStack(spacing: Spacing.xs) {
+            HStack(spacing: Spacing.xxs) {
+                AvatarView(actor: author, size: avatarSize)
+                Text(author?.login ?? "ghost")
+                    .font(typography.caption.semibold)
+                    .emphasis(.primary)
+            }
             if author?.isBot == true {
                 Text("bot")
                     .font(typography.caption.font)
@@ -235,8 +237,8 @@ struct PullRequestCommentBody: View, ThemedView {
     @State private var showsMinimized = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+            HStack(spacing: Spacing.xs) {
                 PullRequestAuthorLine(author: comment.author, date: comment.createdAt, avatarSize: avatarSize)
                 if comment.isMinimized {
                     Button(showsMinimized ? "Hide" : "Show hidden comment") { showsMinimized.toggle() }

@@ -115,8 +115,8 @@ private struct ReviewTabContent: View, ThemedView {
             .help("Refresh")
             .plumeID(AccessibilityID.reviewRefreshButton, invoke: { model.refresh() })
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.horizontal, Spacing.s)
+        .padding(.vertical, Spacing.xs)
     }
 
     private var summary: String {
@@ -251,9 +251,9 @@ private struct ReviewFileList: View, ThemedView {
         return Button {
             model.reveal(file.path)
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: Spacing.xxs) {
                 ReviewChangeBadge(kind: file.kind)
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: Spacing.xxxs) {
                     Text(name)
                         .lineLimit(1)
                         .truncationMode(.middle)

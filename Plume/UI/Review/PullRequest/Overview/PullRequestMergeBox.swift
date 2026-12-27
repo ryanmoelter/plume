@@ -84,7 +84,7 @@ struct PullRequestMergeBox: View, ThemedView {
     private var checksSection: some View {
         let summary = ChecksSummary(detail.checks)
         let toggle = { showsChecks.toggle() }
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: Spacing.xs) {
             Button(action: toggle) {
                 HStack {
                     PullRequestChecksSummaryLine(summary: summary)
@@ -102,14 +102,14 @@ struct PullRequestMergeBox: View, ThemedView {
             .disabled(summary.total == 0)
             if showsChecks {
                 PullRequestChecksList(checks: detail.checks)
-                    .padding(.leading, 22)
+                    .padding(.leading, Spacing.l)
             }
         }
         .padding(Spacing.s)
     }
 
     private func statusLine(_ line: MergeBoxState.StatusLine) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.xs) {
             Image(systemName: line.tone.symbol)
                 .foregroundStyle(line.tone.glyphTint.color(for: colorScheme))
             Text(line.text).emphasis(.primary)
@@ -184,7 +184,7 @@ struct PullRequestMergeBox: View, ThemedView {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .padding(.leading, 6)
+                .padding(.leading, Spacing.xs)
                 .help("Choose how to merge")
                 .plumeMenuItems(AccessibilityID.prMergeMethod, state.methods, label: \.rawValue) { chosenMethod = $0 }
                 .disabled(!state.canMerge || isMerging)
@@ -235,7 +235,7 @@ struct PullRequestCommentComposer: View, ThemedView {
                 TextEditor(text: Bindable(drafts).comment)
                     .font(typography.body.font)
                     .scrollContentBackground(.hidden)
-                    .padding(6)
+                    .padding(Spacing.xs)
                     .frame(minHeight: 80, maxHeight: 240)
                     .fixedSize(horizontal: false, vertical: true)
                     .plumeID(AccessibilityID.prCommentField, value: text, setValue: { [drafts] in drafts.comment = $0 })
@@ -244,8 +244,8 @@ struct PullRequestCommentComposer: View, ThemedView {
                     Text("Leave a comment")
                         .font(typography.body.font)
                         .emphasis(.subtle)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, Spacing.xs + 5)
+                        .padding(.vertical, Spacing.xs)
                         .allowsHitTesting(false)
                 }
             }
