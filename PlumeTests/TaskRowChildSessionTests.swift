@@ -9,7 +9,7 @@ import Testing
 /// nothing, its group holds its own and the task's lines, and its children
 /// still nest inside it. A child shows only the lines that differ
 /// from its parent's, and every drawn header after the fourth folds behind a
-/// toggle.
+/// toggle unless its agent is focused or awaits the user.
 @MainActor
 struct TaskRowChildLinesTests {
     private let open = PullRequestFetchState.pullRequest(PullRequest(number: 42, state: .open, isDraft: false))
@@ -284,9 +284,24 @@ struct TaskRowChildLinesTests {
 
 @MainActor
 struct AgentRowCapTests {
+    private func header(_ title: String, _ status: TaskStatus = .working, depth: Int = 0) -> TaskRowDetails.Line {
+        .agentHeader(TaskRowDetails.AgentHeader(tabID: UUID(), title: title, status: status, depth: depth))
+    }
+
+    private func titles(_ lines: [TaskRowDetails.Line]) -> [String] {
+        lines.compactMap { if case .agentHeader(let header) = $0 { header.title } else { nil } }
+    }
+
+    private func fold(_ lines: [TaskRowDetails.Line], isExpanded: Bool = false) -> AgentRowCap.Folded {
+        AgentRowCap.fold(lines, isExpanded: isExpanded, focusedTabID: nil)
+    }
+
+    private var fourWorking: [TaskRowDetails.Line] {
+        (1...4).map { header("\($0)") }
+    }
+
     @Test func fourHeadersFit() {
-        #expect(AgentRowCap.layout(total: 4, isExpanded: false)
-            == AgentRowCap.Layout(visibleCount: 4, toggleTitle: nil, toggleSymbol: nil))
+        #expect(fold(fourWorking).layout == AgentRowCap.Layout(visibleCount: 4, toggleTitle: nil, toggleSymbol: nil))
     }
 
     @Test func theTogglesValueAddsHover() {
@@ -296,10 +311,74 @@ struct AgentRowCapTests {
     }
 
     @Test func aFifthFoldsBehindAToggle() {
-        #expect(AgentRowCap.layout(total: 6, isExpanded: false)
+        let lines = fourWorking + [header("5"), header("6")]
+        #expect(fold(lines).layout
             == AgentRowCap.Layout(visibleCount: 4, toggleTitle: "Show 2 more", toggleSymbol: "chevron.down"))
-        #expect(AgentRowCap.layout(total: 6, isExpanded: true)
+        #expect(fold(lines, isExpanded: true).layout
             == AgentRowCap.Layout(visibleCount: 6, toggleTitle: "Show fewer", toggleSymbol: "chevron.up"))
+    }
+
+    @Test func onlyAnAgentAwaitingTheUserStaysShownPastTheCap() {
+        for status in TaskStatus.allCases {
+            let folded = fold(fourWorking + [header("5", status)])
+            let shown: Bool = switch status {
+            case .permissionNeeded, .questionAsked, .planApproval, .needsTerminalInput, .error,
+                 .interruptedByRestart: true
+            default: false
+            }
+            #expect(titles(folded.lines).contains("5") == shown, "\(status)")
+        }
+    }
+
+    @Test func aSummonsStaysShownAfterARelaunch() {
+        for status in [TaskStatus.questionAsked, .permissionNeeded, .planApproval, .needsTerminalInput] {
+            let folded = fold(fourWorking + [header("5", status.afterRelaunch)])
+            #expect(folded.hiddenTabIDs.isEmpty, "\(status)")
+        }
+    }
+
+    @Test func anUnreadReplyStillFolds() {
+        let unread = TaskRowDetails.AgentHeader(tabID: UUID(), title: "5", status: .awaitingReply, isUnread: true)
+        #expect(fold(fourWorking + [.agentHeader(unread)]).hiddenTabIDs == [unread.tabID])
+    }
+
+    @Test func shownHeadersKeepTheirOrderAndTheToggleCountsTheRest() {
+        let lines = fourWorking + [
+            header("5"), header("6", .questionAsked), header("7"), header("8", .error), header("9"),
+        ]
+        let folded = fold(lines)
+        #expect(titles(folded.lines) == ["1", "2", "3", "4", "6", "8"])
+        #expect(folded.layout
+            == AgentRowCap.Layout(visibleCount: 6, toggleTitle: "Show 3 more", toggleSymbol: "chevron.down"))
+        #expect(folded.hiddenTabIDs.count == 3)
+    }
+
+    @Test func aHeaderPastTheCapBringsItsParentsAndItsLines() {
+        let lines = fourWorking + [
+            header("5"), header("6"), header("6a", depth: 1), header("6a1", .permissionNeeded, depth: 2),
+            .branch("fix"),
+            header("6b", depth: 1),
+        ]
+        let folded = fold(lines)
+        #expect(titles(folded.lines) == ["1", "2", "3", "4", "6", "6a", "6a1"])
+        #expect(folded.lines.last == .branch("fix"))
+        #expect(folded.layout.toggleTitle == "Show 2 more")
+    }
+
+    @Test func nothingLeftToHideLeavesNoToggleInEitherState() {
+        let lines = fourWorking + [header("5", .planApproval), header("6", .error)]
+        for isExpanded in [false, true] {
+            let folded = fold(lines, isExpanded: isExpanded)
+            #expect(folded.lines == lines)
+            #expect(folded.layout == AgentRowCap.Layout(visibleCount: 6, toggleTitle: nil, toggleSymbol: nil))
+        }
+    }
+
+    @Test func anExpandedRowCanCollapseWhileSomethingWouldFold() {
+        let lines = fourWorking + [header("5", .questionAsked), header("6")]
+        let expanded = fold(lines, isExpanded: true)
+        #expect(expanded.lines == lines)
+        #expect(expanded.layout.toggleTitle == "Show fewer")
     }
 }
 

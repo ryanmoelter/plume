@@ -520,14 +520,14 @@ enum TaskRowDetails {
         }
     }
 
-    /// `lines` keeping the first `count` drawn headers, plus the header of
-    /// `keptTabID` and every header above it, so a kept child never loses
+    /// `lines` keeping the first `count` drawn headers, plus each header
+    /// `isAlsoKept` and every header above it, so a kept child never loses
     /// its parent. A header's own lines travel with it, and a header that
     /// `standsForTask` is always kept.
     static func lines(
         _ lines: [Line],
         keepingHeaders count: Int,
-        alsoKeeping keptTabID: UUID? = nil
+        alsoKeeping isAlsoKept: (AgentHeader) -> Bool = { _ in false }
     ) -> (lines: [Line], hiddenTabIDs: [UUID]) {
         let starts = lines.indices.filter { if case .agentHeader = lines[$0] { true } else { false } }
         guard let first = starts.first else { return (lines, []) }
@@ -537,7 +537,7 @@ enum TaskRowDetails {
         }
         let drawn = headers.indices.filter { !headers[$0].standsForTask }
         var kept = Set(headers.indices.filter { headers[$0].standsForTask } + drawn.prefix(count))
-        if let keptIndex = headers.firstIndex(where: { $0.tabID == keptTabID }), !kept.contains(keptIndex) {
+        for keptIndex in headers.indices where isAlsoKept(headers[keptIndex]) {
             kept.insert(keptIndex)
             var depth = headers[keptIndex].depth
             for index in headers.indices[..<keptIndex].reversed() where headers[index].depth < depth {

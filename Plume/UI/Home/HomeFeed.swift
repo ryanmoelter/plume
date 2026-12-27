@@ -124,7 +124,7 @@ struct HomeFeed: Equatable {
 
     static func needsYou(status: TaskStatus, isUnread: Bool) -> Bool {
         guard !status.isActive, !status.hidesUnread else { return false }
-        return status.wantsAttention || status == .interruptedByRestart || status == .error || isUnread
+        return status.awaitsUser || isUnread
     }
 
     /// A conversation never messaged, or one the user cut off mid-turn. An
