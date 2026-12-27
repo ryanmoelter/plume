@@ -120,6 +120,19 @@ nonisolated struct SimulatorTouchPace {
     }
 }
 
+/// What `SimulatorHIDClient` needs from a simulator, so tests can stand in for one.
+nonisolated protocol SimulatorInputDevice: AnyObject, Sendable {
+    var udid: String { get }
+    var name: String { get }
+    var isBooted: Bool { get }
+    var bootIdentity: Date? { get }
+    var isFoldable: Bool { get }
+    func connect(to service: SimulatorGuestService, onLost: @escaping @Sendable () -> Void) throws -> xpc_connection_t
+    /// SimulatorKit's `SimDeviceLegacyHIDClient`.
+    func makeIndigoClient() throws -> NSObject
+    func launchSpringBoard() throws
+}
+
 /// Sends touches, keys and hardware buttons to a booted simulator as Indigo HID messages, the way
 /// Simulator.app does, through SimulatorKit's `SimDeviceLegacyHIDClient`.
 ///
@@ -135,37 +148,25 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
     private static let keyboardUsagePage: UInt32 = 0x07
     private static let pressDuration: useconds_t = 50_000
 
-    private typealias MouseFunc = @convention(c) (
+    typealias MouseFunc = @convention(c) (
         UnsafePointer<CGPoint>, UnsafePointer<CGPoint>?, UInt32, Int32, CGFloat, CGFloat, UInt32
     ) -> UnsafeMutableRawPointer?
-    private typealias HIDArbitraryFunc = @convention(c) (UInt32, UInt32, UInt32, UInt32) -> UnsafeMutableRawPointer?
-    private typealias KeyboardFunc = @convention(c) (UInt32, UInt32) -> UnsafeMutableRawPointer?
-    private typealias DigitalCrownFunc = @convention(c) (Double) -> UnsafeMutableRawPointer?
-    private typealias SendFunc = @convention(c) (AnyObject, Selector, UnsafeMutableRawPointer, ObjCBool, AnyObject?, AnyObject?) -> Void
+    typealias HIDArbitraryFunc = @convention(c) (UInt32, UInt32, UInt32, UInt32) -> UnsafeMutableRawPointer?
+    typealias KeyboardFunc = @convention(c) (UInt32, UInt32) -> UnsafeMutableRawPointer?
+    typealias DigitalCrownFunc = @convention(c) (Double) -> UnsafeMutableRawPointer?
+    typealias SendFunc = @convention(c) (AnyObject, Selector, UnsafeMutableRawPointer, ObjCBool, AnyObject?, AnyObject?) -> Void
 
-    private struct Functions {
+    /// SimulatorKit's Indigo message builders.
+    struct Functions {
         let mouse: MouseFunc
         let hidArbitrary: HIDArbitraryFunc?
         let keyboard: KeyboardFunc?
         let digitalCrown: DigitalCrownFunc?
-
-        init() throws {
-            func symbol<T>(_ name: String, as type: T.Type) -> T? {
-                dlsym(UnsafeMutableRawPointer(bitPattern: -2), name).map { unsafeBitCast($0, to: type) }
-            }
-            guard let mouse = symbol("IndigoHIDMessageForMouseNSEvent", as: MouseFunc.self) else {
-                throw SimulatorNativeError("IndigoHIDMessageForMouseNSEvent is missing from SimulatorKit")
-            }
-            self.mouse = mouse
-            hidArbitrary = symbol("IndigoHIDMessageForHIDArbitrary", as: HIDArbitraryFunc.self)
-            keyboard = symbol("IndigoHIDMessageForKeyboardArbitrary", as: KeyboardFunc.self)
-            digitalCrown = symbol("IndigoHIDMessageForDigitalCrownEvent", as: DigitalCrownFunc.self)
-        }
     }
 
-    private static let sendSelector = NSSelectorFromString("sendWithMessage:freeWhenDone:completionQueue:completion:")
+    fileprivate static let sendSelector = NSSelectorFromString("sendWithMessage:freeWhenDone:completionQueue:completion:")
 
-    private let device: SimulatorDevice
+    private let device: any SimulatorInputDevice
     private let functions: Functions
     private let onDeviceGone: @Sendable () -> Void
     private let queue = DispatchQueue(label: "com.ryanmoelter.Plume.simulator-hid", qos: .userInteractive)
@@ -181,13 +182,16 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
 
     /// Fails when the device isn't booted or this Xcode lacks the Indigo entry points. A send that
     /// finds the device no longer booted calls `onDeviceGone`, on a private queue.
-    init(device: SimulatorDevice, capsLock: SimulatorGuestCapsLock = .shared, onDeviceGone: @escaping @Sendable () -> Void = {}) throws {
+    init(
+        device: any SimulatorInputDevice, functions: Functions? = nil, capsLock: SimulatorGuestCapsLock = .shared,
+        onDeviceGone: @escaping @Sendable () -> Void = {}
+    ) throws {
         self.device = device
         self.capsLock = capsLock
         self.onDeviceGone = onDeviceGone
-        isFoldable = device.screens.isFoldable
-        functions = try Functions()
-        client = try Self.makeClient(for: device)
+        isFoldable = device.isFoldable
+        self.functions = try functions ?? Functions()
+        client = try device.makeIndigoClient()
     }
 
     /// `point` is 0–1 in the device's natural orientation, top-left origin. `display` is the shown
@@ -389,7 +393,7 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
     private func currentClient() -> NSObject? {
         guard !closed else { return nil }
         if needsReconnect || client == nil {
-            client = try? Self.makeClient(for: device)
+            client = try? device.makeIndigoClient()
             needsReconnect = client == nil
             if client == nil, !device.isBooted { deviceGone() }
         }
@@ -412,26 +416,47 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
         capsLock.reset(udid: device.udid)
         onDeviceGone()
     }
+}
 
-    private static func makeClient(for device: SimulatorDevice) throws -> NSObject {
-        guard device.isBooted else {
-            throw SimulatorNativeError("\(device.name) isn't booted (state: \(device.stateString))")
+nonisolated extension SimulatorHIDClient.Functions {
+    private typealias Client = SimulatorHIDClient
+
+    init() throws {
+        func symbol<T>(_ name: String, as type: T.Type) -> T? {
+            dlsym(UnsafeMutableRawPointer(bitPattern: -2), name).map { unsafeBitCast($0, to: type) }
         }
-        guard let clientClass: AnyClass = NSClassFromString(legacyClientClassName) else {
+        guard let mouse = symbol("IndigoHIDMessageForMouseNSEvent", as: Client.MouseFunc.self) else {
+            throw SimulatorNativeError("IndigoHIDMessageForMouseNSEvent is missing from SimulatorKit")
+        }
+        self.mouse = mouse
+        hidArbitrary = symbol("IndigoHIDMessageForHIDArbitrary", as: Client.HIDArbitraryFunc.self)
+        keyboard = symbol("IndigoHIDMessageForKeyboardArbitrary", as: Client.KeyboardFunc.self)
+        digitalCrown = symbol("IndigoHIDMessageForDigitalCrownEvent", as: Client.DigitalCrownFunc.self)
+    }
+}
+
+nonisolated extension SimulatorDevice: SimulatorInputDevice {
+    var isFoldable: Bool { screens.isFoldable }
+
+    func makeIndigoClient() throws -> NSObject {
+        guard isBooted else {
+            throw SimulatorNativeError("\(name) isn't booted (state: \(stateString))")
+        }
+        guard let clientClass: AnyClass = NSClassFromString(SimulatorHIDClient.legacyClientClassName) else {
             throw SimulatorNativeError("SimDeviceLegacyHIDClient is missing from SimulatorKit")
         }
         let selector = NSSelectorFromString("initWithDevice:error:")
         guard let imp = simulatorImplementation(of: selector, in: clientClass),
-              simulatorImplementation(of: sendSelector, in: clientClass) != nil
+              simulatorImplementation(of: SimulatorHIDClient.sendSelector, in: clientClass) != nil
         else {
             throw SimulatorNativeError("SimDeviceLegacyHIDClient can't be created on this Xcode")
         }
         typealias InitFunc = @convention(c) (AnyObject, Selector, AnyObject, AutoreleasingUnsafeMutablePointer<NSError?>) -> AnyObject?
         var error: NSError?
-        let client = unsafeBitCast(imp, to: InitFunc.self)(clientClass.alloc(), selector, device.object, &error)
-        if let error { throw SimulatorNativeError("Couldn't connect to \(device.name)'s HID: \(error.localizedDescription)") }
+        let client = unsafeBitCast(imp, to: InitFunc.self)(clientClass.alloc(), selector, object, &error)
+        if let error { throw SimulatorNativeError("Couldn't connect to \(name)'s HID: \(error.localizedDescription)") }
         guard let client = client as? NSObject else {
-            throw SimulatorNativeError("Couldn't connect to \(device.name)'s HID")
+            throw SimulatorNativeError("Couldn't connect to \(name)'s HID")
         }
         return client
     }

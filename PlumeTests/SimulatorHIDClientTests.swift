@@ -1,0 +1,104 @@
+import CoreGraphics
+import Foundation
+import Testing
+import XPC
+
+@testable import Plume
+
+/// An Indigo message as the fake builders below write it.
+private nonisolated struct IndigoMessage: Equatable {
+    var isTouch: Bool
+    /// A touch's event type, 1 down or moved and 2 up, or a key's or button's direction, 1 down and 2 up.
+    var phase: UInt32
+    var usage: UInt32 = 0
+    var x: CGFloat = 0
+
+    static func touch(_ phase: UInt32, x: CGFloat) -> Self { Self(isTouch: true, phase: phase, x: x) }
+    static func key(_ usage: UInt32, _ phase: UInt32) -> Self { Self(isTouch: false, phase: phase, usage: usage) }
+
+    var allocated: UnsafeMutableRawPointer {
+        let memory = malloc(MemoryLayout<Self>.size)!
+        memory.storeBytes(of: self, as: Self.self)
+        return memory
+    }
+
+    static let builders = SimulatorHIDClient.Functions(
+        mouse: { point, _, _, type, _, _, _ in IndigoMessage.touch(UInt32(type), x: point.pointee.x).allocated },
+        hidArbitrary: { _, _, usage, direction in IndigoMessage.key(usage, direction).allocated },
+        keyboard: nil, digitalCrown: nil)
+}
+
+/// A booted simulator without SimulatorKit. It is its own Indigo client.
+private nonisolated final class FakeSimulator: NSObject, SimulatorInputDevice, @unchecked Sendable {
+    let isFoldable = false
+    private let lock = NSLock()
+    private var messages: [IndigoMessage] = []
+    private var failures = 0
+
+    let udid = "FAKE"
+    let name = "Fake"
+    let isBooted = true
+    let bootIdentity: Date? = Date(timeIntervalSince1970: 0)
+
+    var indigo: [IndigoMessage] { lock.withLock { messages } }
+
+    func connect(to service: SimulatorGuestService, onLost: @escaping @Sendable () -> Void) throws -> xpc_connection_t {
+        throw SimulatorNativeError("no guest")
+    }
+
+    /// How many times in a row a client can't be made.
+    func failNextClients(_ count: Int) { lock.withLock { failures = count } }
+
+    func makeIndigoClient() throws -> NSObject {
+        try lock.withLock {
+            if failures > 0 {
+                failures -= 1
+                throw SimulatorNativeError("no client")
+            }
+            return self
+        }
+    }
+
+    func launchSpringBoard() throws {}
+
+    @objc(sendWithMessage:freeWhenDone:completionQueue:completion:)
+    func send(_ message: UnsafeMutableRawPointer, freeWhenDone: Bool, queue: AnyObject?, completion: ((NSError?) -> Void)?) {
+        lock.withLock { messages.append(message.load(as: IndigoMessage.self)) }
+        free(message)
+        // As after the device went away: the next send makes a new client.
+        if lock.withLock({ failures > 0 }) { completion?(NSError(domain: "test", code: 1)) }
+    }
+}
+
+/// Covers what the client sends to a stand-in simulator.
+struct SimulatorHIDClientTests {
+    private let capsLock = SimulatorGuestCapsLock()
+    private let a: UInt32 = 0x04
+    private let caps: UInt32 = 0x39
+
+    private func client(for simulator: FakeSimulator) throws -> SimulatorHIDClient {
+        try SimulatorHIDClient(device: simulator, functions: IndigoMessage.builders, capsLock: capsLock)
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async {
+        for _ in 0..<2_000 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    private func tapKey(_ usage: UInt32, on client: SimulatorHIDClient) {
+        client.key(.down, usage: usage)
+        client.key(.up, usage: usage)
+    }
+
+    @Test func capsLockThroughIndigoIsTheGuestsOwn() async throws {
+        let simulator = FakeSimulator()
+        let client = try client(for: simulator)
+        client.setCapsLock(true)
+        client.setCapsLock(true)
+        tapKey(a, on: client)
+        client.type("a")
+        await waitUntil { simulator.indigo.count == 10 }
+        let toggle: [IndigoMessage] = [.key(caps, 1), .key(caps, 2)]
+        let letter: [IndigoMessage] = [.key(a, 1), .key(a, 2)]
+        #expect(simulator.indigo == toggle + letter + toggle + letter + toggle)
+    }
+}
