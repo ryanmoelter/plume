@@ -314,6 +314,8 @@ private struct IssuesList: View, ThemedView {
 struct IssueTabView: View {
     let state: IssuesState
     let target: IssueTabTarget
+    /// Picks the project whose setting says where a linked issue opens.
+    let directory: String?
     let startSession: (LinearIssue) -> Void
     let openIssue: (LinearAccount, LinearBrowserIssue) -> Void
 
@@ -330,7 +332,8 @@ struct IssueTabView: View {
                     }
                     if let session, let detail = session.detail {
                         IssuesDetailView(
-                            state: session, detail: detail, resolveIssue: { state.issue(for: $0, in: account) },
+                            state: session, detail: detail, directory: directory,
+                            resolveIssue: { state.issue(for: $0, in: account) },
                             startSession: startSession,
                             openIssue: { openIssue(account, $0) }
                         )

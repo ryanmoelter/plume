@@ -278,7 +278,10 @@ private struct IssueTabHost: View {
         if tab.kind == .issueQueue {
             IssuesView(state: state, selectedIssue: shownIssue, openIssue: open)
         } else if let target = tab.issueTarget {
-            IssueTabView(state: state, target: target, startSession: { startSession?($0) }, openIssue: open)
+            IssueTabView(
+                state: state, target: target, directory: TabDirectoryStore.shared.directory(for: tab),
+                startSession: { startSession?($0) }, openIssue: open
+            )
         } else {
             ContentUnavailableView("Issue unavailable", systemImage: "checklist")
         }

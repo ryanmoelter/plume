@@ -1,5 +1,33 @@
 import AppKit
+import os
 import SwiftUI
+
+/// What `ChatLinkOpener.open` routes a web link with, so a test can replace it.
+struct WebLinkRoutes {
+    var settings: AppSettings
+    var linearStore: LinearStore
+    var issues: IssueTabOpening
+    var commandHeld: () -> Bool
+    var openInBrowser: @Sendable (URL) -> Void
+
+    static var live: WebLinkRoutes {
+        let isFixture = LinearStore.shared.isBrowserFixture
+        return WebLinkRoutes(
+            settings: .shared,
+            linearStore: .shared,
+            issues: .shared,
+            commandHeld: { NSEvent.modifierFlags.contains(.command) },
+            openInBrowser: { url in
+                // The Issues fixture's links name no real issue.
+                guard !isFixture || url.host?.lowercased() != "linear.app" else {
+                    Log.app.info("Not opening a fixture's Linear link: \(url.absoluteString, privacy: .public)")
+                    return
+                }
+                NSWorkspace.shared.open(url)
+            }
+        )
+    }
+}
 
 /// Opens a link clicked in rendered markdown.
 ///
@@ -156,6 +184,7 @@ enum ChatLinkOpener {
     /// request destination. Nil takes the defaults row's. A pull request
     /// link opens in Plume when that is the destination and a task is on
     /// screen; `allowsPlume` false, or holding ⌘, sends it to the browser.
+    /// A Linear issue link follows its own destination the same way.
     /// A markdown, image or video file opens as a tab of that task the same
     /// way, and any other file is revealed in Finder. With the Web tabs lab
     /// on, a claude.ai artifact follows `AppSettings.artifactLinkOpening`,
@@ -163,16 +192,20 @@ enum ChatLinkOpener {
     /// was clicked in, which an artifact's web tab opens beside, and so does
     /// a file whose kind `splitAnchor` sends there.
     @MainActor
-    static func open(_ target: Target, directory: URL? = nil, allowsPlume: Bool = true, besideTab: UUID? = nil) {
+    static func open(
+        _ target: Target, directory: URL? = nil, allowsPlume: Bool = true, besideTab: UUID? = nil, routes: WebLinkRoutes = .live
+    ) {
         switch target {
         case .web(let rawURL):
-            if allowsPlume, opensInWebTab(rawURL, commandHeld: NSEvent.modifierFlags.contains(.command)),
+            let commandHeld = routes.commandHeld()
+            if allowsPlume, opensInWebTab(rawURL, commandHeld: commandHeld),
                WebTabOpening.shared.open(rawURL, besideTab: besideTab) {
                 return
             }
-            let configuration = AppSettings.shared.projectsConfiguration
-            let labEnabled = AppSettings.shared.labsReviewEnabled
-            let routesToPlume = allowsPlume && !NSEvent.modifierFlags.contains(.command)
+            let configuration = routes.settings.projectsConfiguration
+            let labEnabled = routes.settings.labsReviewEnabled
+            let issuesLabEnabled = routes.settings.labsIssuesEnabled
+            let routesToPlume = allowsPlume && !commandHeld
             let path = directory?.path
             Task.detached(priority: .userInitiated) {
                 // Finding the project root runs git.
@@ -183,7 +216,15 @@ enum ChatLinkOpener {
                    await MainActor.run(body: { PullRequestOpening.shared.open(reference) }) {
                     return
                 }
-                NSWorkspace.shared.open(destination.openingURL(for: rawURL))
+                let issueDestination = configuration.resolvedLinearIssueDestination(forRoot: root, labEnabled: issuesLabEnabled)
+                if allowsPlume,
+                   await LinearIssueRouting.openInPlume(
+                       rawURL, destination: issueDestination, commandHeld: commandHeld,
+                       store: routes.linearStore, opening: routes.issues
+                   ) {
+                    return
+                }
+                routes.openInBrowser(destination.openingURL(for: rawURL))
             }
         case .file(let url):
             let routesToPlume = allowsPlume && !NSEvent.modifierFlags.contains(.command)
