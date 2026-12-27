@@ -891,7 +891,8 @@ struct ChatTabView: View, ThemedView {
         let failure = headlessSession?.startFailure
         let missing = failure?.remedy == .startNewChat
         let shown = failure?.bannerText(for: error) ?? error
-        return HStack(alignment: .top) {
+        let isTrustQuestion = if case .trustDirectory = failure?.remedy { true } else { false }
+        return ChatErrorBannerLayout(stacksWhenNarrow: !isTrustQuestion) {
             Label {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(shown)
@@ -905,6 +906,7 @@ struct ChatTabView: View, ThemedView {
             } icon: {
                 Image(systemName: "exclamationmark.triangle")
             }
+        } actions: {
             if missing {
                 Button("Start New Chat", action: startNewChat)
                     .plumeID(AccessibilityID.chatStartNewChatButton, invoke: startNewChat)
@@ -2019,22 +2021,28 @@ struct ChatTabView: View, ThemedView {
                         onRetry: relaunchAfterTrust
                     )
                 } else {
-                    Button("Try Again", action: retryAfterStartFailure)
-                        .buttonStyle(.borderedProminent)
-                        .plumeID(AccessibilityID.chatStartFailureRetry, invoke: retryAfterStartFailure)
-                    if failure.offersNewChat {
-                        Button("Start New Chat", action: startNewChat)
-                            .plumeID(AccessibilityID.chatStartNewChatButton, invoke: startNewChat)
-                    }
-                    Button("Open Terminal Tab") {
-                        TaskStore.addTab(to: task, kind: .terminal, pane: tab.paneIndex, in: modelContext)
-                    }
-                    .plumeID(AccessibilityID.chatTrustOpenTerminal)
+                    FailedStartButtonLayout { startFailureRetryButtons(failure) }
                 }
             }
             Spacer()
         }
+        .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private func startFailureRetryButtons(_ failure: ChatStartFailure) -> some View {
+        Button("Try Again", action: retryAfterStartFailure)
+            .buttonStyle(.borderedProminent)
+            .plumeID(AccessibilityID.chatStartFailureRetry, invoke: retryAfterStartFailure)
+        if failure.offersNewChat {
+            Button("Start New Chat", action: startNewChat)
+                .plumeID(AccessibilityID.chatStartNewChatButton, invoke: startNewChat)
+        }
+        Button("Open Terminal Tab") {
+            TaskStore.addTab(to: task, kind: .terminal, pane: tab.paneIndex, in: modelContext)
+        }
+        .plumeID(AccessibilityID.chatTrustOpenTerminal)
     }
 
     @ViewBuilder

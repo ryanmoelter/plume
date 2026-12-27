@@ -571,6 +571,7 @@ enum AccessibilityID {
     static let workspaceWorktreeMenu = "workspace-worktree-menu"
     static let workspaceSubfolderMenu = "workspace-subfolder-menu"
     static let workspaceFolderMenu = "workspace-folder-menu"
+    static let workspaceResumeConversation = "workspace-resume-conversation"
     static let workspaceNewWorktreeItem = "workspace-new-worktree-item"
     static let workspaceWorktreeItem = "workspace-worktree-item"
     static let workspaceSubfolderItem = "workspace-subfolder-item"
