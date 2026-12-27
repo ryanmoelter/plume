@@ -231,6 +231,61 @@ private struct Harness {
 /// Covers the session's state machine, sink-driven streaming, input gating and teardown against a fake connection.
 @MainActor
 struct DeviceSessionTests {
+    private func view(showing session: DeviceSession) -> (DeviceSurfaceView, NSWindow) {
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 100, height: 100), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let view = DeviceSurfaceView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        window.contentView?.addSubview(view)
+        view.session = session
+        view.present(makeFrame(deviceSize: CGSize(width: 100, height: 100)))
+        return (view, window)
+    }
+
+    /// A view in a window, showing a connected device, with the mouse dragged over it and still down.
+    private func viewBeingDragged(over harness: Harness) async throws -> (DeviceSurfaceView, NSWindow) {
+        await harness.connected()
+        let (view, window) = view(showing: harness.session)
+        for (type, y) in [(NSEvent.EventType.leftMouseDown, 50.0), (.leftMouseDragged, 25)] {
+            let event = try #require(NSEvent.mouseEvent(
+                with: type, location: CGPoint(x: 50, y: y), modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            if type == .leftMouseDown { view.mouseDown(with: event) } else { view.mouseDragged(with: event) }
+        }
+        return (view, window)
+    }
+
+    @Test(arguments: [true, false])
+    func aViewThatGoesAwayMidDragLiftsTheTouchWhereItIs(detaches: Bool) async throws {
+        let harness = Harness()
+        let (view, window) = try await viewBeingDragged(over: harness)
+        defer { window.close() }
+        if detaches { view.detach() } else { view.removeFromSuperview() }
+        let phases = harness.fake.inputs.compactMap { if case .touch(let phase, let point) = $0 { (phase, point) } else { nil } }
+        #expect(phases.map(\.0) == [.down, .move, .up])
+        #expect(phases.last?.1 == phases.dropLast().last?.1)
+        #expect(phases.first?.1 != phases.last?.1)
+        view.detach()
+        #expect(harness.fake.inputs.count == 3)
+    }
+
+    @Test func aViewThatLeavesItsWindowMidScrollLiftsTheFinger() async throws {
+        let fake = FakeConnection()
+        let simulator = Simulator(udid: "S", name: "iPhone", runtime: "iOS 27.2", state: "Booted")
+        let session = DeviceSession(
+            tabID: UUID(), target: .simulator(udid: "S"), displayName: "iPhone", makeConnection: { _ in fake },
+            simulatorCatalog: { .listed(developerDirectory: "/Xcode", simulators: [simulator]) })
+        session.start()
+        await waitUntil { session.state == .connected }
+        let (view, window) = view(showing: session)
+        defer { window.close() }
+        for event in SyntheticScroll.trackpad(dx: 0, dy: -20, steps: 1).dropLast() {
+            view.scrollWheel(with: try SyntheticScroll.nsEvent(event, at: CGPoint(x: 50, y: 50), in: window, timestamp: 0))
+        }
+        view.removeFromSuperview()
+        let phases = fake.inputs.compactMap { if case .touch(let phase, _) = $0 { phase } else { nil } }
+        #expect(phases == [.down, .move, .up])
+    }
+
     @Test func newSessionWithoutAvdNeedsDevice() {
         #expect(Harness(target: nil).session.state == .needsDevice)
     }

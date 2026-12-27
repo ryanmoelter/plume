@@ -28,6 +28,21 @@ nonisolated enum SimulatorHinge {
     }
 }
 
+/// What a finished swing did, by the screens the guest shows after it.
+nonisolated enum SimulatorFoldOutcome {
+    case folded
+    /// Neither screen can tell, so the hinge does.
+    case assumed
+    /// The old screen is still lit.
+    case stuck
+
+    /// `swapped` waits for the other screen; `isLit` asks whether the one chosen after that shows anything.
+    static func after(swapped: () -> Bool, isLit: () -> Bool) -> SimulatorFoldOutcome {
+        if swapped() { return .folded }
+        return isLit() ? .stuck : .assumed
+    }
+}
+
 /// Device Hub's hinge slider event. `docs/ios-simulator.md` has its layout and how it was read.
 nonisolated enum SimulatorHingeMessage {
     private static let usagePage: UInt64 = 0xFF61
@@ -101,15 +116,13 @@ nonisolated extension SimulatorDevice {
         }
         // It can still be partly open, and only the end angle is left to set.
         if showsFolded == folded, angles.count == 1 { return try swing() }
-        let swapped = try folds.whileSwinging(udid: udid) {
+        let outcome = try folds.whileSwinging(udid: udid) {
             try swing()
-            if waitUntil(Self.swapTimeout, { $0 == folded }) { return true }
-            guard !isLit() else { return false }
-            // Neither screen can tell, so the hinge does.
-            folds.record(folded, udid: udid, boot: boot)
-            return true
+            let outcome = SimulatorFoldOutcome.after(swapped: { waitUntil(Self.swapTimeout) { $0 == folded } }, isLit: isLit)
+            if outcome == .assumed { folds.record(folded, udid: udid, boot: boot) }
+            return outcome
         }
-        guard swapped else {
+        guard outcome != .stuck else {
             throw SimulatorNativeError(
                 "\(name) didn't \(folded ? "fold" : "unfold"). Its home screen may be stuck partway: "
                     + "shut the simulator down and boot it again in Simulator or Device Hub")

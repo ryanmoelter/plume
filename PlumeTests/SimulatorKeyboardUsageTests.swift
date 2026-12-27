@@ -26,6 +26,16 @@ struct SimulatorKeyboardUsageTests {
         }
     }
 
+    @Test func capsLockShiftsOnlyAPlainLetter() {
+        let (a, z, one) = (UInt32(0x04), UInt32(0x1D), UInt32(0x1E))
+        #expect(SimulatorKeyboardUsage.capsLockShifts(a, held: []))
+        #expect(SimulatorKeyboardUsage.capsLockShifts(z, held: [a]))
+        #expect(!SimulatorKeyboardUsage.capsLockShifts(one, held: []))
+        for modifier: UInt32 in [0xE0, 0xE1, 0xE2, 0xE4, 0xE5, 0xE6] {
+            #expect(!SimulatorKeyboardUsage.capsLockShifts(a, held: [modifier]))
+        }
+    }
+
     @Test func whitespaceMapsToItsKeys() {
         #expect(SimulatorKeyboardUsage.keyStroke(for: " ")?.usage == 0x2C)
         #expect(SimulatorKeyboardUsage.keyStroke(for: "\t")?.usage == 0x2B)
@@ -86,7 +96,7 @@ struct SimulatorKeyboardUsageTests {
     @Test func typingPressesShiftAroundShiftedCharacters() {
         let a: UInt32 = 0x04
         let shift = SimulatorKeyboardUsage.leftShift
-        #expect(SimulatorKeyboardUsage.keyEvents(typing: "aA", capsLockOn: false) == [
+        #expect(SimulatorKeyboardUsage.keyEvents(typing: "aA") == [
             SimulatorKeyEvent(usage: a, phase: .down), SimulatorKeyEvent(usage: a, phase: .up),
             SimulatorKeyEvent(usage: shift, phase: .down), SimulatorKeyEvent(usage: a, phase: .down),
             SimulatorKeyEvent(usage: a, phase: .up), SimulatorKeyEvent(usage: shift, phase: .up),
@@ -94,17 +104,7 @@ struct SimulatorKeyboardUsageTests {
     }
 
     @Test func typingStopsAtTheLimit() {
-        #expect(SimulatorKeyboardUsage.keyEvents(typing: "abc", capsLockOn: false, limit: 2).map(\.usage) == [0x04, 0x04, 0x05, 0x05])
-    }
-
-    @Test func typingWithCapsLockOnTurnsItOffForTheTextAndBackOnAfter() {
-        let a: UInt32 = 0x04
-        let caps = SimulatorKeyboardUsage.capsLock
-        #expect(SimulatorKeyboardUsage.keyEvents(typing: "a", capsLockOn: true) == [
-            SimulatorKeyEvent(usage: caps, phase: .down), SimulatorKeyEvent(usage: caps, phase: .up),
-            SimulatorKeyEvent(usage: a, phase: .down), SimulatorKeyEvent(usage: a, phase: .up),
-            SimulatorKeyEvent(usage: caps, phase: .down), SimulatorKeyEvent(usage: caps, phase: .up),
-        ])
+        #expect(SimulatorKeyboardUsage.keyEvents(typing: "abc", limit: 2).map(\.usage) == [0x04, 0x04, 0x05, 0x05])
     }
 
     @Test func macLetterKeysAgreeWithTypedLetters() {

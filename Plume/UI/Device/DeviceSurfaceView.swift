@@ -11,6 +11,7 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
             guard session !== oldValue else { return }
             if let oldValue, isSink { oldValue.removeSink(self) }
             isSink = false
+            liftMouseTouch(to: oldValue)
             releaseHeldKeys(to: oldValue)
             updateSink()
         }
@@ -23,7 +24,8 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
     private var isSink = false
     private var imageSize: CGSize = .zero
     private var deviceRotation: DeviceRotation = .portrait
-    private var isTouching = false
+    /// Where the mouse holds a touch down.
+    private var mouseTouch: DevicePoint?
     /// Owns the layer's surface until the next frame replaces it.
     private var presentedFrame: DeviceFrame?
     private var wheel = WheelAccumulator()
@@ -120,7 +122,12 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         removeWindowObservers()
-        if window == nil { removeKeyUpMonitor() }
+        if window == nil {
+            // The mouse-up and the rest of a scroll go to the window this left.
+            liftMouseTouch(to: session)
+            releaseHeldKeys()
+            removeKeyUpMonitor()
+        }
         if let window {
             occlusionObserver = NotificationCenter.default.addObserver(
                 forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
@@ -205,7 +212,7 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let point = devicePoint(for: event, clamped: false)
-        isTouching = point != nil
+        mouseTouch = point
         for input in Self.mouseDownInputs(liftingScroll: liftScrollDrag(), at: point) { session?.send(input) }
     }
 
@@ -215,20 +222,25 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard isTouching, let point = devicePoint(for: event, clamped: true) else { return }
+        guard mouseTouch != nil, let point = devicePoint(for: event, clamped: true) else { return }
+        mouseTouch = point
         session?.send(.touch(.move, point))
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard isTouching else { return }
-        isTouching = false
-        guard let point = devicePoint(for: event, clamped: true) else { return }
+        if mouseTouch != nil, let point = devicePoint(for: event, clamped: true) { mouseTouch = point }
+        liftMouseTouch(to: session)
+    }
+
+    private func liftMouseTouch(to session: DeviceSession?) {
+        guard let point = mouseTouch else { return }
+        mouseTouch = nil
         session?.send(.touch(.up, point))
     }
 
     override func scrollWheel(with event: NSEvent) {
         if let session, session.isSimulator, session.simulatorForm != .watch {
-            guard !isTouching else { return }
+            guard mouseTouch == nil else { return }
             let steps = scrollDrag.handle(
                 phase: event.phase,
                 momentumPhase: event.momentumPhase,

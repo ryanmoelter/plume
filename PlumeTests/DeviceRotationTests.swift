@@ -178,7 +178,7 @@ struct SimulatorHingeTests {
         for isLit in [true, false] {
             #expect(SimulatorHinge.start(last: nil, showsFolded: true, isLit: isLit) == 0)
             #expect(SimulatorHinge.start(last: nil, showsFolded: false, isLit: isLit) == 180)
-            #expect(SimulatorHinge.start(last: 72, showsFolded: false, isLit: isLit) == 72)
+            #expect(SimulatorHinge.start(last: 120, showsFolded: false, isLit: isLit) == 120)
         }
         #expect(SimulatorHinge.start(last: 0, showsFolded: false, isLit: false) == 0)
     }
@@ -186,6 +186,12 @@ struct SimulatorHingeTests {
     @Test func aLitScreenOverrulesAnAngleAtTheOtherEnd() {
         #expect(SimulatorHinge.start(last: 0, showsFolded: false, isLit: true) == 180)
         #expect(SimulatorHinge.start(last: 180, showsFolded: true, isLit: true) == 0)
+    }
+
+    @Test func onlyALitOldScreenFailsAFold() {
+        #expect(SimulatorFoldOutcome.after(swapped: { true }, isLit: { Issue.record("asked"); return true }) == .folded)
+        #expect(SimulatorFoldOutcome.after(swapped: { false }, isLit: { false }) == .assumed)
+        #expect(SimulatorFoldOutcome.after(swapped: { false }, isLit: { true }) == .stuck)
     }
 
     @Test func theHingeMessageIsDeviceHubsSliderEvent() throws {
@@ -410,12 +416,28 @@ struct SimulatorDigitizerTests {
         #expect(xpc_dictionary_get_double(point, "y") == 0.5)
     }
 
-    @Test func aTouchEndsOnTheScreenItBeganOn() {
-        var touched = SimulatorTouchedDisplay()
-        #expect(touched.display(for: .down, shown: 1) == 1)
-        #expect(touched.display(for: .move, shown: 3) == 1)
-        #expect(touched.display(for: .up, shown: 3) == 1)
-        #expect(touched.display(for: .down, shown: 3) == 3)
+    @Test func aTouchEndsOnThePathItBeganOn() {
+        var current = SimulatorInputPath.indigo
+        var paths = SimulatorGesturePaths()
+        #expect(paths.path(for: .down) { current } == .indigo)
+        current = .guestDaemon
+        #expect(paths.path(for: .move) { current } == .indigo)
+        #expect(paths.path(for: .up) { current } == .indigo)
+        #expect(paths.path(for: .down) { current } == .guestDaemon)
+        current = .indigo
+        #expect(paths.path(for: .up) { current } == .guestDaemon)
+    }
+
+    @Test func eachKeyEndsOnThePathItBeganOn() {
+        var current = SimulatorInputPath.indigo
+        var paths = SimulatorGesturePaths()
+        let (shift, letter) = (UInt32(0xE1), UInt32(0x04))
+        #expect(paths.path(forKey: shift, .down) { current } == .indigo)
+        current = .guestDaemon
+        #expect(paths.path(forKey: letter, .down) { current } == .guestDaemon)
+        #expect(paths.path(forKey: shift, .up) { current } == .indigo)
+        #expect(paths.path(forKey: letter, .up) { current } == .guestDaemon)
+        #expect(paths.path(forKey: shift, .up) { current } == .guestDaemon)
     }
 
     @Test func aTouchKeepsItsPaceAfterWaitingForTheGuest() {
@@ -427,19 +449,13 @@ struct SimulatorDigitizerTests {
         pace.began(asked: time(2000), sent: time(2000))
         #expect(pace.due(asked: time(2080)) == time(2080))
     }
-
-    @Test func aDeviceWithOneScreenNamesNone() {
-        var touched = SimulatorTouchedDisplay()
-        #expect(touched.display(for: .down, shown: nil) == nil)
-        #expect(touched.display(for: .up, shown: nil) == nil)
-    }
 }
 
 struct SimulatorButtonTests {
     @Test(arguments: [(SimulatorButton.power, UInt64(0x30)), (.volumeUp, 0xE9), (.volumeDown, 0xEA)])
-    func aFoldablesButtonNamesItsUsage(button: SimulatorButton, usage: UInt64) throws {
+    func aButtonNamesItsUsage(button: SimulatorButton, usage: UInt64) throws {
         for (phase, state) in [(SimulatorKeyPhase.down, UInt64(1)), (.up, 2)] {
-            let message = SimulatorButtonMessage.make(button, phase)
+            let message = SimulatorUsageMessage.make(button.usage, phase)
             #expect(xpc_dictionary_get_string(message, "messageType").map { String(cString: $0) } == "IndigoButtonEvent")
             let payload = try #require(xpc_dictionary_get_value(message, "payload"))
             #expect(xpc_dictionary_get_uint64(payload, "usagePage") == 0x0C)

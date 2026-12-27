@@ -12,6 +12,7 @@ nonisolated final class SimulatorFoldMemory: @unchecked Sendable {
         let turn = NSLock()
         var shown: (isFolded: Bool, boot: Date)?
         var hinge: (degrees: Double, boot: Date)?
+        var isSwinging = false
         var observers: [UUID: @Sendable (Bool) -> Void] = [:]
     }
 
@@ -32,12 +33,17 @@ nonisolated final class SimulatorFoldMemory: @unchecked Sendable {
         withEntry(udid) { entry in entry.shown.flatMap { $0.boot == boot ? $0.isFolded : nil } }
     }
 
+    /// A screen that changed outside `whileSwinging` was folded by something other than Plume, so the
+    /// hinge is no longer where Plume left it.
     func record(_ isFolded: Bool, udid: String, boot: Date?) {
         guard let boot else { return }
-        withEntry(udid) { $0.shown = (isFolded, boot) }
+        withEntry(udid) { entry in
+            if let shown = entry.shown, shown.boot == boot, shown.isFolded != isFolded, !entry.isSwinging { entry.hinge = nil }
+            entry.shown = (isFolded, boot)
+        }
     }
 
-    /// The last angle the guest took from Plume since `boot`.
+    /// The last angle the guest took from Plume since `boot`, nil once something else folded it.
     func hinge(udid: String, boot: Date?) -> Double? {
         withEntry(udid) { entry in entry.hinge.flatMap { $0.boot == boot ? $0.degrees : nil } }
     }
@@ -67,7 +73,11 @@ nonisolated final class SimulatorFoldMemory: @unchecked Sendable {
     }
 
     private func notify(_ udid: String, isSwinging: Bool) {
-        for observer in withEntry(udid, { Array($0.observers.values) }) { observer(isSwinging) }
+        let observers = withEntry(udid) { entry in
+            entry.isSwinging = isSwinging
+            return Array(entry.observers.values)
+        }
+        for observer in observers { observer(isSwinging) }
     }
 }
 

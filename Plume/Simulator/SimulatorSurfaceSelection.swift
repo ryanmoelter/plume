@@ -40,9 +40,9 @@ nonisolated enum SimulatorSurfaceSelector {
     enum Basis {
         /// The surfaces themselves tell.
         case seen
-        /// A foldable's screens are alike, so it is `last`.
+        /// A foldable's screens don't tell, so it is `last`.
         case remembered
-        /// They are alike, with no `last` to go by.
+        /// They don't tell, with no `last` to go by.
         case guessed
     }
 
@@ -55,13 +55,14 @@ nonisolated enum SimulatorSurfaceSelector {
     ) -> Selection? {
         let live = candidates.indices.filter { candidates[$0].isLive }
         let native = live.filter { index in nativeSizes.contains { $0.isLive && candidates[index].matches($0) } }
-        if native.count > 1 {
+        let isFoldable = nativeSizes.count > 1
+        if isFoldable {
             let lit = native.filter(isLit)
             if lit.count == 1 { return Selection(index: lit[0]) }
             if let last, native.contains(last) { return Selection(index: last, basis: .remembered) }
         }
         if let smallestNative = native.min(by: { candidates[$0].area < candidates[$1].area }) {
-            return Selection(index: smallestNative, basis: native.count == 1 ? .seen : .guessed)
+            return Selection(index: smallestNative, basis: isFoldable ? .guessed : .seen)
         }
         return live.max { candidates[$0].area < candidates[$1].area }.map { Selection(index: $0) }
     }
@@ -73,14 +74,16 @@ nonisolated extension [SimulatorScreen] {
 
     var isFoldable: Bool { cover != nil }
 
-    /// Whether a device showing a surface of `size` is folded, nil for a device with one screen.
+    /// Whether a device showing a surface of `size` is folded, nil for a device with one screen and
+    /// for a surface that is none of its screens.
     func isFolded(showing size: SimulatorSurfaceSize) -> Bool? {
-        cover.map { $0.size.matches(size) }
+        guard contains(where: { $0.size.matches(size) }) else { return nil }
+        return cover.map { $0.size.matches(size) }
     }
 
     /// The surface a foldable shows when it is folded, or isn't.
     func index(in sizes: [SimulatorSurfaceSize], whenFolded isFolded: Bool) -> Int? {
-        sizes.firstIndex { size in contains { $0.size.matches(size) } && self.isFolded(showing: size) == isFolded }
+        sizes.firstIndex { self.isFolded(showing: $0) == isFolded }
     }
 
     /// How a foldable held upright shows a surface of `size`: its inner screen is mounted a quarter
