@@ -102,8 +102,30 @@ protocol AgentSession: AnyObject, Observable {
 extension AgentSession {
     /// Takes a message off the queue for the user.
     @discardableResult func removeQueuedMessage(at index: Int) -> [UserContentBlock]? {
-        removeQueuedMessage(at: index, .withdrawnByUser)
+        let queue = AgentLauncher.queue(of: self)
+        if hasExited, queue.indices.contains(index), queue[index].opensChat {
+            PendingFirstMessageStore.shared.withdraw(fromTab: tabID)
+        }
+        return removeQueuedMessage(at: index, .withdrawnByUser)
     }
+
+    /// What the user wrote that waits for a chat that couldn't start, or that
+    /// a missing chat never answered.
+    var messagesHeldByFailedStart: [[UserContentBlock]] {
+        guard hasExited, let startFailure else { return [] }
+        guard let claude = self as? HeadlessSession else {
+            return AgentLauncher.queue(of: self).compactMap(\.parts.userBlocks)
+        }
+        guard !claude.hasReportedModeAndModel else { return [] }
+        return (startFailure.remedy == .startNewChat ? claude.unansweredMessages : []) + claude.queuedUserMessages
+    }
+
+    /// What the user wrote that closing the session would lose.
+    var messagesLostByClosing: [[UserContentBlock]] {
+        (self as? HeadlessSession)?.messagesLostByClosing ?? AgentLauncher.queue(of: self).compactMap(\.parts.userBlocks)
+    }
+
+    var holdsOpeningMessage: Bool { AgentLauncher.queue(of: self).contains(where: \.opensChat) }
 
     func canEditQueuedMessage(at index: Int) -> Bool {
         queuedMessages.indices.contains(index)

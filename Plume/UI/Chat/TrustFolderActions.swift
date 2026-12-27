@@ -20,6 +20,8 @@ struct TrustFolderActions: View {
     /// user who answered the prompt in a terminal tab meanwhile.
     let onTrusted: () -> Void
     let onOpenTerminal: () -> Void
+    /// Not offered in line beside Trust This Folder, which also starts the
+    /// chat once the folder is trusted and leaves no room for a third button.
     var onRetry: (() -> Void)?
 
     @State private var isTrusting = false
@@ -77,7 +79,7 @@ struct TrustFolderActions: View {
             }
             Button("Open Terminal Tab", action: onOpenTerminal)
                 .plumeID(AccessibilityID.chatTrustOpenTerminal, invoke: onOpenTerminal)
-            if let onRetry {
+            if let onRetry, layout == .stacked || isTooBroad {
                 Button("Try Again", action: onRetry)
                     .plumeID(AccessibilityID.chatStartFailureRetry, invoke: onRetry)
             }

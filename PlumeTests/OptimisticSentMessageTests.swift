@@ -667,6 +667,7 @@ struct HeadlessSentMessageTests {
         return try #require(root["uuid"]?.stringValue)
     }
 
+    private static let started = #"{"type":"system","subtype":"init","session_id":"s1","cwd":"/tmp","tools":[],"model":"m","permissionMode":"default"}"#
     private static let missingSession = #"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["No conversation found with session ID: 1111"]}"#
 
     @Test func aResumeWithNoTranscriptKeepsWhatWasSentPastItsExit() throws {
@@ -719,6 +720,7 @@ struct HeadlessSentMessageTests {
     @Test func aMidTurnMessageThatWentBackToTheQueueIsCountedOnce() throws {
         let (session, _) = makeSession(delivery: .afterToolCall)
         session.submit(blocks: [.text("A")])
+        try handle(Self.started, in: session)
         session.submit(blocks: [.text("B")])
         #expect(session.unansweredMessages == [[.text("A")], [.text("B")]])
 
@@ -812,6 +814,7 @@ struct HeadlessSentMessageTests {
         session.submit(blocks: [.text("hello")])
         #expect(session.sentMessages.count == 1)
 
+        session.debugAnswerInitialize()
         session.debugExit(status: 1, errorLine: nil)
 
         #expect(session.sentMessages.isEmpty)
@@ -863,6 +866,7 @@ struct HeadlessSentMessageTests {
 
     @Test func anExitBeforeTheRequestPutsTheMessageBackInTheQueue() throws {
         let (session, _) = makeSession(delivery: .afterToolCall)
+        try handle(Self.started, in: session)
         try handle(Self.mainAssistant, in: session)
         session.submit(blocks: [.text("also this")])
 

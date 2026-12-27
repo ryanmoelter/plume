@@ -186,7 +186,7 @@ final class AntigravitySession: AgentSession {
         let normalizedInitial = initialBlocks.normalized
         if normalizedInitial.hasContent {
             hasUserSubmitted = true
-            queue.append(QueuedMessage(parts: [.user(normalizedInitial)]))
+            queue.append(QueuedMessage(parts: [.user(normalizedInitial)], opensChat: true))
         }
         if desiredModel == nil { desiredModel = model }
         if desiredModeID == nil { desiredModeID = modeID }
@@ -224,7 +224,7 @@ final class AntigravitySession: AgentSession {
         let normalized = blocks.normalized
         if normalized.hasContent {
             hasUserSubmitted = true
-            queue.append(QueuedMessage(parts: [.user(normalized)]))
+            queue.append(QueuedMessage(parts: [.user(normalized)], opensChat: true))
         }
         client.simulateExit(status: status, stderr: stderr)
     }
@@ -1627,7 +1627,8 @@ final class AntigravitySession: AgentSession {
                         if case .host = $0 { return false }
                         return true
                     }
-                    return remaining.isEmpty ? nil : QueuedMessage(id: message.id, parts: remaining)
+                    return remaining.isEmpty
+                        ? nil : QueuedMessage(id: message.id, parts: remaining, opensChat: message.opensChat)
                 }
             }
         }

@@ -356,8 +356,14 @@ struct ComposerSettings {
         guard provider != tab.provider else { return true }
         guard canChangeProvider else { return false }
 
-        if AgentSessionManager.shared.existingSession(for: tab.id)?.hasExited == true {
-            AgentSessionManager.shared.closeSession(for: tab.id)
+        if let session = AgentSessionManager.shared.existingSession(for: tab.id) {
+            // Before the provider changes: what the old one never answered goes
+            // back in the composer, for the user to send to the new one.
+            if session.queuedMessages.isEmpty, (session as? HeadlessSession)?.unansweredMessages.isEmpty != false {
+                AgentSessionManager.shared.closeSession(for: tab.id)
+            } else {
+                TaskStore.startNewChat(tab)
+            }
         }
         antigravityCatalogs.forget(tabID: tab.id)
         // Another provider has its own quota.

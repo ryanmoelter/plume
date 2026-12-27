@@ -520,8 +520,7 @@ final class ChildSessionCoordinator {
                 guard let self, let child, child.isSessionOpen, let task = child.task ?? self.parent(of: child)?.task else { return false }
                 let relaunched = AgentLauncher.relaunchForkWithoutCut(
                     task: task, tab: child, resumeSessionID: parentSessionID, newSessionID: newSessionID,
-                    effort: child.isEffortUserChosen ? child.effort : nil,
-                    resending: [QueuedMessage(parts: [.host(opening)])]
+                    effort: child.isEffortUserChosen ? child.effort : nil
                 ) as? HeadlessSession
                 if relaunched == nil || relaunched?.hasExited == true {
                     let reason = relaunched.map(Self.launchFailure) ?? "no session was created"
@@ -534,7 +533,7 @@ final class ChildSessionCoordinator {
                 return true
             }
         }
-        HostMessageDelivery.submit([opening], to: session)
+        HostMessageDelivery.submit([opening], to: session, opensChat: true)
         if request.presentation == .subagent { PlumeSubagentStore.shared.didLaunch(child) }
         return .success(child)
     }

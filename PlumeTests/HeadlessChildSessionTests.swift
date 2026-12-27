@@ -193,6 +193,7 @@ struct HeadlessChildSessionTests {
         let (session, _) = makeSession()
         session.submit(text: "typed")
         session.submitFromHost(blocks: [.text("wire")], display: [.text("shown")], origin: .fromParent(text: "shown"))
+        session.debugAnswerInitialize()
         session.debugExit(status: 1, errorLine: "boom")
         session.sendNow(appending: [.text("draft")])
 
@@ -340,6 +341,7 @@ struct HeadlessChildSessionTests {
         let (session, _) = makeSession()
         session.submit(text: "typed")
         session.submitFromHost(blocks: [.text("wire")], display: [.text("shown")])
+        session.debugAnswerInitialize()
         session.debugExit(status: 1, errorLine: "boom")
 
         session.sendNow(appending: [.text("draft")])
@@ -356,6 +358,7 @@ struct HeadlessChildSessionTests {
         let (session, _) = makeSession()
         session.submit(text: "typed")
         session.submitFromHost(blocks: [.text("wire")], display: [.text("shown")])
+        session.debugAnswerInitialize()
         session.debugExit(status: 1, errorLine: "boom")
 
         let (resumed, recorder) = makeSession()
@@ -418,16 +421,6 @@ struct HeadlessChildSessionTests {
         let sent = try json(try #require(recorder.lines.last))
         let uuid = try #require(sent["uuid"]?.stringValue)
         #expect(session.latestForkCut == uuid)
-    }
-
-    @Test func aResentBriefIsNotAlsoCarriedInTheQueue() {
-        let brief = QueuedMessage.Part.host(HostMessage(display: [.text("shown")], wire: [.text("wire")], origin: nil))
-        let typed = QueuedMessage.Part.user([.text("typed")])
-        let carried = AgentLauncher.carriedQueue(
-            [QueuedMessage(parts: [brief, typed]), QueuedMessage(parts: [brief])],
-            resending: [QueuedMessage(parts: [brief])]
-        )
-        #expect(carried.map(\.parts) == [[typed]])
     }
 
     @Test func aSlashCommandLeavesTheForkCut() throws {
