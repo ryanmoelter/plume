@@ -62,6 +62,8 @@ final class DeviceSession {
     static let reservationMinimumPoll: TimeInterval = 15
     static let extendMinutes = 15
     static let turnFailureDuration: Duration = .seconds(6)
+    /// Longer than a fold that works takes.
+    static let slowFoldDelay: Duration = .seconds(1.5)
 
     let tabID: UUID
     private(set) var target: DeviceTarget?
@@ -82,7 +84,13 @@ final class DeviceSession {
     private(set) var toolbarAspect: CGFloat?
     private(set) var rotation: DeviceRotation = .portrait
     @ObservationIgnored private(set) var pendingTurn: PendingTurn?
+    /// The mounting that `rotation` includes.
+    @ObservationIgnored private var frameMounting = DeviceRotation.portrait
     private(set) var turnFailure: TurnFailure?
+    /// Kept until the user dismisses it or the device reaches that posture, since it says how to recover.
+    private(set) var foldFailure: FoldFailure?
+    /// The posture a slow fold is still moving to.
+    private(set) var slowFold: DevicePosture?
     private(set) var isStreaming = false
     /// The remote device's reservation, kept after it ends so the view can still read it.
     private(set) var reservation: RemoteReservation?
@@ -91,6 +99,11 @@ final class DeviceSession {
     /// Empty for a device without a hinge.
     private(set) var postures: [DevicePosture] = []
     private(set) var posture: DevicePosture?
+    /// The latest `setPosture` until the device answers it. Frames still show the old posture meanwhile.
+    @ObservationIgnored private var pendingPosture: UUID?
+    /// Counts `setPosture` calls, so an answer to an older question is recognized.
+    @ObservationIgnored private var postureChanges = 0
+    @ObservationIgnored private var framePosture: DevicePosture?
     private(set) var remoteDetails: RemoteDeviceDetails?
     private(set) var isExtending = false
     var extendError: String?
@@ -123,6 +136,7 @@ final class DeviceSession {
     @ObservationIgnored private let simulatorCapsLock: SimulatorGuestCapsLock
     @ObservationIgnored private let idleSleep: (Duration) async -> Void
     @ObservationIgnored private let turnFailureSleep: (Duration) async -> Void
+    @ObservationIgnored private let slowFoldSleep: (Duration) async -> Void
     @ObservationIgnored private var turnFailureExpiry: Task<Void, Never>?
     @ObservationIgnored private let mdnsAvailable: @Sendable (_ adb: URL) async -> Bool
     @ObservationIgnored private var connection: DeviceConnecting?
@@ -134,6 +148,7 @@ final class DeviceSession {
     @ObservationIgnored private var idleStopTask: Task<Void, Never>?
     @ObservationIgnored private var lastFrame: DeviceFrame?
     @ObservationIgnored private var workTask: Task<Void, Never>?
+    @ObservationIgnored private var adjustments: [Adjustment: Task<Void, Never>] = [:]
     @ObservationIgnored private var started = false
     @ObservationIgnored private let remoteCLI: AndroidCLIRunning
     @ObservationIgnored private let ledger: RemoteReservationLedger
@@ -154,6 +169,7 @@ final class DeviceSession {
         makeConnection: @escaping (ResolvedDevice) -> DeviceConnecting = DeviceSession.liveConnection,
         idleSleep: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) },
         turnFailureSleep: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+        slowFoldSleep: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) },
         mdnsAvailable: @escaping @Sendable (_ adb: URL) async -> Bool = { await ADBWireless.mdnsAvailable(adb: $0) },
         remoteCLI: AndroidCLIRunning = AndroidCLI.shared,
         ledger: RemoteReservationLedger = .shared,
@@ -172,6 +188,7 @@ final class DeviceSession {
         self.makeConnection = makeConnection
         self.idleSleep = idleSleep
         self.turnFailureSleep = turnFailureSleep
+        self.slowFoldSleep = slowFoldSleep
         self.mdnsAvailable = mdnsAvailable
         self.remoteCLI = remoteCLI
         self.ledger = ledger
@@ -459,8 +476,7 @@ final class DeviceSession {
     }
 
     private func reserve(details: RemoteDeviceDetails, displayName: String?) {
-        workTask?.cancel()
-        workTask = nil
+        cancelWork()
         stopReservationMonitor()
         disconnect()
         releaseReservation()
@@ -565,8 +581,7 @@ final class DeviceSession {
     func abandonReservation(reason: String) {
         guard let reservation, !reservation.isReleased else { return }
         EmulatorLog.info("\(logPrefix) abandoning the reservation: \(reason)")
-        workTask?.cancel()
-        workTask = nil
+        cancelWork()
         stopReservationMonitor()
         disconnect()
         releaseReservation()
@@ -737,8 +752,7 @@ final class DeviceSession {
 
     /// Forgets the device so the tab shows the picker again.
     func changeDevice() {
-        workTask?.cancel()
-        workTask = nil
+        cancelWork()
         stopReservationMonitor()
         disconnect()
         releaseReservation()
@@ -756,9 +770,10 @@ final class DeviceSession {
     func shutDownEmulator() {
         guard target?.isEmulator == true, let connection else { return }
         EmulatorLog.info("\(logPrefix) shutting down the emulator")
-        workTask?.cancel()
-        workTask = nil
+        cancelWork()
+        forgetFold()
         dismissTurnFailure()
+        dismissFoldFailure()
         stopStreaming()
         self.connection = nil
         state = .notRunning
@@ -770,8 +785,7 @@ final class DeviceSession {
 
     func close() {
         EmulatorLog.info("\(logPrefix) closing the session")
-        workTask?.cancel()
-        workTask = nil
+        cancelWork()
         sinks.removeAll()
         stopReservationMonitor()
         disconnect()
@@ -787,8 +801,7 @@ final class DeviceSession {
 
     /// Like `close()`, but never waits on the connection, for app termination.
     func terminate() {
-        workTask?.cancel()
-        workTask = nil
+        cancelWork()
         sinks.removeAll()
         stopReservationMonitor()
         stopStreaming()
@@ -835,14 +848,19 @@ final class DeviceSession {
 
     func rotate(clockwise: Bool) {
         guard isConnected, let connection else { return }
-        let turn = PendingTurn(target: (pendingTurn?.target ?? rotation).rotated(clockwise: clockwise))
+        // A foldable's two screens are mounted differently, so a target counts only while its screen shows.
+        let pending = pendingTurn.flatMap { $0.framePosture == framePosture ? $0.target : nil }
+        let turn = PendingTurn(target: (pending ?? rotation).rotated(clockwise: clockwise), framePosture: framePosture)
+        let isFolding = pendingPosture != nil
+        let postureChanges = postureChanges
+        let held = turn.target.turned(by: frameMounting.inverse)
         pendingTurn = turn
         dismissTurnFailure()
-        runWork { [weak self] in
+        adjust(.rotation) { [weak self] in
             // A later click replaces this turn, and then answers for the rotation itself.
             defer { if self?.pendingTurn?.id == turn.id { self?.pendingTurn = nil } }
             do {
-                try await connection.rotate(to: turn.target)
+                try await connection.rotate(to: held)
             } catch {
                 guard let self, self.connection === connection, self.pendingTurn?.id == turn.id, !Task.isCancelled else { return }
                 EmulatorLog.error("rotating the device failed: \(error.localizedDescription)")
@@ -851,7 +869,8 @@ final class DeviceSession {
             }
             guard let self, self.connection === connection else { return }
             // Frames carry it too, but may arrive later, or not at all without a surface.
-            if self.rotatesBothWays, self.pendingTurn?.id == turn.id { self.rotation = turn.target }
+            let screenStayed = !isFolding && postureChanges == self.postureChanges && turn.framePosture == self.framePosture
+            if self.rotatesBothWays, self.pendingTurn?.id == turn.id, screenStayed { self.rotation = turn.target }
             if self.isRemote { await self.refreshAutoRotate(from: connection) }
         }
     }
@@ -876,7 +895,7 @@ final class DeviceSession {
 
     func setAutoRotate(_ enabled: Bool) {
         guard isConnected, let connection else { return }
-        runWork { [weak self] in
+        adjust(.autoRotate) { [weak self] in
             _ = await connection.setAutoRotate(enabled)
             guard let self, self.connection === connection else { return }
             await self.refreshAutoRotate(from: connection)
@@ -887,20 +906,56 @@ final class DeviceSession {
     func setPosture(_ posture: DevicePosture) {
         guard isConnected, let connection, postures.contains(posture) else { return }
         self.posture = posture
-        runWork { [weak self] in
+        let change = UUID()
+        pendingPosture = change
+        postureChanges += 1
+        slowFold = nil
+        let progress = Task { [weak self, slowFoldSleep] in
+            await slowFoldSleep(Self.slowFoldDelay)
+            guard !Task.isCancelled, let self, pendingPosture == change else { return }
+            slowFold = posture
+        }
+        adjust(.posture) { [weak self] in
+            defer {
+                progress.cancel()
+                self?.endFold(change)
+            }
             do {
                 try await connection.setPosture(posture)
+                guard let self, self.connection === connection, self.pendingPosture == change else { return }
+                self.dismissFoldFailure()
             } catch {
                 EmulatorLog.error("setting the posture failed: \(error)")
-                guard let self, self.connection === connection else { return }
+                guard let self, self.connection === connection, self.pendingPosture == change, !Task.isCancelled else { return }
+                self.foldFailure = FoldFailure(posture: posture, message: self.foldFailureMessage(error, posture: posture))
                 await self.refreshPosture(from: connection)
             }
         }
     }
 
+    private func endFold(_ change: UUID) {
+        if pendingPosture == change { forgetFold() }
+    }
+
+    private func forgetFold() {
+        pendingPosture = nil
+        if slowFold != nil { slowFold = nil }
+    }
+
+    /// An error that isn't written for the user, such as a gRPC status, is only logged.
+    private func foldFailureMessage(_ error: any Error, posture: DevicePosture) -> String {
+        (error as? any LocalizedError)?.errorDescription
+            ?? "Couldn't \(posture == .open ? "unfold" : "fold") \(displayName ?? target?.fallbackName ?? "the device")"
+    }
+
+    func dismissFoldFailure() {
+        if foldFailure != nil { foldFailure = nil }
+    }
+
     private func refreshPosture(from connection: DeviceConnecting) async {
+        let changes = postureChanges
         let value = await connection.posture()
-        guard self.connection === connection else { return }
+        guard self.connection === connection, changes == postureChanges else { return }
         posture = value
     }
 
@@ -918,6 +973,7 @@ final class DeviceSession {
             resetVideoQuality(ceiling: nil)
             toolbarAspect = nil
             dismissTurnFailure()
+            dismissFoldFailure()
         }
         self.target = target
         self.displayName = displayName
@@ -955,6 +1011,8 @@ final class DeviceSession {
                 deviceSize = info.deviceSize
                 postures = info.postures
                 pendingTurn = nil
+                framePosture = nil
+                frameMounting = .portrait
                 // Physical frames arrive already rotated; an emulator's rotation is real and outlives a reconnect.
                 switch device {
                 case .physical: rotation = .portrait
@@ -975,7 +1033,9 @@ final class DeviceSession {
     }
 
     private func disconnect() {
+        forgetFold()
         dismissTurnFailure()
+        dismissFoldFailure()
         stopStreaming()
         guard let connection else { return }
         self.connection = nil
@@ -1055,7 +1115,13 @@ final class DeviceSession {
 
     private func present(_ frame: DeviceFrame) {
         if frame.rotation != rotation { rotation = frame.rotation }
+        frameMounting = frame.mounting
         if let size = frame.deviceSize, size != deviceSize { deviceSize = size }
+        if let shown = frame.posture {
+            framePosture = shown
+            if shown != posture, pendingPosture == nil { posture = shown }
+            if shown == foldFailure?.posture { dismissFoldFailure() }
+        }
         lastFrame = frame
         for entry in sinks.values { entry.sink?.present(frame) }
         if let timing = frame.timing, videoQuality?.record(timing) != nil { videoQualityLevelChanged() }
@@ -1116,8 +1182,7 @@ final class DeviceSession {
     func pauseStreaming() {
         guard canPauseStreaming else { return }
         EmulatorLog.info("\(logPrefix) streaming turned off")
-        workTask?.cancel()
-        workTask = nil
+        cancelWork()
         disconnect()
         state = .streamingPaused
     }
@@ -1153,9 +1218,29 @@ final class DeviceSession {
         if isStreaming { isStreaming = false }
     }
 
+    /// For finding, booting and connecting, which end everything under way.
     private func runWork(_ operation: @escaping @MainActor () async -> Void) {
-        workTask?.cancel()
+        cancelWork()
         workTask = Task { await operation() }
+    }
+
+    private func cancelWork() {
+        workTask?.cancel()
+        workTask = nil
+        adjustments.values.forEach { $0.cancel() }
+        adjustments = [:]
+    }
+
+    /// A change to the connected device, which replaces only an earlier one of its own kind.
+    private func adjust(_ kind: Adjustment, _ operation: @escaping @MainActor () async -> Void) {
+        adjustments[kind]?.cancel()
+        adjustments[kind] = Task { await operation() }
+    }
+
+    private enum Adjustment {
+        case rotation
+        case autoRotate
+        case posture
     }
 }
 
@@ -1163,6 +1248,14 @@ final class DeviceSession {
 struct PendingTurn {
     let id = UUID()
     let target: DeviceRotation
+    /// The posture of the screen `target` was counted on.
+    var framePosture: DevicePosture?
+}
+
+struct FoldFailure {
+    let id = UUID()
+    let posture: DevicePosture
+    let message: String
 }
 
 /// Why the latest turn didn't happen, until it fades or the user dismisses it.

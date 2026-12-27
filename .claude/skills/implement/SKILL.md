@@ -78,7 +78,7 @@ Once the user is happy, run one more fresh reviewer over the whole diff. If iter
 
 ## 6. Land
 
-Only after the user approves. Check signatures first — `git log --format='%G? %h %s' <base>..HEAD | grep -v '^G'` must print nothing — and re-sign any offender while it is still one branch deep. Then take the first path that applies:
+Only after the user approves. First reorganize the branch into individually reviewable commits, per the Commits section of `CLAUDE.md`. The tree must not change, so earlier test and review results still stand. Then check signatures — `git log --format='%G? %h %s' <base>..HEAD | grep -v '^G'` must print nothing — and re-sign any offender while it is still one branch deep. Then take the first path that applies:
 
 1. **PR, only when the user asks for one.** Use the `open-pr` skill. The issue stays In Progress.
 2. **Release agent, if one is live.** Run `ListAgents` and look for a session named like `Release <version>`; ask if more than one could be it. Rebase onto its release branch if needed and re-test. Then `SendMessage` it a hand-off:

@@ -50,6 +50,7 @@ final class CLICommandHandler {
     var simulatorCatalog: () async -> SimulatorCatalog.Listing = { await SimulatorCatalog.list() }
 
     var rotateSimulator: (_ udid: String, _ clockwise: Bool) async throws -> DeviceRotation = SimulatorCatalog.rotate
+    var foldSimulator: (_ udid: String, _ folded: Bool) async throws -> Void = SimulatorCatalog.setFolded
     var rotateEmulator: (_ serial: String, _ clockwise: Bool) async throws -> String = { serial, clockwise in
         let running = await Task.detached { EmulatorScanner.scanAll(directories: EmulatorScanner.runningDirectories()) }.value
         guard let emulator = running.first(where: { $0.adbSerial == serial }) else {
@@ -164,6 +165,8 @@ final class CLICommandHandler {
             return await extendDevice(params)
         case .rotateDevice(let params):
             return await rotateDevice(params)
+        case .foldDevice(let params):
+            return await foldDevice(params)
         case .linkIssue(let params):
             return linkIssue(params, action: .link)
         case .unlinkIssue(let params):
@@ -467,6 +470,15 @@ final class CLICommandHandler {
             var response = CLIResponse.success
             response.orientation = orientation
             return response
+        } catch {
+            return .failure(Devices.describe(error))
+        }
+    }
+
+    private func foldDevice(_ params: CLIRequest.FoldDevice) async -> CLIResponse {
+        do {
+            try await foldSimulator(params.udid, params.folded)
+            return .success
         } catch {
             return .failure(Devices.describe(error))
         }

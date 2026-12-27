@@ -7,6 +7,7 @@ struct GeneralSettingsPane: View {
     @State private var appleIntelligenceTurnedOff = TaskTitleSummarizer.shared.isModelTurnedOff
 
     private static let taskTitlesCaption = "Uses Apple Intelligence securely on this Mac"
+    private static let imageSplitCaption = "Also applies to videos"
     private static let terminalOutputCaption = "Saved only on this Mac, without colors, for up to 30 days. Turn this off to delete saved output."
 
     var body: some View {
@@ -48,26 +49,7 @@ struct GeneralSettingsPane: View {
                 Text("Task titles")
             }
 
-            if settings.labsWebTabsEnabled {
-                Section {
-                    Picker("Open artifact links", selection: $settings.artifactLinkOpening) {
-                        ForEach(ArtifactLinkOpening.allCases) { Text($0.label).tag($0) }
-                    }
-                    .plumeID(
-                        AccessibilityID.artifactLinkOpeningPicker,
-                        value: settings.artifactLinkOpening.rawValue,
-                        setValue: { raw in
-                            guard let opening = ArtifactLinkOpening(rawValue: raw) else { return }
-                            settings.artifactLinkOpening = opening
-                        }
-                    )
-                } header: {
-                    Text("Links")
-                } footer: {
-                    Text(settings.artifactLinkOpening.commandHint)
-                        .foregroundStyle(.secondary)
-                }
-            }
+            linksSection
 
             Section {
                 Toggle(isOn: $settings.restoresTerminalOutput) {
@@ -127,6 +109,51 @@ struct GeneralSettingsPane: View {
             fullDiskAccessGranted = FullDiskAccess.isGranted
             appleIntelligenceTurnedOff = TaskTitleSummarizer.shared.isModelTurnedOff
         }
+    }
+
+    private var linksSection: some View {
+        Section {
+            if settings.labsWebTabsEnabled {
+                Picker("Open artifact links", selection: $settings.artifactLinkOpening) {
+                    ForEach(ArtifactLinkOpening.allCases) { Text($0.label).tag($0) }
+                }
+                .plumeID(
+                    AccessibilityID.artifactLinkOpeningPicker,
+                    value: settings.artifactLinkOpening.rawValue,
+                    setValue: { raw in
+                        guard let opening = ArtifactLinkOpening(rawValue: raw) else { return }
+                        settings.artifactLinkOpening = opening
+                    }
+                )
+            }
+            Toggle(isOn: $settings.opensImageLinksInSplit) {
+                Text("Open image links in a split tab")
+                Text(Self.imageSplitCaption)
+                    .plumeID(AccessibilityID.settingsImageSplitCaption, value: Self.imageSplitCaption)
+            }
+            .plumeID(
+                AccessibilityID.settingsImageSplitToggle,
+                value: settings.opensImageLinksInSplit ? "on" : "off",
+                invoke: { settings.opensImageLinksInSplit.toggle() }
+            )
+            Toggle("Open markdown links in a split tab", isOn: $settings.opensMarkdownLinksInSplit)
+                .plumeID(
+                    AccessibilityID.settingsMarkdownSplitToggle,
+                    value: settings.opensMarkdownLinksInSplit ? "on" : "off",
+                    invoke: { settings.opensMarkdownLinksInSplit.toggle() }
+                )
+        } header: {
+            Text("Links")
+        } footer: {
+            Text(linksHint)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var linksHint: String {
+        let fileHint = "Hold ⌘ while clicking a file link to reveal it in Finder instead."
+        guard settings.labsWebTabsEnabled else { return fileHint }
+        return "\(settings.artifactLinkOpening.commandHint) \(fileHint)"
     }
 
     @ViewBuilder

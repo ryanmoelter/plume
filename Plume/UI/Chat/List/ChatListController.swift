@@ -22,6 +22,8 @@ struct ChatListInputs: Equatable {
     var workStartedAt: Date?
     /// Resolves relative paths in a clicked link.
     var linkDirectory: URL?
+    /// The chat a page over it belongs to, which has no `tabID` of its own.
+    var linkTabID: UUID?
     var arrivals: Set<String> = []
     /// Arrivals that wait `ChatListMotion.indicatorHandoffDelay` first.
     var delayedArrivals: Set<String> = []
@@ -619,7 +621,7 @@ final class ChatListController: NSObject {
             }
         }
         if new.chatFontSize != old.chatFontSize || new.workStartedAt != old.workStartedAt
-            || new.linkDirectory != old.linkDirectory {
+            || new.linkDirectory != old.linkDirectory || new.linkTabID != old.linkTabID {
             stale.formUnion(hosts.keys)
         }
         if new.leadingInset != old.leadingInset {
@@ -2550,7 +2552,7 @@ final class ChatListController: NSObject {
             paneFocus: paneFocus,
             workStartedAt: inputs.workStartedAt,
             linkDirectory: inputs.linkDirectory,
-            linkTabID: inputs.tabID,
+            linkTabID: inputs.tabID ?? inputs.linkTabID,
             redoContext: redoContext,
             subagentOpener: subagentOpener,
             sessionDirectory: sessionDirectory,
@@ -2742,20 +2744,13 @@ extension ChatListDocumentView: NSMenuItemValidation {
         }
     }
 
-    @objc func openLinkedDocument(_ sender: NSMenuItem) {
-        guard let url = sender.representedObject as? URL else { return }
-        ChatLinkOpener.openDocument(url)
-    }
-
-    func selectionMenu(fileURL: URL? = nil) -> NSMenu {
+    func selectionMenu(file: ChatLinkOpener.LinkedFile? = nil) -> NSMenu {
         let menu = NSMenu()
         menu.addItem(withTitle: "Copy", action: #selector(copy(_:)), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Copy as Plain Text", action: #selector(copyAsPlainText(_:)), keyEquivalent: "").target = self
-        if let fileURL {
+        if let file {
             menu.addItem(.separator())
-            let item = menu.addItem(withTitle: "Open File", action: #selector(openLinkedDocument(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = fileURL
+            RowMenu.add(FileLinkMenu.entries(for: file), to: menu)
         }
         return menu
     }

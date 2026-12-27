@@ -75,6 +75,8 @@ enum AccessibilityID {
     static let keepAwakeLidReinstallButton = "keep-awake-lid-reinstall-button"
     static let keepAwakeThermalPicker = "keep-awake-thermal-picker"
     static let sidebarUpdateButton = "sidebar-update-button"
+    static let sidebarAgentUpdatesButton = "sidebar-agent-updates-button"
+    static let sidebarAgentUpdatesPanel = "sidebar-agent-updates-panel"
     static let sidebarSkillsOutdatedButton = "sidebar-skills-outdated-button"
 
     // MARK: Home
@@ -384,6 +386,9 @@ enum AccessibilityID {
     static let webBackInvoke = "web-back-invoke"
     static let webForwardInvoke = "web-forward-invoke"
     static let artifactLinkOpeningPicker = "artifact-link-opening-picker"
+    static let settingsImageSplitToggle = "settings-image-split-toggle"
+    static let settingsImageSplitCaption = "settings-image-split-caption"
+    static let settingsMarkdownSplitToggle = "settings-markdown-split-toggle"
     /// A VM tab's whole content; `value` is its `VMTabPhase.label`.
     static let vmTab = "vm-tab"
     static let vmSurface = "vm-surface"
@@ -425,6 +430,7 @@ enum AccessibilityID {
     static let deviceRotateLeftButton = "device-rotate-left-button"
     static let deviceRotateRightButton = "device-rotate-right-button"
     static let deviceTurnFailureNotice = "device-turn-failure-notice"
+    static let deviceFoldFailureNotice = "device-fold-failure-notice"
     static let deviceFoldPostureButton = "device-fold-posture-button"
     static let deviceVolumeDownButton = "device-volume-down-button"
     static let deviceVolumeUpButton = "device-volume-up-button"
@@ -629,6 +635,14 @@ enum AccessibilityID {
     static let sentFileImage = "sent-file-image"
     static let sentFileCard = "sent-file-card"
     static let sentFileReveal = "sent-file-reveal"
+    static let sentFileOpenItem = "sent-file-open-menu-item"
+    static let sentFileRevealItem = "sent-file-reveal-menu-item"
+    static let sentFileCopyPathItem = "sent-file-copy-path-menu-item"
+    static let fileLinkOpenItem = "file-link-open-menu-item"
+    static let fileLinkRevealItem = "file-link-reveal-menu-item"
+    static let fileLinkCopyItem = "file-link-copy-menu-item"
+    static let markdownMediaOpenItem = "markdown-media-open-menu-item"
+    static let markdownMediaRevealItem = "markdown-media-reveal-menu-item"
 
     // MARK: Subagents
 

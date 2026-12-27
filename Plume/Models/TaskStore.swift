@@ -688,16 +688,25 @@ enum TaskStore {
 
     /// The task's file tab for `path`, wherever it is, or a new one in
     /// `pane` (the selected tab's pane when nil), just past the child-session
-    /// group of the tab that pane shows. Selects it unless `selecting` is
-    /// false.
+    /// group of the tab that pane shows. A new tab given `besideTab` goes in
+    /// the pane beside it instead, as a web tab does. Selects it unless
+    /// `selecting` is false.
     @discardableResult
     static func openFileTab(
-        path: String, in task: WorkTask, pane: Int? = nil, selecting: Bool = true, context: ModelContext
+        path: String, in task: WorkTask, pane: Int? = nil, besideTab: UUID? = nil, selecting: Bool = true,
+        context: ModelContext
     ) -> TaskTab {
         let path = (path as NSString).standardizingPath
         if let existing = fileTab(path: path, in: task) {
             if selecting { selectTab(existing, in: task) }
             return existing
+        }
+        if let besideTab {
+            let previous = focusedTab(of: task)
+            let tab = addTabInOtherPane(to: task, kind: .file, besideTab: besideTab, in: context)
+            tab.markdownPath = path
+            if !selecting, let previous { selectTab(previous, in: task) }
+            return tab
         }
         let previous = shownTab(inPane: pane, of: task)
         let tab = addTab(to: task, kind: .file, pane: pane ?? previous?.paneIndex, selecting: false, in: context)
@@ -712,6 +721,17 @@ enum TaskStore {
         }
         if selecting { selectTab(tab, in: task) }
         return tab
+    }
+
+    /// `openFileTab` for a link clicked in `besideTab`. Opens nothing when
+    /// that tab isn't in `task`: the user switched tasks while the disk was
+    /// being checked.
+    @discardableResult
+    static func openLinkedFileTab(
+        path: String, in task: WorkTask, besideTab: UUID?, context: ModelContext
+    ) -> TaskTab? {
+        if let besideTab, !task.orderedLiveTabs.contains(where: { $0.id == besideTab }) { return nil }
+        return openFileTab(path: path, in: task, besideTab: besideTab, context: context)
     }
 
     /// Compares resolved paths, so a file reached through a symlink finds

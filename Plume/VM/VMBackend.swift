@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Synchronization
 import Virtualization
 
@@ -22,7 +23,8 @@ protocol VMBackend: AnyObject {
     /// The guest's address, once ssh answers and the user's console session is unlocked.
     /// `onAddress` hears each address as it's found, once the guest there has shown this VM's MAC.
     func waitUntilReady(slot: Int, onAddress: (String) -> Void) async throws -> String
-    /// False when the VM is still running after a forced stop, which keeps the clone locked.
+    /// False when the VM or its service process is still running after it was forced, which keeps
+    /// the clone locked.
     func stop(slot: Int, ip: String?) async -> Bool
     func deleteClone(slot: Int) async throws
     /// Ends every `tart` command at once, and cuts every graceful stop, running or to come, to
@@ -122,7 +124,7 @@ final class LiveVMBackend: VMBackend {
     }
 
     /// `requestStop()` doesn't shut a logged-in guest down, so the guest is asked over ssh and
-    /// `stop()` is the fallback.
+    /// `VMStopWait` forces it as the fallback.
     func stop(slot: Int, ip: String?) async -> Bool {
         let runtime = runtime(slot)
         let termination = termination
@@ -137,9 +139,8 @@ final class LiveVMBackend: VMBackend {
             if let ip, let mac = running.mac, shutdownTimeout > 0 {
                 _ = try? await VMHost.ssh(ip: ip, command: VMHost.shutdownCommand(mac: mac), timeout: .seconds(shutdownTimeout))
             }
-            await runtime.waitUntilStopped(graceEnd: graceEnd)
         }
-        return await runtime.tearDown()
+        return await runtime.stop(graceEnd: graceEnd)
     }
 
     func deleteClone(slot: Int) async throws {
@@ -170,22 +171,88 @@ nonisolated final class VMTermination: Sendable {
     }
 }
 
+nonisolated enum VMStopState {
+    case stopped
+    /// Still starting, or between states.
+    case notStoppable
+    /// Also what a VM reports while its service tears down a guest that has already powered off.
+    case stoppable
+}
+
+/// What `VMStopWait` asks of a VM, so its decisions run against a fake in tests.
+nonisolated protocol StoppableVM: Sendable {
+    var clone: String { get }
+    func stopState() async -> VMStopState
+    /// Whether the process running the VM is alive. It can outlive a `.stopped` state, and may
+    /// hold the clone's disk until it exits.
+    func serviceIsRunning() async -> Bool
+    func endService() async -> VMHost.ServiceEnd
+}
+
+/// Waits for a VM to stop and its service process to exit until `graceEnd`, then forces it, for
+/// about `deadline` in all. A VM that can't be stopped yet, such as one still starting, is waited
+/// on until it can.
+///
+/// Forcing never calls `VZVirtualMachine.stop()`: when the guest powers off just before the call,
+/// Virtualization traps on the reply and takes Plume down, and nothing public tells that VM from a
+/// running one. `docs/vm-testing.md` has the evidence.
+nonisolated struct VMStopWait {
+    var deadline: Duration = .seconds(60)
+    var pollInterval: Duration = .milliseconds(500)
+
+    /// Returns whether the VM stopped and its service exited.
+    func run(_ vm: some StoppableVM, graceEnd: @Sendable () -> Date) async -> Bool {
+        let end = ContinuousClock.now + deadline
+        var lastServiceEnd: VMHost.ServiceEnd?
+        while true {
+            let state = await vm.stopState()
+            if state == .stopped, await !vm.serviceIsRunning() { return true }
+            if ContinuousClock.now >= end { return false }
+            if state != .notStoppable, Date() >= graceEnd() {
+                let serviceEnd = await vm.endService()
+                if serviceEnd != lastServiceEnd { log(serviceEnd, clone: vm.clone) }
+                lastServiceEnd = serviceEnd
+            }
+            try? await Task.sleep(for: pollInterval)
+        }
+    }
+
+    private func log(_ serviceEnd: VMHost.ServiceEnd, clone: String) {
+        switch serviceEnd {
+        case .killed:
+            Log.vm.notice("Killed the service process of \(clone, privacy: .public)")
+        case .notFound:
+            Log.vm.error("Found no service process to kill for \(clone, privacy: .public)")
+        case .failed(let errno):
+            Log.vm.error("Couldn't kill the service process of \(clone, privacy: .public): \(String(cString: strerror(errno)), privacy: .public)")
+        }
+    }
+}
+
 /// One slot's VM. Every stored property is touched only on `queue`.
-nonisolated final class VMRuntime: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
+nonisolated final class VMRuntime: NSObject, VZVirtualMachineDelegate, StoppableVM, @unchecked Sendable {
     let slot: Int
     let clone: String
+    let cloneDirectory: URL
+    let serviceExecutable: String
     let queue: DispatchQueue
     var onGuestStop: (@Sendable (_ slot: Int, _ generation: UInt64, _ reason: String?) -> Void)?
 
     var lock: VMCloneLock?
     var machine: VZVirtualMachine?
+    /// The process running `machine`, and the only one Plume may kill. Recorded once the VM has
+    /// started: Virtualization refuses a disk another VM has open, so the process holding the
+    /// clone then is this VM's. A later search could find another app's.
+    var service: VMCloneLock.Holder?
     var macAddress: String?
     var generation: UInt64 = 0
     var isStopping = false
 
-    init(slot: Int, clone: String) {
+    init(slot: Int, clone: String, cloneDirectory: URL? = nil, serviceExecutable: String = VMHost.serviceExecutable) {
         self.slot = slot
         self.clone = clone
+        self.cloneDirectory = cloneDirectory ?? VMHost.vmDirectory(clone)
+        self.serviceExecutable = serviceExecutable
         queue = DispatchQueue(label: "com.ryanmoelter.Plume.vm\(slot)", qos: .userInitiated)
     }
 
@@ -195,7 +262,42 @@ nonisolated final class VMRuntime: NSObject, VZVirtualMachineDelegate, @unchecke
         }
     }
 
-    func start(generation: UInt64, worktree: String?) async throws -> VMDisplay? {
+    /// `serviceWait` covers a crashed Plume's service, which takes about 3 seconds to exit.
+    func start(generation: UInt64, worktree: String?, serviceWait: Duration = .seconds(5)) async throws -> VMDisplay? {
+        guard try await services(within: serviceWait, until: \.isEmpty).isEmpty else {
+            throw VMHost.Failure(message: "another app is running \(clone)")
+        }
+        let display = try await startMachine(generation: generation, worktree: worktree)
+        await recordService()
+        return display
+    }
+
+    /// Another app's VM can hold the disk for a moment before Virtualization refuses it, so this
+    /// waits until one process is left, and records none if several stay.
+    func recordService(wait: Duration = .seconds(5)) async {
+        let found = (try? await services(within: wait) { $0.count == 1 }) ?? []
+        guard found.count == 1 else {
+            Log.vm.error("Found \(found.count) service processes for \(self.clone, privacy: .public), so it can't be forced to stop")
+            return
+        }
+        try? await perform { $0.service = found[0] }
+    }
+
+    /// The processes running a VM from this clone, once they satisfy `condition` or `wait` ends.
+    private func services(
+        within wait: Duration, until condition: ([VMCloneLock.Holder]) -> Bool
+    ) async throws -> [VMCloneLock.Holder] {
+        let end = ContinuousClock.now + wait
+        while true {
+            let found = await Task.detached(priority: .userInitiated) { [cloneDirectory, serviceExecutable] in
+                VMHost.service(cloneDirectory: cloneDirectory, named: serviceExecutable)
+            }.value
+            if condition(found) || ContinuousClock.now >= end { return found }
+            try await Task.sleep(for: .milliseconds(250))
+        }
+    }
+
+    private func startMachine(generation: UInt64, worktree: String?) async throws -> VMDisplay? {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<VMDisplay?, any Error>) in
             queue.async { [self] in
                 do {
@@ -204,12 +306,11 @@ nonisolated final class VMRuntime: NSObject, VZVirtualMachineDelegate, @unchecke
                     guard machine == nil else {
                         throw VMHost.Failure(message: "\(clone)'s previous VM hasn't stopped; quit Plume to end it")
                     }
-                    let directory = VMHost.vmDirectory(clone)
                     let share = URL(fileURLWithPath: VMPaths.share(slot), isDirectory: true)
                     try FileManager.default.createDirectory(at: share, withIntermediateDirectories: true)
                     let worktreeURL = worktree.map { URL(fileURLWithPath: $0, isDirectory: true) }
-                    let configuration = try VMImage.configuration(cloneDirectory: directory, worktree: worktreeURL, share: share)
-                    let config = try TartVMConfig.parse(Data(contentsOf: directory.appending(path: TartVMConfig.fileName)))
+                    let configuration = try VMImage.configuration(cloneDirectory: cloneDirectory, worktree: worktreeURL, share: share)
+                    let config = try TartVMConfig.parse(Data(contentsOf: cloneDirectory.appending(path: TartVMConfig.fileName)))
                     let machine = VZVirtualMachine(configuration: configuration, queue: queue)
                     machine.delegate = self
                     self.machine = machine
@@ -227,42 +328,29 @@ nonisolated final class VMRuntime: NSObject, VZVirtualMachineDelegate, @unchecke
         }
     }
 
-    static let forcedStopAttempts = 2
-    static let stopDeadline: TimeInterval = 60
-
-    /// Waits for the guest to stop until `graceEnd`, then forces it, trying twice. A VM that can't
-    /// be stopped yet, such as one still starting, is waited on until it can, for at most
-    /// `stopDeadline`; the caller's `tearDown` then reports it still running.
-    func waitUntilStopped(graceEnd: @Sendable () -> Date) async {
-        let deadline = Date().addingTimeInterval(Self.stopDeadline)
-        var forcedStops = 0
-        while Date() < deadline {
-            let status = try? await perform { runtime in
-                runtime.machine.map { (state: $0.state, canStop: $0.canStop) }
-            }
-            guard let status, status.state != .stopped, status.state != .error else { return }
-            if Date() >= graceEnd(), status.canStop {
-                guard forcedStops < Self.forcedStopAttempts else { return }
-                forcedStops += 1
-                await forceStop()
-            } else {
-                try? await Task.sleep(for: .milliseconds(500))
-            }
+    func stopState() async -> VMStopState {
+        let state = try? await perform { runtime -> VMStopState in
+            guard let machine = runtime.machine, machine.state != .stopped, machine.state != .error else { return .stopped }
+            return machine.canStop ? .stoppable : .notStoppable
         }
+        return state ?? .stopped
     }
 
-    private func forceStop() async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            queue.async { [self] in
-                guard let machine, machine.canStop else { return continuation.resume() }
-                machine.stop { _ in continuation.resume() }
-            }
-        }
+    func serviceIsRunning() async -> Bool {
+        (try? await perform { $0.service?.isRunning }) ?? false
     }
 
-    /// Frees the clone only once the VM has stopped, since the VM still holds its disk until then.
-    /// Returns whether it did.
-    func tearDown() async -> Bool {
+    func endService() async -> VMHost.ServiceEnd {
+        (try? await perform { $0.service.map(VMHost.endService) }) ?? .notFound
+    }
+
+    /// Frees the clone once the VM has stopped. Returns whether it did.
+    func stop(wait: VMStopWait = VMStopWait(), graceEnd: @Sendable () -> Date) async -> Bool {
+        guard await wait.run(self, graceEnd: graceEnd) else { return false }
+        return await tearDown()
+    }
+
+    private func tearDown() async -> Bool {
         await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             queue.async { [self] in
                 if let machine, machine.state != .stopped, machine.state != .error {
@@ -270,6 +358,7 @@ nonisolated final class VMRuntime: NSObject, VZVirtualMachineDelegate, @unchecke
                 }
                 machine?.delegate = nil
                 machine = nil
+                service = nil
                 macAddress = nil
                 lock?.release()
                 lock = nil

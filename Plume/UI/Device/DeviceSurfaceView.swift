@@ -16,7 +16,10 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
         }
     }
 
+    private static let foldFadeDuration: TimeInterval = 0.2
+
     private let contentsLayer = CALayer()
+    var reducesMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     private var isSink = false
     private var imageSize: CGSize = .zero
     private var deviceRotation: DeviceRotation = .portrait
@@ -63,10 +66,12 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
     }
 
     func present(_ frame: DeviceFrame) {
+        let foldedAway = presentedFrame.flatMap { $0.isStill && !frame.isStill && $0.posture != frame.posture ? $0 : nil }
         imageSize = frame.pixelSize
         deviceRotation = frame.rotation
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        if let foldedAway, !reducesMotion() { fadeOut(foldedAway) }
         // A simulator's frames are its live framebuffer, the same surface each time, which Core
         // Animation doesn't redraw for an unchanged `contents`.
         if let surface = frame.surface, surface === presentedFrame?.surface {
@@ -79,13 +84,35 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
         CATransaction.commit()
     }
 
-    /// Turns the layer rather than the pixels, since a simulator's framebuffer always stays portrait.
+    /// Fades `frame` out over the screen that replaces it.
+    private func fadeOut(_ frame: DeviceFrame) {
+        let fading = CALayer()
+        fading.contentsGravity = .resizeAspect
+        fading.contents = frame.layerContents
+        lay(fading, turned: frame.contentsRotation)
+        layer?.insertSublayer(fading, above: contentsLayer)
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1
+        fade.toValue = 0
+        fade.duration = Self.foldFadeDuration
+        fading.opacity = 0
+        CATransaction.begin()
+        // Holding the frame keeps its surface alive.
+        CATransaction.setCompletionBlock { withExtendedLifetime(frame) { fading.removeFromSuperlayer() } }
+        fading.add(fade, forKey: "fold")
+        CATransaction.commit()
+    }
+
     private func layoutContentsLayer() {
-        let rotation = presentedFrame?.contentsRotation ?? .portrait
-        contentsLayer.setAffineTransform(.identity)
-        contentsLayer.bounds = CGRect(origin: .zero, size: rotation.oriented(bounds.size))
-        contentsLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
-        contentsLayer.setAffineTransform(CGAffineTransform(rotationAngle: rotation.clockwiseAngle))
+        lay(contentsLayer, turned: presentedFrame?.contentsRotation ?? .portrait)
+    }
+
+    /// Turns the layer rather than the pixels, since a simulator's framebuffer always stays portrait.
+    private func lay(_ layer: CALayer, turned rotation: DeviceRotation) {
+        layer.setAffineTransform(.identity)
+        layer.bounds = CGRect(origin: .zero, size: rotation.oriented(bounds.size))
+        layer.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        layer.setAffineTransform(CGAffineTransform(rotationAngle: rotation.clockwiseAngle))
     }
 
     // MARK: Visibility

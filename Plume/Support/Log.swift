@@ -13,5 +13,6 @@ nonisolated enum Log {
     static let emulator = Logger(subsystem: subsystem, category: "emulator")
     static let review = Logger(subsystem: subsystem, category: "review")
     static let search = Logger(subsystem: subsystem, category: "search")
+    static let vm = Logger(subsystem: subsystem, category: "vm")
     static let reviewSignposter = OSSignposter(subsystem: subsystem, category: "review")
 }

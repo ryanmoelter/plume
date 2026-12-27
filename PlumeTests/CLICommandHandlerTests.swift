@@ -514,6 +514,21 @@ struct CLICommandHandlerTests {
         #expect(turned == ["PHONE false", "emulator-5554 true"])
     }
 
+    // MARK: devices.fold
+
+    @Test func foldingReachesTheSimulator() async {
+        let handler = CLICommandHandler()
+        var folds: [String] = []
+        handler.foldSimulator = { udid, folded in
+            folds.append("\(udid) \(folded)")
+            if !folded { throw DeviceConnectionError(message: "it didn't unfold") }
+        }
+
+        #expect(await handler.handle(.foldDevice(.init(udid: "DUO", folded: true))).ok)
+        #expect(await handler.handle(.foldDevice(.init(udid: "DUO", folded: false))).error == "it didn't unfold")
+        #expect(folds == ["DUO true", "DUO false"])
+    }
+
     // MARK: devices.reserve and devices.release
 
     private final class Reservations {

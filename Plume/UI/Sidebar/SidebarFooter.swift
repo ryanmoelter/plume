@@ -13,10 +13,12 @@ struct SidebarFooter: View, ThemedView {
         AgentCLIInstallation.displayedProviders(AgentCLIAvailability.shared.providers ?? [])
     }
     @State private var cliRefresh = 0
+    @State private var agentUpdatesShown = false
     @State private var keepAwakeShown = false
     @State private var coordinator = KeepAwakeCoordinator.shared
     @State private var settings = AppSettings.shared
     @State private var updates = UpdateController.shared
+    @State private var agentUpdates = AgentCLIUpdates.shared
     @State private var skills = BundledSkillsStatus.shared
 
     var body: some View {
@@ -39,6 +41,32 @@ struct SidebarFooter: View, ThemedView {
                     .help("Plume \(availableUpdate.displayVersion) is available")
                     .plumeID(AccessibilityID.sidebarUpdateButton)
                     .buttonStyle(SidebarFooterButtonStyle())
+                }
+
+                if showsAgentUpdates {
+                    let count = agentUpdates.pendingCount
+                    Button(action: showAgentUpdates) {
+                        SidebarFooterRow(
+                            icon: "arrow.down.circle",
+                            title: "Agent Updates",
+                            subtitle: agentUpdateActivity,
+                            hasMoreOptions: true,
+                            detail: count > 0 ? String(count) : nil
+                        )
+                        .transaction {
+                            $0.animation = nil
+                            $0.disablesAnimations = true
+                        }
+                    }
+                    .plumeID(
+                        AccessibilityID.sidebarAgentUpdatesButton,
+                        value: String(count),
+                        invoke: showAgentUpdates
+                    )
+                    .buttonStyle(SidebarFooterButtonStyle())
+                    .popover(isPresented: $agentUpdatesShown, arrowEdge: .trailing) {
+                        AgentUpdatesPanel(updates: agentUpdates)
+                    }
                 }
 
                 if skills.pendingUpdateCount > 0 {
@@ -99,9 +127,28 @@ struct SidebarFooter: View, ThemedView {
         .task(id: cliRefresh) {
             await AgentCLIAvailability.shared.refresh()
         }
+        .task { agentUpdates.start() }
+        .onChange(of: showsAgentUpdates) { _, isShown in
+            if !isShown { agentUpdatesShown = false }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             cliRefresh += 1
         }
+    }
+
+    private var agentUpdateActivity: String? {
+        let states = agentUpdates.states.values
+        if states.contains(where: { $0.isUpdating && !$0.needsVerification }) { return "Updating…" }
+        if states.contains(where: { $0.needsVerification && ($0.isUpdating || $0.isChecking) }) { return "Checking…" }
+        return nil
+    }
+
+    private var showsAgentUpdates: Bool {
+        agentUpdates.pendingCount > 0 || agentUpdateActivity != nil
+    }
+
+    private func showAgentUpdates() {
+        agentUpdatesShown = true
     }
 
     /// Side by side when the footer is wide enough for all installed providers,

@@ -20,6 +20,7 @@ nonisolated enum CLIRequest: Equatable, Sendable {
     case releaseDevice(ReleaseDevice)
     case extendDevice(ExtendDevice)
     case rotateDevice(RotateDevice)
+    case foldDevice(FoldDevice)
     case linkIssue(LinkIssue)
     case unlinkIssue(LinkIssue)
     case claimVM(ClaimVM)
@@ -156,6 +157,12 @@ nonisolated enum CLIRequest: Equatable, Sendable {
         var clockwise: Bool
     }
 
+    /// Folds or unfolds a booted simulator. The claimant has checked the lease. No tab need show it.
+    struct FoldDevice: Codable, Equatable, Sendable {
+        var udid: String
+        var folded: Bool
+    }
+
     /// Links `issue`, an identifier or issue URL, to a task named as `NewTab` names one, or
     /// unlinks it. The app validates `issue`.
     struct LinkIssue: Codable, Equatable, Sendable {
@@ -218,6 +225,7 @@ nonisolated extension CLIRequest: Codable {
         case releaseDevice = "devices.release"
         case extendDevice = "devices.extend"
         case rotateDevice = "devices.rotate"
+        case foldDevice = "devices.fold"
         case linkIssue = "issue.link"
         case unlinkIssue = "issue.unlink"
         case claimVM = "vms.claim"
@@ -257,6 +265,7 @@ nonisolated extension CLIRequest: Codable {
         case .releaseDevice: self = .releaseDevice(try container.decode(ReleaseDevice.self, forKey: .params))
         case .extendDevice: self = .extendDevice(try container.decode(ExtendDevice.self, forKey: .params))
         case .rotateDevice: self = .rotateDevice(try container.decode(RotateDevice.self, forKey: .params))
+        case .foldDevice: self = .foldDevice(try container.decode(FoldDevice.self, forKey: .params))
         case .linkIssue: self = .linkIssue(try container.decode(LinkIssue.self, forKey: .params))
         case .unlinkIssue: self = .unlinkIssue(try container.decode(LinkIssue.self, forKey: .params))
         case .claimVM: self = .claimVM(try container.decode(ClaimVM.self, forKey: .params))
@@ -316,6 +325,9 @@ nonisolated extension CLIRequest: Codable {
             try container.encode(params, forKey: .params)
         case .rotateDevice(let params):
             try container.encode(Command.rotateDevice, forKey: .command)
+            try container.encode(params, forKey: .params)
+        case .foldDevice(let params):
+            try container.encode(Command.foldDevice, forKey: .command)
             try container.encode(params, forKey: .params)
         case .linkIssue(let params):
             try container.encode(Command.linkIssue, forKey: .command)

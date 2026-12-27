@@ -57,6 +57,7 @@ under that root. Never cd out of it, never touch the parent repo or sibling work
 Read CLAUDE.md at your worktree root first and follow it. Your assigned Linear issues state the items; read each one, then read the code before planning.
 
 - Create a branch: `git checkout -b <prefix>/<slug>`. Commit on it, early and often.
+  Before you report, reorganize it into individually reviewable commits, per CLAUDE.md's Commits section.
 - NEVER run `git stash`. The stash ref is shared by every worktree, so a concurrent agent's pop takes your
   entry and you get theirs. Use `git worktree`-local means instead: commit a WIP, or copy files aside.
 - Verify with `xcodebuild -scheme Plume -destination 'platform=macOS' build` and
@@ -119,7 +120,7 @@ When a package merges into the release branch, move its issues to **In Review**.
 
 ### Hand-offs from implement agents
 
-An agent running the `implement` skill may send a branch once the user approves it. Another session sends it with `SendMessage`; a child session sends it as a `send_message` note. The message names the issue, branch, worktree, commits, base, signing state, changelog bullets and media folder. Merge it like a package, re-signing any unsigned commit. Then reply the same way, with `SendMessage` or `mcp__plume__send_message`, naming the merge SHA. Another session then cleans up its own worktree; a child session leaves its worktree to you. Its issue stays open until the release reaches `main`.
+An agent running the `implement` skill may send a branch once the user approves it. Another session sends it with `SendMessage`; a child session sends it as a `send_message` note. The message names the issue, branch, worktree, commits, base, signing state, changelog bullets and media folder. Merge it like a package, re-signing any unsigned commit. If its commits don't read as individually reviewable changes (the Commits section of `CLAUDE.md`), send it back to be reorganized first. Then reply the same way, with `SendMessage` or `mcp__plume__send_message`, naming the merge SHA. Another session then cleans up its own worktree; a child session leaves its worktree to you. Its issue stays open until the release reaches `main`.
 
 ### Clean up as each package lands
 

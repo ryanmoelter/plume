@@ -16,7 +16,10 @@ nonisolated enum ClaudeCLILocator {
 
     static func isAvailable(commandName: String = "claude", refresh: Bool = false) -> Bool {
         if !refresh, let cached = cache.value(for: commandName) { return cached }
-        let found = probe(commandName: commandName)
+        guard let found = probe(commandName: commandName) else {
+            // A probe failure says nothing about whether the actual launch will work.
+            return cache.value(for: commandName) ?? true
+        }
         cache.set(found, for: commandName)
         return found
     }
@@ -28,21 +31,14 @@ nonisolated enum ClaudeCLILocator {
     /// `command -v` rather than `which`: it is a shell builtin, so it answers
     /// for aliases and functions too, and needs no binary on the bare PATH
     /// the probe starts from.
-    private static func probe(commandName: String) -> Bool {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", LoginShellCommand.wrap("command -v \(shellQuoted(commandName))")]
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-            process.waitUntilExit()
-            return process.terminationStatus == 0
-        } catch {
-            // The probe itself failing says nothing about the CLI, so assume
-            // it is present and let the real launch report what happens.
-            return true
-        }
+    private static func probe(commandName: String) -> Bool? {
+        let command = LoginShellCommand.wrap("command -v \(shellQuoted(commandName))")
+        guard let result = try? ChildProcess.run(
+            executable: "/bin/sh",
+            arguments: ["-c", "\(command) >/dev/null 2>&1"],
+            timeout: .seconds(15)
+        ), !result.timedOut, result.status >= 0 else { return nil }
+        return result.status == 0
     }
 
     private final class Cache: @unchecked Sendable {

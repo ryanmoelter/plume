@@ -96,6 +96,42 @@ enum ChatLinkOpener {
         return file
     }
 
+    /// What a link's context menu can do with the file it names.
+    struct LinkedFile: Equatable {
+        let url: URL
+        /// Nil for a file Plume won't hand to another app.
+        let document: URL?
+    }
+
+    /// Checks the disk, so call it off the main actor.
+    nonisolated static func linkedFile(for url: URL, relativeTo base: URL?) -> LinkedFile? {
+        guard let file = resolvedFileURL(for: url, relativeTo: base),
+              FileManager.default.fileExists(atPath: file.path) else { return nil }
+        return LinkedFile(url: file, document: documentURL(for: file, relativeTo: nil))
+    }
+
+    /// Selects `file` in Finder, or shows its folder once the file is gone.
+    static func reveal(_ file: URL) {
+        Task.detached(priority: .userInitiated) {
+            let target = revealTarget(for: file)
+            if target == file {
+                NSWorkspace.shared.activateFileViewerSelecting([file])
+            } else {
+                // Roots a window at the folder, which never launches a bundle.
+                NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: target.path)
+            }
+        }
+    }
+
+    /// `file`, or its nearest ancestor that exists. Checks the disk.
+    nonisolated static func revealTarget(for file: URL) -> URL {
+        var target = file
+        while !FileManager.default.fileExists(atPath: target.path), target.path != "/" {
+            target.deleteLastPathComponent()
+        }
+        return target
+    }
+
     static func openDocument(_ url: URL) {
         Task.detached(priority: .userInitiated) {
             guard let file = documentURL(for: url, relativeTo: nil) else { return }
@@ -123,8 +159,9 @@ enum ChatLinkOpener {
     /// A markdown, image or video file opens as a tab of that task the same
     /// way, and any other file is revealed in Finder. With the Web tabs lab
     /// on, a claude.ai artifact follows `AppSettings.artifactLinkOpening`,
-    /// and ⌘ picks the other destination; its web tab opens beside
-    /// `besideTab`, the chat the link was clicked in.
+    /// and ⌘ picks the other destination. `besideTab` is the chat the link
+    /// was clicked in, which an artifact's web tab opens beside, and so does
+    /// a file whose kind `splitAnchor` sends there.
     @MainActor
     static func open(_ target: Target, directory: URL? = nil, allowsPlume: Bool = true, besideTab: UUID? = nil) {
         switch target {
@@ -150,7 +187,7 @@ enum ChatLinkOpener {
             }
         case .file(let url):
             let routesToPlume = allowsPlume && !NSEvent.modifierFlags.contains(.command)
-            Task.detached(priority: .userInitiated) { await show(url, asTab: routesToPlume) }
+            Task.detached(priority: .userInitiated) { await show(url, asTab: routesToPlume, besideTab: besideTab) }
         case .unopenable:
             break
         }
@@ -158,9 +195,9 @@ enum ChatLinkOpener {
 
     /// Shows a file as a tab when `asTab` and one can show it, else selects it
     /// in Finder. Never opens it with another app, so nothing in it can run.
-    nonisolated static func show(_ file: URL, asTab: Bool) async {
+    nonisolated static func show(_ file: URL, asTab: Bool, besideTab: UUID? = nil) async {
         if opensInFileTab(file, routesToPlume: asTab),
-           await MainActor.run(body: { FileTabOpening.shared.open(path: file.path) }) {
+           await openFileTab(file, fromChat: besideTab) {
             return
         }
         NSWorkspace.shared.activateFileViewerSelecting([file])
@@ -168,15 +205,15 @@ enum ChatLinkOpener {
 
     /// Opens an image the chat shows as a tab of the task on screen, or in the
     /// default image viewer when no tab can show it.
-    static func openImage(_ file: URL) {
-        openAsTab(file, commandHeld: false, otherwise: RemoteMediaOpener.openImage)
+    static func openImage(_ file: URL, besideTab: UUID? = nil) {
+        openAsTab(file, commandHeld: false, besideTab: besideTab, otherwise: RemoteMediaOpener.openImage)
     }
 
     /// Opens a file `SendUserFile` handed the user as a tab when one can show
     /// it. Otherwise, or with ⌘, an image goes to the default image viewer
     /// and anything else to its default app.
-    static func openSentFile(_ file: URL, commandHeld: Bool) {
-        openAsTab(file, commandHeld: commandHeld) { file in
+    static func openSentFile(_ file: URL, commandHeld: Bool, besideTab: UUID? = nil) {
+        openAsTab(file, commandHeld: commandHeld, besideTab: besideTab) { file in
             guard FileManager.default.fileExists(atPath: file.path) else { return }
             if FileTabContent(path: file.path) == .image {
                 RemoteMediaOpener.openImage(file)
@@ -187,13 +224,37 @@ enum ChatLinkOpener {
     }
 
     /// `otherwise` runs off the main actor.
-    private static func openAsTab(_ file: URL, commandHeld: Bool, otherwise: @escaping @Sendable (URL) -> Void) {
+    private static func openAsTab(
+        _ file: URL, commandHeld: Bool, besideTab: UUID?, otherwise: @escaping @Sendable (URL) -> Void
+    ) {
         Task.detached(priority: .userInitiated) {
             if opensInFileTab(file, routesToPlume: !commandHeld),
-               await MainActor.run(body: { FileTabOpening.shared.open(path: file.path) }) {
+               await openFileTab(file, fromChat: besideTab) {
                 return
             }
             otherwise(file)
+        }
+    }
+
+    private static func openFileTab(_ file: URL, fromChat chatTabID: UUID?) -> Bool {
+        let anchor = splitAnchor(
+            for: file,
+            chatTabID: chatTabID,
+            opensImagesInSplit: AppSettings.shared.opensImageLinksInSplit,
+            opensMarkdownInSplit: AppSettings.shared.opensMarkdownLinksInSplit
+        )
+        return FileTabOpening.shared.open(path: file.path, besideTab: anchor)
+    }
+
+    /// The tab a file's new tab opens beside: the chat it was clicked in when
+    /// its kind's setting is on, else nil.
+    nonisolated static func splitAnchor(
+        for file: URL, chatTabID: UUID?, opensImagesInSplit: Bool, opensMarkdownInSplit: Bool
+    ) -> UUID? {
+        switch FileTabContent(path: file.path) {
+        case .image, .video: opensImagesInSplit ? chatTabID : nil
+        case .markdown: opensMarkdownInSplit ? chatTabID : nil
+        case nil: nil
         }
     }
 
@@ -219,7 +280,7 @@ extension EnvironmentValues {
         set { self[ChatLinkDirectoryKey.self] = newValue }
     }
 
-    /// The chat tab a clicked link came from, which a web tab opens beside.
+    /// The chat tab a clicked link came from, which a new tab may open beside.
     var chatLinkTabID: UUID? {
         get { self[ChatLinkTabIDKey.self] }
         set { self[ChatLinkTabIDKey.self] = newValue }
@@ -233,6 +294,8 @@ extension View {
         environment(\.chatLinkDirectory, directory)
             .environment(\.chatLinkTabID, tabID)
             .environment(\.openURL, OpenURLAction { url in
+                // A control-click's mouse-up can reach a link before its menu is up.
+                if NSApp.currentEvent?.isControlClick == true { return .handled }
                 ChatLinkOpener.open(
                     ChatLinkOpener.target(for: url, relativeTo: directory), directory: directory, besideTab: tabID
                 )

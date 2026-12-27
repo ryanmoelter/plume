@@ -618,7 +618,7 @@ final class VMManager {
         stopIDs[number] = id
     }
 
-    /// Stops every VM for a quit, returning once all have stopped or a forced stop has failed.
+    /// Stops every VM for a quit, returning once each has stopped or its wait has ended.
     /// Boot steps still on the host, such as `tart clone`, end at once.
     func stopAllForTermination() async {
         backend.beginTermination(gracePeriod: Self.terminationGracePeriod)

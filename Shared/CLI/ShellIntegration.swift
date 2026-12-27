@@ -158,6 +158,8 @@ nonisolated enum ShellIntegration {
             'release:release a lease'
             'renew:extend a lease you hold'
             'rotate:turn an emulator or simulator you hold a quarter turn'
+            'fold:fold a foldable simulator you hold'
+            'unfold:unfold a foldable simulator you hold'
             'installed:record which branch is installed on a device'
             'list:show devices and their leases'
             'ls:show devices and their leases'
@@ -194,6 +196,9 @@ nonisolated enum ShellIntegration {
               ;;
             rotate)
               _arguments '--owner=[Lease owner]:owner:' '1:serial:compadd -a serials' '2:direction:(left right)'
+              ;;
+            fold|unfold)
+              _arguments '--owner=[Lease owner]:owner:' '1:udid:'
               ;;
             installed)
               _arguments '1:serial:compadd -a serials' '2:branch:'

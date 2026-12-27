@@ -344,8 +344,8 @@ private struct WebDownloadNotice: View {
                         .contentShape(.rect)
                 }
                 .buttonStyle(.borderless)
-                .help("Show in Finder")
-                .accessibilityLabel("Show in Finder")
+                .help("Reveal in Finder")
+                .accessibilityLabel("Reveal in Finder")
                     .plumeID(AccessibilityID.webDownloadShowInFinderButton, label: label, invoke: showInFinder)
             }
         }

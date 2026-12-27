@@ -78,6 +78,44 @@ nonisolated enum VMHost {
         try rewritten.write(to: file, options: .atomic)
     }
 
+    // MARK: Service
+
+    /// Virtualization runs each VM in its own process, which holds the VM's files open.
+    static let serviceExecutable = "com.apple.Virtualization.VirtualMachine"
+
+    /// The processes running a VM from `cloneDirectory`, whichever app started it. Scans every process, which takes about
+    /// half a second.
+    static func service(cloneDirectory: URL, named name: String = serviceExecutable) -> [VMCloneLock.Holder] {
+        let pids = ["disk.img", "nvram.bin"].reduce(into: Set<pid_t>()) { pids, file in
+            pids.formUnion(processes(named: name, holding: cloneDirectory.appending(path: file).path))
+        }
+        return pids.compactMap(VMCloneLock.Holder.running(pid:))
+    }
+
+    enum ServiceEnd: Equatable {
+        case killed
+        case notFound
+        case failed(errno: Int32)
+    }
+
+    /// Ends a VM as if its power were cut. Its `VZVirtualMachine` then reports `.error`.
+    static func endService(_ service: VMCloneLock.Holder) -> ServiceEnd {
+        guard service.isRunning else { return .notFound }
+        if kill(service.pid, SIGKILL) == 0 { return .killed }
+        return errno == ESRCH ? .notFound : .failed(errno: errno)
+    }
+
+    static func processes(named name: String, holding path: String) -> [pid_t] {
+        var pids = [pid_t](repeating: 0, count: 256)
+        let bytes = proc_listpidspath(UInt32(PROC_ALL_PIDS), 0, path, 0, &pids, Int32(pids.count * MemoryLayout<pid_t>.size))
+        return pids.prefix(max(0, Int(bytes)) / MemoryLayout<pid_t>.size).filter { pid in
+            var buffer = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
+            let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+            guard length > 0 else { return false }
+            return (String(decoding: buffer.prefix(Int(length)), as: UTF8.self) as NSString).lastPathComponent == name
+        }
+    }
+
     // MARK: Address
 
     static let dhcpLeasesFile = "/var/db/dhcpd_leases"
@@ -230,6 +268,9 @@ nonisolated final class VMCloneLock: @unchecked Sendable {
             else { return nil }
             self.init(pid: pid, startSeconds: seconds, startMicroseconds: microseconds)
         }
+
+        /// False once the process has exited, even if its pid has been reused.
+        var isRunning: Bool { Self.running(pid: pid) == self }
 
         /// Nil when the process doesn't exist.
         static func running(pid: pid_t) -> Holder? {

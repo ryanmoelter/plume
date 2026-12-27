@@ -1,8 +1,10 @@
 import AppKit
 import EmulatorControl
+import IOKit
 import IOSurface
 import os
 import Testing
+import XPC
 
 @testable import Plume
 
@@ -78,6 +80,127 @@ struct DeviceRotationTests {
         #expect(word(0x18) == 0x20032)
         #expect(word(0x48) == 4)
         #expect(word(0x4C) == 4)
+    }
+}
+
+/// An iPhone Duo's screens, as its `capabilities.plist` lists them.
+struct SimulatorFoldableScreenTests {
+    private let cover = SimulatorSurfaceSize(width: 1398, height: 2034)
+    private let inner = SimulatorSurfaceSize(width: 2007, height: 2853)
+    private var duo: [SimulatorScreen] { [SimulatorScreen(size: cover), SimulatorScreen(size: inner, nativeOrientation: 270)] }
+
+    @Test func theSmallerScreenIsTheFoldedOne() {
+        #expect(duo.isFoldable)
+        #expect(duo.isFolded(showing: cover) == true)
+        #expect(duo.isFolded(showing: inner) == false)
+    }
+
+    @Test func theInnerScreenIsMountedAQuarterTurnFromTheCover() {
+        #expect(duo.mounting(ofSize: cover) == .portrait)
+        #expect(duo.mounting(ofSize: inner) == .reverseLandscape)
+    }
+
+    /// An iPad lists 270 for its only screen and still draws upright.
+    @Test func aDeviceWithOneScreenNeitherFoldsNorHasAMounting() {
+        let pad = [SimulatorScreen(size: inner, nativeOrientation: 270)]
+        #expect(!pad.isFoldable)
+        #expect(pad.isFolded(showing: inner) == nil)
+        #expect(pad.mounting(ofSize: inner) == nil)
+    }
+
+    @Test func turnsAddUpAndUndo() {
+        #expect(DeviceRotation.landscape.turned(by: .landscape) == .reversePortrait)
+        #expect(DeviceRotation.landscape.turned(by: .reverseLandscape) == .portrait)
+        for rotation in DeviceRotation.allCases {
+            #expect(rotation.turned(by: .portrait) == rotation)
+            #expect(rotation.turned(by: rotation.inverse) == .portrait)
+        }
+    }
+
+    /// The Duo reports a landscape interface on its inner screen however it is held.
+    @Test func aFoldableTurnsByItsMountingAndNotItsInterface() {
+        var orientation = SimulatorDisplayOrientation()
+        orientation.mounting = .reverseLandscape
+        orientation.update(interface: .landscape)
+        #expect(orientation.rotation == .reverseLandscape)
+        orientation.update(physical: .landscape)
+        #expect(orientation.rotation == .portrait)
+        orientation.mounting = .portrait
+        #expect(orientation.rotation == .landscape)
+    }
+
+    @Test func aFrameTellsTheFoldAndTheWayTheDeviceIsHeld() throws {
+        let surface = try #require(IOSurfaceCreate([
+            kIOSurfaceWidth: 60, kIOSurfaceHeight: 80, kIOSurfaceBytesPerElement: 4, kIOSurfacePixelFormat: kCVPixelFormatType_32BGRA,
+        ] as CFDictionary))
+        for (isFolded, posture) in [(true, DevicePosture.closed), (false, .open), (nil, nil)] as [(Bool?, DevicePosture?)] {
+            let frame = SimulatorFrame(
+                surface: surface, pixelSize: CGSize(width: 60, height: 80), rotation: .portrait, interfaceRotation: .landscape,
+                mounting: .reverseLandscape, isFolded: isFolded)
+            #expect(frame.heldRotation == .landscape)
+            #expect(try #require(SimulatorDeviceConnection.deviceFrame(frame, cache: .init())).posture == posture)
+        }
+    }
+
+    @Test func aBlackScreenIsDarkUntilSomethingDraws() throws {
+        let surface = try #require(IOSurfaceCreate([
+            kIOSurfaceWidth: 64, kIOSurfaceHeight: 64, kIOSurfaceBytesPerElement: 4, kIOSurfacePixelFormat: kCVPixelFormatType_32BGRA,
+        ] as CFDictionary))
+        func fill(_ bytes: [UInt8]) {
+            IOSurfaceLock(surface, [], nil)
+            defer { IOSurfaceUnlock(surface, [], nil) }
+            let base = IOSurfaceGetBaseAddress(surface).assumingMemoryBound(to: UInt8.self)
+            for offset in 0..<IOSurfaceGetAllocSize(surface) { base[offset] = bytes[offset % 4] }
+        }
+        fill([0, 0, 0, 255])
+        #expect(!SimulatorSurfaceLight.isLit(surface))
+        fill([0, 40, 0, 255])
+        #expect(SimulatorSurfaceLight.isLit(surface))
+    }
+}
+
+struct SimulatorHingeTests {
+    @Test func aFoldSwingsInSmallStepsToTheEnd() {
+        let folding = SimulatorHinge.swing(from: SimulatorHinge.open, to: SimulatorHinge.closed)
+        let unfolding = SimulatorHinge.swing(from: SimulatorHinge.closed, to: SimulatorHinge.open)
+        #expect(folding.first == SimulatorHinge.open)
+        #expect(unfolding.first == SimulatorHinge.closed)
+        #expect(folding.last == SimulatorHinge.closed)
+        #expect(unfolding.last == SimulatorHinge.open)
+        #expect(folding == folding.sorted(by: >))
+        #expect(unfolding == unfolding.sorted())
+        #expect(zip(unfolding, unfolding.dropFirst()).allSatisfy { $1 - $0 < 10 })
+        #expect(SimulatorHinge.swing(from: 72, to: 60) == [72, 66, 60])
+        #expect(SimulatorHinge.swing(from: 0, to: 0) == [0])
+    }
+
+    @Test func aSwingStartsAtTheLastAngleTheGuestTook() {
+        for isLit in [true, false] {
+            #expect(SimulatorHinge.start(last: nil, showsFolded: true, isLit: isLit) == 0)
+            #expect(SimulatorHinge.start(last: nil, showsFolded: false, isLit: isLit) == 180)
+            #expect(SimulatorHinge.start(last: 72, showsFolded: false, isLit: isLit) == 72)
+        }
+        #expect(SimulatorHinge.start(last: 0, showsFolded: false, isLit: false) == 0)
+    }
+
+    @Test func aLitScreenOverrulesAnAngleAtTheOtherEnd() {
+        #expect(SimulatorHinge.start(last: 0, showsFolded: false, isLit: true) == 180)
+        #expect(SimulatorHinge.start(last: 180, showsFolded: true, isLit: true) == 0)
+    }
+
+    @Test func theHingeMessageIsDeviceHubsSliderEvent() throws {
+        let message = try SimulatorHingeMessage.make(degrees: 90)
+        #expect(xpc_dictionary_get_string(message, "featureIdentifier").map { String(cString: $0) } == SimulatorGuestService.vendorDefined.rawValue)
+        #expect(xpc_dictionary_get_string(message, "messageType").map { String(cString: $0) } == "IndigoVendorDefinedEvent")
+        let payload = try #require(xpc_dictionary_get_value(message, "payload"))
+        #expect(xpc_dictionary_get_uint64(payload, "usagePage") == 0xFF61)
+        #expect(xpc_dictionary_get_uint64(payload, "usage") == 0x5B)
+        var length = 0
+        let bytes = try #require(xpc_dictionary_get_data(payload, "data", &length))
+        let event = IOCFUnserializeWithSize(bytes, length, kCFAllocatorDefault, 0, nil) as? [String: Any]
+        #expect(event?["source"] as? String == "hinge-slider-control")
+        #expect(event?["type"] as? String == "range")
+        #expect(event?["value"] as? Double == 90)
     }
 }
 
@@ -269,5 +392,59 @@ struct DeviceSurfaceRotationTests {
             context.fill(CGRect(origin: origin, size: half))
         }
         return try #require(context.makeImage())
+    }
+}
+
+struct SimulatorDigitizerTests {
+    @Test(arguments: [(SimulatorTouchPhase.down, UInt64(0)), (.move, 1), (.up, 2)])
+    func aTouchNamesItsScreen(phase: SimulatorTouchPhase, eventType: UInt64) throws {
+        let message = SimulatorDigitizerMessage.make(phase, at: CGPoint(x: 0.25, y: 0.5), edge: .bottom, display: 3)
+        #expect(xpc_dictionary_get_string(message, "featureIdentifier").map { String(cString: $0) } == SimulatorGuestService.digitizer.rawValue)
+        #expect(xpc_dictionary_get_string(message, "messageType").map { String(cString: $0) } == "IndigoDigitizerEvent")
+        let payload = try #require(xpc_dictionary_get_value(message, "payload"))
+        #expect(xpc_dictionary_get_uint64(payload, "eventType") == eventType)
+        #expect(xpc_dictionary_get_uint64(payload, "edge") == 3)
+        #expect(xpc_dictionary_get_uint64(payload, "target") == 3)
+        let point = try #require(xpc_dictionary_get_value(payload, "pointOne"))
+        #expect(xpc_dictionary_get_double(point, "x") == 0.25)
+        #expect(xpc_dictionary_get_double(point, "y") == 0.5)
+    }
+
+    @Test func aTouchEndsOnTheScreenItBeganOn() {
+        var touched = SimulatorTouchedDisplay()
+        #expect(touched.display(for: .down, shown: 1) == 1)
+        #expect(touched.display(for: .move, shown: 3) == 1)
+        #expect(touched.display(for: .up, shown: 3) == 1)
+        #expect(touched.display(for: .down, shown: 3) == 3)
+    }
+
+    @Test func aTouchKeepsItsPaceAfterWaitingForTheGuest() {
+        func time(_ milliseconds: UInt64) -> DispatchTime { DispatchTime(uptimeNanoseconds: milliseconds * 1_000_000) }
+        var pace = SimulatorTouchPace()
+        pace.began(asked: time(1000), sent: time(1300))
+        #expect(pace.due(asked: time(1016)) == time(1316))
+        #expect(pace.due(asked: time(1100)) == time(1400))
+        pace.began(asked: time(2000), sent: time(2000))
+        #expect(pace.due(asked: time(2080)) == time(2080))
+    }
+
+    @Test func aDeviceWithOneScreenNamesNone() {
+        var touched = SimulatorTouchedDisplay()
+        #expect(touched.display(for: .down, shown: nil) == nil)
+        #expect(touched.display(for: .up, shown: nil) == nil)
+    }
+}
+
+struct SimulatorButtonTests {
+    @Test(arguments: [(SimulatorButton.power, UInt64(0x30)), (.volumeUp, 0xE9), (.volumeDown, 0xEA)])
+    func aFoldablesButtonNamesItsUsage(button: SimulatorButton, usage: UInt64) throws {
+        for (phase, state) in [(SimulatorKeyPhase.down, UInt64(1)), (.up, 2)] {
+            let message = SimulatorButtonMessage.make(button, phase)
+            #expect(xpc_dictionary_get_string(message, "messageType").map { String(cString: $0) } == "IndigoButtonEvent")
+            let payload = try #require(xpc_dictionary_get_value(message, "payload"))
+            #expect(xpc_dictionary_get_uint64(payload, "usagePage") == 0x0C)
+            #expect(xpc_dictionary_get_uint64(payload, "usageCode") == usage)
+            #expect(xpc_dictionary_get_uint64(payload, "state") == state)
+        }
     }
 }

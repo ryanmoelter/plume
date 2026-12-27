@@ -70,8 +70,8 @@ struct TaskDetailView: View {
             FileTabOpening.shared.suspend(owner: openingOwner)
             WebTabOpening.shared.suspend(owner: openingOwner)
         } else {
-            FileTabOpening.shared.register(owner: openingOwner) { [task, context] path in
-                TaskStore.openFileTab(path: path, in: task, context: context)
+            FileTabOpening.shared.register(owner: openingOwner) { [task, context] path, besideTab in
+                TaskStore.openLinkedFileTab(path: path, in: task, besideTab: besideTab, context: context)
             }
             WebTabOpening.shared.register(owner: openingOwner) { [task, context] url, besideTab in
                 TaskStore.openWebTab(url: url, besideTab: besideTab, in: task, context: context)

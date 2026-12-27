@@ -218,6 +218,56 @@ struct DevicesArgumentTests {
         #expect(refused.console.stderr.contains("the running Plume can't rotate a device; update it"))
     }
 
+    @Test func parsesFoldAndUnfold() throws {
+        #expect(try Devices.parse(["fold", Self.udid.lowercased()]) == .simulator(.fold(udid: Self.udid, folded: true, owner: nil)))
+        #expect(try Devices.parse(["unfold", Self.udid, "--owner=ci"]) == .simulator(.fold(udid: Self.udid, folded: false, owner: "ci")))
+        for arguments in [
+            ["fold"], ["unfold", Self.udid, Self.udid], ["fold", Self.udid, "--force"], ["fold", "vm:1"], ["fold", "emulator-5554"],
+        ] {
+            #expect(throws: Devices.UsageError.self, "\(arguments)") { try Devices.parse(arguments) }
+        }
+    }
+
+    @Test func foldingAsksTheAppForASimulatorYouHold() throws {
+        let run = try Run()
+        let socket = ["PLUME_SOCKET": "/app/cli.sock"]
+        func folds() -> [CLIRequest] {
+            run.app.sent.map(\.request).filter { if case .foldDevice = $0 { true } else { false } }
+        }
+        let duo = run.simulators.add(1, name: "iPhone Duo")
+
+        let unleased = run(["fold", duo], environment: socket)
+        #expect(unleased.code == 1)
+        #expect(unleased.console.stderr.contains("not leased; claim it first"))
+        #expect(run(["claim", "--kind=simulator", duo]).code == 0)
+        #expect(run(["fold", duo, "--owner=other"], environment: socket).code == 2)
+        #expect(folds().isEmpty)
+
+        #expect(run(["unfold", duo], environment: socket).console.stdout == "unfolded\n")
+        #expect(run(["fold", duo], environment: socket).console.stdout == "folded\n")
+        #expect(folds() == [.foldDevice(.init(udid: duo, folded: false)), .foldDevice(.init(udid: duo, folded: true))])
+
+        run.app.reply = { _ in .failure("iPhone 17 doesn't fold") }
+        let refused = run(["fold", duo], environment: socket)
+        #expect(refused.code == 1)
+        #expect(refused.console.stdout.isEmpty)
+        #expect(refused.console.stderr.contains("iPhone 17 doesn't fold"))
+    }
+
+    @Test func foldingNeedsARunningPlumeThatCanFold() throws {
+        let run = try Run()
+        let duo = run.simulators.add(1, name: "iPhone Duo")
+        #expect(run(["claim", "--kind=simulator", duo, "--owner=ci"]).code == 0)
+        let alone = run(["fold", duo, "--owner=ci"], environment: ["PLUME_TAB_ID": UUID().uuidString])
+        #expect(alone.code == 1)
+        #expect(alone.console.stderr.contains("folding needs a running Plume"))
+
+        run.app.reply = { _ in .failure("bad request: unknown command devices.fold") }
+        let older = run(["unfold", duo, "--owner=ci"], environment: ["PLUME_SOCKET": "/app/cli.sock"])
+        #expect(older.code == 1)
+        #expect(older.console.stderr.contains("the running Plume can't fold a device; update it"))
+    }
+
     @Test func listingSimulatorsNeverRunsADB() throws {
         let run = try Run()
         run.env.adbFailure = "adb is gone"

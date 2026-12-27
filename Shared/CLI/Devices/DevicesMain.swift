@@ -41,6 +41,9 @@ nonisolated enum Devices {
                   Turn a simulator or emulator you hold a quarter turn. Left is counterclockwise.
                   Prints portrait, landscape, reverse-portrait or reverse-landscape.
                   The running Plume does it; no device tab is needed.
+          fold|unfold <udid> [--owner=<label>]
+                  Fold or unfold a foldable simulator you hold, such as an iPhone Duo.
+                  Prints folded or unfolded once it shows that screen. The running Plume does it.
           installed <serial> [<branch>]
                   Record which branch's build is on the device.
           list|ls [--kind=vm|simulator] [--json]
@@ -329,6 +332,21 @@ nonisolated enum Devices {
             guard !VMPaths.isKey(serial) else { throw UsageError(message: "\(serial) is a VM, which doesn't rotate") }
             if let udid = normalizedUDID(serial) { return .simulator(.rotate(udid: udid, clockwise: clockwise, owner: owner)) }
             return .rotate(serial: serial, clockwise: clockwise, owner: owner)
+        case "fold", "unfold":
+            var serial: String?
+            var owner: String?
+            while let argument = try flags.next() {
+                switch argument {
+                case .flag("--owner", let value): owner = try ownerLabel(flags.require(value, for: "--owner"))
+                case .positional(let value): try flags.setOnce(&serial, value)
+                case .flag(let flag, _): throw UsageError(message: "unknown flag for \(name): \(flag)")
+                }
+            }
+            guard let serial else { throw UsageError(message: "\(name) takes a simulator <udid>") }
+            guard let udid = normalizedUDID(serial) else {
+                throw UsageError(message: "\(name) takes a simulator <udid>; an Android emulator folds from its device tab")
+            }
+            return .simulator(.fold(udid: udid, folded: name == "fold", owner: owner))
         case "installed":
             var positionals: [String] = []
             while let argument = try flags.next() {
@@ -602,20 +620,33 @@ nonisolated enum Devices {
 
     /// The orientation the app left the device in.
     static func rotate(_ request: CLIRequest.RotateDevice, environment: [String: String], app: any DeviceAppClient) throws -> String {
+        let response = try move(.rotateDevice(request), verb: "rotate", gerund: "rotating", environment: environment, app: app)
+        guard let orientation = response.orientation else { throw CLIFailure("Plume didn't say which way the device is held") }
+        return orientation
+    }
+
+    static func fold(_ request: CLIRequest.FoldDevice, environment: [String: String], app: any DeviceAppClient) throws {
+        _ = try move(.foldDevice(request), verb: "fold", gerund: "folding", environment: environment, app: app)
+    }
+
+    /// Asks the running app to move a device, which the tool can't do itself.
+    private static func move(
+        _ request: CLIRequest, verb: String, gerund: String, environment: [String: String], app: any DeviceAppClient
+    ) throws -> CLIResponse {
         guard let socket = CLISocket.resolvedPath(environment: environment) else {
-            throw CLIFailure("rotating needs a running Plume")
+            throw CLIFailure("\(gerund) needs a running Plume")
         }
         let response: CLIResponse
         do {
-            response = try app.send(.rotateDevice(request), to: socket)
+            response = try app.send(request, to: socket)
         } catch {
-            throw CLIFailure("rotating needs a running Plume, and none answered at \(socket): \(describe(error))")
+            throw CLIFailure("\(gerund) needs a running Plume, and none answered at \(socket): \(describe(error))")
         }
-        guard response.ok, let orientation = response.orientation else {
+        guard response.ok else {
             let error = response.error ?? "Plume refused without saying why"
-            throw CLIFailure(error.contains("unknown command") ? "the running Plume can't rotate a device; update it" : error)
+            throw CLIFailure(error.contains("unknown command") ? "the running Plume can't \(verb) a device; update it" : error)
         }
-        return orientation
+        return response
     }
 
     static func printClaim(serial: String, lease: DeviceLease, reused: Bool, json: Bool, console: any CLIConsole) throws {

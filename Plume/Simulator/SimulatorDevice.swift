@@ -61,16 +61,16 @@ nonisolated final class SimulatorDevice: @unchecked Sendable {
     /// screenshot or `simctl spawn` leave it alone. CoreSimulator updates it in a live process.
     var bootIdentity: Date? { object.simulatorValue(forKey: "lastUsedAt") as? Date }
 
-    /// Native pixel sizes of every integrated touch display of the device type, from its
-    /// `capabilities.plist`, else `mainScreenSize`. Empty when neither can be read.
-    var nativeScreenSizes: [SimulatorSurfaceSize] {
+    /// Every integrated touch display of the device type, from its `capabilities.plist`, else one of
+    /// `mainScreenSize`. Empty when neither can be read.
+    var screens: [SimulatorScreen] {
         guard let deviceType = object.simulatorValue(forKey: "deviceType") as? NSObject else { return [] }
         let bundlePath = deviceType.simulatorValue(forKey: "bundlePath") as? String
             ?? (deviceType.simulatorValue(forKey: "bundleURL") as? URL)?.path
         if let bundlePath,
            let data = try? Data(contentsOf: URL(fileURLWithPath: bundlePath).appendingPathComponent("Contents/Resources/capabilities.plist")) {
-            let sizes = SimulatorDisplaySizes.nativeSizes(fromCapabilitiesPlist: data)
-            if !sizes.isEmpty { return sizes }
+            let screens = SimulatorDisplaySizes.screens(fromCapabilitiesPlist: data)
+            if !screens.isEmpty { return screens }
         }
         let selector = NSSelectorFromString("mainScreenSize")
         guard deviceType.responds(to: selector) else { return [] }
@@ -79,7 +79,7 @@ nonisolated final class SimulatorDevice: @unchecked Sendable {
         let size = unsafeBitCast(deviceType.method(for: selector), to: GetSize.self)(deviceType, selector)
         guard size.width.isFinite, size.height.isFinite else { return [] }
         let native = SimulatorSurfaceSize(width: Int(size.width.rounded()), height: Int(size.height.rounded()))
-        return native.isLive ? [native] : []
+        return native.isLive ? [SimulatorScreen(size: native)] : []
     }
 
     /// Relaunching SpringBoard is how a press of Home reaches the guest: Xcode 26 and later drop
