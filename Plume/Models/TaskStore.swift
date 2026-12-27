@@ -1338,6 +1338,40 @@ enum TaskStore {
 
     // MARK: - Reorder
 
+    /// The order the sidebar shows `groups` and `tasks` in, with the groups
+    /// in `opened` open and the one in `folded` closed, whatever their own
+    /// state.
+    static func sidebarOrder(
+        of tasks: [WorkTask],
+        in groups: [TaskGroup],
+        opened: Set<UUID> = [],
+        folded: UUID? = nil
+    ) -> SidebarOrder {
+        let byGroup = Dictionary(grouping: tasks.sorted { $0.orderIndex < $1.orderIndex }) { $0.group?.id }
+        let sections = groups.sorted { $0.orderIndex < $1.orderIndex }.map { group in
+            SidebarOrder.Section(
+                group: group.id,
+                tasks: (byGroup[group.id] ?? []).map(\.id),
+                isOpen: folded != group.id && (group.isExpanded || opened.contains(group.id))
+            )
+        }
+        return SidebarOrder(sections: sections + [SidebarOrder.Section(group: nil, tasks: (byGroup[nil] ?? []).map(\.id))])
+    }
+
+    /// Puts `tasks` and `groups` in `order`, moving a task whose section
+    /// changed into its new group.
+    static func arrange(_ tasks: [WorkTask], in groups: [TaskGroup], as order: SidebarOrder) {
+        let tasksByID = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0) })
+        let groupsByID = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, $0) })
+        for section in order.sections {
+            let group = section.group.flatMap { groupsByID[$0] }
+            let members = section.tasks.compactMap { tasksByID[$0] }
+            for task in members where task.group?.id != group?.id { task.group = group }
+            reindex(members)
+        }
+        reindex(order.sections.compactMap { $0.group.flatMap { groupsByID[$0] } })
+    }
+
     static func move(_ tasks: [WorkTask], from offsets: IndexSet, to destination: Int) {
         var ordered = tasks.sorted { $0.orderIndex < $1.orderIndex }
         ordered.move(fromOffsets: offsets, toOffset: destination)
