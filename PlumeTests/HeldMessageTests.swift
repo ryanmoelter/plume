@@ -647,6 +647,39 @@ struct HeldMessageTests {
         }
     }
 
+    // MARK: - Switching to the terminal
+
+    @Test func switchingToTheTerminalSavesHeldMessagesInTheDraft() throws {
+        try withTab { (task, tab) throws in
+            PendingFirstMessageStore.shared.set(OptimisticFirstMessage(text: "First"), forTab: tab.id)
+            AgentLauncher.launch(
+                blocks: [.text("First"), .image(Self.image)], task: task, tab: tab, preflight: Self.missingCLI
+            )
+            try session(of: tab).submit(text: "Second")
+            DraftStore.shared.setDraft("typed since", forTab: tab.id)
+
+            AgentLauncher.saveUnsentMessages(of: tab)
+
+            #expect(DraftStore.shared.draft(forTab: tab.id) == "First\n\nSecond\n\ntyped since")
+            #expect(DraftStore.shared.attachments(forTab: tab.id) == [Self.image])
+            #expect(PendingFirstMessageStore.shared.message(forTab: tab.id) == nil)
+        }
+    }
+
+    @Test func aConversationLosesOnlyWhatItHasNotReadByClosing() throws {
+        let session = makeSession()
+        session.queuedMessageDelivery = { .afterToolCall }
+        session.submit(text: "Read")
+        #expect(session.messagesLostByClosing == [[.text("Read")]])
+        try begin(session)
+        session.submit(text: "Unread")
+        session.queuedMessageDelivery = { .endOfTurn }
+        session.submit(text: "Queued")
+        session.setEffort(.high)
+
+        #expect(session.messagesLostByClosing == [[.text("Unread")], [.text("Queued")]])
+    }
+
     // MARK: - What the chat shows
 
     private func shown(_ pending: OptimisticFirstMessage?, by session: HeadlessSession) -> [ChatMessage.Role] {

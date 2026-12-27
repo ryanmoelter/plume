@@ -340,6 +340,13 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     var queuedUserMessages: [[UserContentBlock]] {
         queue.compactMap { $0.isPlumesOwn ? nil : $0.parts.userBlocks }
     }
+    /// What the user wrote that closing the session would lose.
+    var messagesLostByClosing: [[UserContentBlock]] {
+        if startFailure?.remedy == .startNewChat { return unansweredMessages + queuedUserMessages }
+        let reading = Set(deliveringMessages.filter { $0.state != .absorbed && !$0.isStopped }.map(\.id))
+        let unread = unanswered.filter { $0.turn != nil && (!hasReportedModeAndModel || reading.contains($0.id)) }
+        return unread.compactMap(\.userBlocks) + queuedUserMessages
+    }
     /// Each line written since the last turn that succeeded. One that goes back
     /// to the queue, or is withdrawn, leaves this list.
     private var unanswered: [UnansweredLine] = []

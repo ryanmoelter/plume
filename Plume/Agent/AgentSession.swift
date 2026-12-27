@@ -120,6 +120,11 @@ extension AgentSession {
         return (startFailure.remedy == .startNewChat ? claude.unansweredMessages : []) + claude.queuedUserMessages
     }
 
+    /// What the user wrote that closing the session would lose.
+    var messagesLostByClosing: [[UserContentBlock]] {
+        (self as? HeadlessSession)?.messagesLostByClosing ?? AgentLauncher.queue(of: self).compactMap(\.parts.userBlocks)
+    }
+
     var holdsOpeningMessage: Bool { AgentLauncher.queue(of: self).contains(where: \.opensChat) }
 
     func canEditQueuedMessage(at index: Int) -> Bool {

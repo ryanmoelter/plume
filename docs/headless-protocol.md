@@ -791,7 +791,7 @@ Without `init`, nothing is saved under the session id the launch would have crea
 
 The retry launches with the tab's current model, mode and effort, the effort as `--effort`. A `/effort` command that Plume queued is dropped when the process exits, so it is never held, counted or returned as a message.
 
-Quitting moves what a failed start holds into the tab's saved draft (`AgentSessionManager.moveHeldMessagesToDrafts`), images included.
+Quitting moves what a failed start holds into the tab's saved draft (`AgentSessionManager.moveHeldMessagesToDrafts`), images included. Switching the tab to the terminal does the same with everything the session would lose (`AgentLauncher.saveUnsentMessages`). The terminal has no composer, so the draft shows once the tab switches back.
 
 ## Resuming a deleted transcript
 

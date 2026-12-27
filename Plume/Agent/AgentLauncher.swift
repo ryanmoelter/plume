@@ -93,10 +93,14 @@ enum AgentLauncher {
     /// than a fresh conversation — both transports write it, and both accept
     /// it as `--resume`, so switching transport doesn't have to switch
     /// conversation.
+    ///
+    /// What the user wrote and no transcript will hold goes into the tab's
+    /// draft, which shows once the tab is headless again.
     static func switchTransport(task: WorkTask, tab: TaskTab) {
         let newTransport = AgentTabMenu.targetTransport(switchingFrom: tab.transport)
         switch tab.transport {
         case .headless:
+            saveUnsentMessages(of: tab)
             AgentSessionManager.shared.closeSession(for: tab.id)
         case .terminal:
             SurfaceManager.shared.closeSession(for: tab.id)
@@ -112,6 +116,11 @@ enum AgentLauncher {
             }
         }
         launch(message: nil, task: task, tab: tab, resumeSessionID: tab.agentSessionID)
+    }
+
+    static func saveUnsentMessages(of tab: TaskTab) {
+        let unsent = AgentSessionManager.shared.existingSession(for: tab.id)?.messagesLostByClosing ?? []
+        if !unsent.isEmpty { returnToEmptyChat(unsent, of: tab) }
     }
 
     /// Ends the tab's process and starts a new one on the same transport,
