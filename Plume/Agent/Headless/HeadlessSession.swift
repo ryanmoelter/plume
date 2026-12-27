@@ -423,6 +423,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     @ObservationIgnored private let quotaStore: QuotaStore
     @ObservationIgnored private let usagePoller: ClaudeUsagePoller
     @ObservationIgnored private let backgroundTasks: BackgroundTaskTracker
+    @ObservationIgnored private let transcriptRetention: TranscriptRetentionModel
 
     /// `initialEffort` seeds the displayed value from the tab's last-known
     /// effort, so a resumed session's control shows it immediately instead of
@@ -436,7 +437,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         quotaStore: QuotaStore = .shared,
         usagePoller: ClaudeUsagePoller = .shared,
         backgroundTasks: BackgroundTaskTracker = .shared,
-        claudeRemoteControlDefault: ClaudeRemoteControlDefault = .shared
+        claudeRemoteControlDefault: ClaudeRemoteControlDefault = .shared,
+        transcriptRetention: TranscriptRetentionModel = .shared
     ) {
         self.tabID = tabID
         self.taskID = taskID
@@ -446,6 +448,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         self.usagePoller = usagePoller
         self.backgroundTasks = backgroundTasks
         self.claudeRemoteControlDefault = claudeRemoteControlDefault
+        self.transcriptRetention = transcriptRetention
         turnRecovery.onSchedule = { [weak self] in
             guard let self, !isWorking else { return }
             reportStatus(.monitoring)
@@ -2264,6 +2267,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         defer { onTurnFinished?(outcome) }
         isWorking = false
         if result.isError, !wasInterrupted { lastError = result.text ?? Self.unexplainedTurnFailure }
+        if !result.isError { transcriptRetention.claudeTurnFinished() }
         // Before the status, which says whether Claude will continue on its own.
         turnRecovery.turnEnded(result, wasInterrupted: wasInterrupted, rejectedLimit: quotaStore.rejectedLimit(at: Date()), error: lastError)
         keepHostMessagesToContinue(endedHostMessages)

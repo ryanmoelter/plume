@@ -108,6 +108,8 @@ enum AccessibilityID {
     static let homeComposerError = "home-composer-error"
     static let homeSkillsInstallButton = "home-skills-install-button"
     static let homeSkillsNotNowButton = "home-skills-not-now-button"
+    static let homeRetentionNotNowButton = "home-retention-not-now-button"
+    static let homeRetentionKeepButton = "home-retention-keep-button"
     static let homeComposerGroupMenu = "home-composer-group-menu"
     static let homeComposerProjectMenu = "home-composer-project-menu"
     static let homeComposerSubfolderMenu = "home-composer-subfolder-menu"

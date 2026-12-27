@@ -108,6 +108,7 @@ final class AppSettings {
         static let shortcutBindings = "shortcutBindings"
         static let hasPromptedForFullDiskAccess = "hasPromptedForFullDiskAccess"
         static let bundledSkillsPromptDismissed = "bundledSkillsPromptDismissed"
+        static let transcriptRetentionOfferDismissed = "transcriptRetentionOfferDismissed"
         static let automaticallyChecksForUpdates = "automaticallyChecksForUpdates"
         static let updateChannelRaw = "updateChannelRaw"
         static let pullRequestDestinationRaw = "pullRequestDestinationRaw"
@@ -406,6 +407,7 @@ final class AppSettings {
 
         self.hasPromptedForFullDiskAccess = defaults.bool(forKey: Key.hasPromptedForFullDiskAccess)
         self.bundledSkillsPromptDismissed = defaults.bool(forKey: Key.bundledSkillsPromptDismissed)
+        self.transcriptRetentionOfferDismissed = defaults.bool(forKey: Key.transcriptRetentionOfferDismissed)
 
         var projectsConfiguration = defaults.data(forKey: ProjectsConfiguration.userDefaultsKey)
             .flatMap { try? JSONDecoder().decode(ProjectsConfiguration.self, from: $0) }
@@ -1333,6 +1335,12 @@ final class AppSettings {
     var bundledSkillsPromptDismissed: Bool {
         didSet {
             defaults.set(bundledSkillsPromptDismissed, forKey: Key.bundledSkillsPromptDismissed)
+        }
+    }
+
+    var transcriptRetentionOfferDismissed: Bool {
+        didSet {
+            defaults.set(transcriptRetentionOfferDismissed, forKey: Key.transcriptRetentionOfferDismissed)
         }
     }
 

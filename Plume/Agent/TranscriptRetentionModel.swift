@@ -18,11 +18,13 @@ final class TranscriptRetentionModel {
     /// What the open confirmation describes. The write refuses if the file no
     /// longer matches it.
     private(set) var confirming: TranscriptRetention.Reading?
+    private(set) var hasFinishedClaudeTurn = false
 
     typealias Read = @Sendable (TranscriptRetention.Sources, [String]) -> TranscriptRetention.Reading
 
     @ObservationIgnored private let sources: TranscriptRetention.Sources
     @ObservationIgnored private let read: Read
+    @ObservationIgnored private let isOfferDismissed: () -> Bool
     /// The shell is asked once, and again only if it didn't answer.
     @ObservationIgnored private var shellAnswer: (refusal: TranscriptRetention.WriteError?, settled: Bool)?
     /// Kept so a refresh with no context still names the projects.
@@ -32,15 +34,28 @@ final class TranscriptRetentionModel {
 
     init(
         sources: TranscriptRetention.Sources = .current,
-        read: @escaping Read = { TranscriptRetention.read($0, projectFolders: $1) }
+        read: @escaping Read = { TranscriptRetention.read($0, projectFolders: $1) },
+        isOfferDismissed: @escaping () -> Bool = { AppSettings.shared.transcriptRetentionOfferDismissed }
     ) {
         self.sources = sources
         self.read = read
+        self.isOfferDismissed = isOfferDismissed
         NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { _ = Task { await self?.appActivated() } }
         }
+    }
+
+    /// Home's offer waits for a finished turn, so it never greets a launch.
+    var offersOnHome: Bool {
+        hasFinishedClaudeTurn && reading?.isUntouched == true && !isOfferDismissed()
+    }
+
+    func claudeTurnFinished() {
+        guard !hasFinishedClaudeTurn, !isOfferDismissed() else { return }
+        hasFinishedClaudeTurn = true
+        Task { await refresh() }
     }
 
     /// Drops what an earlier click reported.
@@ -136,6 +151,9 @@ final class TranscriptRetentionModel {
 /// The words for a reading, apart from the views so they can be tested.
 nonisolated enum TranscriptRetentionText {
     static let confirmationTitle = "Keep Claude Code chats for 10 years?"
+    static let offerTitle = "Keep your chats longer"
+    static let offerBody = "Claude Code deletes chats you haven't used for 30 days. After that, you can't read or continue them in Plume."
+    static let offerDeclined = "You can still do this in Settings\u{00A0}▸\u{00A0}Agents"
 
     static func offerAccepted(_ reading: TranscriptRetention.Reading) -> String {
         let kept = "Claude Code will keep chats for \(days(TranscriptRetention.longDays))"

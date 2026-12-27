@@ -393,6 +393,15 @@ struct TranscriptRetentionModelTests {
         #expect(model.error == nil)
     }
 
+    @Test(arguments: [false, true])
+    func homeOffersOnlyAfterAFinishedTurnAndAnUntouchedSetting(isDismissed: Bool) async {
+        let model = TranscriptRetentionModel(sources: sources, isOfferDismissed: { isDismissed })
+        await model.refresh()
+        #expect(!model.offersOnHome)
+        model.claudeTurnFinished()
+        #expect(model.offersOnHome == !isDismissed)
+    }
+
     @Test func aMovedConfigShowsNoValue() async {
         var moved = sources
         moved.shellConfigDirectory = { "/elsewhere" }
