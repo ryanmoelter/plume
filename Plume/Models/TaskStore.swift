@@ -1044,6 +1044,13 @@ enum TaskStore {
         return String(match.1)
     }
 
+    /// Whether `startNewChat` would delete the only copy Plume has of an
+    /// Antigravity chat's history.
+    static func newChatDeletesHistory(of tab: TaskTab) -> Bool {
+        tab.provider == .antigravity
+            && AntigravityItemStore.shared.holdsHistoryBeyondUnansweredMessages(forTab: tab.id)
+    }
+
     /// Starts over a chat that can't be reopened. The dead session is closed
     /// first, and what the agent never answered goes back into the composer.
     static func startNewChat(

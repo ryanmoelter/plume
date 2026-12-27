@@ -239,6 +239,7 @@ struct AntigravityHistoryCacheTests {
             ])
             let returned: [UserContentBlock] = survivors[1] == 0 ? [] : [.image(image(survivors[1]))]
             #expect(relaunched.unansweredMessages(forTab: tabID) == [[.text("Newest")] + returned])
+            #expect(relaunched.holdsHistoryBeyondUnansweredMessages(forTab: tabID))
         }
     }
 

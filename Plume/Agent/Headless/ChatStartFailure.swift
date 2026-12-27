@@ -202,16 +202,21 @@ nonisolated struct ChatStartFailure: Equatable {
 
     /// Says that `queue` waits for the chat to start, counting only what the
     /// user wrote if they wrote any of it. Nil for a queue that holds only
-    /// Plume's own continue.
-    @MainActor static func heldNotice(for queue: [QueuedMessage]) -> String? {
+    /// Plume's own continue. A chat that may never reopen `offersNewChat`,
+    /// which returns only what the user wrote.
+    @MainActor static func heldNotice(for queue: [QueuedMessage], offersNewChat: Bool = false) -> String? {
         let waiting = queue.filter { !$0.isPlumesOwn }
         guard !waiting.isEmpty else { return nil }
         let written = waiting.count { $0.parts.userBlocks != nil }
+        let when = offersNewChat ? "if this chat reopens" : "when this chat starts"
+        func returning(_ them: String) -> String {
+            offersNewChat ? " Start New Chat puts \(them) back in the composer." : ""
+        }
         return switch (written, waiting.count) {
-        case (1, _): "Your message hasn't been sent. It sends when this chat starts."
-        case (2..., _): "Your \(written) messages haven't been sent. They send when this chat starts."
-        case (_, 1): "A queued message is waiting. It sends when this chat starts."
-        default: "\(waiting.count) queued messages are waiting. They send when this chat starts."
+        case (1, _): "Your message hasn't been sent. It sends \(when)." + returning("it")
+        case (2..., _): "Your \(written) messages haven't been sent. They send \(when)." + returning("them")
+        case (_, 1): "A queued message is waiting. It sends \(when)."
+        default: "\(waiting.count) queued messages are waiting. They send \(when)."
         }
     }
 

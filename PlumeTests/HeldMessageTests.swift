@@ -731,6 +731,20 @@ struct HeldMessageTests {
             == "2 queued messages are waiting. They send when this chat starts.")
     }
 
+    @Test func theNoticeSaysWhatStartNewChatReturns() {
+        let mine = QueuedMessage(parts: [.user([.text("mine")])])
+        let agents = QueuedMessage(parts: [.host(HostMessage(display: [.text("a")], wire: [.text("a")], origin: nil))])
+
+        #expect(ChatStartFailure.heldNotice(for: [mine, agents], offersNewChat: true)
+            == "Your message hasn't been sent. It sends if this chat reopens. Start New Chat puts it back in the composer.")
+        #expect(ChatStartFailure.heldNotice(for: [mine, mine], offersNewChat: true)
+            == "Your 2 messages haven't been sent. They send if this chat reopens. Start New Chat puts them back in the composer.")
+        #expect(ChatStartFailure.heldNotice(for: [agents], offersNewChat: true)
+            == "A queued message is waiting. It sends if this chat reopens.")
+        #expect(ChatStartFailure.heldNotice(for: [agents, agents], offersNewChat: true)
+            == "2 queued messages are waiting. They send if this chat reopens.")
+    }
+
     @Test func takingAHeldFirstMessageBackLeavesOnlyTheFailure() throws {
         try withTab { (task, tab) throws in
             AgentLauncher.launch(blocks: [.text("Hello")], task: task, tab: tab, preflight: Self.missingCLI)

@@ -35,6 +35,7 @@ struct ChatTabView: View, ThemedView {
     @State private var planFile = MarkdownFileStore()
     @State private var planFeedbackFocused = false
     @State private var resumeSheetShown = false
+    @State private var isConfirmingNewChat = false
     /// The subagent whose transcript is open over the chat, by id — held as an
     /// id rather than the value so the overlay follows the subagent's live
     /// re-reads instead of freezing at the moment it was opened.
@@ -676,6 +677,7 @@ struct ChatTabView: View, ThemedView {
             // The tracking rides on `content` rather than on the chain below,
             // which is already at the type-checker's limit.
             content(linearLinks: linearLinks)
+                .modifier(StartNewChatConfirmation(tab: tab, isPresented: $isConfirmingNewChat))
                 .onChange(of: Set(linearLinks.filter { $0.role == .mentioned }.map(\.identifier)), initial: true) { _, mentioned in
                     LinearMentionTracker.shared.observe(mentioned: mentioned, tabID: tab.id)
                 }
@@ -2053,7 +2055,11 @@ struct ChatTabView: View, ThemedView {
     }
 
     private func startNewChat() {
-        TaskStore.startNewChat(tab)
+        if TaskStore.newChatDeletesHistory(of: tab) {
+            isConfirmingNewChat = true
+        } else {
+            TaskStore.startNewChat(tab)
+        }
     }
 
     /// Relaunches the way Reconnect does, which sends what the refused launch
@@ -2085,7 +2091,10 @@ struct ChatTabView: View, ThemedView {
 
     private var heldNotice: String? {
         guard let headlessSession, headlessSession.hasExited else { return nil }
-        return ChatStartFailure.heldNotice(for: AgentLauncher.queue(of: headlessSession))
+        return ChatStartFailure.heldNotice(
+            for: AgentLauncher.queue(of: headlessSession),
+            offersNewChat: headlessSession.startFailure?.offersNewChat == true
+        )
     }
 
     @ViewBuilder

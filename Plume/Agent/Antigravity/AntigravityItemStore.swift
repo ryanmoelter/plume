@@ -74,6 +74,14 @@ final class AntigravityItemStore {
             return (text.isEmpty ? [] : [.text(text)]) + shown.images.map { .image($0) }
         }
 
+        /// Whether the entry shows anything `unansweredBlocks` lacks.
+        var holdsMoreThanUnanswered: Bool {
+            guard let unanswered, case .user(let blocks) = kind else { return true }
+            return unanswered.text != nil || blocks.contains { block in
+                if case .image(let image) = block { image.isNotSaved } else { false }
+            }
+        }
+
         /// Without its image data, for a snapshot with no room for it. Nil
         /// when it has none.
         var withoutImageData: Entry? {
@@ -668,6 +676,17 @@ final class AntigravityItemStore {
         guard var state = tabs[tabID]?.state, state.entries[id]?.unanswered != nil else { return }
         state.entries[id]?.unanswered = nil
         commit(state, forTab: tabID, changedIDs: [id])
+    }
+
+    /// Whether forgetting `tabID` loses anything but messages Start New Chat
+    /// returns. A saved copy still being read counts, since it may.
+    func holdsHistoryBeyondUnansweredMessages(forTab tabID: UUID) -> Bool {
+        guard let tab = tabs[tabID] else { return false }
+        if tab.isRestoring { return true }
+        guard let state = tab.state else { return false }
+        return state.order.contains { id in
+            state.entries[id]?.holdsMoreThanUnanswered == true
+        }
     }
 
     func holdsMessages(forTab tabID: UUID) -> Bool {

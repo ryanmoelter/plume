@@ -1223,10 +1223,12 @@ struct AntigravityItemStoreTests {
         let relaunched = AntigravityItemStore(cache: cache)
         await relaunched.restore(tabID: tabID, sessionID: "sess")
         #expect(relaunched.unansweredMessages(forTab: tabID) == [[.text("Mine")]])
+        #expect(relaunched.holdsHistoryBeyondUnansweredMessages(forTab: tabID))
 
         let messageID = try #require(relaunched.latestItemID(forTab: tabID))
         relaunched.markMessageAnswered(tabID: tabID, id: messageID)
         #expect(relaunched.unansweredMessages(forTab: tabID).isEmpty)
+        #expect(relaunched.holdsHistoryBeyondUnansweredMessages(forTab: tabID))
     }
 
     /// Each case is what the tab holds, what the replay holds, and which
@@ -1333,5 +1335,18 @@ struct AntigravityItemStoreTests {
         #expect(store.takeMessagesMissingFromReplay(tabID: tabID).isEmpty)
         store.commitReplay(tabID: tabID)
         #expect(store.unansweredMessages(forTab: tabID) == [[.text("First\n\nSecond")]])
+    }
+
+    /// Codex and Claude keep their own history, so nothing is lost there.
+    @Test func onlyAntigravityHistoryIsDeletedByANewChat() {
+        let tab = TaskTab(kind: .agent, orderIndex: 0)
+        defer { AntigravityItemStore.shared.forget(tabID: tab.id) }
+        #expect(!TaskStore.newChatDeletesHistory(of: tab))
+        tab.provider = .antigravity
+        #expect(!TaskStore.newChatDeletesHistory(of: tab))
+        AntigravityItemStore.shared.recordUserMessage(tabID: tab.id, blocks: [.text("Saved")])
+        #expect(TaskStore.newChatDeletesHistory(of: tab))
+        tab.provider = .claudeCode
+        #expect(!TaskStore.newChatDeletesHistory(of: tab))
     }
 }

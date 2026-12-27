@@ -158,6 +158,8 @@ enum AccessibilityID {
     static let keepTranscriptsConfirmButton = "keep-transcripts-confirm-button"
     static let keepTranscriptsCancelButton = "keep-transcripts-cancel-button"
     static let chatStartNewChatButton = "chat-start-new-chat-button"
+    static let chatStartNewChatConfirm = "chat-start-new-chat-confirm"
+    static let chatStartNewChatCancel = "chat-start-new-chat-cancel"
     static let chatUnsentNotice = "chat-unsent-notice"
     static let chatHeldNotice = "chat-held-notice"
     static let settingsDefaultAntigravityModePicker = "settings-default-antigravity-mode-picker"
