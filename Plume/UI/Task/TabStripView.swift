@@ -679,7 +679,7 @@ private struct TabChip: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This discards \(AppIdentity.displayName)'s link to the previous conversation. The transcript stays on disk, but \(AppIdentity.displayName) won't be able to resume it.")
+            Text(StartFreshDialogModifier.message(for: tab.provider))
         }
         .plumeMenuItem(
             AccessibilityID.refreshConversationMenuItem,

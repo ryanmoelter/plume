@@ -4039,6 +4039,69 @@ struct AntigravitySessionTests {
             == deletion + " Anything Antigravity didn't answer goes back to the composer.")
     }
 
+    /// A session object can outlive Start Fresh, so its history must not reach
+    /// the next conversation.
+    @Test func startFreshOverADeadSessionNeverCarriesItsHistoryOver() async throws {
+        let restart = try ReopenedTab(knobs: FakeACPKnobs(), failingMethods: ["session/load"])
+        defer { restart.cleanUp() }
+        try await waitUntil { restart.session.isReady }
+        restart.session.submit(text: "Old question")
+        try await waitUntil { !restart.session.isWorking }
+        let oldID = try #require(restart.tab.agentSessionID)
+        restart.launchAgain()
+        try await waitUntil { restart.hasSettled }
+        #expect(restart.current?.hasExited == true)
+        await AntigravityItemStore.shared.flush(tabID: restart.tab.id)
+        #expect(await AntigravityHistoryCache.shared.load(tabID: restart.tab.id, sessionID: oldID) != nil)
+
+        TaskStore.startFresh(restart.tab)
+        #expect(restart.tab.agentSessionID == nil)
+        await AntigravityItemStore.shared.flush(tabID: restart.tab.id)
+        #expect(await AntigravityHistoryCache.shared.load(tabID: restart.tab.id, sessionID: oldID) == nil)
+
+        ACPClient.debugClientFactory = {
+            FakeACPBackend.makeClient(knobs: FakeACPKnobs(), seededSessions: [.init(id: oldID)])
+        }
+        AgentLauncher.relaunchHeadless(task: restart.task, tab: restart.tab)
+        try await waitUntil { restart.hasSettled }
+        #expect(restart.tab.agentSessionID != nil)
+        #expect(restart.tab.agentSessionID != oldID)
+        #expect(!restart.shows("Old question"))
+    }
+
+    /// The dialog says the saved copy is gone, while the live chat keeps going.
+    @Test func startFreshOnALiveSessionStopsSavingItsConversation() async throws {
+        let restart = try ReopenedTab(knobs: FakeACPKnobs())
+        defer { restart.cleanUp() }
+        try await waitUntil { restart.session.isReady }
+        restart.session.submit(text: "Old question")
+        try await waitUntil { !restart.session.isWorking }
+        let tabID = restart.tab.id
+        let oldID = try #require(restart.tab.agentSessionID)
+        func saved(_ id: String) async -> Bool {
+            await AntigravityItemStore.shared.flush(tabID: tabID)
+            return await AntigravityHistoryCache.shared.load(tabID: tabID, sessionID: id) != nil
+        }
+        #expect(await saved(oldID))
+
+        TaskStore.startFresh(restart.tab)
+        restart.session.submit(text: "Still talking")
+        try await waitUntil { !restart.session.isWorking }
+        #expect(restart.shows("Still talking"))
+        #expect(await !saved(oldID))
+
+        ACPClient.debugClientFactory = {
+            FakeACPBackend.makeClient(knobs: FakeACPKnobs(), seededSessions: [.init(id: oldID)])
+        }
+        restart.launchAgain()
+        try await waitUntil { restart.hasSettled }
+        let newID = try #require(restart.tab.agentSessionID)
+        #expect(newID != oldID)
+        restart.current?.submit(text: "New question")
+        try await waitUntil { restart.current?.isWorking == false }
+        #expect(await saved(newID))
+    }
+
     /// A turn answers only what it sent, so an earlier failure stays returnable.
     @Test func aTurnLeavesAnEarlierFailedMessageUnanswered() async throws {
         let (session, store) = makeSession(knobs: FakeACPKnobs())

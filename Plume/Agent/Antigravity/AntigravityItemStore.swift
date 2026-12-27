@@ -203,6 +203,7 @@ final class AntigravityItemStore {
     @ObservationIgnored private let cache: AntigravityHistoryCache?
     @ObservationIgnored private var sessionIDs: [UUID: String] = [:]
     @ObservationIgnored private var bindings: [UUID: UUID] = [:]
+    @ObservationIgnored private var tabsNotSaving: Set<UUID> = []
     @ObservationIgnored private var hydratedTabs: Set<UUID> = []
     @ObservationIgnored private var activeRestores: [UUID: (binding: UUID, task: Task<Void, Never>)] = [:]
     @ObservationIgnored private var pendingCacheOps: [UUID: CacheOp] = [:]
@@ -227,6 +228,7 @@ final class AntigravityItemStore {
 
     private func bind(tabID: UUID, sessionID: String, schedulesSave: Bool) {
         guard !sessionID.isEmpty else { return }
+        tabsNotSaving.remove(tabID)
         if sessionIDs[tabID] == sessionID {
             if schedulesSave, tabs[tabID]?.state != nil {
                 persist(tabID: tabID)
@@ -508,6 +510,7 @@ final class AntigravityItemStore {
         guard let cache,
               let sessionID = sessionIDs[tabID],
               let tab = tabs[tabID],
+              !tabsNotSaving.contains(tabID),
               !tab.isRestoring,
               tab.state != nil,
               let readSnapshot = snapshotReader(tabID: tabID, sessionID: sessionID)
@@ -788,6 +791,7 @@ final class AntigravityItemStore {
         replayStaging.removeValue(forKey: tabID)
         sessionIDs.removeValue(forKey: tabID)
         bindings.removeValue(forKey: tabID)
+        tabsNotSaving.remove(tabID)
         hydratedTabs.remove(tabID)
         activeRestores.removeValue(forKey: tabID)
         let tab = tab(for: tabID)
@@ -802,12 +806,20 @@ final class AntigravityItemStore {
         enqueueCacheOp(.remove, forTab: tabID)
     }
 
+    /// Deletes the saved copy and saves nothing more until the tab opens a
+    /// conversation again. Leaves the chat on screen alone.
+    func stopSaving(tabID: UUID) {
+        tabsNotSaving.insert(tabID)
+        enqueueCacheOp(.remove, forTab: tabID)
+    }
+
     func forget(tabID: UUID, removeCachedHistory: Bool = true) {
         contentRevisions.removeValue(forKey: tabID)
         replayStaging.removeValue(forKey: tabID)
         reportedLatestItems.removeValue(forKey: tabID)
         sessionIDs.removeValue(forKey: tabID)
         bindings.removeValue(forKey: tabID)
+        tabsNotSaving.remove(tabID)
         hydratedTabs.remove(tabID)
         activeRestores.removeValue(forKey: tabID)
         if let tab = tabs.removeValue(forKey: tabID) {

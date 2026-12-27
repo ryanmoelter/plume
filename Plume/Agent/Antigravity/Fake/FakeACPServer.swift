@@ -1444,7 +1444,7 @@ nonisolated struct FakeACPServer: Sendable {
     }
 
     private mutating func nextSessionID() -> String {
-        sessionCounter += 1
+        repeat { sessionCounter += 1 } while sessions["sess_fake_\(sessionCounter)"] != nil
         return "sess_fake_\(sessionCounter)"
     }
 

@@ -43,6 +43,17 @@ struct StartFreshTests {
         #expect(TitleStore.shared.source(forTab: tab.id) == nil)
     }
 
+    /// Only Antigravity's history has no copy outside Plume.
+    @Test func theDialogSaysWhatHappensToTheOldConversation() {
+        let name = AppIdentity.displayName
+        for provider in [AgentProviderKind.claudeCode, .codex] {
+            #expect(StartFreshDialogModifier.message(for: provider)
+                == "This discards \(name)'s link to the previous conversation. The transcript stays on disk, but \(name) won't be able to resume it.")
+        }
+        #expect(StartFreshDialogModifier.message(for: .antigravity)
+            == "This deletes \(name)'s saved copy of the previous conversation. It can't be recovered, so copy anything you need first. Antigravity may still have its own copy.")
+    }
+
     /// A fresh conversation follows the new-session setting again, whatever
     /// the old one's Remote Control was.
     @Test(arguments: [false, true])

@@ -981,6 +981,7 @@ enum TaskStore {
             .onRemoteControlIntentChanged = nil
         guard AgentSessionManager.shared.existingSession(for: tab.id) == nil else {
             tab.agentSessionID = nil
+            if tab.provider == .antigravity { AntigravityItemStore.shared.stopSaving(tabID: tab.id) }
             return
         }
         tab.agentSessionID = nil
