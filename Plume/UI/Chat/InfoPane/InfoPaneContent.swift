@@ -72,7 +72,7 @@ struct InfoPaneContent: View, ThemedView {
             if isFolderDropTargeted {
                 RoundedRectangle(cornerRadius: 8)
                     .strokeBorder(colors.selection, lineWidth: 2)
-                    .padding(-6)
+                    .padding(-Spacing.xs)
             }
         }
         .onDrop(
@@ -578,7 +578,7 @@ struct InfoPaneCollapsedIcons: View, ThemedView {
 
     var body: some View {
         let sections = facts.collapsedSections
-        HStack(spacing: 10) {
+        HStack(spacing: Spacing.xs) {
             if sections.isEmpty {
                 Image(systemName: InfoPaneLayout.symbol)
                     .emphasis(.secondary)

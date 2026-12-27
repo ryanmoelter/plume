@@ -736,7 +736,7 @@ private struct PullRequestChecksPopover: View, ThemedView {
     let entries: [CheckListEntry]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             VStack(alignment: .leading, spacing: Spacing.xxxs) {
                 Text(title)
                     .emphasis(.primary)
@@ -768,7 +768,7 @@ private struct PullRequestChecksPopover: View, ThemedView {
     private func checkLine(_ entry: CheckListEntry) -> some View {
         let glyph = CheckListContent.glyph(for: entry)
         let value = entry.isIgnored ? "\(glyph.label) ignored" : glyph.label
-        let content = HStack(spacing: 6) {
+        let content = HStack(spacing: Spacing.xs) {
             PullRequestGlyphImage(glyph: glyph)
             Text(entry.name)
                 .lineLimit(1)
@@ -810,8 +810,8 @@ private struct PinPullRequestPopover: View, ThemedView {
     @FocusState private var fieldFocused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+            HStack(spacing: Spacing.xs) {
                 TextField("Pull or merge request URL", text: $text)
                     .textFieldStyle(.roundedBorder)
                     .focused($fieldFocused)

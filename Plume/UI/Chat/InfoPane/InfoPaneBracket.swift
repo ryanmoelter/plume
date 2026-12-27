@@ -186,7 +186,7 @@ enum InfoPaneSectionIcon: View {
         case .brand(let imageName):
             CircleSizedMark(imageName: imageName)
         case .linearAndForge(let forge):
-            HStack(spacing: 3) {
+            HStack(spacing: Spacing.xxs) {
                 LinearLogo()
                 if let imageName = forge?.markImageName {
                     CircleSizedMark(imageName: imageName)

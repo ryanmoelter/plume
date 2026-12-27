@@ -27,7 +27,7 @@ struct LinkedRequestChip: View, ThemedView {
         Button(action: expand) {
             RequestChipContent(model: model)
                 .imageScale(.small)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, Spacing.xs)
                 .padding(.vertical, Spacing.xxxs)
                 .background(isHovering ? colors.selection.opacity(0.2) : colors.surfaceTint, in: .capsule)
                 .contentShape(.capsule)
@@ -58,7 +58,7 @@ struct RequestChipContent: View {
     var glyphEmphasis: Emphasis = .primary
 
     var body: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: Spacing.xxs) {
             leading
             Text(verbatim: model.label)
                 .lineLimit(1)
@@ -234,7 +234,7 @@ struct LinkedIssueChip: View, ThemedView {
         Button(action: expand) {
             IssueChipContent(issue: issue)
                 .imageScale(.small)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, Spacing.xs)
                 .padding(.vertical, Spacing.xxxs)
                 .background(isHovering ? colors.selection.opacity(0.2) : colors.surfaceTint, in: .capsule)
                 .contentShape(.capsule)
@@ -267,7 +267,7 @@ struct IssueChipContent: View {
     let issue: InfoPaneFacts.LinearIssueFacts
 
     var body: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: Spacing.xxs) {
             glyph
             Text(verbatim: issue.identifier)
                 .lineLimit(1)

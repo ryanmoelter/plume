@@ -130,7 +130,7 @@ struct StatusRowColumns {
 
     /// How far the hover wash reaches past the badge and the chevron.
     static let washInset: CGFloat = Spacing.xs
-    static let verticalPadding: CGFloat = 5
+    static let verticalPadding: CGFloat = Spacing.xxs
 
     /// The badge in the info pane's icon column, under its section's icon.
     static let infoPane = StatusRowColumns(
@@ -180,7 +180,7 @@ struct StatusRow<Badge: View>: View, ThemedView {
         HStack(alignment: .firstTextBaseline, spacing: columns.spacing) {
             badge
                 .frame(width: columns.badgeWidth, alignment: .center)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: Spacing.xxxs) {
                 FadeWipeText(title, key: changeKey) {
                     Text($0)
                         .lineLimit(1)

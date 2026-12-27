@@ -320,8 +320,8 @@ private struct PinLinkPopover: View, ThemedView {
     @FocusState private var fieldFocused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+            HStack(spacing: Spacing.xs) {
                 TextField(acceptsPullRequests ? "PLUME-123, issue or request URL" : "PLUME-123 or issue URL", text: $text)
                     .textFieldStyle(.roundedBorder)
                     .focused($fieldFocused)
