@@ -3,13 +3,13 @@
   <channel>
     <title>Plume</title>
     <item>
-      <title>Plume 0.23.0-beta.1</title>
-      <pubDate>Sat, 26 Dec 2026 06:31:49 +0000</pubDate>
+      <title>Plume 0.23.0-beta.2</title>
+      <pubDate>Sun, 27 Dec 2026 00:51:01 +0000</pubDate>
       <sparkle:channel>beta</sparkle:channel>
-      <sparkle:version>55</sparkle:version>
-      <sparkle:shortVersionString>0.23.0-beta.1</sparkle:shortVersionString>
+      <sparkle:version>56</sparkle:version>
+      <sparkle:shortVersionString>0.23.0-beta.2</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.2</sparkle:minimumSystemVersion>
-      <sparkle:fullReleaseNotesLink>https://github.com/ryanmoelter/plume/releases/tag/v0.23.0-beta.1</sparkle:fullReleaseNotesLink>
+      <sparkle:fullReleaseNotesLink>https://github.com/ryanmoelter/plume/releases/tag/v0.23.0-beta.2</sparkle:fullReleaseNotesLink>
       <description><![CDATA[
 <meta charset="utf-8">
 <style>
@@ -19,6 +19,26 @@ code, pre { font: 12px ui-monospace, Menlo, monospace; }
 a { color: #2a7de1; }
 .sparkle-installed-version, .sparkle-installed-version ~ div { display: none; }
 </style>
+<div data-sparkle-version="56" class="beta">
+<h2>0.23.0-beta.2</h2>
+<ul>
+<li>Fix a crash when a macOS VM shuts down</li>
+<li>Update Claude Code, Codex and Antigravity from Plume<ul>
+<li>Check for updates in the sidebar or Settings &gt; Agents</li>
+</ul>
+</li>
+<li>Open image links in a split beside the chat<ul>
+<li>Turn on for Markdown links too, in Settings &gt; General</li>
+</ul>
+</li>
+<li>Reveal any linked file in Finder from its context menu</li>
+<li>Fold and unfold iPhone Duo simulators<ul>
+<li>Use the buttons in the simulator's tab, or <code>plume devices fold</code> and <code>plume devices unfold</code></li>
+<li>Typing into a Duo doesn't work yet</li>
+</ul>
+</li>
+</ul>
+</div>
 <div data-sparkle-version="55" class="beta">
 <h2>0.23.0-beta.1</h2>
 <ul>
@@ -437,55 +457,9 @@ a { color: #2a7de1; }
 </li>
 </ul>
 </div>
-<div data-sparkle-version="46" class="beta">
-<h2>0.21.0-beta.3</h2>
-<ul>
-<li>Support GitLab merge requests, through <code>glab</code> (like GitHub pull requests)<ul>
-<li>See a merge request's status in the sidebar, Home, pins and chat links</li>
-<li>Mention your merge requests with <code>!</code> (alongside the usual <code>@</code>) in the composer</li>
-<li>Set up <code>glab</code> in Settings &gt; Integrations &gt; Code Hosting</li>
-</ul>
-</li>
-<li>Labs: Review GitHub pull requests in a Plume tab<ul>
-<li>Be warned, this is a little rough right now</li>
-<li>Turn on in Settings &gt; Labs</li>
-<li>Read the description, reviews, and checks in Overview</li>
-<li>Comment on lines, reply to and resolve threads, and submit a review</li>
-<li>Show a diff side by side, and expand the hidden lines around a change</li>
-<li>Edit labels, reviewers and assignees, and merge, close or reopen the PR</li>
-</ul>
-</li>
-<li>Better child sessions<ul>
-<li>Collapse a parent's child tabs behind a chevron</li>
-<li>Hear from a child when it sends a note, instead of waiting for all children to finish</li>
-<li>Let a parent message a child mid-turn</li>
-<li>Let a parent close a child it started</li>
-</ul>
-</li>
-<li>Show Workflow runs in their own info pane section</li>
-<li>Let agents lease iOS Simulators with <code>plume devices claim --kind=simulator</code></li>
-<li>Cap number of device instances for agents<ul>
-<li>Cap how many simulators, emulators, and VMs run at once, and how many in total, in Settings &gt; Integrations &gt; Devices</li>
-<li>Shut down an idle device Plume booted at the number cap or after 5 idle minutes<ul>
-<li>Devices you started yourself are never stopped</li>
-</ul>
-</li>
-</ul>
-</li>
-<li>Show each chat's Claude or Codex icon when a task mixes the two</li>
-<li>Misc fixes<ul>
-<li>Stop listing a Codex chat's own thread as a working subagent</li>
-<li>Collapse long messages between agents even more (~3 lines showing)</li>
-<li>Don't show "Searching..." over autocomplete suggestions with <code>@</code>, <code>#</code>, <code>!</code>, etc.</li>
-<li>Show a message Plume sends an agent mid-turn as an event, not as your text</li>
-<li>Highlight every <code>$skill</code> in the Codex composer</li>
-</ul>
-</li>
-</ul>
-</div>
 
 ]]></description>
-      <enclosure url="https://github.com/ryanmoelter/plume/releases/download/v0.23.0-beta.1/Plume-0.23.0-beta.1.dmg" sparkle:edSignature="AFjvUYJrPldrti8e4gXPKcIg6+kOxcmwtZLLCwLsB4TmMD4B8YygVlKOt/XymNY1azKuE4CbjFLS4D2M9Ul1Dw==" length="51099641" type="application/octet-stream" />
+      <enclosure url="https://github.com/ryanmoelter/plume/releases/download/v0.23.0-beta.2/Plume-0.23.0-beta.2.dmg" sparkle:edSignature="q8VOd9Y1TxaXn7py+qZ/UXnkb1QnQs54IAjNPy8FDWInxdatJedZ0xdbjzJi2WczXn/fYf1a7DRV2cFI2XQfBg==" length="51491809" type="application/octet-stream" />
     </item>
     <item>
       <title>Plume 0.22.0</title>
