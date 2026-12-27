@@ -45,10 +45,11 @@ struct HeldMessageTests {
 
     /// A started session in `tab`, wired as a launch wires it, that writes to
     /// no process.
-    private func startedSession(in tab: TaskTab) -> HeadlessSession {
+    private func startedSession(in tab: TaskTab, launch: ClaudeLaunch = ClaudeLaunch()) -> HeadlessSession {
         let session = AgentSessionManager.shared.session(for: tab.id, taskID: UUID()) as! HeadlessSession
         session.queuedMessageDelivery = { .endOfTurn }
         session.debugLineSink = { _ in }
+        session.launch = launch
         AgentLauncher.returnUserMessages(of: session, to: tab)
         return session
     }
@@ -270,6 +271,59 @@ struct HeldMessageTests {
         }
     }
 
+    @Test func aRetryStartsTheSessionThatNeverBegan() throws {
+        try withTab { (task, tab) throws in
+            tab.agentSessionID = "new-id"
+            let session = startedSession(in: tab, launch: ClaudeLaunch(sessionID: "new-id"))
+            let brief = brief()
+            session.submit(QueuedMessage(parts: [.host(brief)], opensChat: true))
+            session.debugExit(status: 1, errorLine: "boom")
+
+            for _ in 0..<2 { AgentLauncher.retryFailedStart(task: task, tab: tab, preflight: Self.missingCLI) }
+
+            let retried = try self.session(of: tab)
+            #expect(retried.launch?.sessionID == "new-id")
+            #expect(retried.launch?.resumeSessionID == nil)
+            #expect(retried.queue.flatMap(\.parts.hosts) == [brief])
+        }
+    }
+
+    @Test(arguments: [Int32(1), 0])
+    func aRetryForksAgain(status: Int32) throws {
+        try withTab { (task, tab) throws in
+            tab.agentSessionID = "fork-id"
+            let fork = HeadlessCommand.Fork(newSessionID: "fork-id", cutAfterMessageUUID: "cut")
+            let session = startedSession(in: tab, launch: ClaudeLaunch(resumeSessionID: "parent-id", fork: fork))
+            session.debugMarkAsFork(cut: "cut")
+            session.submit(text: "Hello")
+            session.debugExit(status: status, errorLine: status == 0 ? nil : "boom")
+
+            AgentLauncher.relaunchHeadless(task: task, tab: tab, preflight: Self.missingCLI)
+
+            let retried = try self.session(of: tab)
+            #expect(retried.launch?.resumeSessionID == "parent-id")
+            #expect(retried.launch?.fork == fork)
+            #expect(retried.queuedMessages.map(\.plainText) == ["Hello"])
+        }
+    }
+
+    @Test func aRetryResumesASessionThatLeftATranscript() throws {
+        try withTab { (task, tab) throws in
+            let transcript = URL(filePath: try #require(tab.workingDirectoryPath)).appending(path: "new-id.jsonl")
+            try Data("{}".utf8).write(to: transcript)
+            tab.agentSessionID = "new-id"
+            tab.sessionJSONLPath = transcript.path
+            let session = startedSession(in: tab, launch: ClaudeLaunch(sessionID: "new-id"))
+            session.debugExit(status: 1, errorLine: "boom")
+
+            AgentLauncher.relaunchHeadless(task: task, tab: tab, preflight: Self.missingCLI)
+
+            let retried = try self.session(of: tab)
+            #expect(retried.launch?.resumeSessionID == "new-id")
+            #expect(retried.launch?.sessionID == nil)
+        }
+    }
+
     @Test func theTitleIsAskedForAgainAfterARetry() throws {
         let earlier = makeSession(), retried = makeSession()
         var asked: [String] = []
@@ -364,8 +418,9 @@ struct HeldMessageTests {
     /// `init` never came, so continuing would run without the brief.
     @Test(arguments: [Int32(1), 0])
     func aBriefTheCLIMayHaveReadWaitsForARetry(status: Int32) throws {
-        try withTab { (_, tab) throws in
-            let session = startedSession(in: tab)
+        try withTab { (task, tab) throws in
+            tab.agentSessionID = "new-id"
+            let session = startedSession(in: tab, launch: ClaudeLaunch(sessionID: "new-id"))
             session.turnRecovery.autoContinuesStoppedReplies = { true }
             let brief = brief()
             session.submit(QueuedMessage(parts: [.host(brief)], opensChat: true))
@@ -378,6 +433,11 @@ struct HeldMessageTests {
             #expect(session.startFailure != nil)
             #expect(session.turnRecovery.reason == nil)
             #expect(session.turnRecovery.autoContinueAt == nil)
+
+            AgentLauncher.retryFailedStart(task: task, tab: tab, preflight: Self.missingCLI)
+            let retried = try self.session(of: tab)
+            #expect(retried.launch?.sessionID == "new-id")
+            #expect(retried.queue.flatMap(\.parts.hosts) == [brief])
         }
     }
 
@@ -458,6 +518,63 @@ struct HeldMessageTests {
         #expect(relaunched.queuedMessages.isEmpty)
     }
 
+    // MARK: - A failed fork
+
+    private func failedFork(in tab: TaskTab, sending message: QueuedMessage?) -> HeadlessSession {
+        let session = startedSession(in: tab)
+        session.debugMarkAsFork(cut: nil)
+        if let message { session.submit(message) }
+        session.debugAnswerInitialize()
+        session.debugExit(status: 1, errorLine: "boom")
+        return session
+    }
+
+    @Test func aFailedForkWithABriefKeepsItsRetry() throws {
+        try withTab { (_, tab) throws in
+            let fork = failedFork(in: tab, sending: QueuedMessage(parts: [.host(brief())], opensChat: true))
+            #expect(fork.startFailure?.replacesInheritedHistory == true)
+            #expect(fork.keepsFailedFork)
+        }
+    }
+
+    @Test func clearingAReturnedMessageKeepsTheFailedFork() throws {
+        try withTab { (_, tab) throws in
+            let fork = failedFork(in: tab, sending: QueuedMessage(parts: [.user([.text("Hello")])]))
+            #expect(DraftStore.shared.draft(forTab: tab.id) == "Hello")
+            DraftStore.shared.setDraft("", forTab: tab.id)
+            #expect(fork.keepsFailedFork)
+        }
+    }
+
+    @Test func aFailedForkFollowsTheDraftItFailedOver() throws {
+        try withTab { (_, tab) throws in
+            #expect(!failedFork(in: tab, sending: nil).keepsFailedFork)
+            AgentSessionManager.shared.closeSession(for: tab.id)
+            DraftStore.shared.setDraft("typed", forTab: tab.id)
+            let fork = failedFork(in: tab, sending: nil)
+            DraftStore.shared.setDraft("", forTab: tab.id)
+            #expect(fork.keepsFailedFork)
+        }
+    }
+
+    @Test func aRefusedCutRelaunchesOnlyWhatIsStillQueued() throws {
+        try withTab { (task, tab) throws in
+            let session = startedSession(in: tab)
+            session.debugMarkAsFork(cut: "gone")
+            session.submit(QueuedMessage(parts: [.host(brief())], opensChat: true))
+            session.debugExit(status: 1, errorLine: "boom")
+            session.debugLineSink = nil
+            session.removeQueuedMessage(at: 0)
+            session.submit(text: "instead")
+
+            AgentLauncher.relaunchForkWithoutCut(
+                task: task, tab: tab, resumeSessionID: "parent", newSessionID: "fork", effort: nil
+            )
+
+            #expect(try self.session(of: tab).queuedMessages.map(\.plainText) == ["instead"])
+        }
+    }
+
     // MARK: - Send Now on a held first message
 
     @Test(arguments: [AgentProviderKind.claudeCode, .codex, .antigravity])
@@ -506,6 +623,12 @@ struct HeldMessageTests {
         session.debugExit(status: 1, errorLine: "boom")
 
         #expect(shown(OptimisticFirstMessage(text: "wire"), by: session) == [.notice])
+    }
+
+    @Test func aFailedForkNamesTheForkInTheBanner() {
+        #expect(ChatStartFailure.forkRefusal(error: "boom").bannerText(for: "boom")
+            == "This conversation couldn't be forked. boom")
+        #expect(ChatStartFailure.exitedUnread.bannerText(for: "boom") == "boom")
     }
 
     @Test func theNoticeCountsWhatTheUserWrote() {

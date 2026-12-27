@@ -174,7 +174,14 @@ enum AgentLauncher {
             )
         }
         let resumed = resume(task: task, tab: tab, inheriting: previous, queued: queued, returning: unsent) {
-            launch(blocks: [], task: task, tab: tab, resumeSessionID: tab.agentSessionID, preflight: preflight)
+            if let unstarted = (previous as? HeadlessSession)?.unstartedLaunch, !hasTranscript(tab) {
+                launch(
+                    blocks: [], task: task, tab: tab, resumeSessionID: unstarted.resumeSessionID,
+                    fork: unstarted.fork, sessionID: unstarted.sessionID, effort: unstarted.effort, preflight: preflight
+                )
+            } else {
+                launch(blocks: [], task: task, tab: tab, resumeSessionID: tab.agentSessionID, preflight: preflight)
+            }
         }
         // The new session already holds the unsent messages. Only now tell
         // the parent the previous turn stopped, so wake checks see the queue.
@@ -215,18 +222,23 @@ enum AgentLauncher {
         }
     }
 
+    private static func hasTranscript(_ tab: TaskTab) -> Bool {
+        tab.sessionJSONLPath.map { FileManager.default.fileExists(atPath: $0) } ?? false
+    }
+
     /// Tries again to start a chat that never did. With nothing to send or
     /// resume, the tab returns to its empty state, ready for a message.
     static func retryFailedStart(task: WorkTask, tab: TaskTab, preflight: ClaudePreflight = .live) {
         // Installing the CLI is the fix a failed start may offer.
         ClaudeCLILocator.invalidate()
         let failed = AgentSessionManager.shared.existingSession(for: tab.id)
+        let claude = failed as? HeadlessSession
         let resumes = tab.provider == .antigravity && tab.agentSessionID?.isEmpty == false
-        guard tab.provider != .codex, queue(of: failed).isEmpty, !resumes else {
+        guard tab.provider != .codex, queue(of: failed).isEmpty, claude?.unstartedLaunch == nil, !resumes else {
             relaunchHeadless(task: task, tab: tab, preflight: preflight)
             return
         }
-        if let unanswered = (failed as? HeadlessSession)?.unansweredMessages, !unanswered.isEmpty {
+        if let unanswered = claude?.unansweredMessages, !unanswered.isEmpty {
             TaskStore.returnToComposer(unanswered, of: tab)
         }
         AgentSessionManager.shared.closeSession(for: tab.id)
@@ -236,19 +248,17 @@ enum AgentLauncher {
 
     /// Relaunches a fork whose cut the CLI refused, keeping the whole
     /// conversation instead. The refused launch wrote nothing, so the fork
-    /// keeps its session id. `resending` goes first: the opening turn the
-    /// refused process was sent, which no session keeps once sent.
+    /// keeps its session id. Its queue holds the opening turn again by now.
     @discardableResult
     static func relaunchForkWithoutCut(
         task: WorkTask,
         tab: TaskTab,
         resumeSessionID: String,
         newSessionID: String,
-        effort: AgentEffort?,
-        resending: [QueuedMessage]
+        effort: AgentEffort?
     ) -> (any AgentSession)? {
         let previous = AgentSessionManager.shared.existingSession(for: tab.id)
-        let queued = resending + carriedQueue(queue(of: previous), resending: resending)
+        let queued = queue(of: previous)
         (previous as? HeadlessSession)?.carryTurnRecoveryToRelaunch()
         if previous != nil { AgentSessionManager.shared.closeSession(for: tab.id) }
         return resume(task: task, tab: tab, inheriting: previous, queued: queued) {
@@ -256,17 +266,6 @@ enum AgentLauncher {
                 blocks: [], task: task, tab: tab, resumeSessionID: resumeSessionID,
                 fork: HeadlessCommand.Fork(newSessionID: newSessionID, cutAfterMessageUUID: nil), effort: effort
             )
-        }
-    }
-
-    /// `queue` without any part of `resending`, which a send that failed may
-    /// already have put back.
-    static func carriedQueue(_ queue: [QueuedMessage], resending: [QueuedMessage]) -> [QueuedMessage] {
-        let resent = resending.flatMap(\.parts)
-        return queue.compactMap { message in
-            let parts = message.parts.filter { !resent.contains($0) }
-            if parts.count == message.parts.count { return message }
-            return parts.isEmpty ? nil : QueuedMessage(parts: parts)
         }
     }
 
@@ -457,8 +456,9 @@ enum AgentLauncher {
             return
         }
         let isResuming = resumeSessionID != nil && fork == nil && !blocks.hasContent
+        let launch = ClaudeLaunch(resumeSessionID: resumeSessionID, fork: fork, sessionID: sessionID, effort: effort)
         let refuse = { (fail: (HeadlessSession) -> Void) in
-            refuseClaudeLaunch(holding: blocks, task: task, tab: tab, isResuming: isResuming, fail: fail)
+            refuseClaudeLaunch(launch, holding: blocks, task: task, tab: tab, isResuming: isResuming, fail: fail)
         }
 
         guard TabDirectoryStore.existingFolder(workingDirectory) != nil else {
@@ -513,6 +513,7 @@ enum AgentLauncher {
             return
         }
         ChildSessionCoordinator.shared.attach(to: session, task: task, tab: tab)
+        session.launch = launch
         returnUserMessages(of: session, to: tab)
         let started = session.start(
             workingDirectory: workingDirectory,
@@ -574,6 +575,7 @@ enum AgentLauncher {
     /// Reports a launch refused before any process started, on a session that
     /// holds `blocks` so the relaunch after the fix sends them.
     private static func refuseClaudeLaunch(
+        _ launch: ClaudeLaunch,
         holding blocks: [UserContentBlock],
         task: WorkTask,
         tab: TaskTab,
@@ -587,6 +589,7 @@ enum AgentLauncher {
         // Its queue can hold a child session's note, which goes back to
         // the coordinator if the user removes it.
         ChildSessionCoordinator.shared.attach(to: session, task: task, tab: tab)
+        session.launch = launch
         fail(session)
         attachTurnRecovery(to: session, tab: tab, isResuming: isResuming)
         if blocks.hasContent { session.requeue([QueuedMessage(parts: [.user(blocks)], opensChat: true)]) }
@@ -868,6 +871,17 @@ enum AgentLauncher {
             return TabDirectoryStore.existingFolder(directory) == nil
         }.value
     }
+}
+
+/// The conversation a Claude Code process is started to open or continue.
+struct ClaudeLaunch {
+    var resumeSessionID: String?
+    var fork: HeadlessCommand.Fork?
+    var sessionID: String?
+    var effort: AgentEffort?
+
+    /// Whether the tab records an id that this launch is meant to create.
+    var createsNamedSession: Bool { fork != nil || sessionID != nil }
 }
 
 /// What has to hold before Plume starts Claude Code in a folder.

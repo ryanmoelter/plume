@@ -423,16 +423,6 @@ struct HeadlessChildSessionTests {
         #expect(session.latestForkCut == uuid)
     }
 
-    @Test func aResentBriefIsNotAlsoCarriedInTheQueue() {
-        let brief = QueuedMessage.Part.host(HostMessage(display: [.text("shown")], wire: [.text("wire")], origin: nil))
-        let typed = QueuedMessage.Part.user([.text("typed")])
-        let carried = AgentLauncher.carriedQueue(
-            [QueuedMessage(parts: [brief, typed]), QueuedMessage(parts: [brief])],
-            resending: [QueuedMessage(parts: [brief])]
-        )
-        #expect(carried.map(\.parts) == [[typed]])
-    }
-
     @Test func aSlashCommandLeavesTheForkCut() throws {
         let (session, recorder) = makeSession()
         session.submit(text: "/compact")

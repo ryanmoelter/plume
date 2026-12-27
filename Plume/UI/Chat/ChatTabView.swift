@@ -151,11 +151,19 @@ struct ChatTabView: View, ThemedView {
 
     private var contentBranch: ChatContentBranch {
         .pick(
-            failureReplacesConversation: headlessSession?.startFailure?.replacesConversation == true,
+            failureReplacesConversation: failureReplacesConversation,
             hasTranscriptMessages: !transcriptMessages.isEmpty,
             hasConversationMessages: !conversationMessages.isEmpty,
             hasPlan: hasPlan
         )
+    }
+
+    /// A failed fork that was given something to do keeps its chat, which has
+    /// the retry and the composer that the full-pane failure has no room for.
+    private var failureReplacesConversation: Bool {
+        guard let failure = headlessSession?.startFailure, failure.replacesConversation else { return false }
+        guard failure.replacesInheritedHistory else { return true }
+        return claudeSession?.keepsFailedFork != true
     }
 
     private func advanceSurface(to stage: ChatSurfaceStage) {
@@ -858,7 +866,7 @@ struct ChatTabView: View, ThemedView {
     private func errorBanner(_ error: String) -> some View {
         let failure = headlessSession?.startFailure
         let missing = failure?.remedy == .startNewChat
-        let shown = missing ? ChatStartFailure.missingChatBanner : error
+        let shown = failure?.bannerText(for: error) ?? error
         return HStack(alignment: .top) {
             Label {
                 VStack(alignment: .leading, spacing: 4) {
@@ -882,7 +890,7 @@ struct ChatTabView: View, ThemedView {
                     onTrusted: relaunchAfterTrust, onOpenTerminal: openTerminalTab,
                     onRetry: relaunchAfterTrust
                 )
-            } else if headlessSession?.hasExited == true, failure?.remedy != .closeTab {
+            } else if headlessSession?.hasExited == true {
                 Button("Reconnect") { reconnectAgent() }
                     .plumeID(AccessibilityID.chatStartFailureRetry, invoke: reconnectAgent)
             }
@@ -1961,8 +1969,8 @@ struct ChatTabView: View, ThemedView {
             }
             if !failure.replacesConversation { heldMessagesNotice }
             HStack(spacing: 12) {
-                // A retry can't start a fork that failed, so this offers to
-                // drop the empty fork tab instead.
+                // The CLI would usually refuse the fork again, so this offers
+                // to drop the empty fork tab instead.
                 if failure.replacesInheritedHistory {
                     Button("Close This Tab") {
                         TaskStore.closeTab(tab, in: modelContext)

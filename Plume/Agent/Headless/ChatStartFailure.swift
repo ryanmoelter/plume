@@ -36,6 +36,13 @@ nonisolated struct ChatStartFailure: Equatable {
     /// transcript, rather than beside the messages sent into it.
     var replacesConversation: Bool { replacesInheritedHistory || remedy == .startNewChat }
 
+    /// What the conversation's banner says for `error`, which for a failed fork
+    /// doesn't mention the fork.
+    func bannerText(for error: String) -> String {
+        if remedy == .startNewChat { return Self.missingChatBanner }
+        return replacesInheritedHistory && error != title ? "\(title). \(error)" : error
+    }
+
     /// The refusal `AgentLauncher` reports when it will not spawn into a
     /// directory Claude Code has no record of trusting.
     static func untrustedDirectory(path: String) -> ChatStartFailure {
@@ -122,9 +129,7 @@ nonisolated struct ChatStartFailure: Equatable {
     /// non-forking launch means something else.
     ///
     /// Every outcome is `.redoInstead`, including a line neither known mode
-    /// matches: the fork tab records a session id the CLI never wrote, so a
-    /// retry resumes a conversation that does not exist and fails again with
-    /// different wording.
+    /// matches, since forking again would usually be refused the same way.
     static func forkRefusal(error: String?) -> ChatStartFailure {
         guard let error = error?.trimmingCharacters(in: .whitespacesAndNewlines),
               !error.isEmpty else { return .forkFailed(detail: nil) }

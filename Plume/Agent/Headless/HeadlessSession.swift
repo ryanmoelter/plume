@@ -384,6 +384,12 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// a notification saying the agent stopped would blame the user's own
     /// launch for stopping something that never ran.
     private(set) var hasUserSubmitted = false
+    /// Whether the composer held a draft when this session failed.
+    private var failedOverADraft = false
+    /// Whether a failed fork stays on screen, with its composer and Reconnect,
+    /// rather than giving way to the failure. Nothing the user does to the
+    /// draft afterwards changes the answer.
+    var keepsFailedFork: Bool { hasUserSubmitted || failedOverADraft }
 
     /// Plume's own MCP tools, served over the control plane. Set before
     /// `start`, because the `initialize` request names the server.
@@ -418,6 +424,15 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// Handed what the user wrote that may have reached the CLI unanswered, or
     /// that they stopped before it got there, for the composer.
     @ObservationIgnored var onUserMessagesReturned: (([QueuedMessage]) -> Void)?
+    /// How this process was asked to start its conversation, set even when the
+    /// launch was refused.
+    @ObservationIgnored var launch: ClaudeLaunch?
+    /// The launch to repeat rather than resume: `init` never came, so nothing
+    /// is saved under the id it would have created.
+    var unstartedLaunch: ClaudeLaunch? {
+        guard !hasReportedModeAndModel, let launch, launch.createsNamedSession else { return nil }
+        return launch
+    }
     /// Host messages the running turn carries.
     @ObservationIgnored private var turnHostMessages = HostMessageTally()
     /// Host messages still on their way in when a held turn end stopped
@@ -689,6 +704,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     func failToLaunch(reason: String, reportsStatus: Bool = true) {
         lastError = reason
         hasExited = true
+        failedOverADraft = DraftStore.shared.hasDraft(forTab: tabID)
         exitStatus = nil
         if reportsStatus { reportStatus(.error, notifiable: hasUserSubmitted) }
     }
@@ -708,10 +724,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         if !didRequestFork, lastError.map(ChatStartFailure.isMissingSession) == true { return .missingChat }
         guard hasExited else { return nil }
         if let preflightFailure { return preflightFailure }
-        // Before the generic classification, which would render a fork that
-        // died as a chat that would not start and offer a retry that can only
-        // fail again — the tab's recorded session id is the fork's, which the
-        // CLI never wrote.
+        // The generic classification would call a fork that died a chat that
+        // would not start.
         guard let generic = ChatStartFailure.classify(error: lastError, exitStatus: exitStatus)
         else { return nil }
         return didRequestFork ? ChatStartFailure.forkRefusal(error: lastError) : generic
@@ -1452,6 +1466,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         contextUsedTokens = contextUsedTokens ?? previous.contextUsedTokens
         if previous.restartedAtTurnEnd { requestTitleIfDue() }
         hostMessagesToContinue = previous.hostMessagesToContinue
+        // A repeated fork can have its cut refused too.
+        if onCutRefused == nil { onCutRefused = previous.onCutRefused }
         turnRecovery.inherit(from: previous.turnRecovery, canContinue: !hasExited)
         // A cancel after the old session closed could not report itself.
         if !isWorking, !hasExited, turnRecovery.autoContinueAt == nil, statusEngine.ownStatus(forTab: tabID) == .monitoring {
@@ -2300,6 +2316,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// whose new process failed to launch: a reconnect delivers them.
     func requeue(_ messages: [QueuedMessage]) {
         queue.append(contentsOf: messages)
+        if queue.contains(where: { !$0.isRecoveryContinue }) { hasUserSubmitted = true }
     }
 
     /// Shown for an error result that carries no text, until the CLI's own
@@ -2481,6 +2498,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         streamingWrittenAt = nil
         exitStatus = status
         process = nil
+        failedOverADraft = DraftStore.shared.hasDraft(forTab: tabID)
         if let errorLine, lastError == Self.unexplainedTurnFailure {
             lastError = errorLine
         } else if status != 0, lastError == nil {

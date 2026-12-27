@@ -787,7 +787,7 @@ A message sent into the running turn follows the same table. After `init` it goe
 
 If the user interrupted the message, their part goes back in the composer in the first case too. A `rate_limit_event` can come before `init`, so output without `init` doesn't prove the message was unread. No capture covers a CLI that crashes after it reads a message and before it prints anything.
 
-A `generate_session_title` request that the process never answered is sent again by the next one.
+Without `init`, nothing is saved under the session id the launch would have created, so a retry repeats that launch: the same `--session-id`, or the same fork (`HeadlessSession.unstartedLaunch`). If the transcript exists anyway, the retry resumes it. A `generate_session_title` request that the process never answered is sent again by the next one.
 
 ## Resuming a deleted transcript
 
