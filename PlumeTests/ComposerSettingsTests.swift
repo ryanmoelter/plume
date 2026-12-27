@@ -31,6 +31,7 @@ struct ComposerSettingsTests {
         let tab = makeTab()
         tab.model = .opus
         tab.effort = .high
+        tab.isEffortUserChosen = true
         tab.permissionMode = .plan
         let state = makeSettings(session: nil, tab: tab)
 
@@ -112,6 +113,7 @@ struct ComposerSettingsTests {
         let tab = makeTab()
         tab.model = .sonnet
         tab.effort = .max
+        tab.isEffortUserChosen = true
         tab.permissionMode = .plan
         let state = makeSettings(session: nil, tab: tab)
 

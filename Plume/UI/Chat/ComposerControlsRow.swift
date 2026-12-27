@@ -36,7 +36,9 @@ struct ComposerControlsRow: View, ThemedView {
         HStack(spacing: dimensions.panelContentInset) {
             Spacer(minLength: 0)
             ModelControl(state: settings, form: form)
-            EffortControl(state: settings, form: form)
+            if settings.takesEffort {
+                EffortControl(state: settings, form: form)
+            }
             if tab.provider == .codex {
                 CodexCollaborationControl(state: settings, form: form)
             }
@@ -71,7 +73,7 @@ struct ComposerControlsRow: View, ThemedView {
 enum ComposerControlLabels {
     @MainActor
     static func all(state: ComposerSettings) -> [String] {
-        [model(state), state.effort.label,
+        [model(state), state.takesEffort ? state.effort.label : nil,
          state.provider == .codex ? state.collaborationMode.label : nil,
          state.permissionPreset?.label].compactMap { $0 }
     }

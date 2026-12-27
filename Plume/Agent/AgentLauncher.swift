@@ -69,8 +69,7 @@ enum AgentLauncher {
     /// `fork` branches the resumed conversation into a new session instead of
     /// continuing it, and `sessionID` names a new conversation up front. Both
     /// are honoured on Claude Code's headless transport only — no other path
-    /// has a way to pass them through. So is `effort`, which a child session
-    /// and a relaunch start with; a running session changes it with `/effort`.
+    /// has a way to pass them through.
     ///
     /// `isOpening` marks a resume that only shows the chat. A missing folder
     /// then leaves the tab's status alone, since nothing asked for has failed.
@@ -81,7 +80,6 @@ enum AgentLauncher {
         resumeSessionID: String? = nil,
         fork: HeadlessCommand.Fork? = nil,
         sessionID: String? = nil,
-        effort: AgentEffort? = nil,
         isOpening: Bool = false,
         preflight: ClaudePreflight = .live
     ) {
@@ -91,7 +89,7 @@ enum AgentLauncher {
         case (.claudeCode, .headless):
             launchClaudeHeadless(
                 blocks: normalized, task: task, tab: tab, resumeSessionID: resumeSessionID, fork: fork,
-                sessionID: sessionID, effort: effort, isOpening: isOpening, preflight: preflight
+                sessionID: sessionID, isOpening: isOpening, preflight: preflight
             )
         case (.claudeCode, .terminal):
             launchClaudeTerminal(message: text.isEmpty ? nil : text, task: task, tab: tab, resumeSessionID: resumeSessionID)
@@ -207,17 +205,16 @@ enum AgentLauncher {
                 keepsCutOffTurn: (previous as? HeadlessSession)?.neverLaunched == true
             )
         }
-        let effort = tab.isEffortUserChosen ? tab.effort : nil
         let resumed = resume(task: task, tab: tab, inheriting: previous, queued: queued, returning: unsent) {
             if let unstarted = (previous as? HeadlessSession)?.unstartedLaunch, !hasTranscript(tab) {
                 launch(
                     blocks: [], task: task, tab: tab, resumeSessionID: unstarted.resumeSessionID,
-                    fork: unstarted.fork, sessionID: unstarted.sessionID, effort: effort, preflight: preflight
+                    fork: unstarted.fork, sessionID: unstarted.sessionID, preflight: preflight
                 )
             } else {
                 launch(
                     blocks: [], task: task, tab: tab, resumeSessionID: tab.agentSessionID,
-                    effort: effort, preflight: preflight
+                    preflight: preflight
                 )
             }
         }
@@ -293,7 +290,7 @@ enum AgentLauncher {
         tab: TaskTab,
         resumeSessionID: String,
         newSessionID: String,
-        effort: AgentEffort?
+        preflight: ClaudePreflight = .live
     ) -> (any AgentSession)? {
         let previous = AgentSessionManager.shared.existingSession(for: tab.id)
         let queued = queue(of: previous)
@@ -302,7 +299,8 @@ enum AgentLauncher {
         return resume(task: task, tab: tab, inheriting: previous, queued: queued) {
             launch(
                 blocks: [], task: task, tab: tab, resumeSessionID: resumeSessionID,
-                fork: HeadlessCommand.Fork(newSessionID: newSessionID, cutAfterMessageUUID: nil), effort: effort
+                fork: HeadlessCommand.Fork(newSessionID: newSessionID, cutAfterMessageUUID: nil),
+                preflight: preflight
             )
         }
     }
@@ -456,12 +454,22 @@ enum AgentLauncher {
             if tab.permissionMode != nil || mode != inherited { tab.permissionMode = mode }
         }
         if tab.isModelUserChosen { persistChosenModel(of: session, to: tab) }
-        if let effort = session.effort, tab.effort != effort { tab.effort = effort }
+        persistEffort(of: session, to: tab)
         // Start Fresh clears the intent and stops the live session recording
         // one, so a bridge turned on since would otherwise not survive this.
         if tab.remoteControlIntent == nil, session.remoteControl.isOnOrConnecting {
             tab.remoteControlIntent = .on
             tab.remoteControlName = session.remoteControlName
+        }
+    }
+
+    /// The effort a session started at never replaces the user's pick.
+    static func persistEffort(of session: HeadlessSession, to tab: TaskTab) {
+        if let picked = session.pickedEffort {
+            if tab.effort != picked { tab.effort = picked }
+            if !tab.isEffortUserChosen { tab.isEffortUserChosen = true }
+        } else if !tab.isEffortUserChosen, let effort = session.effort, tab.effort != effort {
+            tab.effort = effort
         }
     }
 
@@ -513,7 +521,6 @@ enum AgentLauncher {
         resumeSessionID: String?,
         fork: HeadlessCommand.Fork? = nil,
         sessionID: String? = nil,
-        effort: AgentEffort? = nil,
         isOpening: Bool = false,
         preflight: ClaudePreflight
     ) {
@@ -528,9 +535,14 @@ enum AgentLauncher {
             return
         }
         let isResuming = resumeSessionID != nil && fork == nil && !blocks.hasContent
-        let launch = ClaudeLaunch(resumeSessionID: resumeSessionID, fork: fork, sessionID: sessionID, effort: effort)
+        let launch = ClaudeLaunch(resumeSessionID: resumeSessionID, fork: fork, sessionID: sessionID)
+        let effort = ComposerSettings(
+            session: nil, tab: tab, defaults: .resolved(task: task, settings: preflight.settings)
+        ).claudeLaunchEffort
         let refuse = { (fail: (HeadlessSession) -> Void) in
-            refuseClaudeLaunch(launch, holding: blocks, task: task, tab: tab, isResuming: isResuming, fail: fail)
+            refuseClaudeLaunch(
+                launch, effort: effort, holding: blocks, task: task, tab: tab, isResuming: isResuming, fail: fail
+            )
         }
 
         guard TabDirectoryStore.existingFolder(workingDirectory) != nil else {
@@ -578,7 +590,7 @@ enum AgentLauncher {
             for: tab.id,
             taskID: task.id,
             provider: .claudeCode,
-            initialEffort: tab.effort ?? AppSettings.shared.defaultEffort
+            initialEffort: effort
         )
         guard let session = existing as? HeadlessSession else {
             Log.agent.error("Tab \(tab.id, privacy: .public) already holds another CLI's session")
@@ -592,11 +604,11 @@ enum AgentLauncher {
             permissionMode: resolvedPermissionMode(
                 tab: tab.permissionMode,
                 task: task.permissionMode,
-                appDefault: AppSettings.shared.resolvedDefaultPermissionMode
+                appDefault: preflight.settings.resolvedDefaultPermissionMode
             ),
             resumeSessionID: resumeSessionID,
             settingsPath: settingsPath,
-            model: tab.model ?? AppSettings.shared.defaultClaudeModel.pinnedModel,
+            model: tab.model ?? preflight.settings.defaultClaudeModel.pinnedModel,
             isModelExplicitlyChosen: tab.isModelUserChosen,
             effort: effort,
             environment: HeadlessCommand.environment
@@ -606,7 +618,8 @@ enum AgentLauncher {
             addDirectories: AdditionalDirectories.list(
                 tab.additionalDirectories + ChildSessionCoordinator.launchDirectories(for: tab),
                 excluding: workingDirectory
-            )
+            ),
+            spawn: preflight.spawn
         )
         session.onAdoptDirectories = { [weak tab] paths in
             guard let tab else { return }
@@ -627,7 +640,7 @@ enum AgentLauncher {
             switch remoteControlAtLaunch(
                 intent: tab.remoteControlIntent,
                 isNewSession: resumeSessionID == nil || fork != nil,
-                setting: AppSettings.shared.newSessionRemoteControl
+                setting: preflight.settings.newSessionRemoteControl
             ) {
             case .enableNow:
                 // The CLI accepts this before it has answered `initialize`.
@@ -648,6 +661,7 @@ enum AgentLauncher {
     /// holds `blocks` so the relaunch after the fix sends them.
     private static func refuseClaudeLaunch(
         _ launch: ClaudeLaunch,
+        effort: AgentEffort,
         holding blocks: [UserContentBlock],
         task: WorkTask,
         tab: TaskTab,
@@ -656,7 +670,7 @@ enum AgentLauncher {
     ) {
         guard let session = AgentSessionManager.shared.session(
             for: tab.id, taskID: task.id, provider: .claudeCode,
-            initialEffort: tab.effort ?? AppSettings.shared.defaultEffort
+            initialEffort: effort
         ) as? HeadlessSession else { return }
         // Its queue can hold a child session's note, which goes back to
         // the coordinator if the user removes it.
@@ -970,16 +984,17 @@ struct ClaudeLaunch {
     var resumeSessionID: String?
     var fork: HeadlessCommand.Fork?
     var sessionID: String?
-    var effort: AgentEffort?
 
     /// Whether the tab records an id that this launch is meant to create.
     var createsNamedSession: Bool { fork != nil || sessionID != nil }
 }
 
-/// What has to hold before Plume starts Claude Code in a folder.
+/// What starting Claude Code depends on beyond the tab itself.
 struct ClaudePreflight {
     var isTrusted: (String) -> Bool
     var isCLIAvailable: () -> Bool
+    var settings: AppSettings = .shared
+    var spawn: HeadlessSession.Spawn = HeadlessSession.spawnAgent
 
     static let live = ClaudePreflight(
         isTrusted: { ClaudeTrustStore.isTrusted($0) },

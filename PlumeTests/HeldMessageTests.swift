@@ -568,7 +568,7 @@ struct HeldMessageTests {
             session.submit(text: "instead")
 
             AgentLauncher.relaunchForkWithoutCut(
-                task: task, tab: tab, resumeSessionID: "parent", newSessionID: "fork", effort: nil
+                task: task, tab: tab, resumeSessionID: "parent", newSessionID: "fork"
             )
 
             #expect(try self.session(of: tab).queuedMessages.map(\.plainText) == ["instead"])
@@ -579,7 +579,7 @@ struct HeldMessageTests {
 
     @Test func aRetryLaunchesWithTheTabsCurrentSettings() throws {
         try withTab { (task, tab) throws in
-            AgentLauncher.launch(blocks: [.text("Hello")], task: task, tab: tab, sessionID: "new-id", effort: .low, preflight: Self.missingCLI)
+            AgentLauncher.launch(blocks: [.text("Hello")], task: task, tab: tab, sessionID: "new-id", preflight: Self.missingCLI)
             let settings = ComposerSettings(session: try session(of: tab), tab: tab, defaults: .resolved(task: task))
             settings.setEffort(.high)
             settings.setModel(.opus)
@@ -588,7 +588,7 @@ struct HeldMessageTests {
 
             AgentLauncher.retryFailedStart(task: task, tab: tab, preflight: Self.missingCLI)
 
-            #expect(try session(of: tab).launch?.effort == .high)
+            #expect(try session(of: tab).effort == .high)
             #expect(tab.model == .opus)
             #expect(tab.permissionMode == .plan)
             #expect(try session(of: tab).queuedMessages.map(\.plainText) == ["Hello"])

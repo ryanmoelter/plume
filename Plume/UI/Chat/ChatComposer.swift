@@ -854,7 +854,7 @@ struct ChatComposer: View, ThemedView {
         // Plume's own commands act on a session, which a hand-off has none
         // of, so they stay in the draft rather than reaching a new agent as
         // prose.
-        if handleCodexCommand(text) { return }
+        if handleCodexCommand(text) || handleEffortCommand(text) { return }
         if handOff != nil, tab.provider != .codex, PlumeSlashCommand.parse(text, for: tab.provider) != nil {
             NSSound.beep()
             return
@@ -952,6 +952,7 @@ struct ChatComposer: View, ThemedView {
             send()
             return
         }
+        if canSend { _ = handleEffortCommand(drafts.draft(forTab: tab.id)) }
         let text = drafts.draft(forTab: tab.id)
         var draftBlocks: [UserContentBlock] = []
         let isPlumeCommand = tab.provider == .codex
@@ -1030,6 +1031,15 @@ struct ChatComposer: View, ThemedView {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.bottom, dimensions.panelContentInset)
         .plumeID(id, value: error)
+    }
+
+    private func handleEffortCommand(_ text: String) -> Bool {
+        guard !isCommandMode, attachedImages.isEmpty else { return false }
+        let settings = ComposerSettings(session: headlessSession, tab: tab, defaults: .resolved(task: task))
+        guard settings.runEffortCommand(text) else { return false }
+        drafts.setDraft("", forTab: tab.id)
+        hasSendableText = false
+        return true
     }
 
     private func codexCommand(in text: String) -> CodexComposerCommand? {
