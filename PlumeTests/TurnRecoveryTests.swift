@@ -619,6 +619,7 @@ struct TurnCutOffTests {
         let tab = TaskTab(kind: .agent, orderIndex: 0)
         let session = makeSession(tab: tab)
         TurnCutOff.attach(to: session, tab: tab, isResuming: false, markers: markers)
+        session.begin()
         session.submit(text: "go")
         session.handle(.result(completed()))
         session.submit(text: "again")
@@ -649,6 +650,7 @@ struct TurnCutOffTests {
     private func sessionThatExitedMidTurn(tab: TaskTab, relaunches: Relaunches) -> HeadlessSession {
         let session = makeSession(tab: tab)
         TurnCutOff.attach(to: session, tab: tab, isResuming: false, markers: markers, relaunch: { _ in relaunches.count += 1 })
+        session.begin()
         session.submit(text: "go")
         session.handle(.result(completed()))
         session.submit(text: "again")
@@ -851,6 +853,7 @@ struct HeadlessSessionTurnRecoveryTests {
     @Test func anExitDueToContinueReadsMonitoring() {
         let (session, status) = makeStatusSession()
         session.turnRecovery.autoContinuesStoppedReplies = { true }
+        session.begin()
         session.submit(text: "go")
         session.handle(.result(completed()))
         session.submit(text: "again")
@@ -864,6 +867,7 @@ struct HeadlessSessionTurnRecoveryTests {
     @Test func anErrorWithNothingScheduledStaysUntilDismissed() {
         let (session, status) = makeStatusSession()
         session.turnRecovery.autoContinuesStoppedReplies = { false }
+        session.begin()
         session.submit(text: "go")
         session.handle(.result(completed()))
         session.submit(text: "again")
@@ -1006,6 +1010,7 @@ struct HeadlessSessionTurnRecoveryTests {
     @Test func anExitMidTurnIsAnEarlyStopThatCoversTheError() {
         let (session, _) = makeSession(rejected: false)
         session.turnRecovery.autoContinuesStoppedReplies = { false }
+        session.begin()
         session.submit(text: "go")
         session.handle(.result(completed()))
         session.submit(text: "again")
@@ -1294,5 +1299,15 @@ struct TurnRecoveryTranscriptTests {
         ))
         #expect(!AutoModeDenial.matches("Permission for this action has been denied. Reason: deny rule"))
         #expect(!AutoModeDenial.matches(nil))
+    }
+}
+
+private extension HeadlessSession {
+    /// Feeds the CLI's `init`, which is what makes an exit a turn cut off
+    /// rather than a chat that never started.
+    func begin() {
+        handle(.initialized(SessionInit(
+            sessionID: "s1", cwd: nil, model: nil, permissionMode: nil, tools: [], slashCommands: []
+        )))
     }
 }

@@ -500,6 +500,7 @@ struct AgentMessagingTests {
         let request = try #require(ben.lines.holding("cancel_async_message").last)
         #expect(ben.lines.holding("cancel_async_message").count == 1)
         if cliExits {
+            ben.session.debugAnswerInitialize()
             ben.session.debugExit(status: 1, errorLine: nil)
         } else {
             let id = try #require(JSONDecoder().decode(JSONValue.self, from: Data(request.utf8))["request_id"]?.stringValue)

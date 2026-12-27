@@ -193,6 +193,7 @@ struct HeadlessChildSessionTests {
         let (session, _) = makeSession()
         session.submit(text: "typed")
         session.submitFromHost(blocks: [.text("wire")], display: [.text("shown")], origin: .fromParent(text: "shown"))
+        session.debugAnswerInitialize()
         session.debugExit(status: 1, errorLine: "boom")
         session.sendNow(appending: [.text("draft")])
 
@@ -340,6 +341,7 @@ struct HeadlessChildSessionTests {
         let (session, _) = makeSession()
         session.submit(text: "typed")
         session.submitFromHost(blocks: [.text("wire")], display: [.text("shown")])
+        session.debugAnswerInitialize()
         session.debugExit(status: 1, errorLine: "boom")
 
         session.sendNow(appending: [.text("draft")])
@@ -356,6 +358,7 @@ struct HeadlessChildSessionTests {
         let (session, _) = makeSession()
         session.submit(text: "typed")
         session.submitFromHost(blocks: [.text("wire")], display: [.text("shown")])
+        session.debugAnswerInitialize()
         session.debugExit(status: 1, errorLine: "boom")
 
         let (resumed, recorder) = makeSession()

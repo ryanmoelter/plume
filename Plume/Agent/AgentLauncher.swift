@@ -226,6 +226,9 @@ enum AgentLauncher {
             relaunchHeadless(task: task, tab: tab, preflight: preflight)
             return
         }
+        if let unanswered = (failed as? HeadlessSession)?.unansweredMessages, !unanswered.isEmpty {
+            TaskStore.returnToComposer(unanswered, of: tab)
+        }
         AgentSessionManager.shared.closeSession(for: tab.id)
         UntrustedDirectoryStore.shared.clear(tabID: tab.id)
         StatusEngine.shared.setStatus(.notStarted, taskID: task.id, tabID: tab.id)
@@ -335,11 +338,7 @@ enum AgentLauncher {
             resumed.inherit(from: previous)
         }
         if let resumed = resumed as? HeadlessSession {
-            if resumed.hasExited {
-                resumed.requeue(queued)
-            } else {
-                for message in queued { resumed.submit(message) }
-            }
+            hand(queued, to: resumed)
         } else if let resumed = resumed as? CodexSession {
             for message in queued { resumed.submit(message) }
         } else if let resumed = resumed as? AntigravitySession {
@@ -358,6 +357,14 @@ enum AgentLauncher {
             (previous as? AntigravitySession)?.onHostMessagesReturned?(parts.hosts, .undelivered)
         }
         return resumed
+    }
+
+    static func hand(_ queued: [QueuedMessage], to session: HeadlessSession) {
+        if session.hasExited {
+            session.requeue(queued)
+        } else {
+            for message in queued { session.submit(message) }
+        }
     }
 
     /// What the session changed on its own, such as leaving plan mode, is
@@ -506,6 +513,7 @@ enum AgentLauncher {
             return
         }
         ChildSessionCoordinator.shared.attach(to: session, task: task, tab: tab)
+        returnUserMessages(of: session, to: tab)
         let started = session.start(
             workingDirectory: workingDirectory,
             permissionMode: resolvedPermissionMode(
@@ -582,6 +590,17 @@ enum AgentLauncher {
         fail(session)
         attachTurnRecovery(to: session, tab: tab, isResuming: isResuming)
         if blocks.hasContent { session.requeue([QueuedMessage(parts: [.user(blocks)], opensChat: true)]) }
+    }
+
+    static func returnUserMessages(of session: HeadlessSession, to tab: TaskTab) {
+        session.onUserMessagesReturned = { [weak tab] messages in
+            guard let tab, !tab.isDeleted else { return }
+            TaskStore.returnToComposer(messages.compactMap(\.parts.userBlocks), of: tab)
+            let isEmptyChat = TranscriptStore.shared.transcript(forTab: tab.id)?.messages.isEmpty != false
+            if isEmptyChat || messages.contains(where: \.opensChat) {
+                PendingFirstMessageStore.shared.withdraw(fromTab: tab.id)
+            }
+        }
     }
 
     /// For a tab left with no session, whose empty state has the composer.

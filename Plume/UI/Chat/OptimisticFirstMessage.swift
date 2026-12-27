@@ -171,7 +171,7 @@ final class PendingFirstMessageStore {
     /// The message went back to the user, so it no longer shows as sent. An
     /// empty one stays to show the failure beside the composer.
     func withdraw(fromTab tabID: UUID) {
-        guard let message = messagesByTab[tabID] else { return }
+        let message = messagesByTab[tabID] ?? OptimisticFirstMessage(text: "")
         messagesByTab[tabID] = message.withdrawn(showing: message.failure)
     }
 

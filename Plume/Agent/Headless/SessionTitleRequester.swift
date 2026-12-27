@@ -54,6 +54,12 @@ struct SessionTitleRequester {
         return nil
     }
 
+    /// Lets a request the process exited without answering be made again.
+    mutating func requestWentUnanswered() {
+        hasRequestedInitialTitle = false
+        lastTitledPlanPath = nil
+    }
+
     private enum Trigger {
         case initial
         case plan(path: String)

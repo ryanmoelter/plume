@@ -43,6 +43,26 @@ struct HeldMessageTests {
         return session
     }
 
+    /// A started session in `tab`, wired as a launch wires it, that writes to
+    /// no process.
+    private func startedSession(in tab: TaskTab) -> HeadlessSession {
+        let session = AgentSessionManager.shared.session(for: tab.id, taskID: UUID()) as! HeadlessSession
+        session.queuedMessageDelivery = { .endOfTurn }
+        session.debugLineSink = { _ in }
+        AgentLauncher.returnUserMessages(of: session, to: tab)
+        return session
+    }
+
+    /// `init`, which the CLI reports as the conversation begins.
+    private func begin(_ session: HeadlessSession) throws {
+        let line = #"{"type":"system","subtype":"init","session_id":"s1","cwd":"/tmp","tools":[],"model":"m","permissionMode":"default"}"#
+        session.handle(try #require(StreamJSONDecoder.decode(line: line)))
+    }
+
+    private func brief(_ text: String = "wire") -> HostMessage {
+        HostMessage(display: [.text("shown")], wire: [.text(text)], origin: .fromParent(text: "shown"))
+    }
+
     // MARK: - Launches refused before a process starts
 
     @Test func aMissingCLIKeepsTheMessageWithItsImage() throws {
@@ -154,8 +174,8 @@ struct HeldMessageTests {
 
     @Test func changingTheProviderReturnsAMessageOnlyTheOldOneHeld() throws {
         try withTab { (task, tab) throws in
-            let session = AgentSessionManager.shared.session(for: tab.id, taskID: task.id) as! HeadlessSession
-            session.debugLineSink = { _ in }
+            let session = startedSession(in: tab)
+            session.onUserMessagesReturned = nil
             session.submit(blocks: [.text("Hello"), .image(Self.image)])
             session.debugAnswerInitialize()
             session.debugExit(status: 1, errorLine: "boom")
@@ -180,6 +200,262 @@ struct HeldMessageTests {
             #expect(DraftStore.shared.draft(forTab: tab.id) == "First\n\nSecond")
             #expect(DraftStore.shared.attachments(forTab: tab.id) == [Self.image])
         }
+    }
+
+    @Test func tryAgainReturnsAMessageLeftOnlyUnanswered() throws {
+        try withTab { (task, tab) throws in
+            let session = startedSession(in: tab)
+            session.onUserMessagesReturned = nil
+            session.submit(text: "Hello")
+            session.debugAnswerInitialize()
+            session.debugExit(status: 1, errorLine: "boom")
+
+            AgentLauncher.retryFailedStart(task: task, tab: tab, preflight: Self.missingCLI)
+
+            #expect(DraftStore.shared.draft(forTab: tab.id) == "Hello")
+        }
+    }
+
+    // MARK: - A process that exits while starting
+
+    @Test(arguments: [Int32(1), 0])
+    func aMessageTheCLIMayHaveReadGoesBackToTheComposer(status: Int32) throws {
+        try withTab { (task, tab) throws in
+            let session = startedSession(in: tab)
+            session.submit(blocks: [.text("Hello"), .image(Self.image)])
+            session.debugAnswerInitialize()
+            DraftStore.shared.setDraft("typed since", forTab: tab.id)
+
+            session.debugExit(status: status, errorLine: status == 0 ? nil : "boom")
+
+            #expect(session.startFailure != nil)
+            #expect(session.queuedMessages.isEmpty)
+            #expect(session.unansweredMessages.isEmpty)
+            #expect(DraftStore.shared.draft(forTab: tab.id) == "Hello\n\ntyped since")
+            #expect(DraftStore.shared.attachments(forTab: tab.id) == [Self.image])
+            // Kept so the chat shows the failure beside the composer.
+            #expect(PendingFirstMessageStore.shared.message(forTab: tab.id)?.isBlank == true)
+
+            let relaunched = AgentLauncher.relaunchHeadless(task: task, tab: tab, preflight: Self.missingCLI)
+            #expect(relaunched?.queuedMessages.isEmpty == true)
+            #expect(DraftStore.shared.draft(forTab: tab.id) == "Hello\n\ntyped since")
+        }
+    }
+
+    @Test func aConversationThatStartedKeepsItsMessageWhereItIs() throws {
+        try withTab { (_, tab) throws in
+            let session = startedSession(in: tab)
+            session.submit(text: "Hello")
+            try begin(session)
+
+            session.debugExit(status: 1, errorLine: "boom")
+
+            #expect(session.unansweredMessages == [[.text("Hello")]])
+            #expect(session.queuedMessages.isEmpty)
+            #expect(DraftStore.shared.draft(forTab: tab.id).isEmpty)
+        }
+    }
+
+    @Test func aMessageStoppedBeforeTheExitGoesBackToTheComposer() throws {
+        try withTab { (_, tab) throws in
+            let session = startedSession(in: tab)
+            session.submit(text: "Stopped")
+            session.submit(text: "Queued")
+            session.interrupt()
+
+            session.debugExit(status: 1, errorLine: "boom")
+
+            #expect(session.queuedMessages.map(\.plainText) == ["Queued"])
+            #expect(DraftStore.shared.draft(forTab: tab.id) == "Stopped")
+        }
+    }
+
+    @Test func theTitleIsAskedForAgainAfterARetry() throws {
+        let earlier = makeSession(), retried = makeSession()
+        var asked: [String] = []
+        for session in [earlier, retried] {
+            session.titleContextProvider = { _ in (.headless, nil) }
+            session.debugLineSink = { if $0.contains("generate_session_title") { asked.append($0) } }
+        }
+        earlier.submit(text: "Hello")
+        #expect(asked.count == 1)
+        earlier.debugExit(status: 1, errorLine: "boom")
+
+        retried.inherit(from: earlier)
+        earlier.queue.forEach { retried.submit($0) }
+
+        #expect(asked.count == 2)
+    }
+
+    /// The continue finishes work the parent asked for, so its parent has to
+    /// hear about it however many processes it takes.
+    @Test func aContinueStillReportsToTheParentAfterAnExitWhileStarting() throws {
+        let brief = brief()
+        let cutOff = makeSession(), unread = makeSession(), resumed = makeSession()
+        cutOff.submit(QueuedMessage(parts: [.host(brief)]))
+        try begin(cutOff)
+        cutOff.debugExit(status: 1, errorLine: "boom")
+        unread.inherit(from: cutOff)
+        let prompt: [UserContentBlock] = [.text(TurnRecovery.stoppedEarlyPrompt)]
+        unread.submit(QueuedMessage(parts: [.user(prompt)], isRecoveryContinue: true))
+        unread.debugExit(status: 1, errorLine: "boom")
+
+        var outcomes: [AgentTurnOutcome] = []
+        resumed.onTurnFinished = { outcomes.append($0) }
+        resumed.inherit(from: unread)
+        unread.queue.forEach { resumed.submit($0) }
+        let result = #"{"type":"result","subtype":"success","is_error":false,"result":"DONE"}"#
+        resumed.handle(try #require(StreamJSONDecoder.decode(line: result)))
+
+        #expect(outcomes.map(\.isParentDriven) == [true])
+    }
+
+    @Test(arguments: [Int32(127), 0])
+    func anExitBeforeTheCLIStartsKeepsTheMessage(status: Int32) throws {
+        let session = makeSession()
+        let message: [UserContentBlock] = [.text("First"), .image(Self.image)]
+        session.submit(blocks: message)
+        session.submit(text: "Second")
+
+        session.debugExit(status: status, errorLine: status == 0 ? nil : "zsh: command not found: claude")
+
+        #expect(session.queuedMessages == [message, [.text("Second")]])
+        #expect(session.unansweredMessages.isEmpty)
+        #expect(session.startFailure != nil)
+        #expect(session.lastError != nil)
+    }
+
+    @Test func anExitAfterTheCLIStartsNeverSendsTheMessageAgain() {
+        let session = makeSession()
+        session.submit(text: "First")
+        session.debugAnswerInitialize()
+
+        session.debugExit(status: 1, errorLine: "boom")
+
+        #expect(session.queuedMessages.isEmpty)
+        #expect(session.unansweredMessages == [[.text("First")]])
+    }
+
+    @Test func aMessageAnEarlierProcessMayHaveReadIsNotSentAgain() {
+        let earlier = makeSession()
+        earlier.submit(text: "Read")
+        earlier.debugAnswerInitialize()
+        earlier.debugExit(status: 1, errorLine: "boom")
+        let resumed = makeSession()
+        resumed.inherit(from: earlier)
+        resumed.submit(text: "Unread")
+
+        resumed.debugExit(status: 1, errorLine: "boom")
+
+        #expect(resumed.queuedMessages.map(\.plainText) == ["Unread"])
+        #expect(resumed.unansweredMessages == [[.text("Read")]])
+    }
+
+    @Test func aHostMessageAndItsPreambleSurviveAnExitWhileStarting() {
+        let session = makeSession()
+        let brief = brief()
+        session.submit(QueuedMessage(parts: [.host(brief)]))
+
+        session.debugExit(status: 1, errorLine: "boom")
+
+        #expect(session.queue.flatMap(\.parts.hosts) == [brief])
+    }
+
+    /// `init` never came, so continuing would run without the brief.
+    @Test(arguments: [Int32(1), 0])
+    func aBriefTheCLIMayHaveReadWaitsForARetry(status: Int32) throws {
+        try withTab { (_, tab) throws in
+            let session = startedSession(in: tab)
+            session.turnRecovery.autoContinuesStoppedReplies = { true }
+            let brief = brief()
+            session.submit(QueuedMessage(parts: [.host(brief)], opensChat: true))
+            session.debugAnswerInitialize()
+
+            session.debugExit(status: status, errorLine: status == 0 ? nil : "boom")
+
+            #expect(session.queue.map(\.parts) == [[.host(brief)]])
+            #expect(session.queue.first?.opensChat == true)
+            #expect(session.startFailure != nil)
+            #expect(session.turnRecovery.reason == nil)
+            #expect(session.turnRecovery.autoContinueAt == nil)
+        }
+    }
+
+    @Test func aBriefMergedWithTheUsersTextIsHeldWithoutIt() throws {
+        try withTab { (_, tab) throws in
+            let session = startedSession(in: tab)
+            let brief = brief()
+            session.submit(QueuedMessage(parts: [.host(brief), .user([.text("mine")])]))
+            session.debugAnswerInitialize()
+
+            session.debugExit(status: 1, errorLine: "boom")
+
+            #expect(session.queue.map(\.parts) == [[.host(brief)]])
+            #expect(DraftStore.shared.draft(forTab: tab.id) == "mine")
+        }
+    }
+
+    /// `afterToolCall` writes the second message while the first is unread.
+    @Test(arguments: [true, false])
+    func twoMessagesWrittenBeforeTheConversationBeganStayTogether(hasPrinted: Bool) throws {
+        try withTab { (_, tab) throws in
+            let session = startedSession(in: tab)
+            session.queuedMessageDelivery = { .afterToolCall }
+            session.submit(text: "First")
+            session.submit(text: "Second")
+            #expect(session.deliveringMessages.count == 1)
+            if hasPrinted { session.debugAnswerInitialize() }
+
+            session.debugExit(status: 1, errorLine: "boom")
+
+            #expect(session.queuedMessages.map(\.plainText) == (hasPrinted ? [] : ["First", "Second"]))
+            #expect(DraftStore.shared.draft(forTab: tab.id) == (hasPrinted ? "First\n\nSecond" : ""))
+        }
+    }
+
+    @Test func aMessageTheModelAlreadyHasGoesBackToTheComposer() throws {
+        try withTab { (_, tab) throws in
+            let session = startedSession(in: tab)
+            session.queuedMessageDelivery = { .afterToolCall }
+            var requests: [String] = []
+            session.debugLineSink = { requests.append($0) }
+            session.submit(text: "First")
+            try begin(session)
+            session.submit(blocks: [.text("Second"), .image(Self.image)])
+            session.submit(text: "Third")
+            session.withdrawDeliveringMessage(id: try #require(session.deliveringMessages.first?.id))
+            let request = try JSONDecoder().decode(JSONValue.self, from: Data(try #require(requests.last).utf8))
+            let id = try #require(request["request_id"]?.stringValue)
+            let refusal = #"{"type":"control_response","response":{"subtype":"success","request_id":"\#(id)","response":{"cancelled":false}}}"#
+            session.handle(try #require(StreamJSONDecoder.decode(line: refusal)))
+            #expect(session.deliveringMessages.map(\.state) == [.absorbed, .delivering])
+
+            session.debugExit(status: 1, errorLine: "boom")
+
+            #expect(session.queuedMessages.map(\.plainText) == ["Third"])
+            #expect(DraftStore.shared.draft(forTab: tab.id) == "Second")
+            #expect(DraftStore.shared.attachments(forTab: tab.id) == [Self.image])
+            #expect(session.unansweredMessages == [[.text("First")]])
+        }
+    }
+
+    @Test func aRelaunchThatStartsSendsEachHeldMessageOnce() throws {
+        let failed = makeSession(), relaunched = makeSession()
+        var sent: [String] = []
+        relaunched.debugLineSink = { sent.append($0) }
+        failed.submit(QueuedMessage(parts: [.user([.text("First")])], opensChat: true))
+        failed.submit(text: "Second")
+        failed.debugExit(status: 1, errorLine: "boom")
+
+        AgentLauncher.hand(failed.queue, to: relaunched)
+        let finished = #"{"type":"result","subtype":"success","is_error":false,"result":"DONE"}"#
+        for _ in 0..<3 { relaunched.handle(try #require(StreamJSONDecoder.decode(line: finished))) }
+
+        let written = sent.filter { $0.contains(#""type":"user""#) }
+        #expect(written.count == 2)
+        #expect(written.first?.contains("First") == true)
+        #expect(written.last?.contains("Second") == true)
+        #expect(relaunched.queuedMessages.isEmpty)
     }
 
     // MARK: - Send Now on a held first message
@@ -219,6 +495,17 @@ struct HeldMessageTests {
             #expect(shown(pending, by: held) == [.notice])
             #expect(shown(pending, by: makeSession()) == [.user])
         }
+    }
+
+    /// The row holds the brief as the CLI reads it and the queue what the
+    /// parent wrote, so their texts differ.
+    @Test func aHeldBriefShowsOnlyInTheQueue() {
+        let session = makeSession()
+        let brief = brief()
+        session.submit(QueuedMessage(parts: [.host(brief)], opensChat: true))
+        session.debugExit(status: 1, errorLine: "boom")
+
+        #expect(shown(OptimisticFirstMessage(text: "wire"), by: session) == [.notice])
     }
 
     @Test func theNoticeCountsWhatTheUserWrote() {

@@ -64,6 +64,27 @@ nonisolated struct ChatStartFailure: Equatable {
         )
     }
 
+    /// The process ended without an error, and without reading the message.
+    static let exitedUnread = ChatStartFailure(
+        title: "Claude Code couldn't start",
+        detail: "Claude Code closed before it read your message.",
+        remedy: .retry
+    )
+
+    /// The process ended without an error after it may have read the message.
+    static let exitedUnanswered = ChatStartFailure(
+        title: "Claude Code couldn't start",
+        detail: "Claude Code closed before it answered. Your message is back in the composer.",
+        remedy: .retry
+    )
+
+    /// The process ended without an error, and what it was sent waits for a retry.
+    static let exitedUnfinished = ChatStartFailure(
+        title: "Claude Code couldn't start",
+        detail: "Claude Code closed before it answered.",
+        remedy: .retry
+    )
+
     /// A fork that the CLI refused.
     ///
     /// `--resume-session-at` is undocumented, so a CLI upgrade can withdraw
