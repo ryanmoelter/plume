@@ -716,8 +716,7 @@ final class AppSettings {
             ?? .codexWorkspace
     }
 
-    /// Effort a new agent tab starts at. There is no launch flag for effort,
-    /// so this is what the composer shows and what seeds a new session.
+    /// The effort a tab runs at when its user hasn't picked one.
     var defaultEffort: AgentEffort {
         didSet {
             defaults.set(defaultEffort.rawValue, forKey: Key.defaultEffortRaw)

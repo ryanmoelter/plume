@@ -302,6 +302,9 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     private(set) var model: AgentModel?
     private(set) var modelCatalog: ClaudeModelCatalog?
     private(set) var effort: AgentEffort?
+    /// Set only by a change made while this session exists, not by the effort
+    /// it started at.
+    private(set) var pickedEffort: AgentEffort?
 
     /// False while `model`/`permissionMode` are still Plume's own guess —
     /// seeded from the tab, or asked for at launch — so the UI can show them
@@ -548,6 +551,14 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
 
     // MARK: - Lifecycle
 
+    typealias Spawn = (
+        _ process: AgentProcess, _ arguments: [String], _ workingDirectory: String?, _ environment: [String: String]
+    ) throws -> Void
+
+    static let spawnAgent: Spawn = { process, arguments, workingDirectory, environment in
+        try process.start(arguments: arguments, workingDirectory: workingDirectory, environment: environment)
+    }
+
     /// False when no new process started: one is already running, or the
     /// spawn failed.
     @discardableResult
@@ -562,7 +573,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         environment: [String: String] = [:],
         fork: HeadlessCommand.Fork? = nil,
         sessionID: String? = nil,
-        addDirectories: [String] = []
+        addDirectories: [String] = [],
+        spawn: Spawn = HeadlessSession.spawnAgent
     ) -> Bool {
         guard process == nil else { return false }
         launchAdditionalDirectories = addDirectories
@@ -603,11 +615,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             }
         )
         do {
-            try handler.start(
-                arguments: arguments,
-                workingDirectory: workingDirectory,
-                environment: environment
-            )
+            try spawn(handler, arguments, workingDirectory, environment)
         } catch {
             Log.agent.error("Headless launch failed: \(error.localizedDescription, privacy: .public)")
             lastError = error.localizedDescription
@@ -1779,6 +1787,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// no process to tell, the relaunch passes it as `--effort`.
     func setEffort(_ newEffort: AgentEffort) {
         effort = newEffort
+        pickedEffort = newEffort
         guard !hasExited else { return }
         let command: [UserContentBlock] = [.text(ModelEffortCommand.setEffort(newEffort))]
         _ = submit(QueuedMessage(parts: [.user(command)], isSettingsCommand: true), midTurn: queuedMessageDelivery())

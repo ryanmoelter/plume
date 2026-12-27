@@ -43,6 +43,35 @@ struct ClaudeModelCatalogTests {
         #expect(tab.model?.token == "sonnet")
     }
 
+    // MARK: - Effort levels
+
+    @Test func effortLevelsFollowWhatEachModelReports() throws {
+        let levels = ["low", "medium", "high", "max"].map(JSONValue.string)
+        let catalog = try #require(ClaudeModelCatalog(payload: ["models": .array([
+            .object(["value": .string("opus"), "resolvedModel": .string("claude-opus-4-6"),
+                     "supportsEffort": .bool(true), "supportedEffortLevels": .array(levels)]),
+            .object(["value": .string("claude-haiku-4-5-20251001"),
+                     "resolvedModel": .string("claude-haiku-4-5-20251001")]),
+        ])]))
+
+        #expect(catalog.effortLevels(for: .opus) == [.low, .medium, .high, .max])
+        #expect(catalog.effortLevels(for: AgentModel(unrecognizedID: "claude-opus-4-6[1m]")) == [.low, .medium, .high, .max])
+        #expect(catalog.effortLevels(for: .haiku4dot5At200K) == [])
+        #expect(catalog.effortLevels(for: .sonnet5) == nil)
+    }
+
+    @Test func effortSupportWithoutLevelsAllowsThemAll() throws {
+        let catalog = try #require(ClaudeModelCatalog(payload: ["models": .array([
+            .object(["value": .string("claude-opus-4-6"), "supportsEffort": .bool(true)]),
+        ])]))
+
+        #expect(catalog.effortLevels(for: AgentModel(unrecognizedID: "claude-opus-4-6")) == AgentProviderKind.claudeCode.efforts)
+    }
+
+    @Test func aCatalogWithoutEffortSupportSaysNothing() throws {
+        #expect(try Self.catalog().effortLevels(for: .opus5dot6) == nil)
+    }
+
     // MARK: - Current models
 
     /// Claude Code 2.1.355's list, with previous versions beside the current

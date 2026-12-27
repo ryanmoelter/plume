@@ -458,7 +458,7 @@ nonisolated enum ChildSessionFormats {
                 "effort": enumeration(
                     AgentProviderKind.codex.efforts.map(\.token),
                     "Reasoning effort supported by the selected provider (Antigravity supports low, medium, high, xhigh)."
-                        + (supportsFork ? " Claude Code inherits this session's effort." : " Claude Code uses its own default.")
+                        + (supportsFork ? " Claude Code inherits this session's effort." : " Claude Code uses Plume's default.")
                         + " Codex and Antigravity use their own defaults."
                 ),
                 "permission_mode": enumeration(

@@ -75,7 +75,8 @@ final class TaskTab {
     /// running session's effort back from the CLI, so this is the only record
     /// of it across a relaunch.
     var effortRaw: String?
-    /// Only explicit effort choices override a Codex resume response.
+    /// Whether `effortRaw` is a user's pick rather than a snapshot. Only a pick
+    /// overrides the default for Claude Code, or a Codex resume response.
     var isEffortUserChosen: Bool = false
     /// The model to launch with, chosen before the tab has a session. Nil
     /// leaves `--model` off, so the CLI picks its own default. A running

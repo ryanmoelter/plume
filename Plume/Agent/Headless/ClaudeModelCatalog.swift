@@ -8,6 +8,9 @@ nonisolated struct ClaudeModelCatalog: Sendable {
     let defaultModel: AgentModel?
     /// Each listed model's ID mapped to the model the CLI resolves it to.
     let resolvedIDs: [String: String]
+    /// Keyed by resolved ID without its context suffix. Empty when the CLI
+    /// reports no model's effort support.
+    private let effortLevels: [String: [AgentEffort]]
     /// Nil when the CLI didn't answer `get_settings`.
     var launchSettings: LaunchSettings?
 
@@ -51,6 +54,24 @@ nonisolated struct ClaudeModelCatalog: Sendable {
             return AgentModel(id: id, label: label)
         }
         self.resolvedIDs = resolvedIDs
+
+        let reportsEffort = entries.contains { $0["supportsEffort"]?.boolValue == true }
+        effortLevels = !reportsEffort ? [:] : Dictionary(
+            entries.compactMap { value in
+                guard let id = value["resolvedModel"]?.stringValue ?? value["value"]?.stringValue else { return nil }
+                let supportsEffort = value["supportsEffort"]?.boolValue == true
+                let levels = value["supportedEffortLevels"]?.arrayValue?
+                    .compactMap { $0.stringValue.map(AgentEffort.init(rawValue:)) } ?? []
+                let unnamed = supportsEffort ? AgentProviderKind.claudeCode.efforts : []
+                return (Self.withoutContextSuffix(id), levels.isEmpty ? unnamed : levels)
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+    }
+
+    /// Empty for a model that takes no effort, nil when the CLI didn't say.
+    func effortLevels(for model: AgentModel) -> [AgentEffort]? {
+        effortLevels[Self.withoutContextSuffix(resolvedID(for: model.id) ?? model.id)]
     }
 
     /// The first model listed for each family, in the CLI's order. The CLI

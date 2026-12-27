@@ -72,6 +72,29 @@ The default is a separate value again: a *fresh* run with no `--model` reported 
 
 **What Plume does with this.** On a resume `--model` is omitted unless the user picked a model on that tab since the conversation last ran. The tab's snapshot is a record of what the conversation used, not a choice, so passing it back would be a no-op at best and would override a model the user changed inside the CLI at worst. `HeadlessCommand.arguments` takes `isModelExplicitlyChosen` for exactly this.
 
+## Effort at launch
+
+Every launch passes `--effort`: the user's pick for the tab, or else Settings ▸ Agents ▸ "New agent tabs think at". `ComposerSettings.claudeLaunchEffort` resolves it. `tab.effort` without `isEffortUserChosen` only records what the last session ran at, so it is never passed.
+
+`initialize` lists `supportsEffort` and `supportedEffortLevels` per model, and `get_settings` reports the level that runs as `applied.effort`. Measured on 2.1.358, without running a turn:
+
+| Launch | `applied.effort` |
+| --- | --- |
+| `--model haiku --effort high` (Haiku 5.5) | `high` |
+| `--model claude-haiku-4-5-20251001 --effort high` | null, with no error |
+| `--model claude-haiku-4-5-20251001 --effort high`, then `set_model` to `claude-haiku-5-5` | `high` |
+| `--model claude-haiku-4-5-20251001`, then `set_model` to `claude-haiku-5-5` | `medium` |
+| `--model claude-haiku-5-5 --effort medium`, then `/effort low`, then `set_model` to Haiku 4.5 and back | `low` |
+| `--model claude-haiku-4-5-20251001 --effort medium`, then `/effort high`, then `set_model` to `claude-haiku-5-5` | `high` |
+| `--model claude-opus-4-6 --effort xhigh` | `high` |
+| `--effort low` with `CLAUDE_CODE_EFFORT_LEVEL=max` | `max` |
+
+The flag outlives a model that ignores it, so Plume passes the effort unchanged on every model and lets the CLI lower it. The composer shows the level the CLI lowers to, the highest supported one below, and hides its effort control on a model that takes none. The environment variable still beats the flag.
+
+`/effort <level>` runs in the CLI itself: its result has `num_turns` 0 and no cost, and it changes only that session. It survives `set_model` too, so Plume sends it once. A process forgets it on exit, so Plume records a typed `/effort <level>` as the tab's pick, as its effort menu does, and the next launch passes it. Other arguments, such as `auto` and `ultracode`, go to the CLI unrecorded.
+
+Plume doesn't read the user's own Claude Code effort, and the flag overrides it. That effort isn't one value: `modelSettings` holds a level per model, project and managed files can set `effortLevel`, and the CLI ignores a user-level `effortLevel` on Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2 and newer ([settings reference](https://code.claude.com/docs/en/settings-reference.md#effortlevel)).
+
 ## Model aliases
 
 **Every current model is 1M at its bare ID. Only older models have a 200K form.** Measured against 2.1.355 from the `init` event's `model`, the `result` event's `modelUsage.<id>.contextWindow`, and `get_context_usage`:

@@ -1782,6 +1782,7 @@ struct ChatTabView: View, ThemedView {
         newTab.isModelUserChosen = tab.isModelUserChosen
         newTab.permissionMode = tab.permissionMode
         newTab.effort = tab.effort
+        newTab.isEffortUserChosen = tab.isEffortUserChosen
         newTab.additionalDirectories = tab.additionalDirectories
         newTab.integrationsData = tab.integrationsData
         // The fork writes no transcript until its first turn, so it opens on
@@ -2152,6 +2153,10 @@ struct ChatTabView: View, ThemedView {
     }
 
     private func persistEffort(_ effort: AgentEffort?) {
+        if let claude = headlessSession as? HeadlessSession {
+            AgentLauncher.persistEffort(of: claude, to: tab)
+            return
+        }
         guard let effort, tab.effort != effort else { return }
         tab.effort = effort
     }

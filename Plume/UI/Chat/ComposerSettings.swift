@@ -88,7 +88,9 @@ struct ComposerSettings {
         let selected = session?.effort ?? tab.effort
         switch provider {
         case .claudeCode:
-            return selected ?? defaults.effort
+            let running = session?.hasExited == false ? session?.effort : nil
+            let shown = running ?? claudeLaunchEffort
+            return shown.closest(in: claudeEffortLevels) ?? shown
         case .codex:
             if let selected, efforts.contains(selected) { return selected }
             return CodexCatalogStore.shared.defaultEffort(for: tab.id, modelID: model?.id)
@@ -107,6 +109,23 @@ struct ComposerSettings {
             return efforts.first ?? selected ?? .medium
         }
     }
+
+    /// What a Claude Code launch passes as `--effort`, whatever the model
+    /// takes. The CLI lowers it per model and applies the original again after
+    /// a switch, while a level lowered here would stay lowered.
+    ///
+    /// An effort nobody picked only records what the last session ran at, so
+    /// the tab follows the default instead.
+    var claudeLaunchEffort: AgentEffort {
+        (tab.isEffortUserChosen ? tab.effort : nil)
+            ?? AppSettings.resolvedEffort(defaults.effort, for: .claudeCode)
+    }
+
+    private var claudeEffortLevels: [AgentEffort] {
+        guard let model else { return provider.efforts }
+        return claudeCatalog?.effortLevels(for: model) ?? model.presumedClaudeEfforts
+    }
+
     var permissionMode: PermissionMode? {
         session.map(\.permissionMode) ?? tab.permissionMode ?? defaults.permissionMode
     }
@@ -196,10 +215,13 @@ struct ComposerSettings {
         guard installed, !(session is AntigravitySession) else { return }
         await antigravityCatalogs.refresh(in: antigravityWorkingDirectory)
     }
+    /// False for a Claude model that has no effort levels.
+    var takesEffort: Bool { provider != .claudeCode || !claudeEffortLevels.isEmpty }
+
     var efforts: [AgentEffort] {
         switch provider {
         case .claudeCode:
-            return provider.efforts
+            return claudeEffortLevels
         case .codex:
             return CodexCatalogStore.shared.efforts(for: tab.id, modelID: model?.id)
         case .antigravity:
@@ -418,6 +440,16 @@ struct ComposerSettings {
         tab.effort = effort
         tab.isEffortUserChosen = true
         session?.setEffort(effort)
+    }
+
+    /// Picks the level a typed `/effort <level>` names, so a relaunch passes
+    /// it. False for any other text, and for a tab that isn't headless Claude
+    /// Code, which the caller sends as typed.
+    func runEffortCommand(_ text: String) -> Bool {
+        guard provider == .claudeCode, tab.transport == .headless,
+              let effort = ModelEffortCommand.claudeEffort(in: text) else { return false }
+        setEffort(effort)
+        return true
     }
 
     func setPermissionMode(_ mode: PermissionMode) {
