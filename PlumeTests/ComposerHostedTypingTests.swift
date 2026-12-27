@@ -204,6 +204,21 @@ struct ComposerHostedTypingTests {
         #expect(harness.draft.markdown == "X axis")
     }
 
+    @Test func undoAndRedoReachTheDraft() async throws {
+        let harness = try await Self.makeHarness()
+        defer { harness.close() }
+        try await harness.type("- a\r- b")
+        let typed = harness.view.string
+
+        harness.view.undoManager?.undo()
+        #expect(harness.view.string != typed)
+        #expect(harness.draft.markdown == harness.view.string)
+
+        harness.view.undoManager?.redo()
+        #expect(harness.view.string == typed)
+        #expect(harness.draft.markdown == typed)
+    }
+
     @Test func replacingTheTextFromOutsideClearsUndo() async throws {
         let harness = try await Self.makeHarness()
         defer { harness.close() }
