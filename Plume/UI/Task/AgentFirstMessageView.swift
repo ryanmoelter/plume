@@ -37,8 +37,8 @@ struct AgentFirstMessageView: View {
             Text(isLaunching ? "Starting Codex…" : "Start a conversation")
                 .font(.headline)
 
-            VStack(spacing: 6) {
-                HStack(spacing: 14) {
+            VStack(spacing: Spacing.xs) {
+                HStack(spacing: Spacing.s) {
                     WorkspacePickerView(tab: tab)
                     Spacer()
                     Group {

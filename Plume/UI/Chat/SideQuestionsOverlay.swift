@@ -68,7 +68,7 @@ private struct SideQuestionRow: View, ThemedView {
     let onCancel: ((String) -> Void)?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Spacing.s) {
             VStack(alignment: .leading, spacing: Spacing.xxs) {
                 Text(exchange.question)
                     .font(typography.body.font)
@@ -80,12 +80,12 @@ private struct SideQuestionRow: View, ThemedView {
                 }
                 footer(copying: exchange.question, label: "Copy prompt", at: exchange.askedAt)
             }
-            .padding(10)
+            .padding(Spacing.s)
             .background(colors.surfaceTint, in: .rect(cornerRadius: 10))
             .frame(maxWidth: .infinity, alignment: .trailing)
             answerView
         }
-        .padding(.vertical, 14)
+        .padding(.vertical, Spacing.base)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -93,7 +93,7 @@ private struct SideQuestionRow: View, ThemedView {
     private var answerView: some View {
         switch exchange.state {
         case .pending, .running:
-            HStack(spacing: 6) {
+            HStack(spacing: Spacing.xs) {
                 ProgressView()
                     .controlSize(.small)
                 Text("Asking…")

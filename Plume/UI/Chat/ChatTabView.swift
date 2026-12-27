@@ -926,7 +926,7 @@ struct ChatTabView: View, ThemedView {
             }
         }
         .font(.callout)
-        .padding(10)
+        .padding(Spacing.s)
         .background(.regularMaterial, in: .rect(cornerRadius: 10))
         .listItemPadding(vertical: false)
     }
@@ -1112,7 +1112,7 @@ struct ChatTabView: View, ThemedView {
     }
 
     private var commandRunsView: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: Spacing.xs) {
             ForEach(commandRuns) { run in
                 CommandRunChip(run: run) {
                     CommandModeRuns.shared.cancel(run.id, tabID: tab.id, session: headlessSession)
@@ -2234,14 +2234,14 @@ private struct CommandRunChip: View, ThemedView {
                 outputPreview
             }
         }
-        .padding(10)
+        .padding(Spacing.s)
         .glassEffect(Glass.regular.tint(colors.surfaceTint), in: .rect(cornerRadius: 10))
         .frame(maxWidth: dimensions.contentWidth, alignment: .trailing)
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
     private var commandLine: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
             status
             Text(run.command)
                 .font(typography.body.font.monospaced())
@@ -2291,6 +2291,6 @@ private struct CommandRunChip: View, ThemedView {
             .lineLimit(1)
             .truncationMode(.middle)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 6)
+            .padding(.top, Spacing.xs)
     }
 }

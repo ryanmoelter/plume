@@ -164,6 +164,6 @@ struct ContextUsageSection: View, ThemedView {
         .plumeID(AccessibilityID.statuslineCompactButton, invoke: run)
         .disabled(reason != nil)
         .help(reason ?? "Summarize the conversation to free up context")
-        .padding(.top, 6)
+        .padding(.top, Spacing.xs)
     }
 }

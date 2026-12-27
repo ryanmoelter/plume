@@ -96,7 +96,7 @@ struct RemoteControlToastContent: View, ThemedView {
     let tint: Color
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.xxs) {
             Image(systemName: symbol).imageScale(.small)
             Text(title).lineLimit(1)
             if let detail {
@@ -105,8 +105,8 @@ struct RemoteControlToastContent: View, ThemedView {
         }
         .font(typography.caption.font)
         .foregroundStyle(tint)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
+        .padding(.horizontal, Spacing.s)
+        .padding(.vertical, Spacing.xxs)
         .glassEffect(Glass.regular.tint(colors.surfaceTint), in: .capsule)
         .frame(maxWidth: .infinity, alignment: .leading)
     }

@@ -28,6 +28,12 @@ struct ComposerPanelMetricsTests {
         #expect(dimensions.composerFieldCornerRadius > 0)
     }
 
+    @Test func suggestionPanelClearsTheGlass() {
+        let dimensions = Dimensions(bodySize: 16)
+        let reach = ComposerPanelMetrics.suggestionTextInset(contentInset: dimensions.panelContentInset)
+        #expect(dimensions.composerFieldInset > reach)
+    }
+
     @Test(arguments: [VerticalEdge.top, .bottom])
     func shortSuggestionPanelKeepsTheRadiusNextToTheGlass(edge: VerticalEdge) {
         let radius: CGFloat = 16

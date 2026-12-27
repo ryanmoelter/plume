@@ -7,7 +7,7 @@ struct PendingPermissionDock: View, ThemedView {
     var onOpenPlan: (() -> Void)?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Spacing.s) {
             if let session = AgentSessionManager.shared.existingSession(for: tabID) {
                 ForEach(session.pendingPermissions) { permission in
                     row(for: permission, in: session)

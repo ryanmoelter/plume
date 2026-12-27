@@ -139,7 +139,7 @@ private struct ChatFindBar: View, ThemedView {
             }
         }
         .font(.callout)
-        .padding(.horizontal, 14)
+        .padding(.horizontal, Spacing.s)
         .padding(.vertical, Spacing.xs)
         .glassEffect(glass, in: .capsule)
         #if DEBUG

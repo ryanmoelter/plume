@@ -78,7 +78,7 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
         return Text(text)
             .font(typography.caption.font)
             .emphasis(.subtle)
-            .padding(.leading, showsProgress ? spinnerWidth + 6 : 0)
+            .padding(.leading, showsProgress ? spinnerWidth + Spacing.xs : 0)
             .overlay(alignment: .leading) {
                 if showsProgress {
                     ProgressView()
@@ -140,7 +140,7 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
     }
 
     private var rowInset: CGFloat { ComposerPanelMetrics.suggestionRowInset }
-    private var verticalPadding: CGFloat { 5 }
+    private var verticalPadding: CGFloat { Spacing.xxs }
 
     private func rowChrome(_ item: Item, at index: Int, isSelected: Bool) -> some View {
         row(index, item)

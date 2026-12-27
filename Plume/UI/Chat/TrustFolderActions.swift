@@ -48,7 +48,7 @@ struct TrustFolderActions: View {
                 buttons
             }
         case .inline:
-            VStack(alignment: .trailing, spacing: 6) {
+            VStack(alignment: .trailing, spacing: Spacing.xs) {
                 buttons
                 Text(displayPath)
                     .font(.caption.monospaced())

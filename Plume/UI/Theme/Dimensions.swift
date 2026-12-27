@@ -48,7 +48,7 @@ struct Dimensions: Equatable {
     /// The gap between the composer panel and the pane's bottom edge. Its
     /// horizontal inset comes from the content column instead, so the panel
     /// wraps at the same measure as the prose above it.
-    let panelInset: CGFloat = 10
+    let panelInset: CGFloat = Spacing.s
 
     /// The floating composer panel's corner radius. Every other radius in the
     /// panel derives from this one through `ComposerPanelMetrics`.
@@ -67,8 +67,9 @@ struct Dimensions: Equatable {
     /// The composer's inset from the glass panel's edge, on every side —
     /// shared by its text, its control strip, and the queued-messages strip
     /// that floats above them. Also what `composerFieldCornerRadius` cuts
-    /// concentric to.
-    let composerFieldInset: CGFloat = 14
+    /// concentric to. Wider than `suggestionTextInset`, so a suggestion panel
+    /// stepping back out by that much still clears the glass.
+    let composerFieldInset: CGFloat = Spacing.base
 
     /// The height the composer's control segments share with the send and
     /// stop circles.
@@ -137,14 +138,14 @@ struct Dimensions: Equatable {
     /// Between one statusline segment and the next. Wider than the panel's
     /// own rhythm because each segment is two stacked lines, and a tighter
     /// gap would read as one column.
-    let statuslineSegmentSpacing: CGFloat = 14
+    let statuslineSegmentSpacing: CGFloat = Spacing.s
 
     /// Between a meter's reading and its bar.
-    let statuslineMeterSpacing: CGFloat = 3
+    let statuslineMeterSpacing: CGFloat = Spacing.xxs
 
     /// Above and below the statusline row, which carries two lines per
     /// segment rather than one.
-    let statuslineVerticalPadding: CGFloat = 6
+    let statuslineVerticalPadding: CGFloat = Spacing.xs
 
     /// Between the meters and Remote Control's antenna — wider than
     /// `panelContentInset` so the antenna doesn't read as one more segment of
@@ -159,12 +160,12 @@ struct Dimensions: Equatable {
     /// Between the clauses of the inline empty-state sentence, which stacks
     /// each dropdown on its own line. Wide enough that where the agent runs
     /// and where it resumes read as separate choices rather than one list.
-    let inlineClauseSpacing: CGFloat = 18
+    let inlineClauseSpacing: CGFloat = Spacing.base
 
     /// Between a worktree's name and the branch it has out. Wider than the
     /// sentence's line spacing, so the branch reads as a detail hanging off
     /// the name rather than the next line of the sentence.
-    let inlineBranchNoteSpacing: CGFloat = 6
+    let inlineBranchNoteSpacing: CGFloat = Spacing.xs
 
     /// Added above a dropdown whose glyph sits higher than the text beside
     /// it, so the optical gap matches the one above a plain line.

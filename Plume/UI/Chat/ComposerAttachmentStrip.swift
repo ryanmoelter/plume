@@ -9,7 +9,7 @@ struct ComposerAttachmentStrip: View, ThemedView {
 
     var body: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 6) {
+            HStack(spacing: Spacing.xs) {
                 ForEach(Array(images.enumerated()), id: \.offset) { index, image in
                     thumbnail(image, at: index)
                 }

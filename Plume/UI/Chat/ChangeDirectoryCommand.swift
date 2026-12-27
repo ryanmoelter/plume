@@ -244,7 +244,7 @@ struct ChangeDirectoryPromptRow: View, ThemedView {
         let question = isTooBroad
             ? "Plume won't trust a folder this broad. Answer Claude Code's prompt in a terminal tab instead."
             : "Claude Code doesn't trust \((target as NSString).abbreviatingWithTildeInPath) yet."
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: Spacing.xs) {
             HStack(spacing: Spacing.xs) {
                 Image(systemName: "folder.badge.questionmark")
                     .emphasis(.secondary)

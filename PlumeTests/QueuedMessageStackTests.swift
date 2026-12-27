@@ -154,7 +154,7 @@ struct QueuedMessageStackTests {
         // Clear of the fade over the chips above it, and with nothing above, at the edge.
         let start = chips.first?.label == chip.label ? 0 : ScrollEdgeFade.height(inViewportOf: maxHeight)
         #expect((start...start + 6).contains(chip.frame.minY - viewport.minY), sourceLocation: sourceLocation)
-        let above = chips.prefix { $0.label != chip.label }.map { $0.frame.height + 6 }.reduce(0, +)
+        let above = chips.prefix { $0.label != chip.label }.map { $0.frame.height + Spacing.xs }.reduce(0, +)
         let offset = try #require(stackScrollView).documentVisibleRect.minY
         #expect((start...start + 6).contains(above - offset), sourceLocation: sourceLocation)
     }
@@ -436,7 +436,7 @@ struct QueuedMessageStackTests {
     private func expectInView(_ label: String, sourceLocation: SourceLocation = #_sourceLocation) throws {
         let height = try #require(chips.first { $0.label == label }).frame.height
         let index = try #require(model.items.firstIndex { $0.control.label == label })
-        let above = chips.prefix(index).map { $0.frame.height + 6 }.reduce(0, +)
+        let above = chips.prefix(index).map { $0.frame.height + Spacing.xs }.reduce(0, +)
         let visible = try #require(stackScrollView).documentVisibleRect
         let content = try #require(stackScrollView?.documentView).frame.height
         let fade = ScrollEdgeFade(

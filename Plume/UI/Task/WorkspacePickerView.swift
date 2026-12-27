@@ -134,7 +134,7 @@ struct WorkspacePickerView: View, ThemedView {
     /// that gives way when the row runs out of room, since it's the only
     /// thing here with room to lose without going illegible.
     private var chipRow: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Spacing.xs) {
             folderChip
                 .fixedSize()
             if tab.repoPath != nil {

@@ -8,7 +8,7 @@ struct EmptyStateFolders: View, ThemedView {
     let tab: TaskTab
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             Menu {
                 AddFolderMenuItems(
                     linked: tab.additionalDirectories,
@@ -62,7 +62,7 @@ struct EmptyStateFolders: View, ThemedView {
             .plumeID(AccessibilityID.emptyStateFolderRemoveButton, label: path, invoke: remove)
         }
         .padding(.horizontal, Spacing.xs)
-        .padding(.vertical, 3)
+        .padding(.vertical, Spacing.xxxs)
         .background(colors.surfaceTint, in: .capsule)
         .help(FolderActions.abbreviated(path))
         .plumeID(AccessibilityID.emptyStateFolderChip, label: path)

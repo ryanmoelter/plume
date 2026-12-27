@@ -329,7 +329,7 @@ private struct ModelSegmentLabel: View, ThemedView {
     let height: CGFloat
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.xxs) {
             AgentProviderIcon(provider: provider, size: 12)
             if showsText { text }
             Image(systemName: "chevron.down")

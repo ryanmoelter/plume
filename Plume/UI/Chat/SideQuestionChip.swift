@@ -156,10 +156,10 @@ struct SideQuestionChip: View, ThemedView {
     }
 
     private let questionLineLimit = 2
-    private let sectionSpacing: CGFloat = 6
+    private let sectionSpacing: CGFloat = Spacing.xs
     /// Inside the scroll view, so the first line clears the top fade once
     /// the answer is scrolled.
-    private let answerTopPadding: CGFloat = 10
+    private let answerTopPadding: CGFloat = Spacing.s
     /// Deeper than the card's own inset, so the end of a scrolled answer
     /// reads as the end rather than a line cut off at the edge.
     private let answerBottomPadding: CGFloat = 28
