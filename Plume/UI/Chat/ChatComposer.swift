@@ -994,7 +994,7 @@ struct ChatComposer: View, ThemedView {
             // telling the story and the chip has nothing left to say. Read
             // from the delivery, not from `isWorking` afterwards: sending
             // starts a turn, which would make every send look like a queue.
-            if dispatch([.text(result.transcriptText)] + images.map { .image($0) }) == .sent {
+            if dispatch([.text(result.transcriptText)] + images.map { .image($0) }) != .queued {
                 CommandModeRuns.shared.finish(runID, tabID: tabID)
             }
         }
@@ -1147,22 +1147,25 @@ struct ChatComposer: View, ThemedView {
 
     /// Sends `blocks` to whichever backend the tab has, launching one when
     /// it has none. Only a headless session can queue; the other two paths
-    /// deliver outright.
+    /// deliver outright. Nil when no session could be made, which puts the
+    /// message back in the composer.
     @discardableResult
-    private func dispatch(_ blocks: [UserContentBlock]) -> HeadlessSession.Delivery {
+    private func dispatch(_ blocks: [UserContentBlock]) -> HeadlessSession.Delivery? {
         let text = blocks.plainText
         if let headlessSession, !headlessSession.hasExited {
             return headlessSession.submit(blocks: blocks)
         } else if headlessSession != nil {
-            if let resumed = AgentLauncher.relaunchHeadless(task: tab.task ?? task, tab: tab) {
-                return resumed.submit(blocks: blocks)
-            }
+            return AgentLauncher.relaunchHeadless(task: tab.task ?? task, tab: tab, returning: blocks)?
+                .submit(blocks: blocks)
         } else if let session = SurfaceManager.shared.existingSession(for: tab.id) {
             session.submit(text: text)
         } else {
             onLaunch(text)
             AgentLauncher.launch(blocks: blocks, task: tab.task ?? task, tab: tab, resumeSessionID: tab.agentSessionID)
-            if AgentSessionManager.shared.existingSession(for: tab.id)?.hasExited == true { return .queued }
+            if let launched = AgentSessionManager.shared.existingSession(for: tab.id) {
+                return launched.hasExited ? .queued : .sent
+            }
+            return tab.transport == .headless ? nil : .sent
         }
         return .sent
     }

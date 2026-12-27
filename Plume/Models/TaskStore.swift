@@ -998,12 +998,21 @@ enum TaskStore {
     static func unsentContent(
         of tab: TaskTab, drafts: DraftStore = .shared
     ) -> (text: String, images: [ChatImage], isCommand: Bool) {
-        let session = AgentSessionManager.shared.existingSession(for: tab.id) as? HeadlessSession
-        let written = (session?.unansweredMessages ?? []) + (session?.queuedUserMessages ?? [])
-        let messages = [PendingFirstMessageStore.shared.message(forTab: tab.id)?.text ?? ""] + written.map(\.plainText)
+        let session = AgentSessionManager.shared.existingSession(for: tab.id)
+        let written = ((session as? HeadlessSession)?.unansweredMessages ?? [])
+            + ((session as? HeadlessSession)?.queuedUserMessages
+                ?? AgentLauncher.queue(of: session).compactMap(\.parts.userBlocks))
+        let first = PendingFirstMessageStore.shared.message(forTab: tab.id)?.text ?? ""
+        return unsentContent([[.text(first)]] + written, ofTab: tab.id, drafts: drafts)
+    }
+
+    private static func unsentContent(
+        _ written: [[UserContentBlock]], ofTab tabID: UUID, drafts: DraftStore
+    ) -> (text: String, images: [ChatImage], isCommand: Bool) {
+        let messages = written.map(\.plainText)
         var sent = UnsentText.joined(messages.map(asTyped))
-        var draft = drafts.draft(forTab: tab.id)
-        let images = (written.flatMap(\.images) + drafts.attachments(forTab: tab.id))
+        var draft = drafts.draft(forTab: tabID)
+        let images = (written.flatMap(\.images) + drafts.attachments(forTab: tabID))
             .reduce(into: [ChatImage]()) { if !$0.contains($1) { $0.append($1) } }
         if draft.isEmpty, images.isEmpty, let command = loneCommand(messages) {
             return (command, images, true)
@@ -1011,7 +1020,7 @@ enum TaskStore {
         if !sent.isEmpty {
             // A leading `!` would turn the restored prose into a shell command.
             if sent.hasPrefix("!") { sent = "\\" + sent }
-            if drafts.isCommandMode(forTab: tab.id), !draft.isEmpty { draft = "!" + draft }
+            if drafts.isCommandMode(forTab: tabID), !draft.isEmpty { draft = "!" + draft }
         }
         return (UnsentText.joined([sent, draft]), images, false)
     }
@@ -1040,13 +1049,6 @@ enum TaskStore {
         startingOver: (TaskTab) -> Void = { ChildSessionCoordinator.shared.chatStartingOver($0) }
     ) {
         let unsent = unsentContent(of: tab, drafts: drafts)
-        // A shell command on its own stays one.
-        if unsent.isCommand {
-            drafts.setCommandMode(true, forTab: tab.id)
-        } else if unsent.text != drafts.draft(forTab: tab.id).trimmingCharacters(in: .whitespacesAndNewlines) {
-            drafts.setCommandMode(false, forTab: tab.id)
-        }
-
         startingOver(tab)
         AgentSessionManager.shared.closeSession(for: tab.id)
         UntrustedDirectoryStore.shared.clear(tabID: tab.id)
@@ -1055,9 +1057,27 @@ enum TaskStore {
         if let task = tab.task {
             StatusEngine.shared.setStatus(.notStarted, taskID: task.id, tabID: tab.id)
         }
-        drafts.setDraft(unsent.text, forTab: tab.id)
-        drafts.clearAttachments(forTab: tab.id)
-        drafts.attach(unsent.images, toTab: tab.id)
+        restore(unsent, toTab: tab.id, drafts: drafts)
+    }
+
+    /// Puts messages ahead of the composer's own draft, for the user to send
+    /// or change.
+    static func returnToComposer(_ written: [[UserContentBlock]], of tab: TaskTab, drafts: DraftStore = .shared) {
+        restore(unsentContent(written, ofTab: tab.id, drafts: drafts), toTab: tab.id, drafts: drafts)
+    }
+
+    private static func restore(
+        _ unsent: (text: String, images: [ChatImage], isCommand: Bool), toTab tabID: UUID, drafts: DraftStore
+    ) {
+        // A shell command on its own stays one.
+        if unsent.isCommand {
+            drafts.setCommandMode(true, forTab: tabID)
+        } else if unsent.text != drafts.draft(forTab: tabID).trimmingCharacters(in: .whitespacesAndNewlines) {
+            drafts.setCommandMode(false, forTab: tabID)
+        }
+        drafts.setDraft(unsent.text, forTab: tabID)
+        drafts.clearAttachments(forTab: tabID)
+        drafts.attach(unsent.images, toTab: tabID)
     }
 
     // MARK: - Delete

@@ -141,11 +141,14 @@ enum AgentLauncher {
     ///
     /// For a session that has exited, or none at all. A running one goes
     /// through `restartHeadless`, which waits for its process to exit.
+    /// When no session can be made, `unsent` goes to the composer after the
+    /// queue.
     @discardableResult
     static func relaunchHeadless(
         task: WorkTask,
         tab: TaskTab,
         requiresEmptyQueue: Bool = false,
+        returning unsent: [UserContentBlock] = [],
         preflight: ClaudePreflight = .live
     ) -> (any AgentSession)? {
         let previous = AgentSessionManager.shared.existingSession(for: tab.id)
@@ -170,7 +173,7 @@ enum AgentLauncher {
                 keepsCutOffTurn: (previous as? HeadlessSession)?.neverLaunched == true
             )
         }
-        let resumed = resume(task: task, tab: tab, inheriting: previous, queued: queued) {
+        let resumed = resume(task: task, tab: tab, inheriting: previous, queued: queued, returning: unsent) {
             launch(blocks: [], task: task, tab: tab, resumeSessionID: tab.agentSessionID, preflight: preflight)
         }
         // The new session already holds the unsent messages. Only now tell
@@ -202,7 +205,7 @@ enum AgentLauncher {
         let merged = (messages + [draft]).mergedIntoOneTurn
         guard !merged.isEmpty else { return }
         let message = QueuedMessage(parts: [.user(merged)], opensChat: opensChat)
-        let resumed = relaunchHeadless(task: task, tab: tab, preflight: preflight)
+        let resumed = relaunchHeadless(task: task, tab: tab, returning: merged, preflight: preflight)
         if let codex = resumed as? CodexSession {
             codex.submit(message)
         } else if let antigravity = resumed as? AntigravitySession {
@@ -319,6 +322,7 @@ enum AgentLauncher {
         tab: TaskTab,
         inheriting previous: (any AgentSession)?,
         queued: [QueuedMessage],
+        returning unsent: [UserContentBlock] = [],
         launching: (() -> Void)? = nil
     ) -> (any AgentSession)? {
         if let launching {
@@ -346,12 +350,9 @@ enum AgentLauncher {
             }
         } else if let resumed {
             for message in queued { resumed.submit(blocks: message.display) }
-        } else if !queued.isEmpty {
+        } else if !queued.isEmpty || unsent.hasContent {
             let parts = queued.flatMap(\.parts)
-            if let written = parts.userBlocks {
-                let draft = [DraftStore.shared.draft(forTab: tab.id), written.plainText]
-                DraftStore.shared.setDraft(draft.filter { !$0.isEmpty }.joined(separator: "\n\n"), forTab: tab.id)
-            }
+            returnToEmptyChat(queued.compactMap(\.parts.userBlocks) + (unsent.hasContent ? [unsent] : []), of: tab)
             (previous as? HeadlessSession)?.onHostMessagesReturned?(parts.hosts, .undelivered)
             (previous as? CodexSession)?.onHostMessagesReturned?(parts.hosts, .undelivered)
             (previous as? AntigravitySession)?.onHostMessagesReturned?(parts.hosts, .undelivered)
@@ -443,7 +444,11 @@ enum AgentLauncher {
         // unasked. Refuse instead, so the chat can ask the user. Never write
         // the trust flag here — that would grant the very trust the prompt
         // exists to ask for.
-        guard let workingDirectory = claudeLaunchDirectory(for: tab, resumeSessionID: resumeSessionID) else { return }
+        guard let workingDirectory = claudeLaunchDirectory(for: tab, resumeSessionID: resumeSessionID) else {
+            // The composer comes back with the control that picks a folder.
+            if blocks.hasContent { returnToEmptyChat([blocks], of: tab) }
+            return
+        }
         let isResuming = resumeSessionID != nil && fork == nil && !blocks.hasContent
         let refuse = { (fail: (HeadlessSession) -> Void) in
             refuseClaudeLaunch(holding: blocks, task: task, tab: tab, isResuming: isResuming, fail: fail)
@@ -577,6 +582,12 @@ enum AgentLauncher {
         fail(session)
         attachTurnRecovery(to: session, tab: tab, isResuming: isResuming)
         if blocks.hasContent { session.requeue([QueuedMessage(parts: [.user(blocks)], opensChat: true)]) }
+    }
+
+    /// For a tab left with no session, whose empty state has the composer.
+    private static func returnToEmptyChat(_ written: [[UserContentBlock]], of tab: TaskTab) {
+        TaskStore.returnToComposer(written, of: tab)
+        PendingFirstMessageStore.shared.forget(tabID: tab.id)
     }
 
     /// A session that failed to launch needs this too: it can inherit a

@@ -3,7 +3,8 @@ import Testing
 @testable import Plume
 
 /// A message sent to a chat that can't start stays in its session's queue,
-/// whole and in order, until the chat starts.
+/// whole and in order, until the chat starts. It goes back in the composer
+/// only when no session can hold it.
 @MainActor
 struct HeldMessageTests {
     private static let image = ChatImage(mediaType: "image/png", base64: "abc")
@@ -116,6 +117,68 @@ struct HeldMessageTests {
             let held = try #require(AgentSessionManager.shared.existingSession(for: tab.id))
             #expect(held.hasExited)
             #expect(held.queuedMessages.map(\.plainText) == ["Hello"])
+        }
+    }
+
+    // MARK: - Back to the composer
+
+    @Test func aTabWithNoFolderReturnsTheMessageAheadOfTheDraft() throws {
+        try withTab { (task, tab) throws in
+            tab.workingDirectoryPath = nil
+            PendingFirstMessageStore.shared.set(OptimisticFirstMessage(text: "Hello"), forTab: tab.id)
+            DraftStore.shared.setDraft("typed since", forTab: tab.id)
+
+            AgentLauncher.launch(blocks: [.text("Hello"), .image(Self.image)], task: task, tab: tab)
+
+            #expect(DraftStore.shared.draft(forTab: tab.id) == "Hello\n\ntyped since")
+            #expect(DraftStore.shared.attachments(forTab: tab.id) == [Self.image])
+            #expect(PendingFirstMessageStore.shared.message(forTab: tab.id) == nil)
+        }
+    }
+
+    @Test func changingTheProviderReturnsTheHeldMessageAheadOfTheDraft() throws {
+        try withTab { (task, tab) throws in
+            PendingFirstMessageStore.shared.set(OptimisticFirstMessage(text: "Hello"), forTab: tab.id)
+            AgentLauncher.launch(blocks: [.text("Hello"), .image(Self.image)], task: task, tab: tab, preflight: Self.missingCLI)
+            DraftStore.shared.setDraft("typed since", forTab: tab.id)
+
+            let failed = try session(of: tab)
+            let settings = ComposerSettings(session: failed, tab: tab, defaults: .resolved(task: task))
+            #expect(settings.setProvider(.codex))
+
+            #expect(DraftStore.shared.draft(forTab: tab.id) == "Hello\n\ntyped since")
+            #expect(DraftStore.shared.attachments(forTab: tab.id) == [Self.image])
+            #expect(AgentSessionManager.shared.existingSession(for: tab.id) == nil)
+        }
+    }
+
+    @Test func changingTheProviderReturnsAMessageOnlyTheOldOneHeld() throws {
+        try withTab { (task, tab) throws in
+            let session = AgentSessionManager.shared.session(for: tab.id, taskID: task.id) as! HeadlessSession
+            session.debugLineSink = { _ in }
+            session.submit(blocks: [.text("Hello"), .image(Self.image)])
+            session.debugAnswerInitialize()
+            session.debugExit(status: 1, errorLine: "boom")
+            #expect(session.queuedMessages.isEmpty)
+
+            let settings = ComposerSettings(session: session, tab: tab, defaults: .resolved(task: task))
+            #expect(settings.setProvider(.codex))
+
+            #expect(DraftStore.shared.draft(forTab: tab.id) == "Hello")
+            #expect(DraftStore.shared.attachments(forTab: tab.id) == [Self.image])
+        }
+    }
+
+    @Test func aRelaunchThatMakesNoSessionReturnsTheNewMessageAfterTheQueue() throws {
+        try withTab { (task, tab) throws in
+            AgentLauncher.launch(blocks: [.text("First")], task: task, tab: tab, preflight: Self.missingCLI)
+            tab.workingDirectoryPath = nil
+
+            let resumed = AgentLauncher.relaunchHeadless(task: task, tab: tab, returning: [.text("Second"), .image(Self.image)])
+
+            #expect(resumed == nil)
+            #expect(DraftStore.shared.draft(forTab: tab.id) == "First\n\nSecond")
+            #expect(DraftStore.shared.attachments(forTab: tab.id) == [Self.image])
         }
     }
 
