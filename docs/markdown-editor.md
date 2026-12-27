@@ -72,7 +72,9 @@ The chip shows a neutral dot while the tab needs saving, and its tooltip is the 
 
 ## Layout
 
-The editor sets `laysOutWholeText = false`: a restyle or a width change lays out only around what is visible, never the whole document. Typing near the top of a 3,000-line file therefore costs about as much as typing anywhere else. The opt-in keystroke benchmark (`MarkdownEditorTypingBenchmark`, gated on `PLUME_COMPOSER_BENCH` like the composer's) measures it.
+The editor sets `laysOutWholeText = false`: a restyle or a width change lays out only around what is visible, never the whole document. Typing near the top of a 3,000-line file therefore costs about as much as typing anywhere else. The opt-in keystroke benchmark (`MarkdownEditorTypingBenchmark`, gated on `PLUME_COMPOSER_BENCH` like the composer's) measures it, and Return with lines sliding and without.
+
+Lines slide when an edit moves them, as in the composer: `MarkdownEditorView` owns a `ComposerLineMotionController`, and `docs/chat-list.md` describes it. It reads only the lines within a screenful of the visible ones, so its cost doesn't grow with the file. An edit whose scroll takes every line far, as when the caret leaves the bottom edge and AppKit scrolls half a page, moves them at once, because TextKit has no views left for the lines that scrolled out. So do an edit above the lines it read, one that pushes several lines out of view, one that deletes everything from the visible lines to the end of the file, and one that adds or removes lines in several places. While lines slide, nothing reads text above what TextKit has laid out (`laidOutTop`): that would replace estimated heights with real ones and move the visible lines. A reload from disk or a new font size ends the slides at once. Reduce Motion and Settings ▸ Visuals ▸ "Animate changes in typed text" turn them off here too.
 
 The text column is centered and at most 720 pt wide, with at least 24 pt each side and 20 pt above and below. `MarkdownEditorTextView` recomputes `textContainerInset` on every width change, and the decorations follow through `textContainerOrigin`.
 

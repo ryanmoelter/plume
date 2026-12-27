@@ -6,6 +6,7 @@ final class MarkdownEditorView: NSView {
     let textView = MarkdownEditorTextView()
     let scrollView = NSScrollView()
     let coordinator = MarkdownEditorCoordinator()
+    private(set) lazy var lineMotion = ComposerLineMotionController(textView: textView)
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -21,6 +22,7 @@ final class MarkdownEditorView: NSView {
         textView.delegate = coordinator
         textView.markdownCoordinator = coordinator
         coordinator.textView = textView
+        textView.lineMotion = lineMotion
         textView.laysOutWholeText = false
         textView.isRichText = false
         textView.allowsUndo = true
