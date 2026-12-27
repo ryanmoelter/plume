@@ -13,7 +13,7 @@ struct ComposerSelectedChipTests {
     private static let text = "See \(link) and\n\(link) then plain"
 
     private func harness(dark: Bool = false) async throws -> Harness {
-        let harness = try await Harness(Self.text, resolver: ComposerReferenceResolver(tabID: UUID(), directory: nil), isKey: true)
+        let harness = try await Harness(Self.text, resolver: ComposerReferenceResolver(tabID: UUID(), directory: nil), windowKind: .key)
         harness.window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         harness.host.chipTransition.finish()
         try #require(harness.view.visibleReferenceChips.count == 2)

@@ -75,6 +75,25 @@ enum ComposerField {
         override var isKeyWindow: Bool { isKey }
     }
 
+    final class NonRetinaWindow: NSWindow {
+        override var backingScaleFactor: CGFloat { 1 }
+    }
+
+    enum WindowKind {
+        case standard
+        /// Claims to be key, which is when a text view has a caret.
+        case key
+        case nonRetina
+
+        fileprivate var type: NSWindow.Type {
+            switch self {
+            case .standard: NSWindow.self
+            case .key: KeyWindow.self
+            case .nonRetina: NonRetinaWindow.self
+            }
+        }
+    }
+
     @MainActor final class Harness {
         let window: NSWindow
         let content: NSView
@@ -83,12 +102,10 @@ enum ComposerField {
         let draft: Draft
         let checks = ManualTimeoutScheduler()
 
-        /// `isKey` makes the window claim to be key, which is when a text view
-        /// has a caret.
-        init(_ text: String, resolver: ComposerReferenceResolver? = nil, store: ReferenceChipStore? = nil, isKey: Bool = false) async throws {
+        init(_ text: String, resolver: ComposerReferenceResolver? = nil, store: ReferenceChipStore? = nil, windowKind: WindowKind = .standard) async throws {
             draft = Draft()
             draft.referenceResolver = resolver
-            window = (isKey ? KeyWindow.self : NSWindow.self).init(contentRect: NSRect(x: 0, y: 0, width: 400, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
+            window = windowKind.type.init(contentRect: NSRect(x: 0, y: 0, width: 400, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             content = NSHostingView(rootView: Host(draft: draft))
             window.contentView = content
@@ -96,6 +113,7 @@ enum ComposerField {
             host = try #require(ViewFinder.first(ScrollableComposerTextView.self, in: content))
             marker = try #require(ViewFinder.first(FieldTopMarker.MarkerView.self, in: content))
             host.resizeCheckScheduler = checks
+            host.chipTransition.reducesMotionOverride = false
             host.chipTransition.durationOverride = 0
             view.composerCoordinator?.linkSource.store = store ?? Self.offlineStore()
             window.makeFirstResponder(view)

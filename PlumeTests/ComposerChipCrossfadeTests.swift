@@ -257,7 +257,7 @@ struct ComposerChipCrossfadeTests {
     /// A draft with a chip whose change moves the last lines, fading with the
     /// caret in them.
     private func fadeWithCaret(_ text: String = Self.middle, caretAt location: Int? = nil, affinity: NSSelectionAffinity = .downstream) async throws -> Harness {
-        let harness = try await Harness(text, resolver: ComposerReferenceResolver(tabID: UUID(), directory: nil), isKey: true)
+        let harness = try await Harness(text, resolver: ComposerReferenceResolver(tabID: UUID(), directory: nil), windowKind: .key)
         enterChip(harness)
         _ = try await harness.settle()
         harness.host.chipTransition.finish()
@@ -359,7 +359,7 @@ struct ComposerChipCrossfadeTests {
             sleep: { _ in },
             now: { Date() }
         ))
-        let harness = try await Harness("", resolver: ComposerReferenceResolver(tabID: UUID(), directory: nil), store: store, isKey: true)
+        let harness = try await Harness("", resolver: ComposerReferenceResolver(tabID: UUID(), directory: nil), store: store, windowKind: .key)
         defer { harness.close() }
         let coordinator = try #require(harness.view.composerCoordinator)
         coordinator.referenceLookupDelay = .zero

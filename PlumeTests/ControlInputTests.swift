@@ -129,8 +129,8 @@ struct ControlInputTests {
         await SyntheticClick.perform(at: center, in: window)
         trace("click end")
         let needle = (textView.string as NSString).range(of: "needle 150")
-        // A loaded run can deliver the mouse-up after the click returns, and
-        // the text view then moves the caret back under the click.
+        // A click gives up on its mouse-up after 2 s, and a loaded run can
+        // deliver it later; the text view then moves the caret back under it.
         trace("mouse-up wait start")
         await eventually { mouseUps.count == 1 }
         trace("mouse-up wait end")
@@ -298,6 +298,42 @@ struct ControlInputTests {
         }
     }
 
+    /// Puts a default-mode run loop block in front of every main-actor turn,
+    /// and notes whether one ran from within a main-queue job.
+    @MainActor private final class RunLoopBlocks {
+        private(set) var runs = 0
+        private(set) var ranInsideTheClick = false
+        /// A block that a nested run loop runs sees the pumping task's values.
+        @TaskLocal static var isClicking = false
+        private var isPending = false
+        private var scheduling: Task<Void, Never>?
+
+        func start() {
+            scheduling = Task {
+                while !Task.isCancelled {
+                    schedule()
+                    await Task.yield()
+                }
+            }
+        }
+
+        func stop() {
+            scheduling?.cancel()
+        }
+
+        private func schedule() {
+            guard !isPending else { return }
+            isPending = true
+            RunLoop.main.perform(inModes: [.default]) {
+                MainActor.assumeIsolated {
+                    self.runs += 1
+                    if Self.isClicking { self.ranInsideTheClick = true }
+                    self.isPending = false
+                }
+            }
+        }
+    }
+
     @MainActor private final class MouseUpCounter {
         private(set) var count = 0
         private var monitor: Any?
@@ -322,6 +358,28 @@ struct ControlInputTests {
 
     private func press(_ key: String, modifiers: [String] = [], in window: NSWindow) async throws {
         try await SyntheticKey.perform(try InProcessControlBackend.shortcut(from: KeyParams(key: key, modifiers: modifiers)), in: window)
+    }
+
+    /// A menu or modal opened by a run loop block that ran inside the click's
+    /// task would leave the control server unable to answer.
+    @Test func aClickRunsNoRunLoopBlocksInsideItsTask() async throws {
+        let view = NSView(frame: CGRect(x: 0, y: 0, width: 200, height: 100))
+        let window = makeWindow(content: view, size: view.frame.size)
+        defer { window.close() }
+        try await Task.sleep(for: .milliseconds(100))
+        let blocks = RunLoopBlocks()
+        blocks.start()
+        defer { blocks.stop() }
+
+        // Whether a block is pending just as the click waits varies by run.
+        for _ in 0..<10 where !blocks.ranInsideTheClick {
+            await RunLoopBlocks.$isClicking.withValue(true) {
+                await SyntheticClick.perform(at: CGPoint(x: 100, y: 50), in: window)
+            }
+        }
+
+        #expect(blocks.runs > 0)
+        #expect(!blocks.ranInsideTheClick)
     }
 
     @Test func aLiveResizeBracketsEverySize() async throws {

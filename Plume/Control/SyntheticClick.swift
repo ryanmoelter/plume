@@ -29,7 +29,9 @@ enum SyntheticClick {
         SyntheticHover.move(to: point, in: window)
         ControlOverlay.overlay(for: window).flashClick(at: point)
         window.makeKey()
-        await deliver(down, at: point, in: window, then: [FollowUp(delay: hold) { NSApp.postEvent(up, atStart: false) }])
+        await deliver(
+            down, at: point, in: window, mouseUp: up.eventNumber, then: [FollowUp(delay: hold) { NSApp.postEvent(up, atStart: false) }]
+        )
     }
 
     /// Down at `start`, `steps` drag events along the line, up at `end`.
@@ -38,6 +40,7 @@ enum SyntheticClick {
         SyntheticHover.move(to: start, in: window)
         ControlOverlay.overlay(for: window).flashClick(at: start)
         window.makeKey()
+        let upNumber = takeEventNumber()
         let count = max(steps, 1)
         var followUps: [FollowUp] = []
         for step in 1...count {
@@ -53,9 +56,11 @@ enum SyntheticClick {
             })
         }
         followUps.append(FollowUp(delay: dragStepDelay) {
-            if let up = event(.leftMouseUp, at: end, in: window, clickCount: clickCount) { NSApp.postEvent(up, atStart: false) }
+            if let up = event(.leftMouseUp, at: end, in: window, clickCount: clickCount, number: upNumber) {
+                NSApp.postEvent(up, atStart: false)
+            }
         })
-        await deliver(down, at: start, in: window, then: followUps)
+        await deliver(down, at: start, in: window, mouseUp: upNumber, then: followUps)
     }
 
     /// The view `NSWindow` sends a mouse-down at `point` to. `point` is in
@@ -78,7 +83,11 @@ enum SyntheticClick {
         return view
     }
 
-    private static func deliver(_ down: NSEvent, at point: NSPoint, in window: NSWindow, then followUps: [FollowUp]) async {
+    private static func deliver(
+        _ down: NSEvent, at point: NSPoint, in window: NSWindow, mouseUp: Int, then followUps: [FollowUp]
+    ) async {
+        let watch = MouseUpWatch(eventNumber: mouseUp)
+        defer { watch.stop() }
         let total = followUps.reduce(Duration.zero) { $0 + $1.delay }
         if let view = viewRefusingFirstMouse(at: point, in: window, for: down) {
             // The view's tracking loop runs the run loop in event-tracking
@@ -108,7 +117,7 @@ enum SyntheticClick {
                 followUp.action()
             }
         }
-        await Task.yield()
+        await watch.wait()
     }
 
     /// A posted mouse-down whose `view` must accept first mouse while its
@@ -194,13 +203,45 @@ enum SyntheticClick {
     }
 
     private static func event(
-        _ type: NSEvent.EventType, at point: NSPoint, in window: NSWindow, clickCount: Int, modifiers: NSEvent.ModifierFlags = []
+        _ type: NSEvent.EventType, at point: NSPoint, in window: NSWindow, clickCount: Int, modifiers: NSEvent.ModifierFlags = [],
+        number: Int? = nil
     ) -> NSEvent? {
         NSEvent.mouseEvent(
             with: type, location: point, modifierFlags: modifiers,
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-            context: nil, eventNumber: takeEventNumber(), clickCount: clickCount, pressure: type == .leftMouseUp ? 0 : 1
+            context: nil, eventNumber: number ?? takeEventNumber(), clickCount: clickCount, pressure: type == .leftMouseUp ? 0 : 1
         )
+    }
+}
+
+/// Notes when the app takes a posted mouse-up off its queue. Posting only
+/// queues it, and asking the queue with `nextEvent` would run the run loop
+/// inside the caller's task, where a block that opens a menu or a modal stalls
+/// every main-actor job.
+@MainActor
+private final class MouseUpWatch {
+    private var isSeen = false
+    private var monitor: Any?
+
+    init(eventNumber: Int) {
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
+            if event.eventNumber == eventNumber { self?.isSeen = true }
+            return event
+        }
+    }
+
+    func wait() async {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !isSeen, ContinuousClock.now < deadline {
+            do { try await Task.sleep(for: .milliseconds(10)) } catch { return }
+        }
+        // The monitor runs just before the event is dispatched.
+        await Task.yield()
+    }
+
+    func stop() {
+        monitor.map(NSEvent.removeMonitor)
+        monitor = nil
     }
 }
 
