@@ -85,20 +85,6 @@ struct TaskStoreTests {
         #expect(source.orderIndex == 1)
     }
 
-    @Test func movingTaskRewritesDenseOrder() throws {
-        let context = try makeContext()
-        var tasks: [WorkTask] = []
-        for index in 0..<3 {
-            tasks.append(TaskStore.createTask(in: context, title: "T\(index)", siblings: tasks, placement: .bottom))
-        }
-
-        TaskStore.move(tasks, from: IndexSet(integer: 2), to: 0)
-
-        let ordered = tasks.sorted { $0.orderIndex < $1.orderIndex }
-        #expect(ordered.map(\.title) == ["T2", "T0", "T1"])
-        #expect(ordered.map(\.orderIndex) == [0, 1, 2])
-    }
-
     @Test func deletingGroupKeepsTasksAsUngrouped() throws {
         let context = try makeContext()
         let group = TaskStore.createGroup(in: context, existing: [])

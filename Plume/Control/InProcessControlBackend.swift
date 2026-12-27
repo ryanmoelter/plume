@@ -380,7 +380,17 @@ final class InProcessControlBackend: ControlBackend {
         let drag = InAppDrag.shared
         var out: [String] = []
         if let item = drag.item { out.append("item \(item.payload)") }
-        if let indicator = drag.sidebarIndicator { out.append("sidebar \(indicator.target) \(indicator.placement)") }
+        switch drag.sidebarPlacement?.slot {
+        case .task(let group, let index): out.append("sidebar \(group.map { "group \($0)" } ?? "ungrouped") position \(index)")
+        case .group(let index): out.append("sidebar groups position \(index)")
+        case nil: break
+        }
+        switch drag.sidebarPlacement?.target {
+        case .task(let id): out.append("sidebar into task \(id)")
+        case .group(let id): out.append("sidebar into group \(id)")
+        case .ungrouped, nil: break
+        }
+        if let id = drag.splittingTaskID { out.append("split task \(id)") }
         if let place = drag.tabPlacement { out.append("tabStrip pane \(place.pane) position \(place.position)") }
         return out
     }

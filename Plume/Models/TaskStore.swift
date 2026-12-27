@@ -1372,21 +1372,9 @@ enum TaskStore {
         reindex(order.sections.compactMap { $0.group.flatMap { groupsByID[$0] } })
     }
 
-    static func move(_ tasks: [WorkTask], from offsets: IndexSet, to destination: Int) {
-        var ordered = tasks.sorted { $0.orderIndex < $1.orderIndex }
-        ordered.move(fromOffsets: offsets, toOffset: destination)
-        reindex(ordered)
-    }
-
     static func move(_ task: WorkTask, to group: TaskGroup?, siblings: [WorkTask]) {
         task.group = group
         task.orderIndex = nextIndex(after: siblings.filter { $0.id != task.id })
-    }
-
-    static func moveGroups(_ groups: [TaskGroup], from offsets: IndexSet, to destination: Int) {
-        var ordered = groups.sorted { $0.orderIndex < $1.orderIndex }
-        ordered.move(fromOffsets: offsets, toOffset: destination)
-        reindex(ordered)
     }
 
     // MARK: - Cross-task tab moves

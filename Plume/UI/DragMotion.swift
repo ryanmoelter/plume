@@ -12,6 +12,15 @@ enum DragMotion {
     /// carry it, as after a cancelled drag.
     static var reveal: Animation { .easeOut(duration: 0.15 * slowFactor) }
 
+    /// The rows of a group that opened under a drag, once the rows below have
+    /// made room.
+    static var springOpen: AnyTransition {
+        .asymmetric(
+            insertion: .opacity.animation(.easeOut(duration: 0.15 * slowFactor).delay(0.12 * slowFactor)),
+            removal: .opacity.animation(.easeIn(duration: 0.08 * slowFactor))
+        )
+    }
+
     private static func moving(_ animation: Animation) -> Animation? {
         SwitchTransitionStyle.reducesMotion ? nil : animation
     }

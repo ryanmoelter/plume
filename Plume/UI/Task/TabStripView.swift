@@ -46,6 +46,10 @@ struct TabStripView: View {
     /// The strip as it would be if the drag in flight dropped now.
     private var displayedTabs: [TaskTab] {
         let drag = InAppDrag.shared
+        if drag.isTabLeavingStrip, let dragged = draggedTab {
+            let leaving = Set(TaskStore.subtree(of: dragged, in: task.tabs(inPane: dragged.paneIndex)).map(\.id))
+            return tabs.filter { !leaving.contains($0.id) }
+        }
         guard let placement = drag.tabPlacement, placement.taskID == task.id, let dragged = draggedTab,
               let panes = TaskStore.panes(of: task, moving: dragged, toPane: placement.pane, at: placement.position),
               panes.indices.contains(pane)
@@ -967,13 +971,7 @@ private extension View {
         if tab.isPinned {
             self
         } else {
-            onDrag { SidebarDragItem.tab(tab.id).itemProvider(frame: frame()) }
-                .onDragSessionUpdated { session in
-                    switch session.phase {
-                    case .ended(.cancel), .ended(.forbidden): InAppDrag.shared.cancelled(.tab(tab.id))
-                    default: break
-                    }
-                }
+            draggableItem(.tab(tab.id), frame: frame)
         }
     }
 }

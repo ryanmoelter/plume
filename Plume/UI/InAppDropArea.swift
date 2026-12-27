@@ -42,6 +42,10 @@ struct InAppDropArea: NSViewRepresentable {
 
         override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
             guard let item = Self.item(of: sender) else { return [] }
+            guard isUncovered(at: sender) else {
+                area?.exit()
+                return []
+            }
             return area?.update(item, location(of: sender)) == true ? .move : []
         }
 
@@ -55,7 +59,7 @@ struct InAppDropArea: NSViewRepresentable {
         }
 
         override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-            guard let item = Self.item(of: sender),
+            guard let item = Self.item(of: sender), isUncovered(at: sender),
                   area?.drop(item, location(of: sender), imageCenter(of: sender)) == true
             else { return false }
             // The image goes as soon as this returns, so the item has to be
@@ -82,6 +86,16 @@ struct InAppDropArea: NSViewRepresentable {
             }
             guard let frame, abs(frame.midX - expected.x) < 12, abs(frame.midY - expected.y) < 12 else { return expected }
             return CGPoint(x: frame.midX, y: frame.midY)
+        }
+
+        /// Whether the pointer is clear of the bars this area scrolls under.
+        private func isUncovered(at sender: any NSDraggingInfo) -> Bool {
+            guard let scrollView = enclosingScrollView else { return true }
+            let insets = scrollView.contentInsets
+            let point = scrollView.convert(sender.draggingLocation, from: nil)
+            let bounds = scrollView.bounds
+            let fromTop = scrollView.isFlipped ? point.y - bounds.minY : bounds.maxY - point.y
+            return fromTop >= insets.top && bounds.height - fromTop >= insets.bottom
         }
 
         private func location(of sender: any NSDraggingInfo) -> CGPoint {

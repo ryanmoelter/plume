@@ -27,8 +27,8 @@ struct SidebarView: View {
     /// The group or task whose appearance popover is open.
     @State private var appearanceEditingID: UUID?
     @Environment(\.theme) private var theme
-    /// Each row and header's height, so a drop can tell which half it is over.
-    @State private var dropTargetHeights: [UUID: CGFloat] = [:]
+    @State private var geometry = SidebarGeometry()
+    @State private var viewportHeight: CGFloat = 0
     /// Only ever set true. Setting a `FocusState` false resigns whatever is
     /// first responder at that moment.
     @FocusState private var isListFocused: Bool
@@ -43,21 +43,7 @@ struct SidebarView: View {
                             SidebarSearchResults(model: search)
                                 .transition(.sidebarSearchSwap)
                         } else {
-                            Group {
-                                ForEach(groups) { group in
-                                    groupHeader(group)
-                                        .padding(.top, SidebarMetrics.headerTopSpacing)
-                                    if group.isExpanded {
-                                        taskRows(in: tasksFor(group))
-                                    }
-                                }
-
-                                Text("Ungrouped")
-                                    .sidebarSectionHeader()
-                                    .padding(.top, SidebarMetrics.headerTopSpacing)
-                                taskRows(in: ungroupedTasks)
-                            }
-                            .transition(.sidebarSearchSwap)
+                            rows
                         }
                     }
                     .animation(.easeOut(duration: 0.15), value: search.isActive)
@@ -66,6 +52,23 @@ struct SidebarView: View {
                     )
                     .padding(.horizontal, SidebarMetrics.listHorizontalInset)
                     .padding(.bottom, SidebarMetrics.rowVerticalPadding)
+                    .frame(minHeight: viewportHeight, alignment: .top)
+                    // One destination over the whole list, placing the drop by
+                    // its location, so there is no gap between rows where it
+                    // misses. Inside the scroll view, so holding an item at
+                    // either end of the list scrolls it.
+                    .overlay {
+                        if !search.isActive {
+                            InAppDropArea(update: previewDrop, exit: InAppDrag.shared.clearSidebarPlacement, drop: drop)
+                        }
+                    }
+                    .coordinateSpace(.named(SidebarGeometry.listSpace))
+                    .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { geometry.listOrigin = $0 }
+                }
+                .overlay {
+                    Color.clear
+                        .allowsHitTesting(false)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewportHeight = $0 }
                 }
                 // Bars rather than insets, so the tasks scrolling under them
                 // get the scroll edge effect.
@@ -165,9 +168,42 @@ struct SidebarView: View {
         }
     }
 
+    /// One flat list, so a row keeps its identity, and slides, when its task
+    /// moves to another section.
+    private var rows: some View {
+        let groupsByID = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, $0) })
+        let tasksByID = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0) })
+        return ForEach(displayedOrder.rows, id: \.self) { row in
+            // One container per row, so the lazy list can count its rows
+            // without building them.
+            VStack(alignment: .leading, spacing: 0) {
+                switch row {
+                case .group(let id):
+                    if let group = groupsByID[id] {
+                        groupHeader(group)
+                            .padding(.top, SidebarMetrics.headerTopSpacing)
+                    }
+                case .ungrouped:
+                    Text("Ungrouped")
+                        .sidebarSectionHeader()
+                        .padding(.top, SidebarMetrics.headerTopSpacing)
+                case .task(let id):
+                    if let task = tasksByID[id] { taskRow(task) }
+                }
+            }
+            .transition(InAppDrag.shared.movesSidebarRows ? DragMotion.springOpen : .sidebarSearchSwap)
+            .onGeometryChange(for: CGRect.self) {
+                $0.frame(in: .named(SidebarGeometry.listSpace))
+            } action: { geometry.frames[row] = $0 }
+            .onAppear { geometry.loadedRows.insert(row) }
+            .onDisappear { geometry.loadedRows.remove(row) }
+        }
+    }
+
     private func groupHeader(_ group: TaskGroup) -> some View {
         GroupSectionHeader(
             group: group,
+            isExpanded: group.isExpanded || InAppDrag.shared.sprungGroups.contains(group.id),
             isEmpty: tasksFor(group).isEmpty,
             onOpenHome: { composeInGroup(group) },
             onEdit: { appearanceEditingID = group.id }
@@ -187,116 +223,149 @@ struct SidebarView: View {
                 TaskStore.deleteGroup(group, in: context)
             }
         }
-        .sidebarDragAndDrop(
-            .group(group.id),
-            target: .group(group.id),
-            heights: $dropTargetHeights
-        ) { handleDrop($0, $1, onto: group) }
+        .sidebarDropOutline(.group(group.id))
+        .dragBlank(.group(group.id))
+        .draggableItem(.group(group.id)) {
+            geometry.globalFrame(of: .group(group.id), topInset: SidebarMetrics.headerTopSpacing)
+        }
     }
 
-    @ViewBuilder
-    private func taskRows(in sectionTasks: [WorkTask]) -> some View {
-        ForEach(sectionTasks, id: \.sidebarRowID) { task in
-            TaskRowView(
-                task: task,
+    private func taskRow(_ task: WorkTask) -> some View {
+        TaskRowView(
+            task: task,
+            isSelected: selection == .task(task.id),
+            showsAgentProviders: showsAgentProviders,
+            onSelect: { select(task) }
+        )
+            .equatable()
+            .sidebarRow(
                 isSelected: selection == .task(task.id),
-                showsAgentProviders: showsAgentProviders,
-                onSelect: { select(task) }
+                tintBar: tintBar(for: task),
+                washTint: washTint(for: task),
+                // A row sliding for a drag carries its own wash; the
+                // container's would jump.
+                washID: InAppDrag.shared.movesSidebarRows ? nil : task.id
             )
-                .equatable()
-                .sidebarRow(
-                    isSelected: selection == .task(task.id),
-                    tintBar: tintBar(for: task),
-                    washTint: washTint(for: task),
-                    washID: task.id
-                )
-                .onPress {
-                    select(task)
-                    TaskRowClick.rowClicked(task)
-                }
-                // Simultaneous, not exclusive: a plain `.onTapGesture` claims
-                // the mouse-down, and the row's drag never starts.
-                .simultaneousGesture(TapGesture(count: 2).onEnded { appearanceEditingID = task.id })
-                .popover(isPresented: isEditingAppearance(of: task.id), arrowEdge: .trailing) {
-                    TaskAppearancePopover(task: task)
-                }
-                .contextMenu {
-                    Button { appearanceEditingID = task.id } label: { Label("Edit…", systemImage: "pencil") }
-                        .plainMenuIcon()
-                        .plumeID(AccessibilityID.taskEditButton, label: TitleStore.shared.displayTitle(for: task))
-                    taskContextMenu(for: task)
-                }
-                .plumeMenuItem(
-                    AccessibilityID.taskArchiveButton,
-                    label: TitleStore.shared.displayTitle(for: task),
-                    isPresent: !task.hasNeverStarted
-                ) { requestArchive(task) }
-                .plumeMenuItem(
-                    AccessibilityID.taskRemoteControlAllButton,
-                    label: TitleStore.shared.displayTitle(for: task),
-                    value: TaskRemoteControlAllButton.title(for: task),
-                    isPresent: TaskRemoteControlAllButton.isOffered(for: task)
-                ) { TaskRemoteControlAllButton.apply(to: task) }
-                .plumeMenuItem(
-                    AccessibilityID.taskDeleteButton,
-                    label: TitleStore.shared.displayTitle(for: task)
-                ) { requestDelete(task) }
-                .sidebarDragAndDrop(
-                    .task(task.id),
-                    target: .task(task.id),
-                    heights: $dropTargetHeights
-                ) { handleDrop($0, $1, onto: task) }
-        }
+            .onPress {
+                select(task)
+                TaskRowClick.rowClicked(task)
+            }
+            // Simultaneous, not exclusive: a plain `.onTapGesture` claims
+            // the mouse-down, and the row's drag never starts.
+            .simultaneousGesture(TapGesture(count: 2).onEnded { appearanceEditingID = task.id })
+            .popover(isPresented: isEditingAppearance(of: task.id), arrowEdge: .trailing) {
+                TaskAppearancePopover(task: task)
+            }
+            .contextMenu {
+                Button { appearanceEditingID = task.id } label: { Label("Edit…", systemImage: "pencil") }
+                    .plainMenuIcon()
+                    .plumeID(AccessibilityID.taskEditButton, label: TitleStore.shared.displayTitle(for: task))
+                taskContextMenu(for: task)
+            }
+            .plumeMenuItem(
+                AccessibilityID.taskArchiveButton,
+                label: TitleStore.shared.displayTitle(for: task),
+                isPresent: !task.hasNeverStarted
+            ) { requestArchive(task) }
+            .plumeMenuItem(
+                AccessibilityID.taskRemoteControlAllButton,
+                label: TitleStore.shared.displayTitle(for: task),
+                value: TaskRemoteControlAllButton.title(for: task),
+                isPresent: TaskRemoteControlAllButton.isOffered(for: task)
+            ) { TaskRemoteControlAllButton.apply(to: task) }
+            .plumeMenuItem(
+                AccessibilityID.taskDeleteButton,
+                label: TitleStore.shared.displayTitle(for: task)
+            ) { requestDelete(task) }
+            .sidebarDropOutline(.task(task.id))
+            .dragBlank(.task(task.id))
+            .draggableItem(.task(task.id)) { geometry.globalFrame(of: .task(task.id)) }
     }
 
     // MARK: - Drag and drop
 
-    private func handleDrop(_ item: SidebarDragItem, _ placement: SidebarDropPlacement, onto task: WorkTask) {
-        switch item {
-        case .tab(let id):
-            dropTab(id, onto: task)
-        case .task(let id):
-            moveTask(id, placement, relativeTo: task)
-        case .group:
-            break
-        }
+    private var committedOrder: SidebarOrder {
+        let drag = InAppDrag.shared
+        return TaskStore.sidebarOrder(of: tasks, in: groups, opened: drag.sprungGroups, folded: drag.foldedGroup)
     }
 
-    private func handleDrop(_ item: SidebarDragItem, _ placement: SidebarDropPlacement, onto group: TaskGroup) {
-        switch item {
-        case .task(let id):
-            guard let task = tasks.first(where: { $0.id == id }), task.group?.id != group.id else { return }
+    /// The sidebar as it would be if the drag in flight dropped now.
+    private var displayedOrder: SidebarOrder {
+        let drag = InAppDrag.shared
+        guard let item = drag.item, let slot = drag.sidebarPlacement?.slot else { return committedOrder }
+        return committedOrder.moving(item, to: slot)
+    }
+
+    private func slotFinder(for item: SidebarDragItem) -> SidebarSlotFinder {
+        SidebarSlotFinder(
+            holding: item,
+            in: displayedOrder,
+            spans: geometry.spans(holding: item),
+            headerHeight: InAppDrag.shared.held?.size.height ?? 0,
+            headerInset: SidebarMetrics.headerTopSpacing
+        )
+    }
+
+    /// Where `item` lands with the pointer at `location`, in the list's
+    /// space, or nil when it cannot land there.
+    private func placement(of item: SidebarDragItem, at location: CGPoint) -> SidebarPlacement? {
+        let drag = InAppDrag.shared
+        if case .tab(let id) = item {
+            guard let tab = openTab(id), let task = tasks.first(where: {
+                geometry.loadedFrame(of: .task($0.id))?.contains(location) == true
+            }), tab.task?.id != task.id, TaskStore.canMove(tab, into: task) else { return nil }
+            return SidebarPlacement(target: .task(task.id))
+        }
+        let finder = slotFinder(for: item)
+        let center = drag.held?.center(pointer: location).y ?? location.y
+        let current = drag.sidebarPlacement?.slot
+        if let group = finder.closedGroup(at: center) {
+            return SidebarPlacement(slot: current, target: .group(group))
+        }
+        return finder.slot(at: center, keeping: current, sprung: drag.sprungGroups).map { SidebarPlacement(slot: $0) }
+    }
+
+    private func previewDrop(_ item: SidebarDragItem, at location: CGPoint) -> Bool {
+        guard let placement = placement(of: item, at: location) else {
+            InAppDrag.shared.clearSidebarPlacement()
+            return false
+        }
+        InAppDrag.shared.showSidebarPlacement(placement)
+        return true
+    }
+
+    private func drop(_ item: SidebarDragItem, at location: CGPoint, imageCenter: CGPoint?) -> Bool {
+        let drag = InAppDrag.shared
+        guard let placement = placement(of: item, at: location) else { return false }
+        switch (placement.target, item) {
+        case (.task(let id), .tab(let tabID)):
+            guard let task = tasks.first(where: { $0.id == id }), let tab = openTab(tabID) else { return false }
+            drag.end()
+            TaskStore.moveTab(tab, to: task)
+        case (.group(let id), .task(let taskID)):
+            guard let group = groups.first(where: { $0.id == id }), let task = tasks.first(where: { $0.id == taskID })
+            else { return false }
+            drag.end()
             TaskStore.move(task, to: group, siblings: tasksFor(group))
-        case .group(let id):
-            guard let move = SidebarDropRules.move(id, placement, group.id, in: groups.map(\.id)) else { return }
-            TaskStore.moveGroups(groups, from: IndexSet(integer: move.from), to: move.to)
-        case .tab:
-            break
+        default:
+            guard let slot = placement.slot else { return false }
+            let center = slotFinder(for: item).center(of: slot)
+            let order = committedOrder.moving(item, to: slot)
+            if case .task(let id, _) = slot, let group = groups.first(where: { $0.id == id }), !group.isExpanded {
+                group.isExpanded = true
+            }
+            drag.end()
+            TaskStore.arrange(tasks, in: groups, as: order)
+            if let imageCenter, let center, let row = geometry.loadedRows.lazy.compactMap({ geometry.frames[$0] }).first {
+                drag.land(item, from: CGSize(width: imageCenter.x - row.midX, height: imageCenter.y - center))
+            }
         }
+        return true
     }
 
-    /// Moves a tab and its attached children into `task`. Only the SwiftData
-    /// relationship and ordering change — never the surface registry keyed by
-    /// the tab's id.
-    private func dropTab(_ tabID: UUID, onto task: WorkTask) {
+    private func openTab(_ id: UUID) -> TaskTab? {
         // The Reviews surface's tabs are in no row, so the store finds them.
-        guard let tab = tasks.flatMap(\.liveTabs).first(where: { $0.id == tabID }) ?? TaskStore.openTab(tabID, in: context),
-              tab.task?.id != task.id
-        else { return }
-        TaskStore.moveTab(tab, to: task)
-    }
-
-    /// Puts the dragged task before or after `target`, joining `target`'s
-    /// group first when it comes from another one.
-    private func moveTask(_ id: UUID, _ placement: SidebarDropPlacement, relativeTo target: WorkTask) {
-        guard let dragged = tasks.first(where: { $0.id == id }) else { return }
-        var section = target.group.map(tasksFor) ?? ungroupedTasks
-        if dragged.group?.id != target.group?.id {
-            TaskStore.move(dragged, to: target.group, siblings: section)
-            section.append(dragged)
-        }
-        guard let move = SidebarDropRules.move(id, placement, target.id, in: section.map(\.id)) else { return }
-        TaskStore.move(section, from: IndexSet(integer: move.from), to: move.to)
+        tasks.lazy.flatMap(\.liveTabs).first { $0.id == id } ?? TaskStore.openTab(id, in: context)
     }
 
     private func select(_ task: WorkTask) {
@@ -453,11 +522,11 @@ struct SidebarView: View {
     }
 
     private func tasksFor(_ group: TaskGroup) -> [WorkTask] {
-        tasks.filter { $0.group?.id == group.id }
+        tasks.filter { $0.group?.id == group.id }.sorted { $0.orderIndex < $1.orderIndex }
     }
 
     private var ungroupedTasks: [WorkTask] {
-        tasks.filter { $0.group == nil }
+        tasks.filter { $0.group == nil }.sorted { $0.orderIndex < $1.orderIndex }
     }
 
     private func composeInGroup(_ group: TaskGroup) {
@@ -466,16 +535,46 @@ struct SidebarView: View {
     }
 }
 
-/// A task row's identity in the sidebar. Scoped to the row's section because
-/// a `LazyVStack` keeps showing a row whose id moves from one of its
-/// `ForEach`es to another, and stops updating it.
-struct SidebarTaskRowID: Hashable {
-    let groupID: UUID?
-    let taskID: UUID
+/// Where the sidebar's rows are. Not observable, since it changes with every
+/// scroll and only a drag reads it.
+@MainActor
+final class SidebarGeometry {
+    nonisolated static let listSpace = "sidebarList"
+
+    /// Each row's last frame in the list's space. An unloaded row keeps its
+    /// own, since SwiftUI doesn't report it again when the row comes back to
+    /// the same place.
+    var frames: [SidebarRowID: CGRect] = [:]
+    var loadedRows: Set<SidebarRowID> = []
+    /// The list's top left corner in the global space.
+    var listOrigin: CGPoint = .zero
+
+    func loadedFrame(of row: SidebarRowID) -> CGRect? {
+        loadedRows.contains(row) ? frames[row] : nil
+    }
+
+    /// Where the loaded rows are, and the held one even when unloaded, for
+    /// the height of its blank.
+    func spans(holding item: SidebarDragItem) -> [SidebarRowID: ClosedRange<CGFloat>] {
+        let held: SidebarRowID? = switch item {
+        case .tab: nil
+        case .task(let id): .task(id)
+        case .group(let id): .group(id)
+        }
+        return frames.filter { loadedRows.contains($0.key) || $0.key == held }.mapValues { $0.minY...$0.maxY }
+    }
+
+    /// `topInset` is space above the row's content that is not part of it.
+    func globalFrame(of row: SidebarRowID, topInset: CGFloat = 0) -> CGRect? {
+        frames[row].map {
+            CGRect(
+                x: $0.minX + listOrigin.x, y: $0.minY + topInset + listOrigin.y,
+                width: $0.width, height: $0.height - topInset
+            )
+        }
+    }
 }
 
 extension WorkTask {
-    var sidebarRowID: SidebarTaskRowID {
-        SidebarTaskRowID(groupID: group?.id, taskID: id)
-    }
+    var sidebarRowID: SidebarRowID { .task(id) }
 }
