@@ -27,7 +27,7 @@ struct LinearSettingsSection: View {
                 invoke: { settings.showsBareIssueIDsAsChips.toggle() }
             )
 
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: Spacing.s) {
                 Text("Workspaces")
                 ForEach(store.accounts.accounts) { account in
                     accountRow(account)
@@ -141,7 +141,7 @@ struct LinearSettingsSection: View {
     }
 
     private var addForm: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             HStack {
                 SecureField("Personal API key", text: $apiKey, prompt: Text("Personal API key"))
                     .labelsHidden()

@@ -161,7 +161,7 @@ struct ProjectsSettingsPane: View {
 
     /// Keeps the project names and the "Add Project…" text in one column.
     private static let leadingIconWidth: CGFloat = 18
-    private static let rowPadding: CGFloat = 6
+    private static let rowPadding: CGFloat = Spacing.xs
 
     private func projectRow(_ rowScope: Scope, title: String, subtitle: String) -> some View {
         let isSelected = scope == rowScope
@@ -462,7 +462,7 @@ private struct NameListEditor: View {
 
     var body: some View {
         LabeledContent {
-            VStack(alignment: .trailing, spacing: 6) {
+            VStack(alignment: .trailing, spacing: Spacing.xs) {
                 ForEach(display.names, id: \.self) { name in
                     HStack {
                         Text(name)

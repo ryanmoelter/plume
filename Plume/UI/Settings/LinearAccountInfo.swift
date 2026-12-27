@@ -19,7 +19,7 @@ struct LinearAccountInfo: View {
                     Text("No teams fetched yet").foregroundStyle(.secondary)
                 }
             }
-            .padding(14)
+            .padding(Spacing.s)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(width: 280)
@@ -82,7 +82,7 @@ struct LinearAccountInfo: View {
     }
 
     private func fact(_ name: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: .leading, spacing: Spacing.xxxs) {
             Text(name).foregroundStyle(.secondary)
             Text(value)
         }
@@ -109,7 +109,7 @@ private struct TeamTable: View {
     let teams: [LinearTeam]
 
     var body: some View {
-        Grid(alignment: .leading, horizontalSpacing: 6, verticalSpacing: Spacing.xxs) {
+        Grid(alignment: .leading, horizontalSpacing: Spacing.xs, verticalSpacing: Spacing.xxs) {
             GridRow {
                 Text("Teams").gridCellColumns(2)
                 Text("Issue states").gridColumnAlignment(.trailing)

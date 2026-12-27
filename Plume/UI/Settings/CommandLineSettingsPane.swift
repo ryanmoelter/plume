@@ -180,7 +180,7 @@ struct CommandLineSettingsPane: View {
     private var shellSetupRow: some View {
         LabeledContent {
             VStack(alignment: .trailing) {
-                HStack(spacing: 6) {
+                HStack(spacing: Spacing.xs) {
                     if let initLine {
                         Text(initLine)
                             .font(.system(.body, design: .monospaced))
@@ -361,12 +361,12 @@ private struct NerdFontPreview: View {
         let colors = ThemeChrome.terminalColors(for: colorScheme)
         let nerd = TerminalUI(glyphSet: .nerd).listGlyphSlots
         let plain = TerminalUI(glyphSet: .plain).listGlyphSlots
-        Grid(alignment: .center, horizontalSpacing: 6, verticalSpacing: Spacing.xxs) {
+        Grid(alignment: .center, horizontalSpacing: Spacing.xs, verticalSpacing: Spacing.xxs) {
             row("Nerd Font", nerd, colors)
             row("Plain", plain, colors)
         }
         .font(Self.font)
-        .padding(10)
+        .padding(Spacing.s)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(colors.background, in: RoundedRectangle(cornerRadius: 6))
     }

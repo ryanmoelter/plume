@@ -55,11 +55,11 @@ struct AboutSettingsPane: View {
 
     private func appLink(_ name: String, tagline: String, icon: String, destination: URL) -> some View {
         Link(destination: destination) {
-            HStack(spacing: 10) {
+            HStack(spacing: Spacing.s) {
                 Image(icon)
                     .resizable()
                     .frame(width: 32, height: 32)
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: Spacing.xxxs) {
                     Text(name)
                         .foregroundStyle(.primary)
                     Text(tagline)

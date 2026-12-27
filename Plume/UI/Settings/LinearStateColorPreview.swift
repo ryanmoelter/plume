@@ -8,7 +8,7 @@ struct LinearStateColorPreview: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: Spacing.s) {
                 if store.accounts.accounts.isEmpty {
                     Text("No workspaces connected").foregroundStyle(.secondary)
                 }
@@ -27,7 +27,7 @@ struct LinearStateColorPreview: View {
                     }
                 }
             }
-            .padding(14)
+            .padding(Spacing.s)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(width: 250)
@@ -51,7 +51,7 @@ private struct SectionView: View, ThemedView {
             case .team(let team): heading(team.name, team.key)
             }
             ForEach(section.entries) { entry in
-                HStack(spacing: 6) {
+                HStack(spacing: Spacing.xs) {
                     Group {
                         if isMapped(entry.state) {
                             LinearIssueGlyph(
@@ -95,7 +95,7 @@ private struct SectionView: View, ThemedView {
     }
 
     private func heading(_ title: String, _ key: String?) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.xs) {
             Text(title).fontWeight(.semibold)
             if let key { Text(key).foregroundStyle(.secondary) }
         }

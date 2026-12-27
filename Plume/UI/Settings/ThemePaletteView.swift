@@ -21,7 +21,7 @@ struct ThemePaletteView: View {
             Text(definition.name)
                 .font(.subheadline)
                 .foregroundStyle(foreground.opacity(0.7))
-            HStack(spacing: 22) {
+            HStack(spacing: Spacing.base) {
                 PaletteWheel(
                     color: color(for:),
                     ringColor: foreground,

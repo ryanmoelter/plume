@@ -42,7 +42,7 @@ struct OpenPullRequestSheet: View {
                     .disabled(reference == nil)
             }
         }
-        .padding(20)
+        .padding(Spacing.l)
     }
 
     private func open() {

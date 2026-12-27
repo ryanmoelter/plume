@@ -40,7 +40,7 @@ struct ImportSheet: View {
     private var canImport: Bool { !selected.isEmpty && !isValidating }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Spacing.base) {
             Text("Import from \(source.displayName)").font(.headline)
 
             if sourceIsRunning, let warning = source.runningWarning {
@@ -73,7 +73,7 @@ struct ImportSheet: View {
                     .disabled(!canImport)
             }
         }
-        .padding(20)
+        .padding(Spacing.l)
         .frame(width: 580, height: 520)
         .task { await load() }
         .alert(
@@ -118,7 +118,7 @@ struct ImportSheet: View {
         Label(warning, systemImage: "exclamationmark.triangle.fill")
             .font(.callout)
             .foregroundStyle(.primary)
-            .padding(10)
+            .padding(Spacing.s)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
             .plumeID(AccessibilityID.importRunningWarning, value: warning)
@@ -191,7 +191,7 @@ struct ImportSheet: View {
         let isOn = binding(for: candidate)
         return Toggle(isOn: isOn) {
             VStack(alignment: .leading, spacing: Spacing.xxxs) {
-                HStack(spacing: 6) {
+                HStack(spacing: Spacing.xs) {
                     Text(candidate.title).lineLimit(1)
                     if candidate.workspace.kind == .worktree, let branch = candidate.workspace.branchName {
                         Label(branch, systemImage: "tree")

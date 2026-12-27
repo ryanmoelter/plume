@@ -54,7 +54,7 @@ struct ResumeSessionSheet: View {
                     .plumeID(AccessibilityID.resumeSessionCancelButton, invoke: { dismiss() })
             }
         }
-        .padding(20)
+        .padding(Spacing.l)
         .frame(width: 520)
         .task(id: provider) {
             await load()
@@ -139,7 +139,7 @@ struct ResumeSessionSheet: View {
         VStack(alignment: .leading, spacing: Spacing.xxxs) {
             Text(session.displayTitle)
                 .lineLimit(1)
-            HStack(spacing: 6) {
+            HStack(spacing: Spacing.xs) {
                 Text(session.lastModified.formatted(.relative(presentation: .named)))
                 if isElsewhere(session) {
                     // Resuming runs in this tab's directory, not the one the
