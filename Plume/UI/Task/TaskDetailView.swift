@@ -31,6 +31,7 @@ struct TaskDetailView: View {
         }
         .background(WindowProbe { window in
             PullRequestOpening.shared.setWindow(window, for: openingOwner)
+            IssueTabOpening.shared.setWindow(window, for: openingOwner)
             FileTabOpening.shared.setWindow(window, for: openingOwner)
             ContentReadiness.shared.setWindow(window.map(ObjectIdentifier.init), for: readinessOwner)
             WebTabOpening.shared.setWindow(window, for: openingOwner)
@@ -51,13 +52,13 @@ struct TaskDetailView: View {
             contentRequest.taskID = nil
             contentTask = nil
             PullRequestOpening.shared.unregister(owner: openingOwner)
+            IssueTabOpening.shared.unregister(owner: openingOwner)
             FileTabOpening.shared.unregister(owner: openingOwner)
             WebTabOpening.shared.unregister(owner: openingOwner)
         }
         .environment(\.openIssueTab) { target in
             guard AppSettings.shared.labsIssuesEnabled, !task.isReviewsSurface else { return }
-            let opened = TaskStore.openIssueTab(for: target, in: task, context: context)
-            if let owner = opened.task, owner.id != task.id { openTaskTab?(owner.id, opened.id) }
+            openIssue(target)
         }
         .onChange(of: task.id) { dividerDrag.clear() }
         .background { SnapSpringClock(spring: dividerDrag.spring) }
@@ -66,6 +67,11 @@ struct TaskDetailView: View {
         .sheet(isPresented: openPullRequestPromptShown) {
             OpenPullRequestSheet(task: task)
         }
+    }
+
+    private func openIssue(_ target: IssueTabTarget) {
+        let opened = TaskStore.openIssueTab(for: target, in: task, context: context)
+        if let owner = opened.task, owner.id != task.id { openTaskTab?(owner.id, opened.id) }
     }
 
     private func registerPullRequestOpening() {
@@ -79,6 +85,11 @@ struct TaskDetailView: View {
             WebTabOpening.shared.register(owner: openingOwner) { [task, context] url, besideTab in
                 TaskStore.openWebTab(url: url, besideTab: besideTab, in: task, context: context)
             }
+        }
+        if task.isReviewsSurface {
+            IssueTabOpening.shared.suspend(owner: openingOwner)
+        } else {
+            IssueTabOpening.shared.register(owner: openingOwner) { openIssue($0) }
         }
         guard !task.isIssuesSurface else {
             PullRequestOpening.shared.suspend(owner: openingOwner)

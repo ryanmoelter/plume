@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Plume
 
@@ -301,7 +302,7 @@ struct InfoPaneLinkedWorkTests {
         func unpinEnabled(_ sources: Set<LinearLinkSource>) -> Bool? {
             var facts = issue("P-1")
             facts.sources = sources
-            for case let .action(_, id, isEnabled, _) in IssueRow.menuEntries(issue: facts, showsBubble: false, actions: .none, openIssueTab: nil)
+            for case let .action(_, id, isEnabled, _) in IssueRow.menuEntries(issue: facts, showsBubble: false, actions: .none, openIssueTab: nil, openSettings: EnvironmentValues().openSettings)
             where id == AccessibilityID.infoPaneLinearUnlinkButton {
                 return isEnabled
             }
@@ -309,5 +310,18 @@ struct InfoPaneLinkedWorkTests {
         }
         #expect(unpinEnabled([.manual]) == true)
         #expect(unpinEnabled([.manual, .pullRequest]) == false)
+    }
+
+    @Test func theIssueMenuOffersTheSettingOnlyWithTheLabOn() {
+        func ids(labEnabled: Bool) -> [String] {
+            IssueRow.menuEntries(
+                issue: issue("P-1"), showsBubble: false, actions: .none, openIssueTab: nil,
+                openSettings: EnvironmentValues().openSettings, labEnabled: labEnabled
+            ).compactMap { if case let .action(_, id, _, _) = $0 { id } else { nil } }
+        }
+        let setting = AccessibilityID.infoPaneLinearAlwaysOpenInButton
+        #expect(!ids(labEnabled: false).contains(setting))
+        let shown = ids(labEnabled: true)
+        #expect(shown.firstIndex(of: setting) == shown.firstIndex(of: AccessibilityID.infoPaneLinearCopyLinkButton).map { $0 + 1 })
     }
 }

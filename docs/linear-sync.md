@@ -102,6 +102,19 @@ The fixture replaces the browser’s client only. Other Linear features still us
 
 Add scenarios to `LinearBrowserFixture.init` and cover them in `LinearBrowserFixtureTests`. The fixture uses Linear’s “Entity not found: Issue” message. Other refusals use local approximations.
 
+The fixture's issues don't exist in Linear, so a `linear.app` link that `ChatLinkOpener` would send to the browser is logged instead ("Not opening a fixture's Linear link").
+
+## Opening an issue link
+
+Each project picks where its Linear issue links open (Settings ▸ Projects ▸ "Open Linear issues in"): Plume or Linear. The choice is `ProjectSettings.linearIssueDestination`, and nil means the user made none. The picker is `linear-issue-destination-picker`, with the value `plume`, `linear` or `auto`, and it shows only while the Issues lab is on.
+
+- With no choice, the destination is Plume while the lab is on. With the lab off it is always Linear, and the stored choice stays for when the lab is on again. `LinearIssueRouting.effectiveDestination` holds the rule.
+- `ChatLinkOpener.open` routes every issue link, from chat text, reference chips, info pane issue rows, issue tabs and pull request threads. The folder of the chat or tab that was clicked picks the project. Holding ⌘ always opens Linear.
+- An issue row's menu offers "Open in Linear" whatever the setting. While the lab is on, it also offers "Open in Plume" for an issue Plume can show, and "Always Open Issues In…", which opens Settings ▸ Projects. An issue chip's context menu has the same items.
+- An issue opens in Plume only when its workspace is connected, the cache holds it (`LinearStore.issueTabTarget`), and a task is on screen. Otherwise it opens in Linear.
+- A link with a fragment, such as `#comment-…`, opens in Linear, which scrolls to the comment. An issue tab can't. Links to projects, documents and views also open in Linear.
+- `IssueTabOpening` finds the task on screen the way `PullRequestOpening` does (`docs/review.md`). `TaskStore.openIssueTab` selects the issue's tab if one exists, and creates one otherwise.
+
 ## Budget and failures
 
 - A workspace with under a tenth of its rate limit left skips syncs until the reset.

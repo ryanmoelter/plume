@@ -291,6 +291,20 @@ private struct ProjectSettingsFields: View {
             setValue: { value in update { $0.pullRequestDestination = PullRequestDestination(rawValue: value) } }
         )
 
+        if AppSettings.shared.labsIssuesEnabled {
+            Picker("Open Linear issues in", selection: Binding(get: { settings.linearIssueDestination }, set: { value in update { $0.linearIssueDestination = value } })) {
+                let automatic = LinearIssueRouting.effectiveDestination(isDefaults ? nil : inherited.linearIssueDestination, labEnabled: true)
+                Text("Automatic (\(automatic.displayName))")
+                    .tag(LinearIssueDestination?.none)
+                ForEach(LinearIssueDestination.allCases) { Text($0.displayName).tag(LinearIssueDestination?.some($0)) }
+            }
+            .plumeID(
+                AccessibilityID.linearIssueDestinationPicker,
+                value: settings.linearIssueDestination?.rawValue ?? "auto",
+                setValue: { value in update { $0.linearIssueDestination = LinearIssueDestination(rawValue: value) } }
+            )
+        }
+
         LinearWorkspacesField(settings: settings, inherited: inherited, isDefaults: isDefaults, update: update)
 
         NameListEditor(

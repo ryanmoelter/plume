@@ -217,6 +217,7 @@ struct ChildrenLine<Icon: View>: View {
 /// status, then its identifier.
 struct LinkedIssueChip: View, ThemedView {
     @Environment(\.openIssueTab) private var openIssueTab
+    @Environment(\.openSettings) private var openSettings
     @Environment(\.theme) var theme
 
     let issue: InfoPaneFacts.LinearIssueFacts
@@ -239,7 +240,11 @@ struct LinkedIssueChip: View, ThemedView {
                 .contentShape(.capsule)
         }
         .buttonStyle(.plain)
-        .contextMenu { RowMenuItems(entries: IssueRow.menuEntries(issue: issue, showsBubble: showsBubble, actions: actions, openIssueTab: openIssueTab)) }
+        .contextMenu {
+            RowMenuItems(entries: IssueRow.menuEntries(
+                issue: issue, showsBubble: showsBubble, actions: actions, openIssueTab: openIssueTab, openSettings: openSettings
+            ))
+        }
         .plumeHover { isHovering = $0 }
         .help(issue.title.map { "\(issue.identifier) \($0)" } ?? issue.identifier)
         .plumeID(

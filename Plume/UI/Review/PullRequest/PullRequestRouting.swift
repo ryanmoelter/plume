@@ -96,9 +96,14 @@ class WindowLinkOpening<Target> {
     private func target() -> ((Target) -> Void)? {
         let windows = entries.filter { $0.value.handler != nil }.mapValues { $0.window?.windowNumber }
         let active = activeWindowNumbers()
-        guard let owner = Self.owner(among: windows, keyWindow: active.key, mainWindow: active.main) else { return nil }
+        guard let owner = Self.owner(among: windows, keyWindow: active.key, mainWindow: active.main)
+            ?? ownerWithoutActiveWindow(among: Array(windows.keys))
+        else { return nil }
         return entries[owner]?.handler
     }
+
+    /// The owner to use when neither the key nor the main window has one.
+    func ownerWithoutActiveWindow(among owners: [UUID]) -> UUID? { nil }
 
     /// The owner whose window is the key window, else the main window.
     nonisolated static func owner(among windows: [UUID: Int?], keyWindow: Int?, mainWindow: Int?) -> UUID? {
