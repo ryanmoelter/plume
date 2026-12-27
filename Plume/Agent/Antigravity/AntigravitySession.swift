@@ -325,8 +325,12 @@ final class AntigravitySession: AgentSession {
             guard !hasExited, !Task.isCancelled else { return }
 
             sessionID = resolvedID
-            isConversationUnused = isFreshSession || !keepsConversation
+            // `session/resume` sends no history, so only a loaded conversation
+            // can show that it's empty.
+            let isKnownEmpty = capabilities.loadSession && !itemStore.holdsMessages(forTab: tabID)
+            isConversationUnused = isFreshSession || (!keepsConversation && isKnownEmpty)
             onSessionID(resolvedID)
+            if !keepsConversation, !isConversationUnused { onConversationUsed?() }
             if latestPlanFilePath == nil, let restoredPlanPath = itemStore.planFilePath(forTab: tabID) {
                 latestPlanFilePath = restoredPlanPath
             }

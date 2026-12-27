@@ -3935,6 +3935,45 @@ struct AntigravitySessionTests {
         #expect(restart.current?.startFailure?.offersNewChat == false)
     }
 
+    /// The fake's saved conversation has a turn that this tab never sent, as
+    /// one continued in the `agy` CLI would.
+    @Test func aConversationContinuedElsewhereIsNeverReplaced() async throws {
+        let restart = try ReopenedTab(knobs: FakeACPKnobs())
+        defer { restart.cleanUp() }
+        try await waitUntil { restart.session.isReady }
+        let sessionID = try #require(restart.tab.agentSessionID)
+        #expect(restart.tab.unusedAgentSessionID == sessionID)
+
+        restart.launchAgain()
+        try await waitUntil { restart.hasSettled }
+        #expect(restart.shows("Long turn"))
+        #expect(restart.tab.unusedAgentSessionID == nil)
+
+        ACPClient.debugClientFactory = {
+            FakeACPBackend.makeClient(knobs: FakeACPKnobs(failingMethods: ["session/load"]))
+        }
+        restart.launchAgain()
+        try await waitUntil { restart.hasSettled }
+        #expect(restart.current?.startFailure != nil)
+        #expect(restart.tab.agentSessionID == sessionID)
+        #expect(restart.shows("Long turn"))
+    }
+
+    @Test func anEmptyConversationThatReopensStaysUnused() async throws {
+        let restart = try ReopenedTab(knobs: FakeACPKnobs())
+        defer { restart.cleanUp() }
+        try await waitUntil { restart.session.isReady }
+        let sessionID = try #require(restart.tab.agentSessionID)
+        ACPClient.debugClientFactory = {
+            FakeACPBackend.makeClient(knobs: FakeACPKnobs(), seededSessions: [.init(id: sessionID)])
+        }
+
+        restart.launchAgain()
+        try await waitUntil { restart.hasSettled }
+        #expect(restart.tab.agentSessionID == sessionID)
+        #expect(restart.tab.unusedAgentSessionID == sessionID)
+    }
+
     @Test func folderAddedWhileConnectingStillSendsTheFirstMessage() async throws {
         let restart = try ReopenedTab(knobs: FakeACPKnobs(scenario: .slow), failingMethods: ["session/load"])
         defer { restart.cleanUp() }

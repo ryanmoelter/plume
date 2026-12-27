@@ -582,6 +582,10 @@ final class AntigravityItemStore {
         commit(state, forTab: tabID, changedIDs: changedIDs)
     }
 
+    func holdsMessages(forTab tabID: UUID) -> Bool {
+        tabs[tabID]?.state?.order.isEmpty == false
+    }
+
     func applySessionUpdate(tabID: UUID, update: JSONValue) {
         guard let kind = update["sessionUpdate"]?.stringValue else { return }
         switch kind {
