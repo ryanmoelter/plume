@@ -33,7 +33,7 @@ struct KeepAwakeDebugReadout: View {
     }
 
     private func row(_ label: String, _ value: String) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.xs) {
             Text(label).frame(width: 90, alignment: .leading)
             Text(value)
         }

@@ -40,7 +40,7 @@ private struct SidebarTaskPreviewContent: View {
             SidebarIconTitle(
                 icon: icon(iconName, appearance: appearance, color: color(appearance.iconTint), twoTone: settings.sidebarTwoToneIcons),
                 iconMinWidth: SidebarMetrics.taskIconMinWidth,
-                spacing: 5
+                spacing: Spacing.xxs
             ) {
                 title(appearance: appearance, color: color(appearance.titleTint))
             }

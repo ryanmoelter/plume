@@ -115,13 +115,13 @@ private struct SidebarSearchGroupHeader: View {
         let task = tasks.first
         let status = task.map(TaskRowView.liveStatus(of:)) ?? .notStarted
         let isInactive = task.map { TaskRowView.isInactive(status: status, tabKinds: $0.liveTabs.map(\.kind)) } ?? false
-        HStack(alignment: .top, spacing: 6) {
+        HStack(alignment: .top, spacing: Spacing.xs) {
             SidebarIconTitle(
                 icon: task.flatMap { task in
                     task.iconName.map { SidebarTaskIcon(task: task, name: $0, isInactive: isInactive) }
                 },
                 iconMinWidth: SidebarMetrics.taskIconMinWidth,
-                spacing: 5
+                spacing: Spacing.xxs
             ) {
                 Text(highlighted(
                     ConversationSearchSnippet(text: group.taskTitle, match: group.taskTitleMatch),

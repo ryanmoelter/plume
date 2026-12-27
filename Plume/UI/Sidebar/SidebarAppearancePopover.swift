@@ -137,7 +137,7 @@ private struct SidebarAppearanceEditor<Fields: View>: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Spacing.s) {
             fields
             Divider()
             SidebarTintPicker(selection: $tint, inherited: inheritedTint, plumeLabel: plumeLabel)
@@ -155,7 +155,7 @@ private struct SidebarAppearanceEditor<Fields: View>: View {
             onCancel()
             dismiss()
         }
-        .padding(14)
+        .padding(Spacing.s)
         .frame(width: 290)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
@@ -174,8 +174,8 @@ private struct SidebarAppearanceEditor<Fields: View>: View {
                         }
                         Spacer()
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
+                    .padding(.horizontal, Spacing.s)
+                    .padding(.vertical, Spacing.xs)
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
@@ -204,11 +204,11 @@ private struct SidebarTintPicker: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Spacing.s) {
             Text("Color")
                 .font(.subheadline.weight(.semibold))
                 .emphasis(.secondary)
-            HStack(spacing: 18) {
+            HStack(spacing: Spacing.base) {
                 PaletteWheel(
                     color: theme.colors.color(for:),
                     ringColor: .primary,
@@ -219,7 +219,7 @@ private struct SidebarTintPicker: View {
                     plumeLabel: plumeLabel,
                     onSelect: { selection = $0 }
                 )
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: Spacing.s) {
                     CaptionedSwatch(inherited == nil ? "None" : "Group color") {
                         noColorSwatch
                     }
@@ -314,7 +314,7 @@ struct SidebarIconPicker: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Spacing.s) {
             HStack {
                 sectionHeader("Icon")
                 Spacer()
@@ -362,7 +362,7 @@ struct SidebarIconPicker: View {
                 .plumeID(AccessibilityID.sidebarIconClearButton, label: plumeLabel, invoke: clear)
                 .disabled(iconName == nil && draft.isEmpty)
             }
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: Spacing.s) {
                 if !recent.isEmpty {
                     sectionHeader("Recent")
                     grid(recent)
@@ -515,7 +515,7 @@ struct SidebarIconPicker: View {
     }
 
     private func grid(_ names: [String]) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.fixed(Self.cellWidth), spacing: 6), count: SidebarIcons.columns), spacing: 6) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Spacing.xxs), count: SidebarIcons.columns), spacing: Spacing.xxs) {
             ForEach(names, id: \.self) { name in
                 symbolButton(name)
             }
@@ -544,7 +544,8 @@ struct SidebarIconPicker: View {
             draft = name
         } label: {
             symbol(name)
-                .frame(width: Self.cellWidth, height: Self.cellHeight)
+                .frame(maxWidth: .infinity)
+                .frame(height: Self.cellHeight)
                 .background(
                     isSelected ? AnyShapeStyle(theme.colors.selection.opacity(0.25)) : AnyShapeStyle(.clear),
                     in: .rect(cornerRadius: 6)
@@ -566,7 +567,7 @@ struct SidebarIconPicker: View {
 /// under the current icon and a name under the typed text.
 enum SymbolFieldMetrics {
     static let iconWidth: CGFloat = 28
-    static let fieldSpacing: CGFloat = 6
+    static let fieldSpacing: CGFloat = Spacing.xs
     /// Keeps the list, which steps out past the field, clear of the popover's edge.
     static let rowPadding: CGFloat = Spacing.xxs
 

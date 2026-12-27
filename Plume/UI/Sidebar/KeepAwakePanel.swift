@@ -143,7 +143,7 @@ struct KeepAwakePanel: View {
             .controlSize(.small)
             .plumeID(AccessibilityID.keepAwakeLidApprovalButton)
         } else if guidance.offersRepair {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
                 if let note = guidance.note {
                     Text(note)
                         .font(.callout)
@@ -237,7 +237,7 @@ private struct KeepAwakeReasonRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(spacing: Spacing.xs) {
                 icon
                     .frame(width: 16)
                 Text(title)
@@ -252,8 +252,8 @@ private struct KeepAwakeReasonRow: View {
                     .layoutPriority(-1)
                     .help(detail)
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
+            .padding(.horizontal, Spacing.xs)
+            .padding(.vertical, Spacing.xxs)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)

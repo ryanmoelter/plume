@@ -18,7 +18,7 @@ struct SidebarBuildLabel: View, ThemedView {
             }
             let details = [Self.worktreeName, buildTime].compactMap { $0 }
             if Self.branch != nil || !details.isEmpty {
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: Spacing.xxxs) {
                     if let branch = Self.branch {
                         Text(branch).font(typography.caption.font)
                     }
@@ -31,7 +31,7 @@ struct SidebarBuildLabel: View, ThemedView {
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, Spacing.s)
-                .padding(.vertical, 5)
+                .padding(.vertical, Spacing.xxs)
                 .padding(.horizontal, SidebarFooterMetrics.inset)
                 .help(helpText)
                 .plumeID(

@@ -114,7 +114,7 @@ private struct SidebarTintBar: View {
 /// natural width.
 struct SidebarIconLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.xs) {
             configuration.icon
                 .frame(width: 20)
             configuration.title

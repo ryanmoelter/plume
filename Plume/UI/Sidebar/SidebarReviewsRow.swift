@@ -7,11 +7,11 @@ struct SidebarReviewsRow: View {
     let onSelect: () -> Void
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.xs) {
             SidebarIconTitle(
                 icon: Image(systemName: PullRequestChipContent.awaitingReviewSymbol).imageScale(.large),
                 iconMinWidth: SidebarMetrics.taskIconMinWidth,
-                spacing: 5
+                spacing: Spacing.xxs
             ) {
                 Text("Reviews")
             }

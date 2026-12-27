@@ -184,7 +184,7 @@ struct PullRequestChip: View {
                     // the number's cap height it still reads low.
                     .offset(y: -fontSize / 20)
             }
-            HStack(spacing: 3) {
+            HStack(spacing: Spacing.xxs) {
                 ForEach(glyphs, id: \.role) { glyph in
                     if let text = glyph.text {
                         // The number is digits and a pound sign, with

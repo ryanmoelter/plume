@@ -390,7 +390,7 @@ struct TaskRowView: View {
         VStack(alignment: .leading, spacing: Self.lineSpacing) {
             // Above the title's line, so the task's badge stays beside the title.
             if let starter = titleMark?.starter {
-                SidebarIconTitle(icon: icon(isInactive: isInactive).map { AnyView($0.hidden()) }, iconMinWidth: SidebarMetrics.taskIconMinWidth, spacing: 5) {
+                SidebarIconTitle(icon: icon(isInactive: isInactive).map { AnyView($0.hidden()) }, iconMinWidth: SidebarMetrics.taskIconMinWidth, spacing: Spacing.xxs) {
                     starterLine(
                         starter,
                         label: TitleStore.shared.displayTitle(for: task),
@@ -402,7 +402,7 @@ struct TaskRowView: View {
                 }
                 .transition(.rowLine(change))
             }
-            HStack(alignment: .top, spacing: 6) {
+            HStack(alignment: .top, spacing: Spacing.xs) {
                 VStack(alignment: .leading, spacing: Self.lineSpacing) {
                     title(
                         provider: titleProvider,
@@ -575,7 +575,7 @@ struct TaskRowView: View {
         SidebarIconTitle(
             icon: icon(isInactive: isInactive),
             iconMinWidth: SidebarMetrics.taskIconMinWidth,
-            spacing: 5
+            spacing: Spacing.xxs
         ) {
             HStack(spacing: Spacing.xxs) {
                 if isDetachedChild {
@@ -695,7 +695,7 @@ struct TaskRowView: View {
     private static let lineSpacing: CGFloat = 1
     /// Separates an agent group from what is above it. It sits outside the
     /// group's bar but inside its header's click and hover target.
-    private static let agentHeaderGap: CGFloat = 3
+    private static let agentHeaderGap: CGFloat = Spacing.xxs
 
     /// What the row's agent groups need to draw and answer clicks, each group
     /// named by its header's line index.
@@ -898,7 +898,7 @@ struct TaskRowView: View {
                 deviceLeaseIcon(heldDevices, label: header.label, font: nil)
             }
             let hasBadge = !StatusBadge.isBlank(status: header.status, isUnread: header.isUnread)
-            Spacer(minLength: hasBadge ? 4 : 0)
+            Spacer(minLength: hasBadge ? Spacing.xxs : 0)
             if hasBadge {
                 StatusBadge(
                     status: header.status,

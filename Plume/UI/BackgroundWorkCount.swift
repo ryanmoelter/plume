@@ -40,7 +40,7 @@ nonisolated struct BackgroundWorkCount: Equatable, Sendable {
 struct BackgroundWorkCountGlyphs: View {
     let count: BackgroundWorkCount
     var symbol: KeyPath<StatusSymbol, String> = \.name
-    var spacing: CGFloat = 6
+    var spacing: CGFloat = Spacing.xs
     /// Set where the counts should sit back from their glyphs.
     var countEmphasis: Emphasis?
 

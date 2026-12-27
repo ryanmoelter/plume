@@ -359,7 +359,7 @@ private struct SidebarFooterRow: View {
         .animation(.default, value: detail)
         .animation(.default, value: detailSymbol)
         .padding(.horizontal, Spacing.s)
-        .padding(.vertical, 5)
+        .padding(.vertical, Spacing.xxs)
         .contentShape(.rect)
     }
 
@@ -390,7 +390,7 @@ private struct SidebarFooterRow: View {
     @ViewBuilder
     private var detailLabel: some View {
         if detail != nil || detailSymbol != nil {
-            HStack(spacing: 3) {
+            HStack(spacing: Spacing.xxs) {
                 if let detail {
                     Text(detail)
                         .contentTransition(.numericText())
