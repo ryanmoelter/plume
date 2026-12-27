@@ -33,6 +33,7 @@ class MarkdownTextCoordinator: NSObject, NSTextViewDelegate {
 
     @objc private func undoWillChangeText(_ notification: Notification) {
         settledTextVersion = textView?.textVersion
+        textView?.lineMotion?.prepare()
     }
 
     /// NSTextView undoes a change in its text storage without calling
@@ -71,7 +72,10 @@ class MarkdownTextCoordinator: NSObject, NSTextViewDelegate {
             : NSFont.composerBody(ofSize: fontSize)
         let isWholeText = textView.string != text || self.fontSize != fontSize
             || (textView as? MarkdownTextView)?.bodyFont != bodyFont
-        if isWholeText { (textView as? MarkdownTextView)?.chipTransition?.finish() }
+        if isWholeText {
+            (textView as? MarkdownTextView)?.chipTransition?.finish()
+            (textView as? MarkdownTextView)?.lineMotion?.finish()
+        }
         self.fontSize = fontSize
         var selectedRanges = textView.selectedRanges
         if textView.string != text {
@@ -173,7 +177,8 @@ class MarkdownTextCoordinator: NSObject, NSTextViewDelegate {
         let chips = titleFitter.applyingLimits(to: referenceChips(in: text, caret: caret), in: text)
         if let markdown = textView as? MarkdownTextView, let transition = markdown.chipTransition, transition.isEnabled,
            markdown.referenceChips != chips {
-            if animatesChips {
+            // A chip transition draws the final layout, without the slides.
+            if animatesChips, markdown.lineMotion?.isRunning != true {
                 transition.chipsWillChange(from: markdown.referenceChips, to: chips, in: markdown)
             } else {
                 transition.chipsWillChangeAtOnce(from: markdown.referenceChips, to: chips)

@@ -9,6 +9,7 @@ import os
 @MainActor
 protocol ComposerChipTransitioning: AnyObject {
     var isEnabled: Bool { get }
+    var isRunning: Bool { get }
     /// Called before an edit reaches the text storage, while the layout
     /// still shows the old text.
     func prepare(edit: ComposerChipTransition.Edit, replacement: String, in textView: MarkdownTextView)
