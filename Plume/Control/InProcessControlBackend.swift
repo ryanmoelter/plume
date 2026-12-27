@@ -292,13 +292,7 @@ final class InProcessControlBackend: ControlBackend {
             types.append(.fileURL)
         }
         if let text = params.text {
-            // SwiftUI reads a `Transferable` payload off the item's data, so
-            // the item carries both `public.utf8-plain-text` and the legacy
-            // string type an `NSString` write would produce on its own.
-            let item = NSPasteboardItem()
-            item.setData(Data(text.utf8), forType: .init(UTType.utf8PlainText.identifier))
-            item.setString(text, forType: .string)
-            pasteboard.writeObjects([item])
+            SyntheticDraggingInfo.write(text, to: pasteboard)
             types.append(.string)
         }
         guard !types.isEmpty else { throw ControlError.badParams("drag needs files or text") }
@@ -309,11 +303,12 @@ final class InProcessControlBackend: ControlBackend {
             return DragResult(dropped: false, refusedAt: "noDestination", view: nil)
         }
         if params.inApp == true, let text = params.text, let item = SidebarDragItem(payload: text) {
-            InAppDrag.shared.begin(item)
+            InAppDrag.shared.begin(item, isReplayed: true)
         }
         let info = SyntheticDraggingInfo(pasteboard: pasteboard, location: point, window: window)
         var feedback: [String]?
         let outcome = SyntheticDrag.perform(info, on: destination) { feedback = Self.inAppDragFeedback() }
+        if params.inApp == true, !outcome.succeeded { InAppDrag.shared.buttonReleased() }
         return DragResult(
             dropped: outcome.succeeded,
             refusedAt: outcome.refusedAt,
@@ -324,6 +319,60 @@ final class InProcessControlBackend: ControlBackend {
             performed: outcome.performed,
             feedbackAfterUpdate: feedback,
             feedbackAfterDrop: outcome.performed == nil ? nil : Self.inAppDragFeedback()
+        )
+    }
+
+    func dragStep(_ params: DragStepParams) async throws -> DragStepResult {
+        func point(in window: NSWindow) throws -> NSPoint? {
+            let topLeft: CGPoint
+            if let x = params.x, let y = params.y {
+                topLeft = CGPoint(x: x, y: y)
+            } else if let target = params.target, let frame = try frame(of: target) {
+                topLeft = CGPoint(x: frame.midX, y: frame.midY)
+            } else {
+                return nil
+            }
+            return WindowGeometry.appKitPoint(fromTopLeft: topLeft, contentHeight: contentHeight(of: window))
+        }
+
+        let session: SyntheticDragSession
+        var dropped: Bool?
+        switch params.phase {
+        case .begin:
+            let window = try window(for: params.windowNumber, target: params.target)
+            guard let text = params.text, let item = SidebarDragItem(payload: text), let target = params.target,
+                  let source = try frame(of: target), let grab = try point(in: window)
+            else { throw ControlError.badParams("dragStep begin needs a target and a Plume text payload") }
+            guard SyntheticDragSession.current == nil else {
+                throw ControlError.badParams("a dragStep drag is already in flight; drop or cancel it first")
+            }
+            session = SyntheticDragSession(
+                item: item,
+                source: WindowGeometry.appKitRect(fromTopLeft: source, contentHeight: contentHeight(of: window)),
+                grabbedAt: grab,
+                in: window
+            )
+            await session.lift()
+        case .move, .drop, .cancel:
+            guard let current = SyntheticDragSession.current else {
+                throw ControlError.badParams("no dragStep drag is in flight; begin one first")
+            }
+            session = current
+            switch params.phase {
+            case .move:
+                guard let point = try point(in: session.window) else {
+                    throw ControlError.badParams("dragStep move needs a target, or x and y")
+                }
+                await session.move(to: point, over: params.seconds ?? 0.3)
+            case .drop: dropped = session.drop()
+            default: session.cancel()
+            }
+        }
+        return DragStepResult(
+            view: session.destination.map { String(describing: type(of: $0)) },
+            operation: Self.names(session.operation),
+            dropped: dropped,
+            feedback: Self.inAppDragFeedback()
         )
     }
 

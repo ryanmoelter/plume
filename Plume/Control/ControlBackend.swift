@@ -23,6 +23,7 @@ protocol ControlBackend {
     func hover(_ params: HoverParams) async throws -> HoverResult
     func clear(_ params: ClearParams) async throws
     func drag(_ params: DragParams) async throws -> DragResult
+    func dragStep(_ params: DragStepParams) async throws -> DragStepResult
     func key(_ params: KeyParams) async throws -> KeyResult
     func menu() throws -> MenuResult
     func windowSize(_ params: WindowSizeParams) throws -> WindowSizeResult
@@ -83,6 +84,7 @@ enum ControlDispatcher {
                 try await backend.clear(params)
                 result = .empty
             case .drag(let params): result = .drag(try await backend.drag(params))
+            case .dragStep(let params): result = .dragStep(try await backend.dragStep(params))
             case .key(let params): result = .key(try await backend.key(params))
             case .menu: result = .menu(try backend.menu())
             case .windowSize(let params): result = .windowSize(try backend.windowSize(params))

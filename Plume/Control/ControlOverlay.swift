@@ -95,6 +95,10 @@ final class OverlayView: NSView {
     var cursor: NSPoint? {
         didSet { needsDisplay = true }
     }
+    /// The replayed drag's image, and its center's offset from the pointer.
+    var dragImage: (image: NSImage, offset: CGSize)? {
+        didSet { needsDisplay = true }
+    }
     private var rings: [Ring] = []
     private var timer: Timer?
 
@@ -125,6 +129,17 @@ final class OverlayView: NSView {
             path.lineWidth = 2
             NSColor.systemBlue.withAlphaComponent(1 - progress).setStroke()
             path.stroke()
+        }
+        if let cursor, let dragImage {
+            let size = dragImage.image.size
+            dragImage.image.draw(
+                in: CGRect(
+                    x: cursor.x + dragImage.offset.width - size.width / 2,
+                    y: cursor.y + dragImage.offset.height - size.height / 2,
+                    width: size.width, height: size.height
+                ),
+                from: .zero, operation: .sourceOver, fraction: 0.8
+            )
         }
         guard let cursor, let glyph = Self.glyph else { return }
         // The arrow's tip sits a couple of points inside the glyph's top-left
