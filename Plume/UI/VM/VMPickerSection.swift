@@ -19,14 +19,14 @@ struct VMPickerSection: View {
                     .font(.caption)
                     .foregroundStyle(.red)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
+                    .padding(Spacing.s)
                     .plumeID(AccessibilityID.vmPickerError, value: actionError)
             }
         } else {
             Text(VMManager.unsupportedMessage)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
+                .padding(Spacing.s)
                 .plumeID(AccessibilityID.vmPickerUnsupported, value: VMManager.unsupportedMessage)
         }
     }
@@ -48,7 +48,7 @@ struct VMPickerSection: View {
                 .plumeID(AccessibilityID.vmPickerClaimButton, label: slot.key, invoke: { claim(slot.number) })
                 .disabled(!row.canClaim || !AppSettings.shared.labsVMsEnabled)
         }
-        .padding(10)
+        .padding(Spacing.s)
         .plumeID(AccessibilityID.vmPickerRow, label: slot.key, value: row.summary)
     }
 

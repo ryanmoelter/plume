@@ -26,7 +26,7 @@ struct AndroidDeviceView: View, ThemedView {
     }
 
     private var failureNotices: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             if let failure = session.foldFailure {
                 FailureToast(text: failure.message, isOpaque: true, lineLimit: nil, dismiss: session.dismissFoldFailure)
                     .plumeID(AccessibilityID.deviceFoldFailureNotice, value: failure.message, invoke: session.dismissFoldFailure)
@@ -214,7 +214,7 @@ struct AndroidDeviceView: View, ThemedView {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .padding(.horizontal, 6)
+            .padding(.horizontal, Spacing.xs)
             .help("More device actions")
             .plumeID(AccessibilityID.deviceMoreMenu, label: "More device actions")
             .plumeMenuItem(
@@ -280,7 +280,7 @@ struct AndroidDeviceView: View, ThemedView {
                     .plumeID(AccessibilityID.deviceEndReservationButton) { confirmingEndReservation = true }
             }
         }
-        .padding(.leading, 6)
+        .padding(.leading, Spacing.xs)
     }
 
     private func extend() {
@@ -394,7 +394,7 @@ struct AndroidDeviceView: View, ThemedView {
         showsProgress: Bool = false,
         @ViewBuilder actions: () -> some View = { EmptyView() }
     ) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Spacing.s) {
             if showsProgress { ProgressView().controlSize(.small) }
             Text(title).font(.headline)
             if let detail {
@@ -418,7 +418,7 @@ struct AndroidDeviceView: View, ThemedView {
             .padding(.top, Spacing.xxs)
         }
         .frame(maxWidth: 420, alignment: .leading)
-        .padding(20)
+        .padding(Spacing.l)
         .glassEffect(statusGlass, in: .rect(cornerRadius: 10))
         .padding(.horizontal, Spacing.l)
     }

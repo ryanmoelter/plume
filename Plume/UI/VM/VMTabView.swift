@@ -135,8 +135,8 @@ struct VMTabView: View {
         }
         .font(.callout)
         .controlSize(.small)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.horizontal, Spacing.s)
+        .padding(.vertical, Spacing.xs)
         .alert(
             "Force release \(slot.key)?",
             isPresented: Binding(get: { forceReleaseLease != nil }, set: { if !$0 { forceReleaseLease = nil } }),
@@ -163,7 +163,7 @@ struct VMTabView: View {
         case .picker:
             EmptyView()
         case .idle:
-            VStack(spacing: 10) {
+            VStack(spacing: Spacing.s) {
                 Text("\(slot.key) is stopped.")
                     .foregroundStyle(.secondary)
                 Button("Start") { claim(slot.number) }
@@ -171,26 +171,26 @@ struct VMTabView: View {
                     .disabled(isResetting)
             }
         case .booting(_, let state):
-            VStack(spacing: 10) {
+            VStack(spacing: Spacing.s) {
                 ProgressView().controlSize(.small)
                 Text(Self.bootText(state))
                     .foregroundStyle(.secondary)
             }
             .plumeID(AccessibilityID.vmBootProgress, value: state.rawValue)
         case .stopping:
-            VStack(spacing: 10) {
+            VStack(spacing: Spacing.s) {
                 ProgressView().controlSize(.small)
                 Text("Stopping…").foregroundStyle(.secondary)
             }
             .plumeID(AccessibilityID.vmBootProgress, value: VMSlotState.stopping.rawValue)
         case .resetting:
-            VStack(spacing: 10) {
+            VStack(spacing: Spacing.s) {
                 ProgressView().controlSize(.small)
                 Text("Resetting…").foregroundStyle(.secondary)
             }
             .plumeID(AccessibilityID.vmBootProgress, value: VMSlotState.resetting.rawValue)
         case .failed(_, let message, _):
-            VStack(spacing: 10) {
+            VStack(spacing: Spacing.s) {
                 Text(message)
                     .multilineTextAlignment(.center)
                     .textSelection(.enabled)

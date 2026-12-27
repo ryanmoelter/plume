@@ -91,7 +91,7 @@ struct WirelessPairingSheet: View {
     }
 
     private var codeContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Spacing.s) {
             instructions(
                 "On the device, open Settings ▸ Developer options ▸ Wireless debugging ▸ Pair device with pairing code, then enter what it shows."
             )
@@ -142,7 +142,7 @@ struct WirelessPairingSheet: View {
             HStack {
                 Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(selected ? Color.accentColor : .secondary)
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: Spacing.xxxs) {
                     Text(pairing.displayName(of: service))
                     Text(service.address).font(.caption).foregroundStyle(.secondary)
                 }
@@ -182,7 +182,7 @@ struct WirelessPairingSheet: View {
     }
 
     private func instructions(_ text: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             Text(text)
             Text("The device and this Mac must be on the same Wi-Fi network.")
                 .foregroundStyle(.secondary)
