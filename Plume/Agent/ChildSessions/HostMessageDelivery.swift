@@ -26,8 +26,8 @@ enum HostMessageDelivery {
     }
 
     /// Submits `messages` as one turn.
-    static func submit(_ messages: [HostMessage], to session: any AgentSession) {
-        let message = QueuedMessage(parts: messages.map { .host($0) })
+    static func submit(_ messages: [HostMessage], to session: any AgentSession, opensChat: Bool = false) {
+        let message = QueuedMessage(parts: messages.map { .host($0) }, opensChat: opensChat)
         if let session = session as? HeadlessSession {
             session.submit(message)
         } else if let session = session as? CodexSession {

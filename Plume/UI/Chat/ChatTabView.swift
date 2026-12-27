@@ -175,7 +175,7 @@ struct ChatTabView: View, ThemedView {
     private var conversationMessages: [ChatMessage] {
         OptimisticChatReconciler.messages(
             transcript: inheritedForkMessages + transcriptMessages,
-            pending: pendingFirstMessage,
+            pending: pendingFirstMessage?.heldBack(by: headlessSession),
             sent: headlessSession?.sentMessages ?? []
         )
     }
@@ -855,6 +855,44 @@ struct ChatTabView: View, ThemedView {
         }
     }
 
+    private func errorBanner(_ error: String) -> some View {
+        let failure = headlessSession?.startFailure
+        let missing = failure?.remedy == .startNewChat
+        let shown = missing ? ChatStartFailure.missingChatBanner : error
+        return HStack(alignment: .top) {
+            Label {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(shown)
+                        .textSelection(.enabled)
+                        .plumeID(AccessibilityID.chatErrorBanner, value: shown)
+                    if !missing, let heldNotice {
+                        Text(heldNotice)
+                            .plumeID(AccessibilityID.chatHeldNotice, value: heldNotice)
+                    }
+                }
+            } icon: {
+                Image(systemName: "exclamationmark.triangle")
+            }
+            if missing {
+                Button("Start New Chat", action: startNewChat)
+                    .plumeID(AccessibilityID.chatStartNewChatButton, invoke: startNewChat)
+            } else if case let .trustDirectory(path) = failure?.remedy {
+                TrustFolderActions(
+                    path: path, layout: .inline,
+                    onTrusted: relaunchAfterTrust, onOpenTerminal: openTerminalTab,
+                    onRetry: relaunchAfterTrust
+                )
+            } else if headlessSession?.hasExited == true, failure?.remedy != .closeTab {
+                Button("Reconnect") { reconnectAgent() }
+                    .plumeID(AccessibilityID.chatStartFailureRetry, invoke: reconnectAgent)
+            }
+        }
+        .font(.callout)
+        .padding(10)
+        .background(.regularMaterial, in: .rect(cornerRadius: 10))
+        .listItemPadding(vertical: false)
+    }
+
     /// The floating bottom chrome: any queued messages, waiting their turn
     /// over the conversation, above the glass panel that holds the plan bar,
     /// composer and statusline.
@@ -866,29 +904,7 @@ struct ChatTabView: View, ThemedView {
     private func bottomChrome(transcript: Transcript) -> some View {
         VStack(spacing: dimensions.panelContentInset) {
             if let error = headlessSession?.lastError, !error.isEmpty, !isErrorCoveredByRecovery(error) {
-                HStack(alignment: .top) {
-                    let missing = headlessSession?.startFailure?.remedy == .startNewChat
-                    let shown = missing ? ChatStartFailure.missingChatBanner : error
-                    Label(shown, systemImage: "exclamationmark.triangle")
-                        .textSelection(.enabled)
-                        .plumeID(AccessibilityID.chatErrorBanner, value: shown)
-                    if missing {
-                        Button("Start New Chat", action: startNewChat)
-                            .plumeID(AccessibilityID.chatStartNewChatButton, invoke: startNewChat)
-                    } else if case let .trustDirectory(path) = headlessSession?.startFailure?.remedy {
-                        TrustFolderActions(
-                            path: path, layout: .inline,
-                            onTrusted: relaunchAfterTrust, onOpenTerminal: openTerminalTab
-                        )
-                    } else if headlessSession?.hasExited == true, headlessSession?.startFailure?.remedy != .closeTab {
-                        Button("Reconnect") { reconnectAgent() }
-                            .plumeID(AccessibilityID.chatStartFailureRetry, invoke: reconnectAgent)
-                    }
-                }
-                .font(.callout)
-                .padding(10)
-                .background(.regularMaterial, in: .rect(cornerRadius: 10))
-                .listItemPadding(vertical: false)
+                errorBanner(error)
             }
             if tab.provider == .codex, CodexItemStore.shared.isSavedCopy(forTab: tab.id) {
                 Label("Saved conversation — reconnect to refresh history.", systemImage: "clock.arrow.circlepath")
@@ -1870,10 +1886,11 @@ struct ChatTabView: View, ThemedView {
                 .multilineTextAlignment(.center)
                 .textSelection(.enabled)
                 .frame(maxWidth: 480)
+            heldMessagesNotice
             Button("Retry") {
                 reconnectAgent()
             }
-            .accessibilityIdentifier("agent-retry-button")
+            .plumeID(AccessibilityID.chatStartFailureRetry, invoke: reconnectAgent)
             Button("New \(tab.provider.displayName) Tab") {
                 TaskStore.addTab(to: task, kind: .agent, provider: tab.provider, pane: tab.paneIndex, in: modelContext)
             }
@@ -1901,7 +1918,10 @@ struct ChatTabView: View, ThemedView {
                 .emphasis(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 360)
-            TrustFolderActions(path: path, onTrusted: relaunchAfterTrust, onOpenTerminal: openTerminalTab)
+            heldMessagesNotice
+            TrustFolderActions(
+                path: path, onTrusted: relaunchAfterTrust, onOpenTerminal: openTerminalTab, onRetry: relaunchAfterTrust
+            )
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1939,6 +1959,7 @@ struct ChatTabView: View, ThemedView {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 360)
             }
+            if !failure.replacesConversation { heldMessagesNotice }
             HStack(spacing: 12) {
                 // A retry can't start a fork that failed, so this offers to
                 // drop the empty fork tab instead.
@@ -1963,7 +1984,7 @@ struct ChatTabView: View, ThemedView {
                 } else {
                     Button("Try Again", action: retryAfterStartFailure)
                         .buttonStyle(.borderedProminent)
-                        .plumeID(AccessibilityID.chatStartFailureRetry)
+                        .plumeID(AccessibilityID.chatStartFailureRetry, invoke: retryAfterStartFailure)
                     Button("Open Terminal Tab") {
                         TaskStore.addTab(to: task, kind: .terminal, pane: tab.paneIndex, in: modelContext)
                     }
@@ -1996,20 +2017,17 @@ struct ChatTabView: View, ThemedView {
         TaskStore.startNewChat(tab)
     }
 
-    /// Relaunches the way Reconnect does, so messages sent since the refusal
-    /// keep their order, behind the message the refused launch was carrying.
-    /// With nothing to send or resume, the tab returns to its empty state.
-    /// The trust write is slow enough for the tab to close or recover
-    /// meanwhile, so this checks it still needs the retry.
+    /// Relaunches the way Reconnect does, which sends what the refused launch
+    /// was holding. With nothing to send or resume, the tab returns to its
+    /// empty state. The trust write is slow enough for the tab to close or
+    /// recover meanwhile, so this checks it still needs the retry.
     private func relaunchAfterTrust() {
         guard !tab.isDeleted, tab.task != nil, isRefusedForTrust else { return }
-        let opening = UntrustedDirectoryStore.shared.refusedMessage(forTab: tab.id) ?? []
-        let hasQueue = !(headlessSession?.queuedMessages.isEmpty ?? true)
-        guard opening.hasContent || hasQueue || tab.agentSessionID?.isEmpty == false else {
+        guard tab.agentSessionID?.isEmpty == false else {
             retryAfterStartFailure()
             return
         }
-        AgentLauncher.relaunchHeadless(task: tab.task ?? task, tab: tab, opening: opening)
+        AgentLauncher.relaunchHeadless(task: tab.task ?? task, tab: tab)
     }
 
     private var isRefusedForTrust: Bool {
@@ -2024,6 +2042,22 @@ struct ChatTabView: View, ThemedView {
 
     private func retryAfterStartFailure() {
         AgentLauncher.retryFailedStart(task: tab.task ?? task, tab: tab)
+    }
+
+    private var heldNotice: String? {
+        guard let headlessSession, headlessSession.hasExited else { return nil }
+        return ChatStartFailure.heldNotice(for: AgentLauncher.queue(of: headlessSession))
+    }
+
+    @ViewBuilder
+    private var heldMessagesNotice: some View {
+        if let heldNotice {
+            Text(heldNotice)
+                .font(.callout)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 360)
+                .plumeID(AccessibilityID.chatHeldNotice, value: heldNotice)
+        }
     }
 
     /// The terminal transport gets both watches from `MainWindow`'s hook

@@ -100,7 +100,7 @@ extension [QueuedMessage] {
                 held += parts.hosts
                 return nil
             }
-            return QueuedMessage(id: message.id, parts: parts, isRecoveryContinue: message.isRecoveryContinue)
+            return QueuedMessage(id: message.id, parts: parts, isRecoveryContinue: message.isRecoveryContinue, opensChat: message.opensChat)
         }
         if rewritten != self { self = rewritten }
         return held

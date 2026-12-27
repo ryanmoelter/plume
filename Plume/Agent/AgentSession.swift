@@ -102,8 +102,14 @@ protocol AgentSession: AnyObject, Observable {
 extension AgentSession {
     /// Takes a message off the queue for the user.
     @discardableResult func removeQueuedMessage(at index: Int) -> [UserContentBlock]? {
-        removeQueuedMessage(at: index, .withdrawnByUser)
+        let queue = AgentLauncher.queue(of: self)
+        if hasExited, queue.indices.contains(index), queue[index].opensChat {
+            PendingFirstMessageStore.shared.withdraw(fromTab: tabID)
+        }
+        return removeQueuedMessage(at: index, .withdrawnByUser)
     }
+
+    var holdsOpeningMessage: Bool { AgentLauncher.queue(of: self).contains(where: \.opensChat) }
 
     func canEditQueuedMessage(at index: Int) -> Bool {
         queuedMessages.indices.contains(index)

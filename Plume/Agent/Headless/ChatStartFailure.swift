@@ -171,6 +171,21 @@ nonisolated struct ChatStartFailure: Equatable {
 
     static let unsentNotice = "Your message wasn't sent. Start New Chat puts it back in the composer."
 
+    /// Says that `queue` waits for the chat to start, counting only what the
+    /// user wrote if they wrote any of it. Nil for a queue that holds only
+    /// Plume's own continue.
+    @MainActor static func heldNotice(for queue: [QueuedMessage]) -> String? {
+        let waiting = queue.filter { !$0.isRecoveryContinue }
+        guard !waiting.isEmpty else { return nil }
+        let written = waiting.count { $0.parts.userBlocks != nil }
+        return switch (written, waiting.count) {
+        case (1, _): "Your message hasn't been sent. It sends when this chat starts."
+        case (2..., _): "Your \(written) messages haven't been sent. They send when this chat starts."
+        case (_, 1): "A queued message is waiting. It sends when this chat starts."
+        default: "\(waiting.count) queued messages are waiting. They send when this chat starts."
+        }
+    }
+
     /// Said over a conversation still on screen.
     static let missingChatBanner = "This chat is no longer saved, so Claude can't continue it. Copy anything you need before you start a new chat."
 

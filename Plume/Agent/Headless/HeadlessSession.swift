@@ -758,6 +758,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     private func outgoing(_ messages: [QueuedMessage]) -> OutgoingTurn {
         var turn = OutgoingTurn(parts: messages.flatMap(\.parts))
         turn.isRecoveryContinue = messages.allSatisfy(\.isRecoveryContinue)
+        turn.opensChat = messages.contains(where: \.opensChat)
         // A note in front of a slash command would stop the CLI reading it as one.
         guard turn.userBlocks != nil,
               !turn.body.plainText.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/")
@@ -772,7 +773,9 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// Its host messages keep their wire form and marker, and the preamble
     /// waits for the next message the user sends.
     private func requeue(_ turn: OutgoingTurn, atFront: Bool, wasAbsorbed: Bool = false) {
-        let message = QueuedMessage(parts: turn.parts, isRecoveryContinue: turn.isRecoveryContinue)
+        let message = QueuedMessage(
+            parts: turn.parts, isRecoveryContinue: turn.isRecoveryContinue, opensChat: turn.opensChat
+        )
         if atFront {
             queue.insert(message, at: 0)
         } else {
@@ -915,7 +918,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         if normalized.hasContent { queue.append(QueuedMessage(parts: [.user(normalized)])) }
         guard !queue.isEmpty, !isRestarting else { return }
         guard !hasExited else {
-            queue = [QueuedMessage(parts: queue.flatMap(\.parts))]
+            queue = [queue.merged]
             return
         }
         guard isWorking else {
@@ -2645,14 +2648,28 @@ struct QueuedMessage: Identifiable, Equatable {
     let parts: [Part]
     /// A continue `TurnRecovery` sent, whose turn doesn't reset its cap.
     var isRecoveryContinue = false
+    /// The chat's first message, which `PendingFirstMessageStore` shows until
+    /// the transcript has it.
+    var opensChat = false
 
-    init(id: UUID = UUID(), parts: [Part], isRecoveryContinue: Bool = false) {
+    init(id: UUID = UUID(), parts: [Part], isRecoveryContinue: Bool = false, opensChat: Bool = false) {
         self.id = id
         self.parts = parts
         self.isRecoveryContinue = isRecoveryContinue
+        self.opensChat = opensChat
     }
 
     var display: [UserContentBlock] { parts.map(\.display).mergedIntoOneTurn }
+}
+
+extension [QueuedMessage] {
+    /// The whole queue as one message.
+    var merged: QueuedMessage {
+        QueuedMessage(
+            parts: flatMap(\.parts), isRecoveryContinue: !isEmpty && allSatisfy(\.isRecoveryContinue),
+            opensChat: contains(where: \.opensChat)
+        )
+    }
 }
 
 extension [QueuedMessage.Part] {
@@ -2677,6 +2694,7 @@ struct OutgoingTurn: Equatable {
     /// Host text carried in front of what the user wrote.
     var preamble: [HostMessage] = []
     var isRecoveryContinue = false
+    var opensChat = false
 
     var display: [UserContentBlock] { parts.map(\.display).mergedIntoOneTurn }
     /// The wire form, before any preamble.

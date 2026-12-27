@@ -141,14 +141,10 @@ enum AgentLauncher {
     ///
     /// For a session that has exited, or none at all. A running one goes
     /// through `restartHeadless`, which waits for its process to exit.
-    ///
-    /// `opening` is a message no session ever held, such as one a refused
-    /// launch was carrying. It is sent first, ahead of the unsent messages.
     @discardableResult
     static func relaunchHeadless(
         task: WorkTask,
         tab: TaskTab,
-        opening: [UserContentBlock] = [],
         requiresEmptyQueue: Bool = false,
         preflight: ClaudePreflight = .live
     ) -> (any AgentSession)? {
@@ -175,7 +171,7 @@ enum AgentLauncher {
             )
         }
         let resumed = resume(task: task, tab: tab, inheriting: previous, queued: queued) {
-            launch(blocks: opening, task: task, tab: tab, resumeSessionID: tab.agentSessionID, preflight: preflight)
+            launch(blocks: [], task: task, tab: tab, resumeSessionID: tab.agentSessionID, preflight: preflight)
         }
         // The new session already holds the unsent messages. Only now tell
         // the parent the previous turn stopped, so wake checks see the queue.
@@ -183,14 +179,47 @@ enum AgentLauncher {
         return resumed
     }
 
-    /// Tries again to start a chat that never did. With nothing to resume, the
-    /// tab returns to its empty state, ready for a message.
+    /// Relaunches a session that has exited, sending its queue and then
+    /// `draft` as one message.
+    static func sendNowAfterExit(
+        _ session: any AgentSession,
+        appending draft: [UserContentBlock],
+        task: WorkTask,
+        tab: TaskTab,
+        preflight: ClaudePreflight = .live
+    ) {
+        if let claude = session as? HeadlessSession {
+            // The resume carries the queue, so a host message in it keeps its own role.
+            claude.sendNow(appending: draft)
+            relaunchHeadless(task: task, tab: tab, preflight: preflight)
+            return
+        }
+        let opensChat = session.holdsOpeningMessage
+        var messages: [[UserContentBlock]] = []
+        while !session.queuedMessages.isEmpty {
+            if let queued = session.removeQueuedMessage(at: 0, .undelivered) { messages.append(queued) }
+        }
+        let merged = (messages + [draft]).mergedIntoOneTurn
+        guard !merged.isEmpty else { return }
+        let message = QueuedMessage(parts: [.user(merged)], opensChat: opensChat)
+        let resumed = relaunchHeadless(task: task, tab: tab, preflight: preflight)
+        if let codex = resumed as? CodexSession {
+            codex.submit(message)
+        } else if let antigravity = resumed as? AntigravitySession {
+            antigravity.submit(message)
+        } else {
+            resumed?.submit(blocks: merged)
+        }
+    }
+
+    /// Tries again to start a chat that never did. With nothing to send or
+    /// resume, the tab returns to its empty state, ready for a message.
     static func retryFailedStart(task: WorkTask, tab: TaskTab, preflight: ClaudePreflight = .live) {
         // Installing the CLI is the fix a failed start may offer.
         ClaudeCLILocator.invalidate()
-        let hasUnsent = !queue(of: AgentSessionManager.shared.existingSession(for: tab.id)).isEmpty
-        let resumes = tab.provider == .antigravity && (hasUnsent || tab.agentSessionID?.isEmpty == false)
-        guard tab.provider != .codex, !resumes else {
+        let failed = AgentSessionManager.shared.existingSession(for: tab.id)
+        let resumes = tab.provider == .antigravity && tab.agentSessionID?.isEmpty == false
+        guard tab.provider != .codex, queue(of: failed).isEmpty, !resumes else {
             relaunchHeadless(task: task, tab: tab, preflight: preflight)
             return
         }
@@ -416,38 +445,27 @@ enum AgentLauncher {
         // exists to ask for.
         guard let workingDirectory = claudeLaunchDirectory(for: tab, resumeSessionID: resumeSessionID) else { return }
         let isResuming = resumeSessionID != nil && fork == nil && !blocks.hasContent
+        let refuse = { (fail: (HeadlessSession) -> Void) in
+            refuseClaudeLaunch(holding: blocks, task: task, tab: tab, isResuming: isResuming, fail: fail)
+        }
 
         guard TabDirectoryStore.existingFolder(workingDirectory) != nil else {
-            // Trusting a folder relaunches with the held message as `blocks`.
-            let refused = UntrustedDirectoryStore.shared.refusedMessage(forTab: tab.id).flatMap { $0 == blocks ? nil : $0 }
             UntrustedDirectoryStore.shared.clear(tabID: tab.id)
-            guard let session = AgentSessionManager.shared.session(
-                for: tab.id, taskID: task.id, provider: .claudeCode,
-                initialEffort: tab.effort ?? AppSettings.shared.defaultEffort
-            ) as? HeadlessSession else { return }
-            // Its queue can hold a child session's note, which goes back to
-            // the coordinator if the user removes it.
-            ChildSessionCoordinator.shared.attach(to: session, task: task, tab: tab)
-            session.failToLaunch(
-                failure: .missingDirectory(path: workingDirectory, isFork: fork != nil), reportsStatus: !isOpening
-            )
-            attachTurnRecovery(to: session, tab: tab, isResuming: isResuming)
-            session.requeue([refused, blocks].compactMap { $0 }.filter(\.hasContent).map { QueuedMessage(parts: [.user($0)]) })
+            refuse {
+                $0.failToLaunch(
+                    failure: .missingDirectory(path: workingDirectory, isFork: fork != nil), reportsStatus: !isOpening
+                )
+            }
             return
         }
 
         guard preflight.isTrusted(workingDirectory) else {
-            UntrustedDirectoryStore.shared.markUntrusted(tabID: tab.id, path: workingDirectory, message: blocks)
+            UntrustedDirectoryStore.shared.markUntrusted(tabID: tab.id, path: workingDirectory)
             // Also reported through the session, so a refusal that follows a
             // sent message lands in the conversation beside it. The full-pane
             // state only shows while the conversation is empty, which a
             // just-sent message it never spawned for is not.
-            let session = AgentSessionManager.shared.session(
-                for: tab.id, taskID: task.id, provider: .claudeCode,
-                initialEffort: tab.effort ?? AppSettings.shared.defaultEffort
-            ) as? HeadlessSession
-            session?.failToLaunch(failure: .untrustedDirectory(path: workingDirectory))
-            if let session { attachTurnRecovery(to: session, tab: tab, isResuming: isResuming) }
+            refuse { $0.failToLaunch(failure: .untrustedDirectory(path: workingDirectory)) }
             return
         }
         UntrustedDirectoryStore.shared.clear(tabID: tab.id)
@@ -457,14 +475,7 @@ enum AgentLauncher {
         // Reporting it before the process exists says the same thing with the
         // remedy attached.
         guard preflight.isCLIAvailable() else {
-            let existing = AgentSessionManager.shared.session(
-                for: tab.id,
-                taskID: task.id,
-                initialEffort: tab.effort ?? AppSettings.shared.defaultEffort
-            )
-            guard let session = existing as? HeadlessSession else { return }
-            session.failToLaunch(reason: "claude: command not found")
-            attachTurnRecovery(to: session, tab: tab, isResuming: isResuming)
+            refuse { $0.failToLaunch(reason: "claude: command not found") }
             return
         }
 
@@ -543,8 +554,29 @@ enum AgentLauncher {
         }
         attachTurnRecovery(to: session, tab: tab, isResuming: isResuming)
         if blocks.hasContent {
-            session.submit(blocks: blocks)
+            session.submit(QueuedMessage(parts: [.user(blocks)], opensChat: true))
         }
+    }
+
+    /// Reports a launch refused before any process started, on a session that
+    /// holds `blocks` so the relaunch after the fix sends them.
+    private static func refuseClaudeLaunch(
+        holding blocks: [UserContentBlock],
+        task: WorkTask,
+        tab: TaskTab,
+        isResuming: Bool,
+        fail: (HeadlessSession) -> Void
+    ) {
+        guard let session = AgentSessionManager.shared.session(
+            for: tab.id, taskID: task.id, provider: .claudeCode,
+            initialEffort: tab.effort ?? AppSettings.shared.defaultEffort
+        ) as? HeadlessSession else { return }
+        // Its queue can hold a child session's note, which goes back to
+        // the coordinator if the user removes it.
+        ChildSessionCoordinator.shared.attach(to: session, task: task, tab: tab)
+        fail(session)
+        attachTurnRecovery(to: session, tab: tab, isResuming: isResuming)
+        if blocks.hasContent { session.requeue([QueuedMessage(parts: [.user(blocks)], opensChat: true)]) }
     }
 
     /// A session that failed to launch needs this too: it can inherit a
@@ -655,8 +687,10 @@ enum AgentLauncher {
             Log.agent.error("Tab \(tab.id, privacy: .public) already holds another CLI's session")
             return
         }
+        ChildSessionCoordinator.shared.attach(to: session, tab: tab)
         guard AgentSessionManager.shared.claimCodexThread(resumeSessionID, for: tab.id) else {
             session.failToLaunch(reason: "This Codex conversation is already open in another \(AppIdentity.displayName) tab. Continue there, or close that tab before resuming here.")
+            if blocks.hasContent { session.submitOpening(blocks) }
             return
         }
         let workingDirectory = TabDirectoryStore.shared.directory(for: tab)
@@ -671,7 +705,6 @@ enum AgentLauncher {
             AdditionalDirectoryStore.adopt(paths, into: tab)
         }
         session.declinedDirectories = { [weak tab] in tab?.removedAdditionalDirectories ?? [] }
-        ChildSessionCoordinator.shared.attach(to: session, tab: tab)
         if tab.isChildSession {
             session.onThreadAdopted = { [weak tab] id in
                 guard let tab, tab.isSessionOpen else { return }
@@ -695,7 +728,7 @@ enum AgentLauncher {
             replaceAdditionalDirectories: !tab.removedAdditionalDirectories.isEmpty
         )
         if blocks.hasContent {
-            session.submit(blocks: blocks)
+            session.submitOpening(blocks)
         }
     }
 

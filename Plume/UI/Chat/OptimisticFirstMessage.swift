@@ -52,10 +52,25 @@ nonisolated struct OptimisticFirstMessage: Equatable {
         )
     }
 
+    /// This message while `session` holds it after a failed start: only the
+    /// failure, because the queue shows the message.
+    @MainActor func heldBack(by session: (any AgentSession)?) -> Self {
+        guard let session, session.hasExited, let failure = session.startFailure, session.holdsOpeningMessage
+        else { return self }
+        return withdrawn(showing: failure)
+    }
+
+    var isBlank: Bool { text.allSatisfy(\.isWhitespace) }
+
+    /// The failure alone, for a message that is shown elsewhere or was taken back.
+    fileprivate func withdrawn(showing failure: ChatStartFailure?) -> Self {
+        OptimisticFirstMessage(text: "", sentAt: sentAt, failure: failure)
+    }
+
     /// Whether `messages` already carries this message, which is what retires
     /// it.
     func isSettled(by messages: [ChatMessage]) -> Bool {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return true }
+        guard !isBlank else { return true }
         return messages.contains { OptimisticRow.carries($0, text: text) }
     }
 }
@@ -151,6 +166,13 @@ final class PendingFirstMessageStore {
 
     func set(_ message: OptimisticFirstMessage?, forTab tabID: UUID) {
         messagesByTab[tabID] = message
+    }
+
+    /// The message went back to the user, so it no longer shows as sent. An
+    /// empty one stays to show the failure beside the composer.
+    func withdraw(fromTab tabID: UUID) {
+        guard let message = messagesByTab[tabID] else { return }
+        messagesByTab[tabID] = message.withdrawn(showing: message.failure)
     }
 
     func forget(tabID: UUID) {
@@ -256,6 +278,8 @@ nonisolated enum OptimisticChatReconciler {
         var first: [ChatMessage] = []
         if let pending, !pending.isSettled(by: transcript) {
             first = [pending.message] + (pending.noticeMessage.map { [$0] } ?? [])
+        } else if let pending, pending.isBlank {
+            first = pending.noticeMessage.map { [$0] } ?? []
         }
         let unsettled = OptimisticSentMessage.unsettled(sent, in: transcript)
         guard !unsettled.isEmpty else { return transcript + first }

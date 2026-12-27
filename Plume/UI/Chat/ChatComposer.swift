@@ -966,16 +966,11 @@ struct ChatComposer: View, ThemedView {
             headlessSession.sendNow(appending: draftBlocks)
             return
         }
-        if let claude = headlessSession as? HeadlessSession {
-            // The resume carries the queue, so a host message in it keeps its own role.
-            claude.sendNow(appending: draftBlocks)
-            AgentLauncher.relaunchHeadless(task: tab.task ?? task, tab: tab)
-            return
+        // Merged with others, a first message is no longer a row of its own.
+        if headlessSession.queuedMessages.count > 1 || draftBlocks.hasContent, headlessSession.holdsOpeningMessage {
+            PendingFirstMessageStore.shared.withdraw(fromTab: tab.id)
         }
-        var messages: [[UserContentBlock]] = []
-        while let queued = headlessSession.removeQueuedMessage(at: 0, .undelivered) { messages.append(queued) }
-        let merged = (messages + [draftBlocks]).mergedIntoOneTurn
-        if !merged.isEmpty { dispatch(merged) }
+        AgentLauncher.sendNowAfterExit(headlessSession, appending: draftBlocks, task: tab.task ?? task, tab: tab)
     }
 
     /// Runs a command-mode command and hands the agent what it printed, so
@@ -1167,6 +1162,7 @@ struct ChatComposer: View, ThemedView {
         } else {
             onLaunch(text)
             AgentLauncher.launch(blocks: blocks, task: tab.task ?? task, tab: tab, resumeSessionID: tab.agentSessionID)
+            if AgentSessionManager.shared.existingSession(for: tab.id)?.hasExited == true { return .queued }
         }
         return .sent
     }

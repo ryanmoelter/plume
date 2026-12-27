@@ -521,7 +521,7 @@ final class ChildSessionCoordinator {
                 let relaunched = AgentLauncher.relaunchForkWithoutCut(
                     task: task, tab: child, resumeSessionID: parentSessionID, newSessionID: newSessionID,
                     effort: child.isEffortUserChosen ? child.effort : nil,
-                    resending: [QueuedMessage(parts: [.host(opening)])]
+                    resending: [QueuedMessage(parts: [.host(opening)], opensChat: true)]
                 ) as? HeadlessSession
                 if relaunched == nil || relaunched?.hasExited == true {
                     let reason = relaunched.map(Self.launchFailure) ?? "no session was created"
@@ -534,7 +534,7 @@ final class ChildSessionCoordinator {
                 return true
             }
         }
-        HostMessageDelivery.submit([opening], to: session)
+        HostMessageDelivery.submit([opening], to: session, opensChat: true)
         if request.presentation == .subagent { PlumeSubagentStore.shared.didLaunch(child) }
         return .success(child)
     }
