@@ -362,13 +362,8 @@ struct ChatComposer: View, ThemedView {
     }
 
     private func loadIntoDraft(_ blocks: [UserContentBlock]) {
-        let plainText = blocks.plainText
-        let text = plainText.hasPrefix("!") ? "\\" + plainText : plainText
-        drafts.setCommandMode(false, forTab: tab.id)
-        drafts.setDraft(text, forTab: tab.id)
-        drafts.clearAttachments(forTab: tab.id)
-        attach(blocks.compactMap { if case .image(let image) = $0 { image } else { nil } })
-        hasSendableText = sendableText(text)
+        TaskStore.returnToComposer([blocks], of: tab)
+        hasSendableText = sendableText(drafts.draft(forTab: tab.id))
     }
 
     private enum SuggestionPanel: Equatable {
