@@ -616,10 +616,10 @@ struct ComposerChipCrossfadeTests {
     }
 
     @Test func theFadeTakesAsLongAsTheHeight() {
-        #expect(ComposerHeightMotion.crossfadeAnimation(reducesMotion: false, animatesChatMotion: true, slowFactor: 1)
+        #expect(ComposerHeightMotion.crossfadeAnimation(reducesMotion: false, animatesTypedText: true, slowFactor: 1)
             == .easeInOut(duration: ComposerHeightMotion.crossfadeDuration))
-        #expect(ComposerHeightMotion.crossfadeAnimation(reducesMotion: true, animatesChatMotion: true) == nil)
-        #expect(ComposerHeightMotion.crossfadeAnimation(reducesMotion: false, animatesChatMotion: false) == nil)
+        #expect(ComposerHeightMotion.crossfadeAnimation(reducesMotion: true, animatesTypedText: true) == nil)
+        #expect(ComposerHeightMotion.crossfadeAnimation(reducesMotion: false, animatesTypedText: false) == nil)
     }
 
     // MARK: Which ease a height change takes

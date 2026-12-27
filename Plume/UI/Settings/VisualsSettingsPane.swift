@@ -125,6 +125,12 @@ struct VisualsSettingsPane: View {
 
             Section {
                 Toggle("Animate chat message motion", isOn: $settings.animateChatMotion)
+                Toggle("Animate changes in typed text", isOn: $settings.animateTypedText)
+                    .plumeID(
+                        AccessibilityID.animateTypedTextToggle,
+                        value: settings.animateTypedText ? "on" : "off",
+                        invoke: { settings.animateTypedText.toggle() }
+                    )
                 Toggle("Fade streamed text in as it arrives", isOn: $settings.animateCharacterReveal)
             } header: {
                 Text("Animation")

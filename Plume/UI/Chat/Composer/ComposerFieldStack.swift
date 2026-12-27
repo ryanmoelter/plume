@@ -53,19 +53,19 @@ enum ComposerHeightMotion {
 
     static func editAnimation(
         reducesMotion: Bool,
-        animatesChatMotion: Bool,
+        animatesTypedText: Bool,
         slowFactor: Double = SwitchTransitionStyle.slowFactor
     ) -> Animation? {
-        guard animatesChatMotion, !reducesMotion else { return nil }
+        guard animatesTypedText, !reducesMotion else { return nil }
         return .snappy(duration: editDuration * slowFactor)
     }
 
     static func crossfadeAnimation(
         reducesMotion: Bool,
-        animatesChatMotion: Bool,
+        animatesTypedText: Bool,
         slowFactor: Double = SwitchTransitionStyle.slowFactor
     ) -> Animation? {
-        guard animatesChatMotion, !reducesMotion else { return nil }
+        guard animatesTypedText, !reducesMotion else { return nil }
         return .timingCurve(crossfadeCurve, duration: crossfadeDuration * slowFactor)
     }
 }

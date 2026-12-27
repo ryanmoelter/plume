@@ -433,6 +433,7 @@ enum AccessibilityID {
     /// The turn summary picker. `value` is the mode's raw value (`off`,
     /// `oneLine`, `bullets`); setting it picks one.
     static let turnSummaryPicker = "turn-summary-picker"
+    static let animateTypedTextToggle = "animate-typed-text-toggle"
     static let shutDownEmulatorMenuItem = "shut-down-emulator-menu-item"
     static let deviceSurface = "device-surface"
     static let deviceBackButton = "device-back-button"

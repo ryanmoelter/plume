@@ -85,7 +85,7 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
     var isEnabled: Bool {
         guard let textView else { return false }
         return textView.markdownMetrics != nil && textView.window != nil
-            && !reducesMotion && AppSettings.shared.animateChatMotion
+            && !reducesMotion && AppSettings.shared.animateTypedText
     }
 
     var isRunning: Bool { running != nil }

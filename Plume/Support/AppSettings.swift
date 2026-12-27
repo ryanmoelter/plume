@@ -38,6 +38,7 @@ final class AppSettings {
         /// Stored under its original name, from when the setting covered
         /// only row heights, so an existing preference still reads.
         static let animateChatMotion = "animateRowHeight"
+        static let animateTypedText = "animateTypedText"
         static let animateCharacterReveal = "animateCharacterReveal"
         static let collapsesFinishedTurns = "collapsesFinishedTurns"
         #if DEBUG
@@ -226,9 +227,15 @@ final class AppSettings {
         self.defaultEffort = Self.resolvedEffort(storedEffort, for: initialProvider)
 
         // Unset must read as true, which `bool(forKey:)` cannot express.
-        self.animateChatMotion = defaults.object(forKey: Key.animateChatMotion) == nil
+        let animateChatMotion = defaults.object(forKey: Key.animateChatMotion) == nil
             ? true
             : defaults.bool(forKey: Key.animateChatMotion)
+        self.animateChatMotion = animateChatMotion
+        // Stored, so a later change to `animateChatMotion` leaves it alone.
+        if defaults.object(forKey: Key.animateTypedText) == nil {
+            defaults.set(animateChatMotion, forKey: Key.animateTypedText)
+        }
+        self.animateTypedText = defaults.bool(forKey: Key.animateTypedText)
         self.animateCharacterReveal = defaults.object(forKey: Key.animateCharacterReveal) == nil
             ? true
             : defaults.bool(forKey: Key.animateCharacterReveal)
@@ -724,14 +731,23 @@ final class AppSettings {
     }
 
     /// Whether the chat list moves rather than jumps: a row easing between
-    /// heights as its content changes, a newly arrived one growing into
-    /// place, and the room the composer takes easing as it grows.
-    /// Separate from `animateCharacterReveal`: all three are size changes the
+    /// heights as its content changes, and a newly arrived one growing into
+    /// place.
+    /// Separate from `animateCharacterReveal`: both are size changes the
     /// list's bottom anchor reacts to, so they carry the higher risk of the
     /// two and have to be killable on their own.
     var animateChatMotion: Bool {
         didSet {
             defaults.set(animateChatMotion, forKey: Key.animateChatMotion)
+        }
+    }
+
+    /// Whether an edit animates what it moves in the composer and Markdown
+    /// tabs: lines, their marks, chips, and the composer's height. Starts as
+    /// `animateChatMotion` was, since that once covered these.
+    var animateTypedText: Bool {
+        didSet {
+            defaults.set(animateTypedText, forKey: Key.animateTypedText)
         }
     }
 
