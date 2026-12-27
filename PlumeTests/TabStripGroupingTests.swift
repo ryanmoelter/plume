@@ -120,19 +120,6 @@ struct TabStripGroupingTests {
         #expect(grouping.lastVisibleID(in: grouping.groups[0]) == child)
     }
 
-    @Test func aDropGapCountsShownChipsAndSkipsHiddenOnes() {
-        let parent = UUID(), child = UUID(), other = UUID()
-        let grouping = TabStripGrouping([
-            Entry(id: parent, parentID: nil, childrenCollapsed: true),
-            Entry(id: child, parentID: parent),
-            Entry(id: other, parentID: nil)
-        ])
-
-        #expect(grouping.paneIndex(forVisibleGap: 0) == 0)
-        #expect(grouping.paneIndex(forVisibleGap: 1) == 2)
-        #expect(grouping.paneIndex(forVisibleGap: 2) == 3)
-    }
-
     @Test func hiddenDescendantCountExcludesTheShownOne() {
         let parent = UUID(), a = UUID(), b = UUID(), c = UUID()
         let collapsed = TabStripGrouping([
@@ -272,19 +259,6 @@ struct TabStripGroupingTests {
         #expect(TabStripMove.transfer(child, from: source, to: destination, toward: 0)?.gap == 0)
         #expect(TabStripMove.transfer(child, from: source, to: destination, toward: 1)?.gap == 1)
         #expect(TabStripMove.transfer(child, from: source, to: destination, toward: 2)?.gap == 2)
-    }
-
-    @Test func aShownGapCountsOnlyShownChips() {
-        let parent = UUID(), child = UUID(), other = UUID()
-        let grouping = TabStripGrouping([
-            Entry(id: parent, parentID: nil, childrenCollapsed: true),
-            Entry(id: child, parentID: parent),
-            Entry(id: other, parentID: nil)
-        ])
-
-        #expect(grouping.visibleGap(forPaneIndex: 1) == 1)
-        #expect(grouping.visibleGap(forPaneIndex: 2) == 1)
-        #expect(grouping.visibleGap(forPaneIndex: 3) == 2)
     }
 
     // MARK: - TaskStore

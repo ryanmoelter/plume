@@ -33,6 +33,9 @@ struct TabStripView: View {
     /// new place, so they take the running expand or collapse themselves.
     @State private var barAnimation: Animation?
 
+    /// The strip's top-left corner in the global space.
+    @State private var stripOrigin: CGPoint = .zero
+
     private static let chipSpacing: CGFloat = 6
     private nonisolated static let coordinateSpace = "tabStrip"
 
@@ -40,14 +43,34 @@ struct TabStripView: View {
         TaskStore.addTab(to: task, kind: kind, pane: pane, in: context)
     }
 
+    /// The strip as it would be if the drag in flight dropped now.
+    private var displayedTabs: [TaskTab] {
+        let drag = InAppDrag.shared
+        guard let placement = drag.tabPlacement, placement.taskID == task.id, let dragged = draggedTab,
+              let panes = TaskStore.panes(of: task, moving: dragged, toPane: placement.pane, at: placement.position),
+              panes.indices.contains(pane)
+        else { return tabs }
+        return panes[pane]
+    }
+
+    private var draggedTab: TaskTab? {
+        guard case .tab(let id) = InAppDrag.shared.item else { return nil }
+        return task.tabs.first { $0.id == id }
+    }
+
+    /// A tab arriving from the other pane is the one its new pane shows.
     private var grouping: TabStripGrouping {
-        TaskStore.grouping(of: tabs, shown: tabs.first { shown.contains($0.id) }?.id)
+        let displayed = displayedTabs
+        let arriving = draggedTab.flatMap { dragged in
+            displayed.contains { $0.id == dragged.id } && !tabs.contains { $0.id == dragged.id } ? dragged.id : nil
+        }
+        return TaskStore.grouping(of: displayed, shown: arriving ?? displayed.first { shown.contains($0.id) }?.id)
     }
 
     var body: some View {
         let paneLabel = paneCount > 1 ? "pane \(pane + 1)" : nil
         let grouping = grouping
-        let visibleTabs = tabs.filter { !grouping.hidden.contains($0.id) }
+        let visibleTabs = displayedTabs.filter { !grouping.hidden.contains($0.id) }
         HStack(spacing: Self.chipSpacing) {
             ForEach(visibleTabs) { tab in
                 TabChip(
@@ -72,7 +95,8 @@ struct TabStripView: View {
                     },
                     moveToNewTask: { moveToNewTask(tab) }
                 )
-                .draggableTab(tab)
+                .dragBlank(.tab(tab.id))
+                .draggableTab(tab) { globalFrame(of: tab.id) }
                 .onGeometryChange(for: CGRect.self) {
                     $0.frame(in: .named(Self.coordinateSpace))
                 } action: { chipFrames[tab.id] = $0 }
@@ -109,29 +133,13 @@ struct TabStripView: View {
                 bars: groupBars(grouping),
                 color: groupBarColor,
                 highlightColor: ChatRole.selection(for: colorScheme),
-                animation: barAnimation
+                animation: barAnimation ?? (InAppDrag.shared.item == nil ? nil : DragMotion.reflow)
             )
         }
         // One destination for the whole strip, placing the drop by its
         // location, so there is no gap between chips where a drop misses.
-        // The marker is an overlay so it never takes part in the strip's
-        // layout.
-        .overlay(alignment: .topLeading) {
-            TabStripInsertionMarker(
-                taskID: task.id,
-                pane: pane,
-                chips: chipExtents,
-                spacing: Self.chipSpacing,
-                chipFrame: chipFrames.values.first
-            )
-        }
-        .onDrop(of: [.utf8PlainText], delegate: TabStripDropDelegate(
-            taskID: task.id,
-            pane: pane,
-            chips: { chipExtents },
-            landing: landingGap,
-            perform: reorder
-        ))
+        .background { InAppDropArea(update: previewDrop, exit: clearPreview, drop: drop) }
+        .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { stripOrigin = $0 }
         .themeTint(colorScheme: colorScheme)
         .onChange(of: task.id) {
             commitPendingCollapses()
@@ -267,9 +275,18 @@ struct TabStripView: View {
         MarkdownOpenPrompt.shared.show(for: task, pane: pane)
     }
 
-    /// The shown chips' horizontal extents, in strip order.
-    private var chipExtents: [ClosedRange<CGFloat>] {
-        grouping.visibleIDs.compactMap { chipFrames[$0].map { $0.minX...$0.maxX } }
+    /// The shown chips as they are drawn, each reaching over its children
+    /// toggle.
+    private var chipSpans: [DragReorder.Item<UUID>] {
+        DragReorder.inLayoutOrder(grouping.visibleIDs.compactMap { id in
+            guard let chip = chipFrames[id] else { return nil }
+            let toggle = grouping.group(parentID: id) == nil ? nil : toggleFrames[id]
+            return DragReorder.Item(id: id, span: chip.minX...max(chip.maxX, toggle?.maxX ?? chip.maxX))
+        })
+    }
+
+    private func globalFrame(of id: UUID) -> CGRect? {
+        chipFrames[id]?.offsetBy(dx: stripOrigin.x, dy: stripOrigin.y)
     }
 
     private func chipTitle(of tab: TaskTab) -> String {
@@ -285,7 +302,7 @@ struct TabStripView: View {
     /// innermost bar is the nearest to the chips. Every group holding the
     /// pane's selected tab is highlighted.
     private func groupBars(_ grouping: TabStripGrouping) -> [TabStripGroupBars.Bar] {
-        let highlighted = tabs.first { shown.contains($0.id) }.map { grouping.groupParents(containing: $0.id) } ?? []
+        let highlighted = displayedTabs.first { shown.contains($0.id) }.map { grouping.groupParents(containing: $0.id) } ?? []
         let visible = grouping.visibleGroups
         func levels(_ group: TabStripGrouping.Group) -> Int {
             let inner = visible.filter { $0.range != group.range && group.range.contains($0.range.lowerBound) && group.range.contains($0.range.upperBound) }
@@ -303,7 +320,7 @@ struct TabStripView: View {
             let end = max(last.maxX, toggleFrames[group.parentID]?.maxX ?? last.maxX)
             return TabStripGroupBars.Bar(
                 id: group.parentID,
-                title: (tabs.first { $0.id == group.parentID }.map(chipTitle(of:)) ?? "")
+                title: (displayedTabs.first { $0.id == group.parentID }.map(chipTitle(of:)) ?? "")
                     + (paneCount > 1 ? " (pane \(pane + 1))" : ""),
                 minX: parent.minX,
                 maxX: end,
@@ -313,22 +330,59 @@ struct TabStripView: View {
         }
     }
 
-    /// The shown gap a drop of `draggedID` at shown gap `gap` lands in, after
-    /// `TabStripMove` keeps it from splitting a run, or nil when it cannot
-    /// land in this strip at all.
-    private func landingGap(_ draggedID: UUID, near gap: Int) -> Int? {
+    /// Where `draggedID` lands with the pointer at `location`, or nil when it
+    /// cannot land in this strip.
+    private func placement(of draggedID: UUID, at location: CGPoint) -> TabStripPlacement? {
         guard let tab = task.tabs.first(where: { $0.id == draggedID }) else { return nil }
-        let grouping = grouping
-        return TaskStore.landingIndex(of: tab, toPane: pane, at: grouping.paneIndex(forVisibleGap: gap), in: task)
-            .map(grouping.visibleGap(forPaneIndex:))
+        let held = InAppDrag.shared.held ?? HeldFrame(size: chipFrames[draggedID]?.size ?? .zero)
+        let spans = chipSpans
+        let block = Set(TaskStore.subtree(of: tab, in: task.tabs(inPane: tab.paneIndex)).map(\.id))
+        let rest = DragReorder.closedUp(spans, without: block, spacing: Self.chipSpacing)
+        return DragReorder.steady(held.center(pointer: location).x, keeping: InAppDrag.shared.tabPlacement) { center in
+            let gap = DragReorder.gap(
+                center: center,
+                length: held.size.width,
+                among: rest,
+                start: spans.first?.span.lowerBound ?? 0,
+                spacing: Self.chipSpacing
+            )
+            let position = DragReorder.position(ofGap: gap, among: rest.map(\.id), held: block, in: tabs.map(\.id))
+            return TaskStore.landingIndex(of: tab, toPane: pane, at: position, in: task)
+                .map { TabStripPlacement(taskID: task.id, pane: pane, position: $0) }
+        }
     }
 
-    /// Moves the dragged tab into the gap before shown chip `gap`, from this
-    /// strip or the other pane's. Only `orderIndex` and `paneIndex` change —
-    /// surfaces are keyed by tab id and untouched by it.
-    private func reorder(_ draggedID: UUID, into gap: Int) {
-        guard let tab = task.tabs.first(where: { $0.id == draggedID }) else { return }
-        TaskStore.moveTab(tab, toPane: pane, at: grouping.paneIndex(forVisibleGap: gap), in: task)
+    private func previewDrop(_ item: SidebarDragItem, at location: CGPoint) -> Bool {
+        guard case .tab(let id) = item, let placement = placement(of: id, at: location) else {
+            clearPreview()
+            return false
+        }
+        InAppDrag.shared.showTabPlacement(placement)
+        return true
+    }
+
+    private func clearPreview() {
+        InAppDrag.shared.clearTabPlacement(in: task.id, pane: pane)
+    }
+
+    /// Moves the dragged tab, from this strip or the other pane's. Only
+    /// `orderIndex` and `paneIndex` change — surfaces are keyed by tab id and
+    /// untouched by it.
+    private func drop(_ item: SidebarDragItem, at location: CGPoint, imageCenter: CGPoint?) -> Bool {
+        guard case .tab(let id) = item, let tab = task.tabs.first(where: { $0.id == id }),
+              let placement = placement(of: id, at: location)
+        else { return false }
+        InAppDrag.shared.end()
+        let panes = task.paneCount
+        TaskStore.moveTab(tab, toPane: placement.pane, at: placement.position, in: task)
+        // Closing an emptied pane resizes this strip, so its frames no longer
+        // say where the chip lands.
+        if task.paneCount == panes, let imageCenter, let place = chipFrames[id] {
+            InAppDrag.shared.land(item, from: CGSize(
+                width: imageCenter.x - place.midX, height: imageCenter.y - place.midY
+            ))
+        }
+        return true
     }
 
     /// Splits `tab` and its attached children into a new ungrouped task, as a
@@ -511,7 +565,7 @@ private struct TabChip: View {
                         .font(.system(size: 8, weight: .bold))
                 }
                 .buttonStyle(.plain)
-                .opacity(isHovering ? 1 : 0)
+                .opacity(isHovering && InAppDrag.shared.landing?.item != .tab(tab.id) ? 1 : 0)
                 .allowsHitTesting(isHovering)
                 .plumeHover { isHoveringClose = $0 }
                 .help("Close tab")
@@ -906,80 +960,20 @@ private struct TabStripGroupBars: View {
     }
 }
 
-/// Tracks which gap a dragged tab is over, and hands the drop to the strip.
-private struct TabStripDropDelegate: DropDelegate {
-    let taskID: UUID
-    let pane: Int
-    let chips: () -> [ClosedRange<CGFloat>]
-    let landing: @MainActor (UUID, Int) -> Int?
-    let perform: @MainActor (UUID, Int) -> Void
-
-    func validateDrop(info: DropInfo) -> Bool {
-        info.hasItemsConforming(to: [.utf8PlainText])
-    }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        let drag = InAppDrag.shared
-        switch drag.item {
-        case .task, .group:
-            drag.clearTabStripGap(in: taskID, pane: pane)
-            return DropProposal(operation: .forbidden)
-        case .tab(let id):
-            let requested = TabStripInsertion.gap(forX: info.location.x, chips: chips())
-            guard let gap = landing(id, requested) else {
-                drag.clearTabStripGap(in: taskID, pane: pane)
-                return DropProposal(operation: .forbidden)
-            }
-            drag.showTabStripGap(TabStripGap(taskID: taskID, pane: pane, gap: gap))
-            return DropProposal(operation: .move)
-        case nil:
-            return DropProposal(operation: .move)
-        }
-    }
-
-    func dropExited(info: DropInfo) {
-        InAppDrag.shared.clearTabStripGap(in: taskID, pane: pane)
-    }
-
-    func performDrop(info: DropInfo) -> Bool {
-        let target = TabStripInsertion.gap(forX: info.location.x, chips: chips())
-        SidebarDragItem.receive(from: info) { [perform] item in
-            if case .tab(let id) = item { perform(id, target) }
-        }
-        return true
-    }
-}
-
-/// The line marking the gap a dragged tab would land in. Its own view, so
-/// only it redraws as the gap moves.
-private struct TabStripInsertionMarker: View {
-    let taskID: UUID
-    let pane: Int
-    let chips: [ClosedRange<CGFloat>]
-    let spacing: CGFloat
-    let chipFrame: CGRect?
-
-    var body: some View {
-        if let gap = InAppDrag.shared.tabStripGap, gap.taskID == taskID, gap.pane == pane,
-           let x = TabStripInsertion.markerX(gap: gap.gap, chips: chips, spacing: spacing),
-           let chipFrame {
-            Capsule()
-                .fill(.tint)
-                .frame(width: 2, height: chipFrame.height)
-                .offset(x: x - 1, y: chipFrame.minY)
-                .allowsHitTesting(false)
-        }
-    }
-}
-
 private extension View {
     /// A pinned tab's chip starts no drag.
     @ViewBuilder
-    func draggableTab(_ tab: TaskTab) -> some View {
+    func draggableTab(_ tab: TaskTab, frame: @escaping () -> CGRect?) -> some View {
         if tab.isPinned {
             self
         } else {
-            onDrag { SidebarDragItem.tab(tab.id).itemProvider() }
+            onDrag { SidebarDragItem.tab(tab.id).itemProvider(frame: frame()) }
+                .onDragSessionUpdated { session in
+                    switch session.phase {
+                    case .ended(.cancel), .ended(.forbidden): InAppDrag.shared.cancelled(.tab(tab.id))
+                    default: break
+                    }
+                }
         }
     }
 }

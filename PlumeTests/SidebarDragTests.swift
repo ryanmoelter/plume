@@ -91,35 +91,35 @@ struct InAppDragTests {
         let drag = InAppDrag()
         drag.begin(.task(a))
         drag.showSidebarIndicator(SidebarDropIndicator(target: .task(b), placement: .before))
-        drag.showTabStripGap(TabStripGap(taskID: task, pane: 0, gap: 1))
+        drag.showTabPlacement(TabStripPlacement(taskID: task, pane: 0, position: 1))
         return drag
     }
 
     @Test func updatesDrawFeedbackDuringADrag() {
         let drag = dragWithFeedback()
         #expect(drag.sidebarIndicator == SidebarDropIndicator(target: .task(b), placement: .before))
-        #expect(drag.tabStripGap == TabStripGap(taskID: task, pane: 0, gap: 1))
+        #expect(drag.tabPlacement == TabStripPlacement(taskID: task, pane: 0, position: 1))
     }
 
     @Test func aForeignDragDrawsNothing() {
         let drag = InAppDrag()
         drag.showSidebarIndicator(SidebarDropIndicator(target: .task(b), placement: .into))
-        drag.showTabStripGap(TabStripGap(taskID: task, pane: 0, gap: 0))
+        drag.showTabPlacement(TabStripPlacement(taskID: task, pane: 0, position: 0))
         #expect(drag.sidebarIndicator == nil)
-        #expect(drag.tabStripGap == nil)
+        #expect(drag.tabPlacement == nil)
     }
 
     @Test func exitClearsOnlyItsOwnTarget() {
         let drag = dragWithFeedback()
         drag.clearSidebarIndicator(on: .task(a))
-        drag.clearTabStripGap(in: otherTask, pane: 0)
+        drag.clearTabPlacement(in: otherTask, pane: 0)
         #expect(drag.sidebarIndicator != nil)
-        #expect(drag.tabStripGap != nil)
+        #expect(drag.tabPlacement != nil)
 
         drag.clearSidebarIndicator(on: .task(b))
-        drag.clearTabStripGap(in: task, pane: 0)
+        drag.clearTabPlacement(in: task, pane: 0)
         #expect(drag.sidebarIndicator == nil)
-        #expect(drag.tabStripGap == nil)
+        #expect(drag.tabPlacement == nil)
     }
 
     @Test func dropHandsOverTheItemAndClearsEverything() {
@@ -127,7 +127,7 @@ struct InAppDragTests {
         #expect(drag.takeForDrop() == .task(a))
         #expect(drag.item == nil)
         #expect(drag.sidebarIndicator == nil)
-        #expect(drag.tabStripGap == nil)
+        #expect(drag.tabPlacement == nil)
         #expect(drag.takeForDrop() == nil)
     }
 
@@ -135,20 +135,104 @@ struct InAppDragTests {
         let drag = dragWithFeedback()
         _ = drag.takeForDrop()
         drag.showSidebarIndicator(SidebarDropIndicator(target: .task(b), placement: .after))
-        drag.showTabStripGap(TabStripGap(taskID: task, pane: 0, gap: 2))
+        drag.showTabPlacement(TabStripPlacement(taskID: task, pane: 0, position: 2))
         #expect(drag.sidebarIndicator == nil)
-        #expect(drag.tabStripGap == nil)
+        #expect(drag.tabPlacement == nil)
     }
 
-    @Test func releaseClearsFeedbackAtOnceAndTheItemAfterTheGrace() async {
+    /// The drop arrives after the button comes up, and has to find the
+    /// preview still in place.
+    @Test func releaseKeepsThePreviewUntilTheGraceEnds() async {
         let drag = InAppDrag(releaseGrace: .milliseconds(1))
         drag.begin(.tab(a))
-        drag.showTabStripGap(TabStripGap(taskID: task, pane: 0, gap: 0))
+        let placement = TabStripPlacement(taskID: task, pane: 0, position: 0)
+        drag.showTabPlacement(placement)
         let release = drag.buttonReleased()
-        #expect(drag.tabStripGap == nil)
+        #expect(drag.tabPlacement == placement)
         #expect(drag.item == .tab(a))
         await release.value
         #expect(drag.item == nil)
+        #expect(drag.tabPlacement == nil)
+    }
+
+    @Test func theItemLiftsWithItsFirstPlacementAndSettlesWhenTheDragEnds() {
+        let drag = InAppDrag()
+        drag.begin(.tab(a))
+        #expect(!drag.isLifted)
+        drag.showTabPlacement(TabStripPlacement(taskID: task, pane: 0, position: 0))
+        #expect(drag.isLifted)
+        _ = drag.takeForDrop()
+        #expect(!drag.isLifted)
+    }
+
+    @Test func eachMoveOfTheBlankTicksButItsFirstPlacementDoesNot() {
+        var ticks = 0
+        let drag = InAppDrag(tickCooldown: .zero) { ticks += 1 }
+        func show(_ position: Int) {
+            drag.showTabPlacement(TabStripPlacement(taskID: task, pane: 0, position: position))
+        }
+        drag.begin(.tab(a))
+        show(0)
+        #expect(ticks == 0)
+        show(1)
+        show(1)
+        show(0)
+        #expect(ticks == 2)
+        _ = drag.takeForDrop()
+        show(1)
+        #expect(ticks == 2)
+        drag.begin(.tab(a), isReplayed: true)
+        show(0)
+        show(1)
+        #expect(ticks == 2)
+    }
+
+    @Test func leavingAndComingBackToTheSamePlaceDoesNotTickAgain() {
+        var ticks = 0
+        let drag = InAppDrag(tickCooldown: .zero) { ticks += 1 }
+        drag.begin(.tab(a))
+        for position in [0, 1] {
+            drag.showTabPlacement(TabStripPlacement(taskID: task, pane: 0, position: position))
+        }
+        drag.clearTabPlacement(in: task, pane: 0)
+        drag.showTabPlacement(TabStripPlacement(taskID: task, pane: 0, position: 1))
+        #expect(ticks == 1)
+    }
+
+    @Test func movesInQuickSuccessionTickOnce() {
+        var ticks = 0
+        let drag = InAppDrag(tickCooldown: .seconds(60)) { ticks += 1 }
+        drag.begin(.tab(a))
+        for position in 0..<4 {
+            drag.showTabPlacement(TabStripPlacement(taskID: task, pane: 0, position: position))
+        }
+        #expect(ticks == 1)
+    }
+
+    @Test func aCancelledSessionEndsOnlyItsOwnItem() async throws {
+        let drag = InAppDrag(releaseGrace: .milliseconds(1))
+        drag.begin(.tab(a))
+        #expect(drag.cancelled(.tab(b)) == nil)
+        #expect(drag.item == .tab(a))
+        await drag.cancelled(.tab(a))?.value
+        #expect(drag.item == nil)
+        #expect(!drag.isLifted)
+    }
+
+    @Test func aDroppedItemWaitsWhereItWasLetGo() {
+        let drag = InAppDrag()
+        drag.begin(.tab(a))
+        drag.end()
+        let offset = CGSize(width: 20, height: 4)
+        drag.land(.tab(a), from: offset)
+        #expect(drag.landing == InAppDrag.Landing(item: .tab(a), offset: offset))
+        drag.settle()
+        #expect(drag.landing?.offset != offset)
+    }
+
+    @Test func theHeldCenterStaysWithinTheItem() {
+        let held = HeldFrame(size: CGSize(width: 100, height: 20), centerOffset: CGSize(width: 400, height: -5))
+        #expect(held.center(pointer: CGPoint(x: 10, y: 10)) == CGPoint(x: 60, y: 5))
     }
 
     @Test func aDragBegunDuringTheGraceSurvivesTheRelease() async {
@@ -165,6 +249,6 @@ struct InAppDragTests {
         drag.begin(.tab(b))
         #expect(drag.item == .tab(b))
         #expect(drag.sidebarIndicator == nil)
-        #expect(drag.tabStripGap == nil)
+        #expect(drag.tabPlacement == nil)
     }
 }

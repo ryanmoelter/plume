@@ -332,7 +332,7 @@ final class InProcessControlBackend: ControlBackend {
         var out: [String] = []
         if let item = drag.item { out.append("item \(item.payload)") }
         if let indicator = drag.sidebarIndicator { out.append("sidebar \(indicator.target) \(indicator.placement)") }
-        if let gap = drag.tabStripGap { out.append("tabStrip pane \(gap.pane) gap \(gap.gap)") }
+        if let place = drag.tabPlacement { out.append("tabStrip pane \(place.pane) position \(place.position)") }
         return out
     }
 
