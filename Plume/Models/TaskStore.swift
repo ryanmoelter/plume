@@ -481,7 +481,7 @@ enum TaskStore {
     }
 
     /// `tab` and the children attached to it, in strip order.
-    private static func subtree(of tab: TaskTab, in tabs: [TaskTab]) -> [TaskTab] {
+    static func subtree(of tab: TaskTab, in tabs: [TaskTab]) -> [TaskTab] {
         guard let block = grouping(of: tabs).block(of: tab.id) else { return [tab] }
         return Array(tabs[block])
     }
@@ -754,25 +754,32 @@ enum TaskStore {
     /// takes focus, and a pane left empty closes; a reorder within one strip
     /// leaves focus alone.
     static func moveTab(_ tab: TaskTab, toPane pane: Int, at position: Int? = nil, in task: WorkTask) {
-        guard !tab.isPinned else { return }
+        guard let (panes, isReorder) = rearranged(task, moving: tab, toPane: pane, at: position) else { return }
+        commit(panes, to: task, focusing: isReorder ? task.selectedTabID : tab.id)
+        if !isReorder { selectTab(tab, in: task) }
+    }
+
+    /// `task`'s panes as `moveTab(_:toPane:at:in:)` would leave them, before
+    /// an emptied pane closes, or nil when it would do nothing.
+    static func panes(of task: WorkTask, moving tab: TaskTab, toPane pane: Int, at position: Int?) -> [[TaskTab]]? {
+        rearranged(task, moving: tab, toPane: pane, at: position)?.panes.map(\.tabs)
+    }
+
+    private static func rearranged(
+        _ task: WorkTask, moving tab: TaskTab, toPane pane: Int, at position: Int?
+    ) -> (panes: [PaneState], isReorder: Bool)? {
         var panes = paneStates(of: task)
         guard panes.indices.contains(pane),
               let source = panes.firstIndex(where: { $0.tabs.contains { $0.id == tab.id } }),
               let move = plannedMove(
                 of: tab, from: panes[source].tabs, to: source == pane ? nil : panes[pane].tabs, at: position
               )
-        else { return }
+        else { return nil }
         let shownBefore = panes[pane].shown
         let moved = take(move.ids, from: &panes[source])
         panes[pane].tabs.insert(contentsOf: moved, at: min(move.gap, panes[pane].tabs.count))
-        if source == pane {
-            panes[pane].shown = shownBefore
-            commit(panes, to: task, focusing: task.selectedTabID)
-            return
-        }
-        panes[pane].shown = tab.id
-        commit(panes, to: task, focusing: tab.id)
-        selectTab(tab, in: task)
+        panes[pane].shown = source == pane ? shownBefore : tab.id
+        return (panes, source == pane)
     }
 
     /// Where dropping `tab` at `position` would put it in `pane`'s strip,
