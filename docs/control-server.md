@@ -228,7 +228,7 @@ Every curve comes from `SwitchEasing`: the system's ease-in for what leaves, eas
 
 Launch variables, all `#if DEBUG`:
 
-- `PLUME_SWITCH_ANIMATION_SCALE=<factor>` (Settings ▸ Debug ▸ Switch animations ▸ Slow motion; the variable overrides the setting) stretches every switch transition, the spinner's delay, the composer's chip transitions and its height ease, so a 20 fps recording shows the motion frame by frame. `4` is a good start. It does not stretch the readiness timeout.
+- `PLUME_SWITCH_ANIMATION_SCALE=<factor>` (Settings ▸ Debug ▸ Switch animations ▸ Slow motion; the variable overrides the setting) stretches every switch transition, a split opening, the spinner's delay, the composer's chip transitions and its height ease, so a 20 fps recording shows the motion frame by frame. `4` is a good start. It does not stretch the readiness timeout.
 - `PLUME_SWITCH_READY_DELAY=<seconds>` holds back every reveal by that long after readiness, to show the spinner. A delay of 4 or more reveals at the timeout instead, which logs `switch-reveal timed out waiting for content` under the `app` category.
 - `PLUME_SWITCH_TRANSITION=off` cuts straight to the new view. Launch once with and once without it to compare `selectTask` numbers.
 - `PLUME_SWITCH_IGNORE_OCCLUSION=1` runs transitions in a window that reads occluded, so a scratch instance behind other windows can time them. Without it, such an instance gets no transitions, and no `exitFlushed` marks.

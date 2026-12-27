@@ -64,9 +64,49 @@ struct ChatListResizeTests {
         }
     }
 
-    /// Scrolled to the top, with enough rows below that the bottom is out of
-    /// the realized window.
-    private func makeList(width: CGFloat) -> (ChatListController, NSWindow) {
+    @Test func narrowingAChatAtTheBottomBuildsOnlyRowsItEndsUpShowing() {
+        let (controller, window) = makeList(width: 800, scrollsToTop: false)
+        defer { close(controller, window) }
+        let before = Set(controller.realizedIDs)
+        let realizations = controller.realizations
+
+        resize(window, controller, to: 300)
+
+        #expect(controller.realizations - realizations == Set(controller.realizedIDs).subtracting(before).count)
+        let clip = controller.scrollView.contentView
+        #expect(abs(clip.bounds.maxY - controller.documentView.frame.height) < 1)
+    }
+
+    @Test func aSplitOpeningLaysOutOnlyTheRowsOnScreen() throws {
+        let (controller, window) = makeList(width: 400)
+        defer { close(controller, window) }
+        let below = try #require(controller.realizedIDs.first { id in
+            (controller.hostFrame(of: id)?.minY ?? 0) > viewportHeight
+        })
+
+        controller.update(ChatListInputs(pieces: pieces, isSplitOpening: true, animate: false))
+        resize(window, controller, to: 300)
+        #expect(controller.hostFrame(of: "m/0")?.width == 300)
+        #expect(controller.hostFrame(of: below)?.width == 400)
+
+        controller.update(ChatListInputs(pieces: pieces, animate: false))
+        layOut(controller)
+        #expect(controller.hostFrame(of: below)?.width == 300)
+    }
+
+    private var pieces: [ChatPiece] {
+        (0..<200).map { index in
+            ChatPiece(
+                id: "m/\(index)", messageID: "m", role: .assistant,
+                content: .markdown(.paragraph("Paragraph \(index) of a reply long enough to wrap onto a second line in a narrow list."), index: index),
+                wash: .none
+            )
+        }
+    }
+
+    /// Enough rows that one end of the list is out of the realized window
+    /// while the other shows.
+    private func makeList(width: CGFloat, scrollsToTop: Bool = true) -> (ChatListController, NSWindow) {
         let controller = ChatListController()
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: width, height: viewportHeight),
@@ -76,19 +116,14 @@ struct ChatListResizeTests {
         )
         window.isReleasedWhenClosed = false
         window.contentView = controller.scrollView
-        let pieces = (0..<200).map { index in
-            ChatPiece(
-                id: "m/\(index)", messageID: "m", role: .assistant,
-                content: .markdown(.paragraph("Paragraph \(index) of a reply long enough to wrap onto a second line in a narrow list."), index: index),
-                wash: .none
-            )
-        }
         controller.update(ChatListInputs(pieces: pieces, animate: false))
         layOut(controller)
-        let clip = controller.scrollView.contentView
-        clip.scroll(to: .zero)
-        controller.scrollView.reflectScrolledClipView(clip)
-        layOut(controller)
+        if scrollsToTop {
+            let clip = controller.scrollView.contentView
+            clip.scroll(to: .zero)
+            controller.scrollView.reflectScrolledClipView(clip)
+            layOut(controller)
+        }
         return (controller, window)
     }
 

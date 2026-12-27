@@ -10,6 +10,7 @@ import SwiftUI
 /// so nothing else can.
 struct ChatMessageList<SidePane: View>: View, ThemedView {
     @Environment(\.theme) var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let messages: [ChatMessage]
     let status: TaskStatus
@@ -33,6 +34,8 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     /// Room the pinned side pane takes off the list's trailing edge; the
     /// rows lay out in what is left.
     var trailingReserve: CGFloat = 0
+    /// The pane is narrowing into a split, one width per frame.
+    var isSplitOpening = false
     /// How far in from the trailing edge the collapsed side pane reaches,
     /// along the top. Zero while the pane is pinned.
     var topTrailingReserve: CGFloat = 0
@@ -202,7 +205,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
                         columnReserve: trailingReserve,
                         previewGlass: panelGlass
                     )
-                    .animation(.easeOut(duration: 0.22), value: trailingReserve)
+                    .animation(isSplitOpening || reduceMotion ? nil : .easeOut(duration: 0.22), value: trailingReserve)
                     .transition(.opacity)
                 }
             }
@@ -217,6 +220,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
                 readinessOwner: readinessOwner,
                 leadingInset: topInset,
                 sideReserve: trailingReserve,
+                isSplitOpening: isSplitOpening,
                 animate: settings.animateChatMotion,
                 trailingInset: bottomPadding + floatingPanelHeight,
                 chatFontSize: chatFontSize,
@@ -281,7 +285,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
                 jumpToBottom(animated: true)
             }
             .padding(.trailing, trailingReserve)
-            .animation(.easeOut(duration: 0.22), value: trailingReserve)
+            .animation(isSplitOpening || reduceMotion ? nil : .easeOut(duration: 0.22), value: trailingReserve)
         }
     }
 

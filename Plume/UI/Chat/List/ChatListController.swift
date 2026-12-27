@@ -14,6 +14,8 @@ struct ChatListInputs: Equatable {
     /// Room the rows leave beside them at the list's trailing edge, for the
     /// pinned info pane. Rows lay out in what is left.
     var sideReserve: CGFloat = 0
+    /// The width changes every frame, as in a live resize.
+    var isSplitOpening = false
     var animate = true
     /// The room the floating composer covers, plus the padding below the
     /// last message.
@@ -596,7 +598,7 @@ final class ChatListController: NSObject {
                 model.trailingInset = new.trailingInset
             }
         }
-        if new.sideReserve != old.sideReserve, new.animate, documentView.window != nil {
+        if new.sideReserve != old.sideReserve, new.animate, !new.isSplitOpening, !reducesMotion, documentView.window != nil {
             slideFromPreviousColumn(by: (new.sideReserve - old.sideReserve) / 2)
         }
         if new.animate != old.animate {
@@ -2185,7 +2187,10 @@ final class ChatListController: NSObject {
             // With no rows yet the scroll view's offset means nothing, so a
             // fresh list starts where its policy is headed, not at the top.
             let hasRows = hasRealizedRows
-            let start = hasRows ? actual : min(max(0, resolvedOffset()), model.maxOffset)
+            // At a new width the old offset points at other rows, which would
+            // be built only to be dropped again.
+            let keepsOffset = hasRows && !widthChanged
+            let start = keepsOffset ? actual : min(max(0, resolvedOffset()), model.maxOffset)
             realizeWindow(around: easedOffset ?? start)
         }
 
@@ -2439,7 +2444,7 @@ final class ChatListController: NSObject {
         return measured
     }
 
-    var isInLiveResize: Bool { liveResizeOverride ?? documentView.inLiveResize }
+    var isInLiveResize: Bool { liveResizeOverride ?? (documentView.inLiveResize || inputs.isSplitOpening) }
     /// Stands in for the window's live resize in a test.
     var liveResizeOverride: Bool?
 

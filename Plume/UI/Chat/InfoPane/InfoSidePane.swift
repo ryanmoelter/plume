@@ -10,6 +10,7 @@ import SwiftUI
 /// their own.
 struct InfoSidePane: View, ThemedView {
     @Environment(\.theme) var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let facts: InfoPaneFacts
     let glass: Glass
@@ -67,12 +68,16 @@ struct InfoSidePane: View, ThemedView {
         max(0, availableHeight - dimensions.panelInset)
     }
 
+    private var openness: CGFloat { geometry.openness ?? (isOpen ? 1 : 0) }
+
     /// The only thing that animates between the two forms. Both keep their
     /// own size inside it, so opening never relays out the pane's text.
     private var boxSize: CGSize {
-        isOpen
-            ? CGSize(width: geometry.paneWidth, height: min(expandedHeight, maxExpandedHeight))
-            : collapsedSize
+        let open = CGSize(width: geometry.paneWidth, height: min(expandedHeight, maxExpandedHeight))
+        return CGSize(
+            width: collapsedSize.width + (open.width - collapsedSize.width) * openness,
+            height: collapsedSize.height + (open.height - collapsedSize.height) * openness
+        )
     }
 
     var body: some View {
@@ -90,7 +95,7 @@ struct InfoSidePane: View, ThemedView {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { availableHeight = $0 }
         .padding(.bottom, bottomInset + dimensions.panelInset)
-        .animation(.snappy(duration: 0.22), value: isOpen)
+        .animation(geometry.openness != nil || reduceMotion ? nil : .snappy(duration: 0.22), value: isOpen)
         // Hover never reports an exit for a view that changes under the
         // pointer, so a pin or a resize clears it by hand.
         .onChange(of: settings.infoPaneState) { closeTransient() }
@@ -107,11 +112,11 @@ struct InfoSidePane: View, ThemedView {
         // region belong to one view and only its frame moves.
         ZStack(alignment: .topLeading) {
             collapsed
-                .opacity(isOpen ? 0 : 1)
+                .opacity(1 - openness)
                 .allowsHitTesting(!isOpen)
                 .plumeControlsHidden(isOpen)
             expanded
-                .opacity(isOpen ? 1 : 0)
+                .opacity(openness)
                 .allowsHitTesting(isOpen)
                 .plumeControlsHidden(!isOpen)
         }
