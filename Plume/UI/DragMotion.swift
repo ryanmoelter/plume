@@ -42,9 +42,10 @@ private struct DragBlank: ViewModifier {
 
     func body(content: Content) -> some View {
         let drag = InAppDrag.shared
+        let isBlank = drag.hiding == item || drag.isLifted && drag.item == item
         let landing = drag.landing?.item == item ? drag.landing : nil
         content
-            .opacity(drag.isLifted && drag.item == item ? 0 : 1)
+            .opacity(isBlank ? 0 : 1)
             .offset(landing?.offset ?? .zero)
             .zIndex(landing == nil ? 0 : 1)
     }

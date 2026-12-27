@@ -106,6 +106,9 @@ final class InAppDrag {
     private(set) var splittingTaskID: UUID?
     private(set) var tabPlacement: TabStripPlacement?
     private(set) var landing: Landing?
+    /// An item dropped into a closed group, whose row stays blank while the
+    /// list closes over it.
+    private(set) var hiding: SidebarDragItem?
 
     @ObservationIgnored private(set) var held: HeldFrame?
     @ObservationIgnored private let watchesMouseButton: Bool
@@ -176,6 +179,7 @@ final class InAppDrag {
         isRestoringGroups = false
         isLifted = false
         landing = nil
+        hiding = nil
         clearFeedback()
         liftSoon(generation)
         if watchesMouseButton, !isReplayed { watchForRelease(generation) }
@@ -189,6 +193,18 @@ final class InAppDrag {
         isReplayed = false
         if isLifted { isLifted = false }
         clearFeedback()
+    }
+
+    /// Ends the drag with `item` going where it has no row.
+    func end(hiding item: SidebarDragItem, move: () -> Void) {
+        let ended = generation
+        hiding = item
+        withAnimation(DragMotion.reflow) {
+            end()
+            move()
+        } completion: {
+            if self.generation == ended { self.hiding = nil }
+        }
     }
 
     /// Ends the drag after `releaseGrace` unless a drop ended it, or another
@@ -393,7 +409,10 @@ private struct SidebarDropOutline: View {
         RoundedRectangle(cornerRadius: SidebarMetrics.selectionCornerRadius)
             .strokeBorder(.tint, lineWidth: 2)
             .background(.tint.opacity(0.15), in: .rect(cornerRadius: SidebarMetrics.selectionCornerRadius))
-            .opacity(InAppDrag.shared.sidebarPlacement?.target == row ? 1 : 0)
+            // Scoped to the opacity, so the outline still slides with its row.
+            .animation(DragMotion.reveal) {
+                $0.opacity(InAppDrag.shared.sidebarPlacement?.target == row ? 1 : 0)
+            }
             .allowsHitTesting(false)
     }
 }

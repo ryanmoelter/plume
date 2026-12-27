@@ -45,7 +45,11 @@ extension View {
             .padding(.vertical, SidebarMetrics.rowVerticalPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
-                if let tintBar { SidebarTintBar(color: tintBar) }
+                if let tintBar {
+                    SidebarTintBar(color: tintBar)
+                        .id(tintBar)
+                        .transition(.opacity.animation(DragMotion.reveal))
+                }
             }
             .modifier(SidebarSelectionBackground(isSelected: isSelected, tint: washTint, washID: washID))
             .contentShape(.rect)

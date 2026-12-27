@@ -20,7 +20,9 @@ struct TabContentView: View {
     let dividerDrag: SplitDividerDrag?
     @Environment(\.colorScheme) private var colorScheme
 
-    @State private var dropSide: TaskStore.SplitSide?
+    /// The side the drop highlight is on, kept while it fades out.
+    @State private var dropSide = TaskStore.SplitSide.right
+    @State private var showsDropHighlight = false
     @State private var drag = InAppDrag.shared
 
     nonisolated static let coordinateSpace = "tabContent"
@@ -55,9 +57,8 @@ struct TabContentView: View {
                     .frame(height: proxy.size.height)
                     .offset(x: dividerX - SplitDivider.hitWidth / 2)
                 }
-                if let dropSide {
-                    dropHighlight(side: dropSide, size: proxy.size)
-                }
+                dropHighlight(side: dropSide, size: proxy.size)
+                    .animation(DragMotion.reveal) { $0.opacity(showsDropHighlight ? 1 : 0) }
                 // A terminal takes text drops and would paste the item's
                 // payload, so this area sits above every pane for the length
                 // of any in-app drag, one it refuses included.
@@ -70,7 +71,7 @@ struct TabContentView: View {
         .coordinateSpace(.named(Self.coordinateSpace))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: draggedTab == nil) { _, notDragging in
-            if notDragging { dropSide = nil }
+            if notDragging { showsDropHighlight = false }
         }
     }
 
@@ -87,7 +88,8 @@ struct TabContentView: View {
             clearSplitPreview()
             return false
         }
-        dropSide = side
+        withAnimation(showsDropHighlight ? DragMotion.reflow : nil) { dropSide = side }
+        showsDropHighlight = true
         guard task.isSplit else {
             drag.showSplit(of: task.id)
             return true
@@ -103,7 +105,7 @@ struct TabContentView: View {
     }
 
     private func clearSplitPreview() {
-        dropSide = nil
+        showsDropHighlight = false
         drag.showSplit(of: nil)
         clearStripPreview()
     }
@@ -117,6 +119,7 @@ struct TabContentView: View {
         guard case .tab(let id) = item, let tab = task.tabs.first(where: { $0.id == id }),
               TaskStore.canOpenInSplit(tab, side: side, in: task)
         else { return false }
+        showsDropHighlight = false
         // A new split resizes every chip at once, so only a chip joining an
         // existing strip fades in.
         withAnimation(task.isSplit ? DragMotion.reveal : nil) { drag.end() }

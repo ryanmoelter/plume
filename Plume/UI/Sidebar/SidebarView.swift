@@ -345,8 +345,9 @@ struct SidebarView: View {
         case (.group(let id), .task(let taskID)):
             guard let group = groups.first(where: { $0.id == id }), let task = tasks.first(where: { $0.id == taskID })
             else { return false }
-            drag.end()
-            TaskStore.move(task, to: group, siblings: tasksFor(group))
+            drag.end(hiding: item) {
+                TaskStore.move(task, to: group, siblings: tasksFor(group))
+            }
         default:
             guard let slot = placement.slot else { return false }
             let center = slotFinder(for: item).center(of: slot)
