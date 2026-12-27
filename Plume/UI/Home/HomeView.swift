@@ -123,6 +123,10 @@ private struct HomeContent: View, ThemedView {
         AgentCLIInstallation.displayedProviders(AgentCLIAvailability.shared.providers ?? []).contains(.claudeCode)
     }
 
+    private var wantsSkillsOffer: Bool {
+        (skills.needsInstallPrompt || skills.error(for: .home) != nil) && claudeCodeInstalled
+    }
+
     private var bleed: CGFloat {
         hangsMarkers ? HomeRow.gutterWidth : 0
     }
@@ -137,10 +141,8 @@ private struct HomeContent: View, ThemedView {
             VStack(alignment: .leading, spacing: 32) {
                 HomeGreetingHeader()
                 composer
-                HomeSkillsOfferSlot(
-                    status: skills,
-                    isWanted: (skills.needsInstallPrompt || skills.error(for: .home) != nil) && claudeCodeInstalled
-                )
+                HomeSkillsOfferSlot(status: skills, isWanted: wantsSkillsOffer)
+                HomeRetentionOfferSlot(isBlocked: wantsSkillsOffer)
                 needsYouSection
                 if !feed.running.isEmpty {
                     quietSection("Running", items: feed.running, plainEmphasis: .primary)

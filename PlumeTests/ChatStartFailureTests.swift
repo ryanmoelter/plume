@@ -69,4 +69,26 @@ struct ChatStartFailureTests {
         #expect(failure.remedy == .trustDirectory(path: "/Users/ryan/repo/.plume/worktrees/x"))
         #expect(failure.detail?.contains("x") == true)
     }
+
+    @Test func aMissingTranscriptIsNamedAsSuch() {
+        let failure = ChatStartFailure.classify(
+            error: "No conversation found with session ID: 11111111-2222-3333-4444-555555555555", exitStatus: 1
+        )
+        #expect(failure == .missingChat)
+        #expect(failure?.replacesConversation == true)
+        #expect(failure?.replacesInheritedHistory == false)
+    }
+
+    @Test func unsentMessagesBecomeOneDraft() {
+        #expect(UnsentText.joined(["hello", "hello\n", "", "and this"]) == "hello\n\nand this")
+    }
+
+    @Test func theResultNamesAMissingTranscriptInItsErrors() {
+        let line = #"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["No conversation found with session ID: 1111"]}"#
+        guard case .result(let result) = StreamJSONDecoder.decode(line: line) else {
+            Issue.record("Not a result")
+            return
+        }
+        #expect(result.missingSessionError == "No conversation found with session ID: 1111")
+    }
 }

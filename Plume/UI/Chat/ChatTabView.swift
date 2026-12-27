@@ -151,7 +151,7 @@ struct ChatTabView: View, ThemedView {
 
     private var contentBranch: ChatContentBranch {
         .pick(
-            forkFailedToStart: headlessSession?.startFailure?.replacesInheritedHistory == true,
+            failureReplacesConversation: headlessSession?.startFailure?.replacesConversation == true,
             hasTranscriptMessages: !transcriptMessages.isEmpty,
             hasConversationMessages: !conversationMessages.isEmpty,
             hasPlan: hasPlan
@@ -622,10 +622,10 @@ struct ChatTabView: View, ThemedView {
     /// it — `conversationMessages` is.
     @ViewBuilder
     private func content(linearLinks: [LinkedLinearIssue]) -> some View {
-        // A fork that never started has only the inherited history to show,
-        // which would hide why it failed and what to do instead.
+        // Inherited history, or messages that will never be answered, would
+        // hide why the chat failed and what to do instead.
         let branch = contentBranch
-        if branch == .forkStartFailure, let startFailure = headlessSession?.startFailure {
+        if branch == .failedStart, let startFailure = headlessSession?.startFailure {
             startFailureState(startFailure)
         } else if branch == .conversation {
             conversationView(messages: conversationMessages, linearLinks: linearLinks)
@@ -867,10 +867,15 @@ struct ChatTabView: View, ThemedView {
         VStack(spacing: dimensions.panelContentInset) {
             if let error = headlessSession?.lastError, !error.isEmpty, !isErrorCoveredByRecovery(error) {
                 HStack(alignment: .top) {
-                    Label(error, systemImage: "exclamationmark.triangle")
+                    let missing = headlessSession?.startFailure?.remedy == .startNewChat
+                    let shown = missing ? ChatStartFailure.missingChatBanner : error
+                    Label(shown, systemImage: "exclamationmark.triangle")
                         .textSelection(.enabled)
-                        .plumeID(AccessibilityID.chatErrorBanner, value: error)
-                    if case let .trustDirectory(path) = headlessSession?.startFailure?.remedy {
+                        .plumeID(AccessibilityID.chatErrorBanner, value: shown)
+                    if missing {
+                        Button("Start New Chat", action: startNewChat)
+                            .plumeID(AccessibilityID.chatStartNewChatButton, invoke: startNewChat)
+                    } else if case let .trustDirectory(path) = headlessSession?.startFailure?.remedy {
                         TrustFolderActions(
                             path: path, layout: .inline,
                             onTrusted: relaunchAfterTrust, onOpenTerminal: openTerminalTab
@@ -1914,7 +1919,9 @@ struct ChatTabView: View, ThemedView {
                 .emphasis(.secondary)
             Text(failure.title)
                 .font(.headline)
-            if let detail = failure.detail {
+            if failure.remedy == .startNewChat {
+                missingChatExplanation(failure.detail ?? "")
+            } else if let detail = failure.detail {
                 ChatNoticeRow(notice: ChatNotice(kind: .error, title: detail, detail: nil))
                     .frame(maxWidth: 420)
             }
@@ -1941,6 +1948,11 @@ struct ChatTabView: View, ThemedView {
                     }
                     .buttonStyle(.borderedProminent)
                     .plumeID(AccessibilityID.chatForkFailureCloseTab)
+                } else if failure.remedy == .startNewChat {
+                    Button("Start New Chat", action: startNewChat)
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(isFocused ? .defaultAction : nil)
+                        .plumeID(AccessibilityID.chatStartNewChatButton, invoke: startNewChat)
                 } else if case let .trustDirectory(path) = failure.remedy {
                     TrustFolderActions(
                         path: path,
@@ -1961,6 +1973,27 @@ struct ChatTabView: View, ThemedView {
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private func missingChatExplanation(_ detail: String) -> some View {
+        Text(detail)
+            .font(.callout)
+            .emphasis(.secondary)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: 360)
+        let unsent = TaskStore.unsentContent(of: tab)
+        if !unsent.text.isEmpty || !unsent.images.isEmpty {
+            Text(ChatStartFailure.unsentNotice)
+                .font(.callout)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 360)
+                .plumeID(AccessibilityID.chatUnsentNotice, value: ChatStartFailure.unsentNotice)
+        }
+    }
+
+    private func startNewChat() {
+        TaskStore.startNewChat(tab)
     }
 
     /// Relaunches the way Reconnect does, so messages sent since the refusal

@@ -138,6 +138,7 @@ struct AgentsSettingsPane: View {
                             value: settings.readsClaudeUsage ? "on" : "off",
                             invoke: { readsClaudeUsage.wrappedValue.toggle() }
                         )
+                    TranscriptRetentionRow()
                 }
             }
 

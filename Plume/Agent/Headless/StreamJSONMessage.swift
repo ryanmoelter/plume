@@ -184,6 +184,9 @@ nonisolated struct TurnResult {
     var permissionDenials: [PermissionDenial] = []
     /// The API's `stop_reason` for the turn's last reply, such as `end_turn`.
     var stopReason: String? = nil
+    /// The line of `errors` saying a resume found no transcript. Such a
+    /// result carries no `result` text.
+    var missingSessionError: String? = nil
     /// Why the CLI ended the turn: `completed`, `blocking_limit`,
     /// `max_turns`, `api_error`… — `docs/headless-protocol.md` lists them.
     var terminalReason: String? = nil
