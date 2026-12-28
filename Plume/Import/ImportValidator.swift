@@ -103,7 +103,16 @@ nonisolated enum ImportValidator {
             }
             switch configuration.missingTranscript {
             case .reject:
-                return tab
+                // The recorded path names nothing, and `validating` refuses
+                // the row on a nil one.
+                return ImportTabPlan(
+                    kind: tab.kind,
+                    title: tab.title,
+                    workingDirectoryPath: tab.workingDirectoryPath,
+                    agentSessionID: tab.agentSessionID,
+                    sessionJSONLPath: nil,
+                    permissionMode: tab.permissionMode
+                )
             case .downgradeToTerminal:
                 return ImportTabPlan(
                     kind: .terminal,
