@@ -16,6 +16,12 @@ struct DimensionsTests {
         }
     }
 
+    @Test func composerTextLinesUpWithTheProseColumn() {
+        let dimensions = Dimensions(bodySize: 16)
+        #expect(dimensions.composerPanelWidth - 2 * dimensions.composerFieldInset == dimensions.contentWidth)
+        #expect(dimensions.composerPanelWidth < dimensions.bleedWidth)
+    }
+
     @Test func bleedWidthScalesWithBodySize() {
         #expect(Dimensions(bodySize: 16).bleedWidth == 800)
         #expect(Dimensions(bodySize: 13).bleedWidth == 650)

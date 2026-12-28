@@ -45,9 +45,13 @@ struct Dimensions: Equatable {
     /// Vertical breathing room around a list item.
     let verticalPadding: CGFloat = Spacing.base
 
-    /// The gap between the composer panel and the pane's bottom edge. Its
-    /// horizontal inset comes from the content column instead, so the panel
-    /// wraps at the same measure as the prose above it.
+    /// The composer panel's widest. Its inset sits outside the content column,
+    /// so the text in it lines up with the prose above. A chat too narrow for
+    /// that keeps `horizontalBleedPadding` beside the panel instead, which
+    /// indents the text slightly.
+    var composerPanelWidth: CGFloat { contentWidth + 2 * composerFieldInset }
+
+    /// The gap between the composer panel and the pane's bottom edge.
     let panelInset: CGFloat = Spacing.s
 
     /// The floating composer panel's corner radius. Every other radius in the

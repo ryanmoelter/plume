@@ -180,7 +180,7 @@ struct QueuedMessageStack: View, ThemedView {
                         toggleChip(item.id, hiddenHeight: hiddenHeight)
                     }
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { chipSizes[item.id] = $0 }
-                    .frame(maxWidth: dimensions.contentWidth, alignment: item.voice == .user ? .trailing : .leading)
+                    .frame(maxWidth: dimensions.composerPanelWidth, alignment: item.voice == .user ? .trailing : .leading)
                     .frame(maxWidth: .infinity, alignment: item.voice == .user ? .center : .leading)
                     .padding(.top, item.id == items.first?.id ? 0 : spacing)
                     .transition(.opacity)
@@ -226,7 +226,7 @@ struct QueuedMessageStack: View, ThemedView {
             },
             spacing: spacing,
             bottomInset: bottomSpacing,
-            trailingColumnWidth: dimensions.contentWidth
+            trailingColumnWidth: dimensions.composerPanelWidth
         )))
         .allowsHitTesting(!items.isEmpty)
     }

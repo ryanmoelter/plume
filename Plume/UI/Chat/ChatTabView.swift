@@ -928,7 +928,7 @@ struct ChatTabView: View, ThemedView {
         .font(.callout)
         .padding(Spacing.s)
         .background(.regularMaterial, in: .rect(cornerRadius: 10))
-        .listItemPadding(vertical: false)
+        .composerPanelColumn()
     }
 
     /// The floating bottom chrome: any queued messages, waiting their turn
@@ -958,7 +958,7 @@ struct ChatTabView: View, ThemedView {
             RestartRefusalToast(tabID: tab.id)
                 .listItemPadding(vertical: false)
             TurnRecoveryBanner(tabID: tab.id, onSwitchToManual: switchToManualMode)
-                .listItemPadding(vertical: false)
+                .composerPanelColumn()
             if !commandRuns.isEmpty {
                 commandRunsView
             }
@@ -973,7 +973,7 @@ struct ChatTabView: View, ThemedView {
                         { session.cancelSideQuestion(exchange.id) }
                     }
                 )
-                .listItemPadding(vertical: false)
+                .composerPanelColumn()
             }
             VStack(spacing: 0) {
                 QueuedMessageStack(
@@ -1119,7 +1119,7 @@ struct ChatTabView: View, ThemedView {
                 }
             }
         }
-        .listItemPadding(vertical: false)
+        .composerPanelColumn()
     }
 
     private func retireSentRuns(queued: Set<String>) {
@@ -1129,10 +1129,10 @@ struct ChatTabView: View, ThemedView {
         }
     }
 
-    /// The bottom chrome as one floating panel, content width like the prose
-    /// above it: the plan dock bar when a plan is docked, then the composer,
-    /// then the session facts under it. One glass surface carries all three.
-    /// A closed plan opens from the info pane instead.
+    /// The bottom chrome as one floating panel: the plan dock bar when a plan
+    /// is docked, then the composer, then the session facts under it. One glass
+    /// surface carries all three. A closed plan opens from the info pane
+    /// instead.
     private func composerPanel(transcript: Transcript) -> some View {
         let isDocked = planPresentation.hiddenForm == .dockBar
         let progress = composerProgress(paneShowsSteps: infoPaneShowsProgressSteps)
@@ -1163,7 +1163,7 @@ struct ChatTabView: View, ThemedView {
         }
         .animation(reduceMotion ? nil : InfoPaneLayout.sectionAnimation, value: progress != nil)
         .glassEffect(planGlass, in: .rect(cornerRadius: dimensions.panelCornerRadius))
-        .listItemPadding(vertical: false)
+        .composerPanelColumn()
         .padding(.bottom, dimensions.panelInset)
     }
 
@@ -1662,7 +1662,7 @@ struct ChatTabView: View, ThemedView {
         InfoPaneLayout.side(
             width: width,
             gap: dimensions.panelInset,
-            chatColumnWidth: dimensions.contentWidth + chatEdgePadding,
+            chatColumnWidth: dimensions.composerPanelWidth + dimensions.horizontalBleedPadding * 2,
             comfortableChatWidth: max(
                 dimensions.comfortableContentWidth + chatEdgePadding,
                 WindowMetrics.paneMinimumWidth
@@ -1849,7 +1849,7 @@ struct ChatTabView: View, ThemedView {
             }
             .animation(reduceMotion ? nil : InfoPaneLayout.sectionAnimation, value: progress != nil)
             .glassEffect(planGlass, in: .rect(cornerRadius: dimensions.panelCornerRadius))
-            .listItemPadding(vertical: false)
+            .composerPanelColumn()
             .padding(.bottom, dimensions.panelInset)
         }
     }
@@ -1881,7 +1881,7 @@ struct ChatTabView: View, ThemedView {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, dimensions.composerFieldInset)
-            .listItemPadding(vertical: false)
+            .composerPanelColumn()
             Spacer()
         }
         .frame(maxWidth: .infinity)
@@ -2236,7 +2236,6 @@ private struct CommandRunChip: View, ThemedView {
         }
         .padding(Spacing.s)
         .glassEffect(Glass.regular.tint(colors.surfaceTint), in: .rect(cornerRadius: 10))
-        .frame(maxWidth: dimensions.contentWidth, alignment: .trailing)
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
 

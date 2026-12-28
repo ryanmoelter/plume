@@ -734,8 +734,8 @@ struct QueuedMessageStackTests {
         window.setContentSize(CGSize(width: width, height: 600))
         model.items = [item("From an agent"), ownItem("Mine")]
         try await settle()
-        let contentWidth = Snapshot.fixedTheme(.light).dimensions.contentWidth
+        let panelWidth = Snapshot.fixedTheme(.light).dimensions.composerPanelWidth
         #expect(try #require(chips.first).frame.minX == 0)
-        #expect(try #require(chips.last).frame.maxX == width - max(0, width - contentWidth) / 2)
+        #expect(try #require(chips.last).frame.maxX == width - max(0, width - panelWidth) / 2)
     }
 }
