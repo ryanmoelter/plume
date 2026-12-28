@@ -101,8 +101,15 @@ struct CodexSessionTests {
         #expect(session.startFailure == nil)
     }
 
-    @Test func initializeOptsIntoTheExperimentalThreadAPI() {
-        #expect(CodexSession.initializeCapabilities["experimentalApi"] == .bool(true))
+    @Test func initializeOptsIntoTheExperimentalThreadAPI() async throws {
+        let (session, _, sent) = makeSession()
+        defer { session.stop() }
+        session.start(workingDirectory: nil, resumeThreadID: nil, model: nil, environment: [:])
+
+        try await waitUntil { !sent().isEmpty }
+        let request = try #require(decodedObject(sent()[0]))
+        #expect(request["method"] == .string("initialize"))
+        #expect(request["params"]?["capabilities"]?["experimentalApi"] == .bool(true))
     }
 
     @Test func aThreadNotificationCannotChooseTheSessionsIdentity() {

@@ -446,8 +446,12 @@ struct AntigravitySessionTests {
             let (session, _) = makeSession(knobs: FakeACPKnobs(scenario: .default))
             defer { cleanup(session) }
 
+            session.start(workingDirectory: "/tmp/stopped")
+            try await waitUntil { session.isReady }
             session.stop()
+            session.client.simulateExit(status: 143, stderr: "terminated")
             #expect(session.startFailure == nil)
+            #expect(session.lastError == nil)
         }
     }
 
@@ -4119,7 +4123,7 @@ struct AntigravitySessionTests {
     }
 
     @Test func rejectedFolderChangeKeepsConversationAndHeldMessages() async throws {
-        let restart = try ReopenedTab(knobs: FakeACPKnobs(scenario: .slow), failingMethods: ["session/load"])
+        let restart = try ReopenedTab(knobs: FakeACPKnobs(scenario: .slow, delayMS: 30), failingMethods: ["session/load"])
         defer { restart.cleanUp() }
         let previous = restart.session
         try await waitUntil { previous.isReady }
@@ -4414,12 +4418,12 @@ struct AntigravitySessionTests {
     }
 
     @Test func aReplacementConversationTakesTheDefaultEffort() async throws {
+        let expected = AppSettings.shared.resolvedDefaultEffort(for: .antigravity)
         var knobs = FakeACPKnobs()
-        knobs.newSessionThoughtLevel = "low"
+        knobs.newSessionThoughtLevel = expected == .low ? "high" : "low"
         let restart = try ReopenedTab(knobs: knobs, failingMethods: ["session/load"])
         defer { restart.cleanUp() }
         try await waitUntil { restart.session.isReady }
-        let expected = AppSettings.shared.resolvedDefaultEffort(for: .antigravity)
         #expect(restart.session.effort == expected)
 
         restart.launchAgain()

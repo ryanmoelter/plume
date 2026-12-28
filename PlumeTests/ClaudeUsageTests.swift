@@ -396,10 +396,13 @@ struct ClaudeUsageTests {
             calls.withLock { $0 += 1 }
             return .reading(ClaudeUsageReading())
         })
-        await poller.pollIfDue()
         store.record(RateLimitInfo(fiveHour: window(0.5), sevenDay: window(0.5), isUsingOverage: false), at: Date())
         await poller.pollAtTurnEnd()
-        #expect(calls.withLock { $0 } == 1, "under the limits a turn end adds no poll")
+        #expect(calls.withLock { $0 } == 0)
+
+        store.record(RateLimitInfo(fiveHour: window(1), sevenDay: window(0.5), isUsingOverage: true), at: Date())
+        await poller.pollAtTurnEnd()
+        #expect(calls.withLock { $0 } == 1)
     }
 
     // MARK: Store

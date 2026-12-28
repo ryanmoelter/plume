@@ -119,6 +119,8 @@ final class TranscriptStore {
     /// tell the request landed before releasing a held read.
     var didDeferRead: ((UUID) -> Void)?
 
+    var didStartRead: ((UUID) -> Void)?
+
     /// Fires after carried subagents expire.
     var didExpireCarriedSubagents: ((UUID) -> Void)?
 
@@ -726,6 +728,9 @@ final class TranscriptStore {
         }
         let token = UUID()
         inFlight[tabID] = token
+        #if DEBUG
+        didStartRead?(tabID)
+        #endif
         let referenceCache = referenceCaches[tabID] ?? ConversationReferenceScanner.Cache()
         // Emptied by the task, where a plain capture would keep a copy of the fold alive.
         let previousParent = OSAllocatedUnfairLock(initialState: parentParses.removeValue(forKey: tabID))

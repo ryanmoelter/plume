@@ -210,8 +210,8 @@ struct QuotaFocusRefreshTests {
     /// `record` advances the clock, so a reading that just arrived is not
     /// stale and the bars draw at full strength.
     @Test func aFreshReadingIsNotStale() {
-        let store = QuotaStore()
         let now = Date()
+        let store = QuotaStore(now: now.addingTimeInterval(-2 * QuotaFreshness.staleAfter))
         store.record(
             RateLimitInfo(
                 fiveHour: .init(utilization: 0.5, resetsAt: now.addingTimeInterval(3600)),
@@ -223,6 +223,7 @@ struct QuotaFocusRefreshTests {
 
         let snapshot = store.snapshot
         #expect(snapshot != nil)
+        #expect(store.now == now)
         #expect(!QuotaFreshness.isStale(receivedAt: snapshot!.receivedAt, now: store.now))
     }
 

@@ -319,10 +319,12 @@ struct SidebarSubagentVisibilityTests {
         let working = subagent("a1", .working)
         tracker.observe([working], tabID: tab)
         #expect(!tracker.hasSettled(working, tabID: tab))
+        #expect(tracker.visibleBadges(forTab: tab).map(\.id.subagentID) == ["a1"])
 
         let done = subagent("a1", .done)
         tracker.observe([done], tabID: tab)
 
         #expect(tracker.hasSettled(done, tabID: tab))
+        #expect(tracker.visibleBadges(forTab: tab).isEmpty)
     }
 }

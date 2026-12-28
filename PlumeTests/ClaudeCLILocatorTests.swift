@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import Plume
 
@@ -31,12 +32,20 @@ struct ClaudeCLILocatorTests {
         #expect(ClaudeCLILocator.isAvailable(commandName: "cd"))
     }
 
-    @Test func invalidatingRestoresTheProbe() {
+    @Test func anAnswerIsKeptUntilInvalidated() throws {
+        let command = FileManager.default.temporaryDirectory.appending(path: "plume-cli-\(UUID().uuidString)")
         ClaudeCLILocator.invalidate()
-        defer { ClaudeCLILocator.invalidate() }
+        defer {
+            ClaudeCLILocator.invalidate()
+            try? FileManager.default.removeItem(at: command)
+        }
 
-        #expect(ClaudeCLILocator.isAvailable(commandName: "cd"))
+        #expect(!ClaudeCLILocator.isAvailable(commandName: command.path))
+        try Data("#!/bin/sh\n".utf8).write(to: command)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: command.path)
+        #expect(!ClaudeCLILocator.isAvailable(commandName: command.path))
+
         ClaudeCLILocator.invalidate()
-        #expect(!ClaudeCLILocator.isAvailable(commandName: "plume-definitely-not-a-command-x9f2"))
+        #expect(ClaudeCLILocator.isAvailable(commandName: command.path))
     }
 }
