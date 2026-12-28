@@ -358,6 +358,115 @@ struct RemoteReservationTests {
     }
 }
 
+/// Reservations are billed, so a ledger that can't be decoded is kept for a person to read, never overwritten.
+struct RemoteReservationLedgerTests {
+    private let folder = FileManager.default.temporaryDirectory.appending(path: "ledger-\(UUID().uuidString)")
+    private let ledger: RemoteReservationLedger
+
+    init() throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        ledger = RemoteReservationLedger(fileURL: folder.appending(path: "remote-reservations.json"))
+    }
+
+    private func corrupt(_ text: String) throws {
+        try Data(text.utf8).write(to: ledger.fileURL)
+    }
+
+    private func backups() throws -> [String] {
+        try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "bak" }
+            .map { try String(contentsOf: $0, encoding: .utf8) }
+            .sorted()
+    }
+
+    @Test func aMissingFileIsAnEmptyLedger() throws {
+        #expect(ledger.entries.isEmpty)
+        ledger.add(reservationID: "new", projectID: "p")
+
+        #expect(ledger.entries.map(\.reservationID) == ["new"])
+        #expect(try backups().isEmpty)
+    }
+
+    @Test func addingToACorruptLedgerKeepsItsBytesAndRecordsTheNewEntry() throws {
+        try corrupt("{garbage")
+
+        ledger.add(reservationID: "new", projectID: "p")
+
+        #expect(try backups() == ["{garbage"])
+        #expect(ledger.entries == [.init(reservationID: "new", projectID: "p")])
+    }
+
+    @Test func aSecondCorruptionKeepsTheFirstBackup() throws {
+        try corrupt("{first")
+        ledger.add(reservationID: "a", projectID: "p")
+        try corrupt("{second")
+        ledger.add(reservationID: "b", projectID: "p")
+
+        #expect(try backups() == ["{first", "{second"])
+        #expect(ledger.entries.map(\.reservationID) == ["a", "b"])
+    }
+
+    @Test func sweepingACorruptLedgerSetsItAside() async throws {
+        try corrupt("{garbage")
+        let cli = FakeAndroidCLI()
+
+        await ledger.sweep(cli: cli)
+
+        #expect(cli.calls.isEmpty)
+        #expect(try backups() == ["{garbage"])
+    }
+
+    @Test func aLedgerThatCantBeReadIsLeftInPlace() throws {
+        let original = #"[{"reservationID":"old","projectID":"p"}]"#
+        try corrupt(original)
+        try setPermissions(0)
+
+        ledger.add(reservationID: "new", projectID: "p")
+        #expect(ledger.entries.map(\.reservationID) == ["new"])
+
+        try setPermissions(0o600)
+        #expect(try String(contentsOf: ledger.fileURL, encoding: .utf8) == original)
+        #expect(try backups().isEmpty)
+        #expect(ledger.entries.map(\.reservationID) == ["old", "new"])
+    }
+
+    @Test func aCorruptionKeepsWhatThisRunReserved() throws {
+        ledger.add(reservationID: "r1", projectID: "p")
+        try corrupt("{garbage")
+        ledger.add(reservationID: "r2", projectID: "p")
+
+        #expect(ledger.entries.map(\.reservationID) == ["r1", "r2"])
+        #expect(RemoteReservationLedger(fileURL: ledger.fileURL).entries.map(\.reservationID) == ["r1", "r2"])
+    }
+
+    /// Reading is enough to save them, so a crash straight after still leaves them for the next launch.
+    @Test func readingACorruptLedgerSavesWhatThisRunReserved() throws {
+        ledger.add(reservationID: "r1", projectID: "p")
+        try corrupt("{garbage")
+
+        #expect(ledger.entries.map(\.reservationID) == ["r1"])
+        #expect(RemoteReservationLedger(fileURL: ledger.fileURL).entries.map(\.reservationID) == ["r1"])
+    }
+
+    @Test func aReleasedEntryNeverComesBackFromMemory() async throws {
+        ledger.add(reservationID: "r1", projectID: "p")
+        ledger.add(reservationID: "r2", projectID: "p")
+        await ledger.sweep(cli: FakeAndroidCLI())
+        try corrupt("{garbage")
+        ledger.add(reservationID: "r3", projectID: "p")
+        #expect(ledger.entries.map(\.reservationID) == ["r3"])
+
+        try setPermissions(0)
+        ledger.remove(reservationID: "r3")
+        #expect(ledger.entries.isEmpty)
+        try setPermissions(0o600)
+    }
+
+    private func setPermissions(_ mode: Int) throws {
+        try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: ledger.fileURL.path)
+    }
+}
+
 /// A remote device tab: its reservation's lifecycle drives the session, closing or quitting
 /// releases it, and a tab from an earlier run never reconnects.
 @MainActor

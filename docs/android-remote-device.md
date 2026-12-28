@@ -58,6 +58,8 @@ A reservation is billed while it lasts, 15 minutes by default, and the service e
 
 `remote-reservations.json` in the app's Application Support folder lists every reservation id Plume created, with its project. `create` adds the id the moment the tool prints it, before activation. The entry goes only once `remove` succeeds (or reports the reservation already ended).
 
+A missing file is an empty ledger. A file that doesn't decode is moved aside to `remote-reservations.json.<timestamp>.bak`, with an error in the log, and a new ledger starts, so the reservation being added is still recorded. Plume doesn't release what the backup lists. A backup never replaces an earlier one. A file that can't be read at all, or moved, is left alone and never written over. The ledger also keeps this run's reservations in memory until they are released, so a quit still ends them, and it saves them again with the next read or change that can write the file.
+
 At launch, `RemoteReservationLedger.sweepAtLaunch` releases every entry off the main thread, since a quit already ended every reservation and anything left was leaked by a crash, a force-quit or a failed release. So a leak lasts only until the next launch. One gap remains: a `create` killed before it printed its id may have reserved a device Plume never learned about, which then ends on its own.
 
 ## The picker and Settings
