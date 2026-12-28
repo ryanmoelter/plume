@@ -160,14 +160,21 @@ struct ContentReadinessTests {
         #expect(outcome == .timedOut)
     }
 
-    @Test func cancelledSubscriptionNeverCalls() async throws {
+    @Test func cancelledSubscriptionNeverCalls() async {
         let store = ContentReadiness()
         let target = ContentReadiness.Target(tabID: tab, taskID: task, kind: .mounted)
         var called = false
         let subscription = store.whenReady([target], timeout: 0.05) { _ in called = true }
         subscription.cancel()
         store.setContent(task, mountedBy: window)
-        try await Task.sleep(for: .milliseconds(150))
+        _ = await withCheckedContinuation { continuation in
+            store.whenReady([target]) { continuation.resume(returning: $0) }
+        }
+        // Set after the cancelled one's, so it fires after it.
+        let never = ContentReadiness.Target(tabID: tab, taskID: UUID(), kind: .mounted)
+        _ = await withCheckedContinuation { continuation in
+            store.whenReady([never], timeout: 0.05) { continuation.resume(returning: $0) }
+        }
         #expect(!called)
     }
 }

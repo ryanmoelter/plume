@@ -64,12 +64,14 @@ struct SplitOpeningTests {
     }
 
     /// Nothing here steps the spring, as in a window that isn't drawn.
-    @Test func anOpeningWhoseClockNeverTicksEndsAtTheDeadline() async {
+    @Test(.hangGuard) func anOpeningWhoseClockNeverTicksEndsAtTheDeadline() async {
         let opening = SplitOpening(deadline: .milliseconds(50))
         opening.update(.init(taskID: task, shown: [chat]), reduceMotion: false)
         let two = SplitOpening.Panes(taskID: task, shown: [chat, page])
         opening.update(two, reduceMotion: false)
+        #expect(opening.frame(for: two, reduceMotion: false) != nil)
         await waitForObservedCondition { opening.frame(for: two, reduceMotion: false) == nil }
+        #expect(opening.frame(for: two, reduceMotion: false) == nil)
     }
 
     @Test func terminalsAndVMsTakeTheFinalWidthAtOnce() {

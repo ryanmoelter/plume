@@ -1,6 +1,7 @@
 import Testing
 import Foundation
 import SwiftData
+import Synchronization
 @testable import Plume
 
 @MainActor
@@ -148,7 +149,8 @@ struct TranscriptStoreTests {
         write(userLine("From first"), to: firstPath)
         write(userLine("From second") + userLine("Also second"), to: secondPath)
 
-        let store = TranscriptStore(debounce: .milliseconds(10))
+        let changesSeen = Mutex(0)
+        let store = TranscriptStore(debounce: .milliseconds(10), sleep: { _ in changesSeen.withLock { $0 += 1 } })
         let tab = UUID()
         store.watch(tabID: tab, transcriptPath: firstPath.path)
         await waitUntil(store) { store.transcript(forTab: tab)?.messages.count == 1 }
@@ -158,11 +160,22 @@ struct TranscriptStoreTests {
         await waitUntil(store) { store.transcript(forTab: tab)?.messages.count == 2 }
         #expect(store.transcript(forTab: tab)?.messages.count == 2)
 
-        // The old file changing must not resurrect the old watch. Waiting out
-        // a real interval is safe here because the assertion is an absence —
-        // a slower machine only gives the stale watch more room to misfire.
-        append(userLine("Ignored"), to: firstPath)
-        try? await Task.sleep(for: .milliseconds(200))
+        // Another watch of the old file reports each change. Once it has
+        // reported a second one, a leaked watch has seen the first.
+        for _ in 0..<2 {
+            let watcher = await withCheckedContinuation { continuation in
+                var watcher: FileWatcher?
+                watcher = FileWatcher(url: firstPath, createsFile: false) {
+                    guard let reported = watcher else { return }
+                    watcher = nil
+                    continuation.resume(returning: reported)
+                }
+                watcher?.start()
+                append(userLine("Ignored"), to: firstPath)
+            }
+            watcher.stop()
+        }
+        #expect(changesSeen.withLock { $0 } == 0)
         #expect(store.transcript(forTab: tab)?.messages.count == 2)
     }
 
