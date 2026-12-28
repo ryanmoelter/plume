@@ -72,6 +72,18 @@ nonisolated final class ManualTimeoutScheduler: TimeoutScheduler {
         await waitUntilScheduled()
         advance(by: duration)
     }
+
+    /// Stands in for `Task.sleep`. Cancelling the task drops the timeout at once.
+    func sleep(for duration: Duration) async throws {
+        let (fired, continuation) = AsyncStream.makeStream(of: Void.self)
+        let cancel = schedule(after: duration) { continuation.finish() }
+        await withTaskCancellationHandler {
+            for await _ in fired {}
+        } onCancel: {
+            cancel()
+        }
+        try Task.checkCancellation()
+    }
 }
 
 extension Trait where Self == TimeLimitTrait {
