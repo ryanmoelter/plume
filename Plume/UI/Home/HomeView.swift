@@ -127,6 +127,9 @@ private struct HomeContent: View, ThemedView {
         (skills.needsInstallPrompt || skills.error(for: .home) != nil) && claudeCodeInstalled
     }
 
+    /// How far a panel steps out past the rows, so its text lines up with theirs.
+    private var panelOutset: CGFloat { dimensions.composerFieldInset - HomeRow.horizontalPadding }
+
     private var bleed: CGFloat {
         hangsMarkers ? HomeRow.gutterWidth : 0
     }
@@ -141,8 +144,11 @@ private struct HomeContent: View, ThemedView {
             VStack(alignment: .leading, spacing: Spacing.xl) {
                 HomeGreetingHeader()
                 composer
+                    .padding(.horizontal, -panelOutset)
                 HomeSkillsOfferSlot(status: skills, isWanted: wantsSkillsOffer)
+                    .padding(.horizontal, -panelOutset)
                 HomeRetentionOfferSlot(isBlocked: wantsSkillsOffer)
+                    .padding(.horizontal, -panelOutset)
                 needsYouSection
                 if !feed.running.isEmpty {
                     quietSection("Running", items: feed.running, plainEmphasis: .primary)
