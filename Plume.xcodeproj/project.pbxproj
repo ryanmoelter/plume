@@ -12,6 +12,8 @@
 		PL0000000000000000006 /* GhosttyTerminal in Frameworks */ = {isa = PBXBuildFile; productRef = PL0000000000000000007 /* GhosttyTerminal */; };
 		PL0000000000000000008 /* GhosttyTheme in Frameworks */ = {isa = PBXBuildFile; productRef = PL0000000000000000009 /* GhosttyTheme */; };
 		PL0000000000000000020 /* SleepHelperProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = PL0000000000000000011 /* SleepHelperProtocol.swift */; };
+		PL0000000000000000063 /* TimeoutScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = PL0000000000000000062 /* TimeoutScheduler.swift */; };
+		PL0000000000000000061 /* SleepHelperLease.swift in Sources */ = {isa = PBXBuildFile; fileRef = PL0000000000000000060 /* SleepHelperLease.swift */; };
 		PL0000000000000000021 /* PlumeSleepHelper in Embed Sleep Helper */ = {isa = PBXBuildFile; fileRef = PL0000000000000000010 /* PlumeSleepHelper */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		PL0000000000000000022 /* com.ryanmoelter.Plume.SleepHelper.plist in Embed Sleep Helper Daemon */ = {isa = PBXBuildFile; fileRef = PL0000000000000000012 /* com.ryanmoelter.Plume.SleepHelper.plist */; };
 		PL0000000000000000032 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = PL0000000000000000031 /* Sparkle */; };
@@ -93,6 +95,8 @@
 		C6A1E5F130464813003EAFC1 /* PlumeUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PlumeUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		PL0000000000000000010 /* PlumeSleepHelper */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = PlumeSleepHelper; sourceTree = BUILT_PRODUCTS_DIR; };
 		PL0000000000000000011 /* SleepHelperProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SleepHelperProtocol.swift; path = Plume/Support/SleepHelperProtocol.swift; sourceTree = SOURCE_ROOT; };
+		PL0000000000000000062 /* TimeoutScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TimeoutScheduler.swift; path = Plume/Support/TimeoutScheduler.swift; sourceTree = SOURCE_ROOT; };
+		PL0000000000000000060 /* SleepHelperLease.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SleepHelperLease.swift; path = Plume/Support/SleepHelperLease.swift; sourceTree = SOURCE_ROOT; };
 		PL0000000000000000050 /* plume */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = plume; sourceTree = BUILT_PRODUCTS_DIR; };
 		PL0000000000000000012 /* com.ryanmoelter.Plume.SleepHelper.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = com.ryanmoelter.Plume.SleepHelper.plist; path = LaunchDaemons/com.ryanmoelter.Plume.SleepHelper.plist; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
@@ -173,6 +177,8 @@
 				PL0000000000000000052 /* Shared */,
 				PL0000000000000000012 /* com.ryanmoelter.Plume.SleepHelper.plist */,
 				PL0000000000000000011 /* SleepHelperProtocol.swift */,
+				PL0000000000000000062 /* TimeoutScheduler.swift */,
+				PL0000000000000000060 /* SleepHelperLease.swift */,
 				C6A1E5D930464812003EAFC1 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -423,6 +429,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				PL0000000000000000020 /* SleepHelperProtocol.swift in Sources */,
+				PL0000000000000000063 /* TimeoutScheduler.swift in Sources */,
+				PL0000000000000000061 /* SleepHelperLease.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
