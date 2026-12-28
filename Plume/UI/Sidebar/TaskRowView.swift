@@ -402,7 +402,7 @@ struct TaskRowView: View {
                 }
                 .transition(.rowLine(change))
             }
-            HStack(alignment: .top, spacing: Spacing.xs) {
+            HStack(alignment: .top, spacing: 0) {
                 VStack(alignment: .leading, spacing: Self.lineSpacing) {
                     title(
                         provider: titleProvider,
