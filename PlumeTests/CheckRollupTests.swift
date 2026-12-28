@@ -75,6 +75,13 @@ struct CheckRollupTests {
         #expect(fold == .pending)
     }
 
+    @Test(arguments: [("Build", "build"), (" build ", "build"), ("build", "build-and-test"), ("build-and-test", "build")])
+    func onlyACheckNamedExactlyIsIgnored(configured: String, pending: String) {
+        let ignored = IgnoredChecksResolver.resolve(settings: ProjectSettings(ignoredPendingChecks: [configured]))
+        #expect(ignored == [configured])
+        #expect(CheckRollup.folding(contexts([(pending, "PENDING")]), ignoredWhenPending: ignored) == .pending)
+    }
+
     // MARK: - Status source fallback
 
     @Test func aCheckRunUsesItsConclusion() {
