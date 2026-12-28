@@ -1396,6 +1396,16 @@ final class AppSettings {
         }
     }
 
+    /// The default a terminal tab inherits, which can be left to the CLI.
+    var terminalDefaultPermissionMode: PermissionMode? {
+        switch defaultPermissionMode {
+        case .followClaudeCode:
+            return ClaudeCodeSettingsResolver.terminalDefaultPermissionMode(settingsPath: claudeSettingsPath)
+        default:
+            return defaultPermissionMode.permissionMode
+        }
+    }
+
     /// Whether the permission-mode pickers offer `bypassPermissions`. Off by
     /// default; a mode or default already stored as bypass still decodes and
     /// displays correctly regardless of this setting.

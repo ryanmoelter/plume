@@ -31,10 +31,18 @@ nonisolated enum ClaudeCodeSettingsResolver {
 
     /// `permissions.defaultMode` from the settings file, or nil when the file
     /// is absent, unreadable, malformed, or the key is missing — any of
-    /// which means letting the CLI decide for itself.
+    /// which means letting the CLI decide for itself. A mode Plume doesn't
+    /// offer reads as Manual.
     static func resolvedDefaultPermissionMode(
         settingsPath: String = defaultSettingsPath
     ) -> PermissionMode? {
+        settings(inFileAt: settingsPath).permissionsDefaultMode.map(PermissionMode.recognizingChoice)
+    }
+
+    /// Nil for `default` and for a mode Plume doesn't offer. The terminal CLI
+    /// reads those itself, where a flag would outrank a stricter project
+    /// setting or loosen `dontAsk`.
+    static func terminalDefaultPermissionMode(settingsPath: String) -> PermissionMode? {
         settings(inFileAt: settingsPath).permissionsDefaultMode.flatMap(PermissionMode.init(rawValue:))
     }
 
