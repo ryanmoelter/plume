@@ -11,6 +11,12 @@ struct PermissionModeTests {
         #expect(AgentPermissionPreset.offeredCodexProfiles(profiles, showsFullAccess: true) == profiles)
     }
 
+    @MainActor @Test func antigravityPresetsFollowTheOrderAgyAdvertisesAndShareClaudesAutoSymbol() {
+        #expect(AgentPermissionPreset.antigravityPresets.map(\.id) == ["default", "accept-edits", "auto", "plan"])
+        #expect(AgentPermissionPreset.antigravityAuto.label == "Auto")
+        #expect(AgentPermissionPreset.antigravityAuto.symbol == PermissionMode.auto.symbol)
+    }
+
     @Test func recognizesEveryOfferedMode() {
         for mode in PermissionMode.allCases {
             #expect(PermissionMode.recognizing(mode.token) == mode)

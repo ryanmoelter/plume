@@ -106,8 +106,13 @@ nonisolated struct FakeACPServer: Sendable {
     private static let modeCatalog: [CatalogEntry] = [
         CatalogEntry(value: "default", name: "Default"),
         CatalogEntry(value: "accept-edits", name: "Accept Edits"),
+        CatalogEntry(value: "auto", name: "Auto"),
         CatalogEntry(value: "plan", name: "Plan")
     ]
+
+    private var offeredModes: [CatalogEntry] {
+        Self.modeCatalog.filter { !knobs.omittedModeIDs.contains($0.value) }
+    }
 
     private static let thoughtLevelCatalog: [CatalogEntry] = [
         CatalogEntry(value: "low", name: "Low"),
@@ -470,7 +475,7 @@ nonisolated struct FakeACPServer: Sendable {
             }
             state.currentModel = value
         case "mode":
-            guard Self.modeCatalog.contains(where: { $0.value == value }) else {
+            guard offeredModes.contains(where: { $0.value == value }) else {
                 return [encodeError(id: id, code: -32602, message: "Invalid config option")]
             }
             state.currentMode = value
@@ -496,7 +501,7 @@ nonisolated struct FakeACPServer: Sendable {
             return [encodeError(id: id, code: -32602, message: "Unknown session")]
         }
         guard let modeID = params["modeId"]?.stringValue,
-              Self.modeCatalog.contains(where: { $0.value == modeID })
+              offeredModes.contains(where: { $0.value == modeID })
         else {
             return [encodeError(id: id, code: -32602, message: "Invalid config option")]
         }
@@ -1494,7 +1499,7 @@ nonisolated struct FakeACPServer: Sendable {
                 name: "Mode",
                 category: "mode",
                 currentValue: state.currentMode,
-                entries: Self.modeCatalog
+                entries: offeredModes
             ),
             configOptionJSON(
                 id: "thought_level",

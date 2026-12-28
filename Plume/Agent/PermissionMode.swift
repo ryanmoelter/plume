@@ -59,8 +59,9 @@ nonisolated extension AgentPermissionPreset {
 
     static let antigravityDefault = AgentPermissionPreset(id: "default", label: "Default")
     static let antigravityAcceptEdits = AgentPermissionPreset(id: "accept-edits", label: "Accept Edits")
+    static let antigravityAuto = AgentPermissionPreset(id: "auto", label: "Auto")
     static let antigravityPlan = AgentPermissionPreset(id: "plan", label: "Plan")
-    static let antigravityPresets = [antigravityDefault, antigravityAcceptEdits, antigravityPlan]
+    static let antigravityPresets = [antigravityDefault, antigravityAcceptEdits, antigravityAuto, antigravityPlan]
 
     static func offeredCodexProfiles(_ profiles: [AgentPermissionPreset], showsFullAccess: Bool) -> [AgentPermissionPreset] {
         profiles.filter { $0.id != codexDangerFullAccess.id || showsFullAccess }

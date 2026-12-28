@@ -1595,6 +1595,179 @@ struct AntigravitySessionTests {
         }
     }
 
+    @Test func aSessionLaunchedInAutoRunsInAuto() async throws {
+        let (session, _) = makeSession()
+        defer { cleanup(session) }
+
+        session.start(workingDirectory: "/tmp/auto", modeID: AgentPermissionPreset.antigravityAuto.id)
+        try await waitUntil { session.isReady }
+
+        #expect(session.currentModePreset == .antigravityAuto)
+        #expect(session.permissionMode == .auto)
+    }
+
+    @Test func anOlderAgyWithoutAutoStaysInItsOwnModeAndReturnsToItAfterAPlan() async throws {
+        var knobs = FakeACPKnobs(scenario: .planApproval)
+        knobs.omittedModeIDs = [AgentPermissionPreset.antigravityAuto.id]
+        @MainActor final class ModeRequestSpy {
+            var server: FakeACPServer
+            var requestedModeIDs: [String] = []
+            weak var client: ACPClient?
+
+            init(knobs: FakeACPKnobs) { server = FakeACPServer(knobs: knobs) }
+
+            func write(_ line: String) -> Bool {
+                if case .serverRequest(_, let method, let params)? = ACPRPC.decode(line: line) {
+                    if method == "session/set_mode", let modeID = params["modeId"]?.stringValue {
+                        requestedModeIDs.append(modeID)
+                    }
+                    if method == "session/set_config_option", params["configId"]?.stringValue == "mode",
+                       let modeID = params["value"]?.stringValue {
+                        requestedModeIDs.append(modeID)
+                    }
+                }
+                let outbound = server.handle(line: line)
+                Task { @MainActor [weak self] in
+                    for out in outbound {
+                        self?.client?.receive(line: out)
+                    }
+                }
+                return true
+            }
+        }
+
+        let spy = ModeRequestSpy(knobs: knobs)
+        let client = ACPClient { line in spy.write(line) }
+        spy.client = client
+        let session = AntigravitySession(
+            tabID: UUID(),
+            taskID: UUID(),
+            client: client,
+            itemStore: AntigravityItemStore(),
+            catalogStore: AntigravityCatalogStore()
+        )
+        defer { cleanup(session) }
+
+        session.start(workingDirectory: "/tmp/auto-unadvertised", modeID: AgentPermissionPreset.antigravityAuto.id)
+        try await waitUntil { session.isReady }
+
+        #expect(!session.availableModes.map(\.id).contains(AgentPermissionPreset.antigravityAuto.id))
+        #expect(session.currentModePreset == .antigravityDefault)
+        #expect(session.permissionMode == .manual)
+
+        session.setPermissionPreset(.antigravityPlan)
+        try await waitUntil { session.permissionMode == .plan }
+        session.submit(text: "Propose a plan")
+        try await waitUntil { !session.pendingPermissions.isEmpty }
+        session.approvePlan(try #require(session.pendingPermissions.first))
+
+        try await waitUntil { !session.isWorking && session.permissionMode == .manual }
+        #expect(session.currentModePreset == .antigravityDefault)
+        #expect(spy.requestedModeIDs.contains(AgentPermissionPreset.antigravityPlan.id))
+        #expect(!spy.requestedModeIDs.contains(AgentPermissionPreset.antigravityAuto.id))
+    }
+
+    @Test(arguments: [AgentPermissionPreset.antigravityAcceptEdits, .antigravityAuto])
+    func approvingAPlanReturnsToTheModeAResumedConversationWasIn(_ preset: AgentPermissionPreset) async throws {
+        let seeded = FakeACPServer.SeededSession(id: "sess_mode", cwd: "/tmp/resume-mode", mode: preset.id)
+        let (session, _) = makeSession(knobs: FakeACPKnobs(scenario: .planApproval), seededSessions: [seeded])
+        defer { cleanup(session) }
+
+        session.start(workingDirectory: "/tmp/resume-mode", resumeSessionID: seeded.id, modeID: preset.id)
+        try await waitUntil { session.isReady }
+
+        try await approveAPlan(in: session)
+
+        try await waitUntil { !session.isWorking && session.permissionMode != .plan }
+        #expect(session.currentModePreset == preset)
+    }
+
+    /// Picked from the built-in mode list, before the server's own arrives.
+    @Test func autoPickedWhileAnOlderAgyConnectsIsNotTheModeAPlanReturnsTo() async throws {
+        var knobs = FakeACPKnobs(scenario: .planApproval)
+        knobs.omittedModeIDs = [AgentPermissionPreset.antigravityAuto.id]
+        let seeded = FakeACPServer.SeededSession(id: "sess_planning", cwd: "/tmp/resume-plan", mode: "plan")
+        let (session, _) = makeSession(knobs: knobs, seededSessions: [seeded])
+        defer { cleanup(session) }
+
+        session.start(workingDirectory: "/tmp/resume-plan", resumeSessionID: seeded.id)
+        session.setPermissionPreset(.antigravityAuto)
+        try await waitUntil { session.isReady }
+        #expect(session.currentModePreset == .antigravityPlan)
+
+        session.submit(text: "Propose a plan")
+        try await waitUntil { !session.pendingPermissions.isEmpty }
+        session.approvePlan(try #require(session.pendingPermissions.first))
+
+        try await waitUntil { !session.isWorking && session.permissionMode != .plan }
+        #expect(session.currentModePreset == .antigravityDefault)
+    }
+
+    /// A model override makes the server report its own mode again before the
+    /// session is ready.
+    @Test(arguments: [AgentPermissionPreset.antigravityAcceptEdits, .antigravityAuto], [nil, "gemini-4-carbon"])
+    func planPickedWhileConnectingReturnsToTheLaunchMode(
+        _ preset: AgentPermissionPreset,
+        modelID: String?
+    ) async throws {
+        let (session, _) = makeSession(knobs: FakeACPKnobs(scenario: .planApproval))
+        defer { cleanup(session) }
+
+        session.start(
+            workingDirectory: "/tmp/plan-while-connecting",
+            model: modelID.map { AgentModel(id: $0, label: $0) },
+            modeID: preset.id
+        )
+        session.setPermissionPreset(.antigravityPlan)
+
+        try await approvePlanOnceReady(in: session)
+        #expect(session.currentModePreset == preset)
+    }
+
+    @Test func planPickedAfterAutoWhileConnectingReturnsToAuto() async throws {
+        let (session, _) = makeSession(knobs: FakeACPKnobs(scenario: .planApproval))
+        defer { cleanup(session) }
+
+        session.start(workingDirectory: "/tmp/auto-then-plan")
+        session.setPermissionPreset(.antigravityAuto)
+        session.setPermissionPreset(.antigravityPlan)
+
+        try await approvePlanOnceReady(in: session)
+        #expect(session.currentModePreset == .antigravityAuto)
+    }
+
+    @Test func planPickedAfterAutoWhileAnOlderAgyConnectsReturnsToDefault() async throws {
+        var knobs = FakeACPKnobs(scenario: .planApproval)
+        knobs.omittedModeIDs = [AgentPermissionPreset.antigravityAuto.id]
+        let seeded = FakeACPServer.SeededSession(id: "sess_planned", cwd: "/tmp/resume-planned", mode: "plan")
+        let (session, _) = makeSession(knobs: knobs, seededSessions: [seeded])
+        defer { cleanup(session) }
+
+        session.start(workingDirectory: "/tmp/resume-planned", resumeSessionID: seeded.id)
+        session.setPermissionPreset(.antigravityAuto)
+        session.setPermissionPreset(.antigravityPlan)
+
+        try await approvePlanOnceReady(in: session)
+        #expect(session.currentModePreset == .antigravityDefault)
+    }
+
+    private func approvePlanOnceReady(in session: AntigravitySession) async throws {
+        try await waitUntil { session.isReady }
+        #expect(session.currentModePreset == .antigravityPlan)
+        session.submit(text: "Propose a plan")
+        try await waitUntil { !session.pendingPermissions.isEmpty }
+        session.approvePlan(try #require(session.pendingPermissions.first))
+        try await waitUntil { !session.isWorking && session.permissionMode != .plan }
+    }
+
+    private func approveAPlan(in session: AntigravitySession) async throws {
+        session.setPermissionPreset(.antigravityPlan)
+        try await waitUntil { session.permissionMode == .plan }
+        session.submit(text: "Propose a plan")
+        try await waitUntil { !session.pendingPermissions.isEmpty }
+        session.approvePlan(try #require(session.pendingPermissions.first))
+    }
+
     @Test func pendingPermissionsRankPlanAboveQuestionAbovePermission() async throws {
         let client = ACPClient { _ in true }
         let session = AntigravitySession(
