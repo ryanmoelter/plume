@@ -89,7 +89,7 @@ struct MarkdownBlockView: View, ThemedView {
             table(header: header, alignments: alignments, rows: rows)
                 .frame(maxWidth: .infinity, alignment: .center)
                 .listItemPadding(bleed: true, vertical: false)
-                .padding(.vertical, 6)
+                .padding(.vertical, Spacing.xs)
 
         case .rule:
             Rectangle()
