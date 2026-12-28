@@ -60,6 +60,9 @@ jobs:
           key: spm-${{ runner.os }}-${{ hashFiles('Plume.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
           restore-keys: spm-${{ runner.os }}-
 
+      - name: Test ScrcpyControl
+        run: swift test --package-path Packages/ScrcpyControl
+
       - name: Build for testing
         run: xcodebuild build-for-testing $XCODEBUILD_FLAGS
 
