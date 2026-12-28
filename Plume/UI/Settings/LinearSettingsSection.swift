@@ -7,6 +7,7 @@ struct LinearSettingsSection: View {
     @State private var isAdding = false
     @State private var addError: String?
     @State private var accountPendingRemoval: LinearAccount?
+    @State private var removalErrors: [String: String] = [:]
     @State private var accountShowingInfo: LinearAccount?
     @State private var showsStateColorPreview = false
     @State private var showsAddForm = false
@@ -72,7 +73,7 @@ struct LinearSettingsSection: View {
             presenting: accountPendingRemoval
         ) { account in
             Button("Remove", role: .destructive) {
-                store.accounts.remove(orgID: account.orgID)
+                remove(account)
             }
         } message: { _ in
             Text("Plume deletes its stored API key for this workspace.")
@@ -86,7 +87,8 @@ struct LinearSettingsSection: View {
     static let createKeyURL = URL(string: "https://linear.app/settings/account/security")!
 
     private func accountRow(_ account: LinearAccount) -> some View {
-        let status = Self.statusLine(for: store.accountStatus(orgID: account.orgID))
+        let status = removalErrors[account.orgID].map { StatusLine(text: $0, isError: true) }
+            ?? Self.statusLine(for: store.accountStatus(orgID: account.orgID))
         return HStack(spacing: Spacing.xs) {
             Button {
                 accountPendingRemoval = account
@@ -210,6 +212,15 @@ struct LinearSettingsSection: View {
         showsAddForm = false
     }
 
+    private func remove(_ account: LinearAccount) {
+        do {
+            try store.accounts.remove(orgID: account.orgID)
+            removalErrors[account.orgID] = nil
+        } catch {
+            removalErrors[account.orgID] = "Couldn’t delete this workspace’s API key, so it’s still connected. Check your Keychain and try again. (\(error.localizedDescription))"
+        }
+    }
+
     private func add() {
         guard canAdd else { return }
         let key = apiKey
@@ -217,9 +228,10 @@ struct LinearSettingsSection: View {
         addError = nil
         Task {
             do {
-                try await store.accounts.add(apiKey: key)
+                let account = try await store.accounts.add(apiKey: key)
                 apiKey = ""
                 showsAddForm = false
+                removalErrors[account.orgID] = nil
             } catch {
                 addError = error.localizedDescription
             }

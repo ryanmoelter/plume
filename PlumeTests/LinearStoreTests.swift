@@ -97,7 +97,7 @@ struct LinearStoreTests {
         for _ in 0..<50 { await Task.yield() }
         #expect(harness.store.state(for: "PLUME-9") == .loading)
 
-        harness.accounts.remove(orgID: "A")
+        try harness.accounts.remove(orgID: "A")
         await a.releaseIssueFetches()
         await harness.store.settle()
 
@@ -350,7 +350,7 @@ struct LinearStoreTests {
         store.setWanted(["PLUME-1"], owner: UUID())
         await waitForIssueCalls(old, count: 1)
 
-        accounts.remove(orgID: "A")
+        try accounts.remove(orgID: "A")
         try await accounts.add(apiKey: "new")
         await waitForIssueCalls(new, count: 1)
         await old.releaseIssueFetches()
@@ -1054,7 +1054,7 @@ struct LinearStoreTests {
         harness.store.setWanted(["PLUME-1"], owner: UUID())
         await harness.store.settle()
 
-        harness.accounts.remove(orgID: "A")
+        try harness.accounts.remove(orgID: "A")
         await harness.store.settle()
 
         #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "issues-A.json").path))
