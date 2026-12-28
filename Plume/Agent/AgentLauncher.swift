@@ -126,6 +126,7 @@ enum AgentLauncher {
             AgentSessionManager.shared.closeSession(for: tab.id)
         case .terminal:
             SurfaceManager.shared.closeSession(for: tab.id)
+            saveUnresolvedTerminalMode(of: tab, settings: preflight.settings)
         }
         tab.transport = newTransport
         if newTransport == .terminal {
@@ -138,6 +139,19 @@ enum AgentLauncher {
             }
         }
         launch(blocks: [], task: task, tab: tab, resumeSessionID: tab.agentSessionID, preflight: preflight)
+    }
+
+    /// With no mode anywhere, the terminal CLI got no flag and started in
+    /// Manual, where a headless launch would fall back to Accept Edits.
+    private static func saveUnresolvedTerminalMode(of tab: TaskTab, settings: AppSettings) {
+        guard tab.provider == .claudeCode,
+              resolvedPermissionMode(
+                  tab: tab.permissionMode,
+                  task: tab.task?.permissionMode,
+                  appDefault: settings.resolvedDefaultPermissionMode
+              ) == nil
+        else { return }
+        tab.permissionMode = .manual
     }
 
     static func saveUnsentMessages(of tab: TaskTab) {
@@ -447,21 +461,16 @@ enum AgentLauncher {
     /// What the session changed on its own, such as leaving plan mode, is
     /// otherwise saved only by a mounted chat view, and the resume reads the tab.
     ///
-    /// A mode or model the tab only inherited stays unset, so the tab keeps
-    /// following the default rather than pinning today's value.
+    /// A model the tab only inherited stays unset, so the tab keeps following
+    /// the default rather than pinning today's value.
     static func persistLiveSettings(
         of session: HeadlessSession, to tab: TaskTab, settings: AppSettings = .shared
     ) {
         if let sessionID = session.sessionID, !sessionID.isEmpty, tab.agentSessionID == nil {
             recordSessionID(sessionID, on: tab)
         }
-        if let mode = session.permissionMode, tab.permissionMode != mode {
-            let inherited = resolvedPermissionMode(
-                tab: tab.permissionMode,
-                task: tab.task?.permissionMode,
-                appDefault: settings.resolvedDefaultPermissionMode
-            )
-            if tab.permissionMode != nil || mode != inherited { tab.permissionMode = mode }
+        if let mode = session.permissionMode {
+            recordLiveMode(mode, on: tab, appDefault: settings.resolvedDefaultPermissionMode)
         }
         if tab.isModelUserChosen { persistChosenModel(of: session, to: tab) }
         persistEffort(of: session, to: tab)
@@ -471,6 +480,27 @@ enum AgentLauncher {
             tab.remoteControlIntent = .on
             tab.remoteControlName = session.remoteControlName
         }
+    }
+
+    /// Keeps a terminal tab's mode current with what its TUI reports, so a
+    /// relaunch doesn't undo a change made there. A headless tab hears its
+    /// mode from the session instead.
+    static func recordReportedPermissionMode(
+        _ reported: String, on tab: TaskTab, settings: AppSettings = .shared
+    ) {
+        guard tab.provider == .claudeCode, tab.transport == .terminal,
+              let mode = PermissionMode.recognizing(reported)
+        else { return }
+        recordLiveMode(mode, on: tab, appDefault: settings.resolvedDefaultPermissionMode)
+    }
+
+    /// An inherited mode stays unset, so the tab keeps following the default
+    /// rather than pinning today's value.
+    private static func recordLiveMode(_ mode: PermissionMode, on tab: TaskTab, appDefault: PermissionMode?) {
+        let current = resolvedPermissionMode(
+            tab: tab.permissionMode, task: tab.task?.permissionMode, appDefault: appDefault
+        )
+        if mode != current { tab.permissionMode = mode }
     }
 
     /// The effort a session started at never replaces the user's pick.

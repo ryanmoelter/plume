@@ -14,6 +14,10 @@ struct HookEvent: Decodable, Equatable {
     /// Why a `SessionEnd` fired; `clear` means the conversation was reset,
     /// not that the agent stopped.
     let reason: String?
+    /// The mode at the time of the event, on the events that carry one.
+    let permissionMode: String?
+    /// Set only when a subagent or teammate fired the hook.
+    let agentID: String?
 
     enum CodingKeys: String, CodingKey {
         case hookEventName = "hook_event_name"
@@ -22,6 +26,8 @@ struct HookEvent: Decodable, Equatable {
         case cwd
         case source
         case reason
+        case permissionMode = "permission_mode"
+        case agentID = "agent_id"
     }
 
     init(
@@ -30,7 +36,9 @@ struct HookEvent: Decodable, Equatable {
         transcriptPath: String? = nil,
         cwd: String? = nil,
         source: String? = nil,
-        reason: String? = nil
+        reason: String? = nil,
+        permissionMode: String? = nil,
+        agentID: String? = nil
     ) {
         self.hookEventName = hookEventName
         self.sessionID = sessionID
@@ -38,6 +46,8 @@ struct HookEvent: Decodable, Equatable {
         self.cwd = cwd
         self.source = source
         self.reason = reason
+        self.permissionMode = permissionMode
+        self.agentID = agentID
     }
 
     /// A `/clear` ends the old session and starts a new one back to back. The

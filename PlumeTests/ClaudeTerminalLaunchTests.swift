@@ -1,10 +1,12 @@
 import Foundation
 import GhosttyTerminal
+import Observation
 import Testing
 @testable import Plume
 
 /// A Claude Code tab on the terminal transport starts with the tab's own
 /// permission mode, model and effort, as a headless one does.
+@Suite(.hangGuard)
 @MainActor
 struct ClaudeTerminalLaunchTests {
     /// Collects what each launch would run, so no terminal or CLI starts.
@@ -40,12 +42,32 @@ struct ClaudeTerminalLaunchTests {
         }
     }
 
+    /// Feeds hook events through a monitor wired to the tab as `MainWindow`
+    /// wires the app's. Each call appends, as the hooks do.
+    private func deliver(_ events: [String], to fixture: Fixture, isReplay: Bool = false) throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: "mode-\(UUID().uuidString).jsonl")
+        try Data(events.map { $0 + "\n" }.joined().utf8).write(to: url)
+        let monitor = AgentEventMonitor(statusEngine: StatusEngine())
+        monitor.onPermissionModeReported = { tabID, reported in
+            guard tabID == fixture.tab.id else { return }
+            AgentLauncher.recordReportedPermissionMode(reported, on: fixture.tab, settings: fixture.settings)
+        }
+        defer { try? FileManager.default.removeItem(at: url) }
+        monitor.drain(url: url, taskID: fixture.task.id, tabID: fixture.tab.id, isReplay: isReplay)
+    }
+
+    private func hook(_ mode: String, agentID: String? = nil) -> String {
+        let agent = agentID.map { #","agent_id":"\#($0)""# } ?? ""
+        return #"{"hook_event_name":"PreToolUse","permission_mode":"\#(mode)"\#(agent)}"#
+    }
+
     private func withFixture(_ body: (Fixture) throws -> Void) throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "terminal-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let suite = "ClaudeTerminalLaunchTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
-        let settings = AppSettings(defaults: defaults)
+        // A missing file, so following Claude Code resolves no mode.
+        let settings = AppSettings(defaults: defaults, claudeSettingsPath: folder.appending(path: "settings.json").path)
         settings.defaultPermissionMode = .acceptEdits
         settings.defaultClaudeModel = .model(.opus)
         settings.defaultEffort = .low
@@ -199,6 +221,151 @@ struct ClaudeTerminalLaunchTests {
             AgentLauncher.refresh(task: fixture.task, tab: fixture.tab, preflight: fixture.preflight)
 
             try #expect(fixture.value(after: "--permission-mode") == "manual")
+        }
+    }
+
+    @Test(arguments: [
+        (PermissionMode.bypassPermissions, "default", PermissionMode.manual),
+        (.plan, "acceptEdits", .acceptEdits),
+    ])
+    func aModeChangedInTheTUISurvivesARelaunch(
+        launched: PermissionMode, reported: String, expected: PermissionMode
+    ) throws {
+        try withFixture { fixture in
+            fixture.tab.permissionMode = launched
+            fixture.launch()
+
+            try deliver([hook(reported)], to: fixture)
+            AgentLauncher.refresh(task: fixture.task, tab: fixture.tab, preflight: fixture.preflight)
+
+            #expect(fixture.tab.permissionMode == expected)
+            try #expect(fixture.value(after: "--permission-mode") == expected.token)
+        }
+    }
+
+    @Test func anInheritedModeStaysUnset() throws {
+        try withFixture { fixture in
+            try deliver([hook("acceptEdits")], to: fixture)
+            #expect(fixture.tab.permissionModeRaw == nil)
+
+            fixture.task.permissionMode = .plan
+            try deliver([hook("plan")], to: fixture)
+            #expect(fixture.tab.permissionModeRaw == nil)
+
+            try deliver([hook("default")], to: fixture)
+            #expect(fixture.tab.permissionMode == .manual)
+        }
+    }
+
+    /// `watch` reads the backlog itself and then follows the file.
+    @Test
+    func watchReportsOnlyModesWrittenAfterItStarted() async throws {
+        let taskID = UUID()
+        let tabID = UUID()
+        let url = AppPaths.eventsFile(taskID: taskID, tabID: tabID)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data((hook("bypassPermissions") + "\n").utf8).write(to: url)
+        let monitor = AgentEventMonitor(statusEngine: StatusEngine())
+        let (modes, reported) = AsyncStream.makeStream(of: String.self)
+        monitor.onPermissionModeReported = { _, mode in reported.yield(mode) }
+        defer {
+            monitor.stopAll()
+            try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+        }
+
+        monitor.watch(taskID: taskID, tabID: tabID)
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data((hook("plan") + "\n").utf8))
+
+        var iterator = modes.makeAsyncIterator()
+        let first = await iterator.next()
+        #expect(first == "plan")
+    }
+
+    @Test(arguments: [true, false])
+    func switchingWithNoDefaultNeverLoosensTheCLIsMode(hookArrived: Bool) throws {
+        try withFixture { fixture in
+            fixture.settings.defaultPermissionMode = .followClaudeCode
+            fixture.launch()
+            if hookArrived { try deliver([hook("default")], to: fixture) }
+
+            AgentLauncher.switchTransport(task: fixture.task, tab: fixture.tab, preflight: fixture.preflight)
+
+            let arguments = try #require(fixture.launches.headlessArguments.last)
+            let flag = try #require(arguments.firstIndex(of: "--permission-mode"))
+            #expect(arguments[flag + 1] == "manual")
+        }
+    }
+
+    @Test func aReplayedModeIsIgnored() throws {
+        try withFixture { fixture in
+            fixture.tab.permissionMode = .manual
+
+            try deliver([hook("bypassPermissions")], to: fixture, isReplay: true)
+
+            #expect(fixture.tab.permissionMode == .manual)
+        }
+    }
+
+    @Test func aSubagentsModeIsIgnored() throws {
+        try withFixture { fixture in
+            fixture.tab.permissionMode = .manual
+
+            try deliver([hook("bypassPermissions", agentID: "a1")], to: fixture)
+
+            #expect(fixture.tab.permissionMode == .manual)
+        }
+    }
+
+    @Test(arguments: ["dontAsk", "somethingNew"])
+    func aModePlumeDoesNotOfferLeavesTheTabUnchanged(reported: String) throws {
+        try withFixture { fixture in
+            fixture.tab.permissionMode = .plan
+
+            try deliver([hook(reported)], to: fixture)
+
+            #expect(fixture.tab.permissionMode == .plan)
+        }
+    }
+
+    @Test(arguments: [
+        (AgentProviderKind.claudeCode, AgentTransport.headless), (.codex, .terminal),
+    ])
+    func onlyATerminalClaudeTabTakesAReportedMode(provider: AgentProviderKind, transport: AgentTransport) throws {
+        try withFixture { fixture in
+            fixture.tab.provider = provider
+            fixture.tab.transport = transport
+            fixture.tab.permissionModeRaw = "manual"
+
+            try deliver([hook("bypassPermissions")], to: fixture)
+
+            #expect(fixture.tab.permissionModeRaw == "manual")
+        }
+    }
+
+    @Test func anEventWithoutAModeLeavesTheTabUnchanged() throws {
+        try withFixture { fixture in
+            try deliver([#"{"hook_event_name":"Notification"}"#], to: fixture)
+
+            #expect(fixture.tab.permissionModeRaw == nil)
+        }
+    }
+
+    @Test func anUnchangedModeIsNotWrittenAgain() throws {
+        try withFixture { fixture in
+            fixture.tab.permissionMode = .manual
+            var writes = 0
+            withObservationTracking {
+                _ = fixture.tab.permissionModeRaw
+            } onChange: {
+                MainActor.assumeIsolated { writes += 1 }
+            }
+
+            try deliver([hook("default")], to: fixture)
+
+            #expect(writes == 0)
         }
     }
 }

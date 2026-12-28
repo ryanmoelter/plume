@@ -17,6 +17,10 @@ final class AgentEventMonitor {
     /// Reports the session ID a tab's events carry, for `--resume`.
     var onSessionIDDiscovered: ((UUID, String) -> Void)?
 
+    /// Reports the permission mode a tab's main agent runs in, as the CLI
+    /// spells it. Never fires for replayed events, whose modes are old.
+    var onPermissionModeReported: ((UUID, String) -> Void)?
+
     /// Reports that a tab's conversation was cleared, and the discarded
     /// session's own ID. Never fires for a clear read during the initial
     /// backlog drain `watch` does on every launch — only for one read live,
@@ -52,7 +56,7 @@ final class AgentEventMonitor {
         watchers.removeAll()
     }
 
-    private func drain(url: URL, taskID: UUID, tabID: UUID, isReplay: Bool) {
+    func drain(url: URL, taskID: UUID, tabID: UUID, isReplay: Bool) {
         let events = ingester.readNewEvents(at: url)
         guard !events.isEmpty else { return }
 
@@ -74,6 +78,9 @@ final class AgentEventMonitor {
             }
             if let sessionID = event.sessionID, !sessionID.isEmpty {
                 onSessionIDDiscovered?(tabID, sessionID)
+            }
+            if !isReplay, event.agentID == nil, let mode = event.permissionMode {
+                onPermissionModeReported?(tabID, mode)
             }
             if let transcript = SessionJSONLReader.resolveTranscriptPath(
                 hookProvided: event.transcriptPath,
