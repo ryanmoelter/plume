@@ -86,10 +86,12 @@ private func makePairing(_ fake: FakeWireless, time: FakeTime = FakeTime()) -> W
 }
 
 @MainActor
-private func waitUntil(_ condition: () -> Bool) async {
-    for _ in 0..<2000 where !condition() {
+private func waitUntil(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
+    for _ in 0..<2000 {
+        if condition() { return }
         try? await Task.sleep(for: .milliseconds(5))
     }
+    Issue.record("Timed out waiting for a condition", sourceLocation: sourceLocation)
 }
 
 @MainActor
