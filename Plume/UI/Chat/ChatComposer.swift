@@ -531,12 +531,6 @@ struct ChatComposer: View, ThemedView {
                     activeMention: autocomplete.mention.isPresented ? autocomplete.mention.query?.range : nil,
                     accessibilityIdentifier: AccessibilityID.composerField
                 )
-                // Its own line-fragment padding already covers part of the
-                // composer's inset, so the first glyph lands over the control
-                // strip's left edge rather than beside it. Its vertical inset
-                // comes from its own `textContainerInset`, not from here.
-                .padding(.horizontal, -Self.lineFragmentPadding)
-                .plumeID(AccessibilityID.composerField)
             } controls: {
                 HStack(spacing: dimensions.panelContentInset) {
                     if !isCommandMode {
@@ -589,9 +583,6 @@ struct ChatComposer: View, ThemedView {
         .onChange(of: suggestionPanel) { old, new in
             trackClosingPanel(from: old, to: new)
         }
-        // The composer's whole content sits at one inset from the glass
-        // edge, on every side — the text view's own correction above is what
-        // keeps its glyphs level with the controls below it.
         .padding(dimensions.composerFieldInset)
         // On the root, whose frame is the glass's: the text area clips its
         // own content while its height animates.
@@ -673,9 +664,6 @@ struct ChatComposer: View, ThemedView {
         }
     }
 
-    /// `NSTextView` draws its first glyph one line-fragment padding in from
-    /// its frame, which the composer's own inset has to account for.
-    private static let lineFragmentPadding: CGFloat = 5
     private nonisolated static let rootSpace = "ChatComposer.root"
     private static let suggestionPanelAnimation = Animation.easeOut(duration: 0.18)
 

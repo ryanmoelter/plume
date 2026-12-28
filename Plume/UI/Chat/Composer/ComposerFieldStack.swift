@@ -21,6 +21,8 @@ struct ComposerFieldStack<Rows: View, Field: View, Controls: View>: View {
     @ViewBuilder let controls: Controls
     @State private var fieldEdge = ComposerFieldEdge()
 
+    private var lineFragmentPadding: CGFloat { 5 }
+
     var body: some View {
         VStack(spacing: 0) {
             VStack(spacing: 0) { rows }
@@ -36,6 +38,10 @@ struct ComposerFieldStack<Rows: View, Field: View, Controls: View>: View {
                 #if DEBUG
                 .composerResizeProbe(.field)
                 #endif
+                // Align the glyphs with the controls while leaving room for
+                // the caret on both sides of the animation mask.
+                .padding(.horizontal, -lineFragmentPadding)
+                .plumeID(AccessibilityID.composerField)
             controls
         }
     }

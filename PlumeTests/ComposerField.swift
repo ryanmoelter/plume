@@ -54,7 +54,7 @@ enum ComposerField {
                 ComposerFieldStack(animation: draft.animation, crossfadeAnimation: draft.crossfadeAnimation, slideAnimation: draft.slideAnimation ?? draft.animation, growsUp: true) {
                     FieldTopMarker().frame(height: 1)
                 } field: {
-                    composer.padding(.horizontal, -5)
+                    composer
                 } controls: {
                     Color.clear.frame(height: Self.controlsHeight)
                 }
