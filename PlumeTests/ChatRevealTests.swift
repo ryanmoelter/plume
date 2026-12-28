@@ -168,7 +168,7 @@ struct ChatRevealModelTests {
     /// screens sleep every reveal shows whole, so a run with the display off
     /// would never animate.
     private func makeAwakeModel() -> ChatRevealModel {
-        let model = ChatRevealModel()
+        let model = ChatRevealModel(animatesReveal: { true })
         model.screensDidWake()
         return model
     }
@@ -182,7 +182,6 @@ struct ChatRevealModelTests {
     }
 
     @Test func aFutureZeroLengthPieceStaysHiddenUntilItsBoundary() throws {
-        guard AppSettings.shared.animateCharacterReveal else { return }
         let model = makeAwakeModel()
         model.update(targets: [(messageID: "a", length: 0)])
         model.update(targets: [(messageID: "a", length: 40)])
@@ -214,10 +213,7 @@ struct ChatRevealModelTests {
         #expect(reveal?.isSettled == true)
     }
 
-    /// Guarded on the live setting: with animation off, `update` settles
-    /// every message immediately, so there is nothing to test here.
     @Test func aMessageAddedAfterPrimingStartsFromZero() throws {
-        guard AppSettings.shared.animateCharacterReveal else { return }
         let model = makeAwakeModel()
         model.update(targets: [(messageID: "a", length: 40)])
         model.update(targets: [(messageID: "a", length: 40), (messageID: "b", length: 20)])
@@ -227,7 +223,6 @@ struct ChatRevealModelTests {
     }
 
     @Test func advanceMovesAnUnsettledRevealTowardItsTarget() throws {
-        guard AppSettings.shared.animateCharacterReveal else { return }
         let model = makeAwakeModel()
         model.update(targets: [(messageID: "a", length: 40)])
         model.update(targets: [(messageID: "a", length: 40), (messageID: "b", length: 100)])
@@ -239,7 +234,6 @@ struct ChatRevealModelTests {
     }
 
     @Test func aSettledMessageGrowingWhileSettlingJumpsToItsTarget() throws {
-        guard AppSettings.shared.animateCharacterReveal else { return }
         let model = makeAwakeModel()
         model.update(targets: [(messageID: "a", length: 40)])
         model.update(targets: [(messageID: "a", length: 60)], settling: ["a"])
@@ -249,7 +243,6 @@ struct ChatRevealModelTests {
     }
 
     @Test func aSettledMessageFoldedWhileSettlingKeepsWhatItShowed() throws {
-        guard AppSettings.shared.animateCharacterReveal else { return }
         let model = makeAwakeModel()
         model.update(targets: [(messageID: "a", length: 60)])
         model.update(targets: [(messageID: "a", length: 0)], settling: ["a"], rebasing: ["a": 0])
@@ -260,7 +253,6 @@ struct ChatRevealModelTests {
     }
 
     @Test func aSettledMessageGrowingOtherwiseRevealsTheDifference() throws {
-        guard AppSettings.shared.animateCharacterReveal else { return }
         let model = makeAwakeModel()
         model.update(targets: [(messageID: "a", length: 40)])
         model.update(targets: [(messageID: "a", length: 60)])
@@ -269,7 +261,6 @@ struct ChatRevealModelTests {
     }
 
     @Test func settlingLeavesARevealStillInProgress() throws {
-        guard AppSettings.shared.animateCharacterReveal else { return }
         let model = makeAwakeModel()
         model.update(targets: [(messageID: "a", length: 40)])
         model.update(targets: [(messageID: "a", length: 40), (messageID: "b", length: 100)])
@@ -280,7 +271,6 @@ struct ChatRevealModelTests {
     }
 
     @Test func jumpingFinishesARevealStillInProgress() throws {
-        guard AppSettings.shared.animateCharacterReveal else { return }
         let model = makeAwakeModel()
         model.update(targets: [(messageID: "a", length: 40)])
         model.update(targets: [(messageID: "a", length: 40), (messageID: "b", length: 100)])
@@ -290,7 +280,6 @@ struct ChatRevealModelTests {
         #expect(reveal.isSettled)
     }
     @Test func aPieceIsHeldUntilTheRevealReachesItsOffset() {
-        guard AppSettings.shared.animateCharacterReveal else { return }
         let model = makeAwakeModel()
         model.update(targets: [(messageID: "a", length: 0)])
         model.update(targets: [(messageID: "a", length: 0), (messageID: "b", length: 100)])
@@ -306,7 +295,6 @@ struct ChatRevealModelTests {
     }
 
     @Test func screensSleepingShowsEveryRevealWhole() throws {
-        guard AppSettings.shared.animateCharacterReveal else { return }
         let model = makeAwakeModel()
         model.update(targets: [(messageID: "a", length: 0)])
         model.update(targets: [(messageID: "a", length: 0), (messageID: "b", length: 100)])
@@ -320,7 +308,6 @@ struct ChatRevealModelTests {
     }
 
     @Test func aMessageArrivingWhileTheScreensSleepShowsWhole() throws {
-        guard AppSettings.shared.animateCharacterReveal else { return }
         let model = makeAwakeModel()
         model.update(targets: [(messageID: "a", length: 0)])
         model.screensDidSleep()
@@ -335,7 +322,6 @@ struct ChatRevealModelTests {
     /// The first stall rebuilds the link; the second, before any frame
     /// arrives, gives up on animating.
     @Test func aDisplayLinkThatStallsTwiceShowsTheRevealWhole() throws {
-        guard AppSettings.shared.animateCharacterReveal else { return }
         let model = makeAwakeModel()
         model.update(targets: [(messageID: "a", length: 0)])
         model.update(targets: [(messageID: "a", length: 0), (messageID: "b", length: 100)])
@@ -353,7 +339,6 @@ struct ChatRevealModelTests {
     }
 
     @Test func onlyAMessageStillRevealingHasAnUnsettledTarget() {
-        guard AppSettings.shared.animateCharacterReveal else { return }
         let model = makeAwakeModel()
         model.update(targets: [(messageID: "a", length: 40)])
         #expect(model.unsettledTargets.isEmpty)
