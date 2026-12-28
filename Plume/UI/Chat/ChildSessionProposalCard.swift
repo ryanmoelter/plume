@@ -53,7 +53,11 @@ struct ChatProposalBoard {
     /// `body` redraws when one is started or dismissed. Empty once the tab
     /// has closed.
     let store: () -> ChildSessionProposalStore
-    let start: (String) -> Void
+    /// What a session started from `request` could do now, read live from the
+    /// tab's session. Nil once the tab has closed.
+    let terms: (StartSessionRequest) -> ChildSessionPermissions.Terms?
+    /// Starts a proposal, with the terms its card showed.
+    let start: (String, ChildSessionPermissions.Terms?) -> Void
     let dismiss: (String) -> Void
 }
 
@@ -114,6 +118,7 @@ struct ChildSessionProposalCard: View, ThemedView {
         let activity = ChildSessionProposalActivity.shared
         let isStarting = activity.isStarting(proposalID, in: board.tabID)
         let state = stored.cardState(id: proposalID, now: .now)
+        let terms = state == .pending ? (try? proposal?.request().get()).flatMap(board.terms) : nil
         return VStack(alignment: .leading, spacing: DecisionCard.rowSpacing) {
             DecisionCardHeader(
                 title: isSubagent ? "Proposed subagent" : "Proposed session",
@@ -127,7 +132,8 @@ struct ChildSessionProposalCard: View, ThemedView {
                 .chatTextColumn()
             DecisionCardBrief(text: text.prompt, isExpanded: isBriefExpanded, isTruncated: $isBriefTruncated)
                 .chatTextColumn()
-            footer(state: state, isStarting: isStarting, isSubagent: isSubagent)
+            if let reason = terms?.reason { DecisionCardCaution(text: reason) }
+            footer(state: state, isStarting: isStarting, isSubagent: isSubagent, terms: terms)
             if state != .pending {
                 briefToggle.chatTextColumn()
             }
@@ -145,9 +151,12 @@ struct ChildSessionProposalCard: View, ThemedView {
     }
 
     @ViewBuilder
-    private func footer(state: ChildSessionProposalCardState, isStarting: Bool, isSubagent: Bool) -> some View {
+    private func footer(
+        state: ChildSessionProposalCardState, isStarting: Bool, isSubagent: Bool, terms: ChildSessionPermissions.Terms?
+    ) -> some View {
         switch state {
         case .pending:
+            let start = { board.start(proposalID, terms) }
             HStack(spacing: DecisionCard.nestedPadding) {
                 briefToggle
                 if isStarting {
@@ -159,6 +168,7 @@ struct ChildSessionProposalCard: View, ThemedView {
                     .disabled(isStarting)
                 Button("Start", action: start)
                     .buttonStyle(.borderedProminent)
+                    .accessibilityHint(terms?.reason ?? "")
                     .plumeID(AccessibilityID.proposalStartButton, label: proposalID, invoke: start)
                     .disabled(isStarting)
             }
@@ -193,6 +203,5 @@ struct ChildSessionProposalCard: View, ThemedView {
             .chatTextColumn()
     }
 
-    private func start() { board.start(proposalID) }
     private func dismiss() { board.dismiss(proposalID) }
 }

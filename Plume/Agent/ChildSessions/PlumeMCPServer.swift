@@ -81,8 +81,9 @@ final class PlumeMCPServer {
     private let parentProvider: AgentProviderKind
     private let eagerForAntigravity: Bool
     private let callTool: (ToolCall) async -> ToolResult
-    /// The `permission_mode` a pending proposal was made with, by its id.
-    private let proposalPermissionMode: (String) -> PermissionMode?
+    /// What a start with these arguments would do now. One with a reason asks
+    /// the user, whatever the parent's mode.
+    private let startTerms: ([String: JSONValue]) -> ChildSessionPermissions.Terms?
     /// Running `tools/call`s by JSON-RPC id, which the CLI's
     /// `notifications/cancelled` names when an interrupt stops one.
     private var inFlight: [String: Task<ToolResult, Never>] = [:]
@@ -91,13 +92,13 @@ final class PlumeMCPServer {
         role: @escaping () -> Role,
         parentProvider: AgentProviderKind = .claudeCode,
         eagerForAntigravity: Bool = false,
-        proposalPermissionMode: @escaping (String) -> PermissionMode? = { _ in nil },
+        startTerms: @escaping ([String: JSONValue]) -> ChildSessionPermissions.Terms? = { _ in nil },
         callTool: @escaping (ToolCall) async -> ToolResult
     ) {
         self.role = role
         self.parentProvider = parentProvider
         self.eagerForAntigravity = eagerForAntigravity
-        self.proposalPermissionMode = proposalPermissionMode
+        self.startTerms = startTerms
         self.callTool = callTool
     }
 
@@ -110,9 +111,14 @@ final class PlumeMCPServer {
             toolName: toolName,
             input: input,
             permissionMode: permissionMode,
-            proposedMode: StartSessionCall.proposalID(input).flatMap(proposalPermissionMode),
-            showsBypassPermissions: AppSettings.shared.showsBypassPermissions
+            hasReasonToAsk: startTerms(toolName: toolName, input: input)?.reason != nil
         )
+    }
+
+    /// Nil for a call that starts nothing now.
+    func startTerms(toolName: String, input: [String: JSONValue]) -> ChildSessionPermissions.Terms? {
+        guard toolName == PlumeMCPTool.startSession.qualifiedName, !StartSessionCall.isProposal(input) else { return nil }
+        return startTerms(input)
     }
 
     /// How to answer `can_use_tool`, or nil to ask the user. Only Plume's own
@@ -121,15 +127,13 @@ final class PlumeMCPServer {
     /// mode allows it.
     /// In manual mode, or a mode Plume does not recognize (`nil`), a call
     /// that starts a session now asks like any other action; everything else
-    /// acts only inside Plume and is allowed. In any mode, a start that would
-    /// give the child bypass its parent lacks asks too. `proposedMode` is the
-    /// mode a start by `proposal_id` launches with, from the stored proposal.
+    /// acts only inside Plume and is allowed. In any mode, a start with a
+    /// reason to ask does too.
     nonisolated static func decision(
         toolName: String,
         input: [String: JSONValue],
         permissionMode: PermissionMode?,
-        proposedMode: PermissionMode? = nil,
-        showsBypassPermissions: Bool
+        hasReasonToAsk: Bool = false
     ) -> PermissionDecision? {
         guard isPlumeTool(toolName) else { return nil }
         if toolName == PlumeMCPTool.startSession.qualifiedName {
@@ -137,15 +141,7 @@ final class PlumeMCPServer {
             if permissionMode == .plan, startsNow || StartSessionCall.isOffer(input) {
                 return .deny(message: ChildSessionError.parentInPlanMode.message)
             }
-            if permissionMode == .manual || permissionMode == nil, startsNow {
-                return nil
-            }
-            let requested = StartSessionCall.proposalID(input) == nil
-                ? ChildSessionPermissions.requested(in: input)
-                : proposedMode
-            if startsNow, ChildSessionPermissions.needsApproval(
-                requested: requested, parent: permissionMode, showsBypassPermissions: showsBypassPermissions
-            ) {
+            if startsNow, permissionMode == .manual || permissionMode == nil || hasReasonToAsk {
                 return nil
             }
         }

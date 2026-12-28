@@ -323,9 +323,13 @@ struct ChatTabView: View, ThemedView {
                 guard let owner, owner.isLive else { return ChildSessionProposalStore() }
                 return ChildSessionProposalStoreCache.shared.store(for: owner)
             },
-            start: { [weak owner] id in
+            terms: { [weak owner] request in
+                guard let owner, owner.isLive else { return nil }
+                return ChildSessionCoordinator.shared.terms(for: request, from: owner)
+            },
+            start: { [weak owner] id, terms in
                 guard let owner, owner.isLive else { return }
-                Task { _ = await ChildSessionCoordinator.shared.startProposal(id, from: owner, byUser: true) }
+                Task { _ = await ChildSessionCoordinator.shared.startProposal(id, from: owner, byUser: true, showing: terms) }
             },
             dismiss: { [weak owner] id in
                 guard let owner, owner.isLive else { return }

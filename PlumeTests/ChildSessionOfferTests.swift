@@ -282,20 +282,26 @@ struct ChildSessionOfferTests {
 
     private var board: ChildSessionOfferBoard { .shared }
 
-    @Test(arguments: [(PermissionMode.acceptEdits, PermissionMode.auto), (.bypassPermissions, .bypassPermissions)])
-    func anOfferCarriesBypassOnlyFromABypassParent(parent mode: PermissionMode, recorded: PermissionMode) async throws {
+    @Test func anOfferClickedAfterItsParentTightenedStartsNothingAndStaysPending() async throws {
         let offer = try makeOffer()
-        offer.parent.permissionMode = mode
+        offer.parent.permissionMode = .auto
         defer { ChildSessionCoordinator.shared.tabForgotten(offer.parent.id) }
         var request = request()
-        request.permissionMode = .bypassPermissions
+        request.permissionMode = .auto
         let waiting = Task { await ChildSessionCoordinator.shared.offer(request, from: offer.parent, toolUseID: offer.id) }
         await settle { board.offer(offer.id) != nil }
 
-        #expect(board.offer(offer.id)?.request.permissionMode == recorded)
+        let shown = ChildSessionCoordinator.shared.terms(for: request, from: offer.parent)
+        #expect(shown.reason == nil)
+        offer.parent.permissionMode = .manual
+        board.answer(offer.id, .newSession, showing: shown)
+        await settle { board.offer(offer.id)?.failure != nil }
+
+        #expect(board.offer(offer.id)?.failure == ChildSessionFormats.cardOutdated)
+        #expect(board.offer(offer.id)?.state == .pending)
+        #expect(offer.task.tabs.count == 1)
         board.answer(offer.id, .doItHere)
-        let text = try await waiting.value.get()
-        #expect(text.hasSuffix(ChildSessionFormats.bypassDroppedFromCard) == (recorded != .bypassPermissions))
+        _ = try await waiting.value.get()
     }
 
     @Test func cancellingTheCallWithdrawsTheOffer() async throws {

@@ -91,7 +91,7 @@ struct PermissionAnswerState: Equatable {
 /// user's own rejection reason can be anything). `PendingPermissionDock`
 /// marks every denial with `rejectionPrefix` for exactly this reason — it is
 /// the one thing common to every rejection and no approval.
-enum PlanResolution {
+nonisolated enum PlanResolution {
     /// The fixed marker every denial message starts with, so a rejection is
     /// recognizable regardless of what the user typed as their reason.
     private static let rejectionPrefix = "Rejected:"

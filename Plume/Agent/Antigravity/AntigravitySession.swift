@@ -5,7 +5,7 @@ import os
 /// One headless Antigravity ACP conversation driving a Plume tab.
 @MainActor
 @Observable
-final class AntigravitySession: AgentSession {
+final class AntigravitySession: AgentSession, StartApprovalAsking {
     let tabID: UUID
     var taskID: UUID
     let client: ACPClient
@@ -67,6 +67,7 @@ final class AntigravitySession: AgentSession {
     var queueWithdrawals = QueueWithdrawals()
 
     var mcpServer: PlumeMCPServer?
+    @ObservationIgnored private let startApprovals = StartApprovals()
     var childSessionInstructions: String?
     private var mcpBridge: PlumeMCPHTTPBridge?
     var unreadHostMessages: [HostMessage] { queue.flatMap { $0.parts.hosts } }
@@ -141,6 +142,10 @@ final class AntigravitySession: AgentSession {
     private var confirmedModel: AgentModel?
     private var confirmedEffort: AgentEffort?
     private var confirmedModePreset: AgentPermissionPreset?
+    /// Nil until the agent reports a mode, and in one Plume doesn't recognize.
+    var confirmedPermissionMode: PermissionMode? {
+        confirmedModePreset.flatMap { Self.permissionMode(forModeID: $0.id) }
+    }
     private var lastNonPlanModePreset: AgentPermissionPreset?
     private var requestedNonPlanModeID: String?
 
@@ -847,6 +852,7 @@ final class AntigravitySession: AgentSession {
     }
 
     func interrupt() {
+        startApprovals.withdrawAll()
         guard isWorking, !hasExited, let sessionID else { return }
         hasPendingPlanFeedback = false
         client.notify("session/cancel", params: ACPRPC.sessionCancelParams(sessionID: sessionID))
@@ -887,7 +893,7 @@ final class AntigravitySession: AgentSession {
         restartRefusal = nil
         isWorking = true
         if workingSince == nil { workingSince = .now }
-        statusEngine.setStatus(.working, taskID: taskID, tabID: tabID)
+        reportPendingPermissions()
 
         var promptBlocks = ACPRPC.promptBlocks(from: turn.wire, supportsImages: supportsImages)
         if promptBlocks.isEmpty {
@@ -935,7 +941,7 @@ final class AntigravitySession: AgentSession {
         }
         isWorking = false
         workingSince = nil
-        cancelPendingPermissions()
+        cancelPendingPermissions(keepingStartApprovals: true)
         AntigravityUsagePoller.shared.turnEnded()
 
         let stopReason = response.stopReason ?? "end_turn"
@@ -961,7 +967,7 @@ final class AntigravitySession: AgentSession {
                 askedTurnFollows: false,
                 replyID: reply.id
             )
-            statusEngine.setStatus(.awaitingReply, taskID: taskID, tabID: tabID)
+            reportPendingPermissions()
             queuePaused = false
             hasPendingPlanFeedback = false
             if firePendingRestartIfIdle() {
@@ -1018,7 +1024,7 @@ final class AntigravitySession: AgentSession {
             )
             queuePaused = true
             sendsQueueAsOneTurn = false
-            statusEngine.setStatus(.awaitingReply, taskID: taskID, tabID: tabID)
+            reportPendingPermissions()
             _ = firePendingRestartIfIdle()
         }
         onTurnFinished?(outcome)
@@ -1032,7 +1038,7 @@ final class AntigravitySession: AgentSession {
         }
         isWorking = false
         workingSince = nil
-        cancelPendingPermissions()
+        cancelPendingPermissions(keepingStartApprovals: true)
 
         queuePaused = true
         sendsQueueAsOneTurn = false
@@ -1392,7 +1398,7 @@ final class AntigravitySession: AgentSession {
 
     private func revertToConfirmedMode() {
         currentModePreset = confirmedModePreset
-        permissionMode = confirmedModePreset.flatMap { Self.permissionMode(forModeID: $0.id) }
+        permissionMode = confirmedPermissionMode
     }
 
     private func updateCurrentMode(_ modeID: String) {
@@ -1425,6 +1431,12 @@ final class AntigravitySession: AgentSession {
     }
 
     private func resolvePermission(_ permission: PendingPermission, with decision: PermissionDecision) -> Bool {
+        if StartApprovals.raised(permission) {
+            pendingPermissions.removeAll { $0.id == permission.id }
+            startApprovals.settle(permission.id, decision)
+            reportPendingPermissions()
+            return true
+        }
         if let entry = elicitationRequests.removeValue(forKey: permission.id) {
             pendingPermissions.removeAll { $0.id == permission.id }
             switch decision {
@@ -1534,9 +1546,32 @@ final class AntigravitySession: AgentSession {
         resolve(permission, with: .deny(message: ""))
     }
 
-    private func cancelPendingPermissions() {
+    func askToStart(_ permission: PendingPermission) async -> StartApproval {
+        let answer = await startApprovals.answer(to: permission.id) {
+            pendingPermissions.append(permission)
+            reportPendingPermissions()
+        }
+        if answer == .withdrawn, pendingPermissions.contains(permission) {
+            pendingPermissions.removeAll { $0.id == permission.id }
+            reportStartWithdrawn()
+        }
+        return answer
+    }
+
+    private func reportStartWithdrawn() {
+        guard !hasExited else { return }
+        if isWorking || !pendingPermissions.isEmpty { return reportPendingPermissions() }
+        // A turn that ended meanwhile reported its own status, which stands.
+        guard statusEngine.ownStatus(forTab: tabID) == .permissionNeeded else { return }
+        statusEngine.setStatus(.awaitingReply, taskID: taskID, tabID: tabID, notifiable: false)
+    }
+
+    /// Withdraws every request, or at a turn's end only the agent's own: a
+    /// start Plume asks about waits as long as its call does.
+    private func cancelPendingPermissions(keepingStartApprovals: Bool = false) {
+        if !keepingStartApprovals { startApprovals.withdrawAll() }
         let active = pendingPermissions
-        pendingPermissions.removeAll()
+        pendingPermissions.removeAll { !keepingStartApprovals || !StartApprovals.raised($0) }
         let requestIDs = permissionRequestIDs
         permissionRequestIDs.removeAll()
         permissionOptionsByID.removeAll()
@@ -1828,6 +1863,7 @@ final class AntigravitySession: AgentSession {
         promptSequence += 1
 
         mcpServer?.cancelAllCalls()
+        startApprovals.withdrawAll()
         stopMCPBridge()
 
         let wasWorking = isWorking

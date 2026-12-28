@@ -78,6 +78,8 @@ final class ChildSessionOfferBoard {
         let parentTabID: UUID
         let request: StartSessionRequest
         var state: ChildSessionOfferCardState
+        /// What the card showed when the user last clicked "New session".
+        var approved: ChildSessionPermissions.Terms?
         /// Why the user's last "New session" failed, shown while the card is
         /// pending again.
         var failure: String?
@@ -102,14 +104,18 @@ final class ChildSessionOfferBoard {
 
     /// The card's buttons. Ignored unless the card is pending, and the card
     /// leaves pending at once, so a second click before the call takes the
-    /// first does nothing.
-    func answer(_ toolUseID: String, _ action: ChildSessionOfferAction) {
+    /// first does nothing. "New session" approves only what the card was
+    /// `showing`.
+    func answer(
+        _ toolUseID: String, _ action: ChildSessionOfferAction, showing terms: ChildSessionPermissions.Terms? = nil
+    ) {
         switch action {
         case .withdraw:
             hostTasks.removeValue(forKey: toolUseID)?.cancel()
             post(.withdraw, to: toolUseID)
         case .newSession, .doItHere:
             guard offers[toolUseID]?.state == .pending else { return }
+            offers[toolUseID]?.approved = terms
             post(action, to: toolUseID)
             offers[toolUseID]?.state = action == .newSession ? .starting : .declined
             reportAttention(toolUseID)

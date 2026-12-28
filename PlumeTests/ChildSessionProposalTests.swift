@@ -451,10 +451,9 @@ struct ChildSessionProposalCoordinatorTests {
         #expect(stored.forkCut == "result-1")
     }
 
-    @Test(arguments: [(PermissionMode.auto, PermissionMode.auto), (.bypassPermissions, .bypassPermissions)])
-    func aProposalCarriesBypassOnlyFromABypassParent(parent mode: PermissionMode, recorded: PermissionMode) async throws {
+    @Test func aProposalKeepsAModeLooserThanItsParents() async throws {
         let (_, parent, session) = try makeParent()
-        parent.permissionMode = mode
+        parent.permissionMode = .auto
         defer { ChildSessionCoordinator.shared.tabForgotten(parent.id) }
 
         let reply = try await call(
@@ -462,9 +461,8 @@ struct ChildSessionProposalCoordinatorTests {
         )
 
         #expect(!reply.isError)
-        #expect(reply.text.hasSuffix(ChildSessionFormats.bypassDroppedFromCard) == (recorded != .bypassPermissions))
         let stored = try #require(ChildSessionProposalStore(json: parent.childProposalsJSON).proposals.first)
-        #expect(stored.permissionMode == recorded.token)
+        #expect(stored.permissionMode == PermissionMode.bypassPermissions.token)
     }
 
     @Test func dismissTaskWithdrawsAPendingProposal() async throws {

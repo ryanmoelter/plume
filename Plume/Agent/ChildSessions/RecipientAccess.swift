@@ -1,5 +1,40 @@
 import Foundation
 
+/// How much an agent does without asking the user, in any provider's terms,
+/// from least to most.
+nonisolated enum AgentAccess: Int, Comparable {
+    case plans
+    /// Asks before it changes anything.
+    case asks
+    /// Changes its own folder, and asks to do more.
+    case editsFolder
+    /// A classifier answers most requests in the user's place.
+    case auto
+    case unrestricted
+
+    static func < (one: AgentAccess, other: AgentAccess) -> Bool { one.rawValue < other.rawValue }
+
+    init(_ mode: PermissionMode) {
+        self = switch mode {
+        case .plan: .plans
+        case .manual: .asks
+        case .acceptEdits: .editsFolder
+        case .auto: .auto
+        case .bypassPermissions: .unrestricted
+        }
+    }
+
+    /// Nil for a custom profile, which can allow anything.
+    init?(codexProfile: String?) {
+        switch codexProfile {
+        case AgentPermissionPreset.codexReadOnly.id: self = .asks
+        case AgentPermissionPreset.codexWorkspace.id: self = .editsFolder
+        case AgentPermissionPreset.codexDangerFullAccess.id: self = .unrestricted
+        default: return nil
+        }
+    }
+}
+
 /// How much an agent may do without asking the user, for a message that would
 /// reach it without a card. The least restricted of the modes it runs in, has
 /// selected and would relaunch in counts.
@@ -54,19 +89,18 @@ extension RecipientAccess {
     }
 
     init(claudeMode: PermissionMode?) {
-        self = switch claudeMode {
-        case .bypassPermissions: .unrestricted
-        case nil: .unknown
-        default: .limited
-        }
+        self.init(claudeMode.map(AgentAccess.init))
     }
 
-    /// A custom profile can allow anything, so it counts as unknown.
     init(codexProfile: String?) {
-        self = switch codexProfile {
-        case AgentPermissionPreset.codexDangerFullAccess.id: .unrestricted
-        case AgentPermissionPreset.codexWorkspace.id, AgentPermissionPreset.codexReadOnly.id: .limited
-        default: .unknown
+        self.init(AgentAccess(codexProfile: codexProfile))
+    }
+
+    private init(_ access: AgentAccess?) {
+        self = switch access {
+        case .unrestricted: .unrestricted
+        case nil: .unknown
+        default: .limited
         }
     }
 

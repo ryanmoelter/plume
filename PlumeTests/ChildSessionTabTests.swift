@@ -247,7 +247,7 @@ struct ChildSessionTabTests {
             for await _ in finished { break }
             return .success(.init(path: prepared, repository: repository, branch: "prepared"))
         })
-        let start = Task { await coordinator.startSession(request, from: parent, approvedByUser: true) }
+        let start = Task { await coordinator.startSession(request, from: parent) }
         var iterator = entered.makeAsyncIterator()
         await iterator.next()
         start.cancel()
@@ -284,7 +284,7 @@ struct ChildSessionTabTests {
             PlumeMCPServer.ToolCall(
                 tool: .sendMessage, arguments: ["to": .string("parent"), "message": .string("Finished")], toolUseID: nil
             ),
-            false
+            nil
         )
         #expect(!result.isError)
         let preamble = try #require(parentSession.userMessagePreamble?())
@@ -316,7 +316,7 @@ struct ChildSessionTabTests {
             resolveTranscriptPath: { _, sessionID in scratch.appending(path: "\(sessionID).jsonl").path }
         )
 
-        let result = await coordinator.startSession(request, from: parent, approvedByUser: false)
+        let result = await coordinator.startSession(request, from: parent)
 
         guard case .failure(let error) = result else {
             Issue.record("expected the start to fail")

@@ -41,11 +41,7 @@ struct PermissionRequestRow: View, ThemedView {
                     .chatTextColumn()
             }
             if let reason = permission.decisionReason, !reason.isEmpty {
-                Label(reason, systemImage: "exclamationmark.triangle")
-                    .font(typography.caption.font)
-                    .foregroundStyle(colors.warning)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .chatTextColumn()
+                DecisionCardCaution(text: reason)
             }
             inputFields
             if permission.decisions.isEmpty {

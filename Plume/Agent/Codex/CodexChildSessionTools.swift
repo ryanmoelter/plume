@@ -3,7 +3,10 @@ import Foundation
 @MainActor
 struct CodexChildSessionTools {
     let role: PlumeMCPServer.Role
-    let run: (PlumeMCPServer.ToolCall, Bool) async -> PlumeMCPServer.ToolResult
+    /// Passed what the user's approval of the call covers, if they gave one.
+    let run: (PlumeMCPServer.ToolCall, ChildSessionPermissions.Terms?) async -> PlumeMCPServer.ToolResult
+    /// What a start with these arguments would do now.
+    var startTerms: ([String: JSONValue]) -> ChildSessionPermissions.Terms? = { _ in nil }
 
     var definitions: [JSONValue] {
         role.tools.map { tool in
