@@ -45,6 +45,29 @@ struct UsageInjectionTests {
         )
     }
 
+    @Test func aPromotionStaysLocalToTheClaudeInjection() throws {
+        let harness = try Harness()
+        defer { harness.cleanup() }
+        let real = ClaudePromotion(startsAt: now, endsAt: now.addingTimeInterval(7200), multiplier: 3, label: "3x")
+        harness.store.recordPromotion(real)
+        let params = InjectUsageParams(promoMultiplier: 2, promoStartedHoursAgo: 5, promoEndsInHours: 12)
+        let shown = try harness.inject(params, now: now)
+        #expect(shown.promoMultiplier == 2)
+        #expect(shown.promoStartsAt == now.timeIntervalSince1970 - 5 * 3600)
+        #expect(shown.promoEndsAt == now.timeIntervalSince1970 + 12 * 3600)
+        #expect(harness.store.lastPromotion == real)
+        #expect(try harness.inject(InjectUsageParams(fiveHour: 0.2)).promoMultiplier == nil)
+        #expect(try harness.inject(InjectUsageParams()).promoMultiplier == 3)
+        for invalid in [
+            InjectUsageParams(promoMultiplier: 2),
+            InjectUsageParams(promoMultiplier: 1, promoStartedHoursAgo: 1, promoEndsInHours: 2),
+            InjectUsageParams(promoMultiplier: 2, promoStartedHoursAgo: 1, promoEndsInHours: -1),
+            InjectUsageParams(provider: "codex", promoMultiplier: 2, promoStartedHoursAgo: 1, promoEndsInHours: 12)
+        ] {
+            #expect(throws: ControlError.self) { try harness.inject(invalid) }
+        }
+    }
+
     @Test func resendingTheSameValuesKeepsThem() throws {
         let harness = try Harness()
         defer { harness.cleanup() }

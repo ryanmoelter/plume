@@ -609,13 +609,17 @@ The CLI answers before any user message, so the request costs no inference. The 
 ```
 
 - `utilization` and `percent` are 0–100. Amounts are minor units of `currency`.
-- `ClaudeUsageParser` reads `rate_limits`: the Fable window from the `weekly_scoped` row of `limits[]` whose model is Fable, else from `model_scoped[]`, and the credit from `spend`, else `extra_usage`. `rate_limits` carries many more keys, most of them null; the parser ignores them. `QuotaStore` keeps taking the 5h and 7d windows from the stream.
+- `ClaudeUsageParser` reads the 5h and 7d windows from `five_hour` and `seven_day` in `rate_limits`. `QuotaStore` keeps a newer stream reading if one arrived during the poll. The parser reads Fable from the `weekly_scoped` row of `limits[]` whose model is Fable, then falls back to `model_scoped[]` or `seven_day_overage_included`. It reads credit from `spend` or `extra_usage`.
 - **A login that reports no usage gets `"rate_limits_available": false` and `"rate_limits": null`.** An API key, Bedrock, Vertex, or a login without the profile scope all do. Plume treats that as nothing to show, not as a failure, and asks again only hourly. Only that explicit `false` means unavailable; a reply missing `rate_limits` for any other reason is a failed poll.
 - A refusal arrives as an error-shaped response (below).
 - The run takes `--no-session-persistence`, `--strict-mcp-config` and `--settings '{"disableAllHooks":true}'`, and runs in `usage/` under Plume's Application Support folder. Without a user message the CLI writes no transcript even without the first flag (checked against `~/.claude/projects`), but the user's `SessionStart` hooks do fire, and MCP servers would start, so the run turns both off.
 - `LoginShellCommand.childEnvironment(removing:)` drops `CLAUDECODE` and `CLAUDE_CODE_CHILD_SESSION`, so a Plume launched from inside Claude Code doesn't pass that session's markers on.
 
 `ClaudeUsagePoller` polls every 20 minutes, with a doubling backoff after a failure, capped at an hour, and hourly for a login that reports no usage. While a 5h or 7d window is full, or the account is using overage, the end of any Claude turn polls too, at most every 2 minutes, since credits are being spent then. The Settings ▸ Agents toggle turns it off.
+
+The poll also checks Claude Code’s cached `tengu_rate_limit_promo_notices` in `~/.claude.json`. The notice gives a multiplier and a Pacific deadline without a year. Plume accepts a deadline within the next 31 days and remembers when it first saw the notice. A missing, unrecognized or expired notice hides the promotion without affecting the usage reading.
+
+For Claude’s 5h and 7d windows, Plume subtracts the window length from the reset time. If the window began before Plume saw the notice, it shows no promotion. If the window ends after the deadline, Plume says “Up to” and omits the notch. Otherwise the notch marks the normal limit. A full window shows neither the notch nor the message.
 
 ## Session titles — `generate_session_title`
 

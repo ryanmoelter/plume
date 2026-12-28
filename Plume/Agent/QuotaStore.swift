@@ -23,6 +23,10 @@ final class QuotaStore {
         acceptsUsageReadings: AppSettings.shared.readsClaudeUsage
     )
 
+    private(set) var promotion: ClaudePromotion?
+    @ObservationIgnored private(set) var lastPromotion: ClaudePromotion?
+    private static let promotionKey = "lastClaudePromotion"
+
     private(set) var snapshot: QuotaSnapshot?
 
     /// Advanced by the tick so the reset labels stay current while no message
@@ -47,6 +51,8 @@ final class QuotaStore {
         self.defaults = defaults
         self.now = now
         self.acceptsUsageReadings = acceptsUsageReadings
+        lastPromotion = defaults?.data(forKey: Self.promotionKey)
+            .flatMap { try? JSONDecoder().decode(ClaudePromotion.self, from: $0) }
         snapshot = defaults?.data(forKey: Self.defaultsKey)
             .flatMap { try? JSONDecoder().decode(QuotaSnapshot.self, from: $0) }?
             .restored(now: now)
@@ -59,7 +65,26 @@ final class QuotaStore {
     /// `get_usage` Fable readings, in memory and on disk.
     func setAcceptsUsageReadings(_ accepts: Bool) {
         acceptsUsageReadings = accepts
-        if !accepts { forgetEndpointReadings() }
+        if !accepts {
+            promotion = nil
+#if DEBUG
+            injection?.realPromotion = nil
+#endif
+            forgetEndpointReadings()
+        }
+    }
+
+    func recordPromotion(_ reading: ClaudePromotion?) {
+        guard acceptsUsageReadings else { return }
+#if DEBUG
+        guard injection == nil else { return }
+#endif
+        promotion = reading
+        guard let reading, lastPromotion != reading else { return }
+        lastPromotion = reading
+        if let data = try? JSONEncoder().encode(reading) {
+            defaults?.set(data, forKey: Self.promotionKey)
+        }
     }
 
     /// The latest `rejected` limit the stream reported, kept in memory only.
@@ -199,6 +224,7 @@ final class QuotaStore {
         var baseline: QuotaSnapshot?
         var overridesOverage = false
         var replacesWindows = false
+        var realPromotion: ClaudePromotion?
         var realRejection: RejectedLimit?
     }
 
@@ -222,12 +248,14 @@ final class QuotaStore {
         clearsWindows: Bool = false,
         fiveHour: RateLimitInfo.Window? = nil,
         sevenDay: RateLimitInfo.Window? = nil,
+        promotion: ClaudePromotion? = nil,
         limit: InjectedLimit = .unchanged,
         at date: Date = Date()
     ) {
         if injection == nil {
-            injection = Injection(baseline: snapshot, realRejection: latestRejection)
+            injection = Injection(baseline: snapshot, realPromotion: self.promotion, realRejection: latestRejection)
         }
+        self.promotion = promotion
         if isUsingOverage != nil { injection?.overridesOverage = true }
         let setsWindows = fiveHour != nil || sevenDay != nil
         if clearsWindows || setsWindows { injection?.replacesWindows = true }
@@ -261,6 +289,7 @@ final class QuotaStore {
     /// Puts back the real readings an injection covered.
     func endInjection() {
         guard let injection else { return }
+        promotion = acceptsUsageReadings ? injection.realPromotion : nil
         setRejection(injection.realRejection)
         if let snapshot {
             self.snapshot = withoutInjection(snapshot)

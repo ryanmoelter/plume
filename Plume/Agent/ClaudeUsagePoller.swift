@@ -113,6 +113,7 @@ final class ClaudeUsagePoller {
 
     private let store: QuotaStore
     private let fetch: @Sendable (Date) async -> ClaudeUsageFetchResult
+    private let readPromotion: @Sendable (Date, ClaudePromotion?) async -> ClaudePromotion?
     private let settings: AppSettings
     private let isClaudeAvailable: @Sendable () async -> Bool
     private let canPoll: Bool
@@ -139,6 +140,7 @@ final class ClaudeUsagePoller {
         store: QuotaStore = .shared,
         settings: AppSettings = .shared,
         fetch: (@Sendable (Date) async -> ClaudeUsageFetchResult)? = nil,
+        readPromotion: (@Sendable (Date, ClaudePromotion?) async -> ClaudePromotion?)? = nil,
         isClaudeAvailable: (@Sendable () async -> Bool)? = nil,
         canPoll: Bool = ClaudeUsagePoller.shouldPoll()
     ) {
@@ -151,6 +153,19 @@ final class ClaudeUsagePoller {
             self.isClaudeAvailable = { await Self.claudeIsInstalled() }
         } else {
             self.isClaudeAvailable = { true }
+        }
+        if let readPromotion {
+            self.readPromotion = readPromotion
+        } else if fetch == nil, Self.shouldPoll() {
+            self.readPromotion = { now, previous in
+                await Task.detached(priority: .utility) {
+                    let url = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".claude.json")
+                    guard let data = try? Data(contentsOf: url) else { return nil as ClaudePromotion? }
+                    return ClaudePromotion.decode(data, now: now, previous: previous)
+                }.value
+            }
+        } else {
+            self.readPromotion = { _, _ in nil }
         }
         let client = ClaudeUsageClient(workingDirectory: AppPaths.applicationSupport.appending(path: "usage"))
         self.fetch = fetch ?? { _ in await client.fetch() }
@@ -279,10 +294,14 @@ final class ClaudeUsagePoller {
         let isAvailable = await isClaudeAvailable()
         guard mayApply(generation: sentGeneration) else { return }
         guard isAvailable else {
+            store.recordPromotion(nil)
             lastOutcome = .skipped
             surface("Plume can't find Claude Code, so it can't read usage.")
             return
         }
+        let promotion = await readPromotion(sentAt, store.lastPromotion)
+        guard mayApply(generation: sentGeneration) else { return }
+        store.recordPromotion(promotion)
         let result = await fetch(sentAt)
         guard mayApply(generation: sentGeneration) else { return }
         apply(result, sentAt: sentAt)
