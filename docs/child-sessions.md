@@ -21,7 +21,7 @@ The code lives in `Plume/Agent/ChildSessions/`. Claude Code uses `mcp_message` a
 - **`ChildSessionCoordinator`** opens a child's tab, launches it, carries notes both ways and decides when a note wakes the parent. `AgentLauncher` attaches it to both headless providers before `start`.
 - **`ChildSessionWakePolicy`** is the pure state machine for one parent's notes.
 - **`HostMessageDelivery`** submits a message no user typed to a tab's session, resuming its conversation first if its process has exited. The coordinator sends everything through it.
-- **`RecipientAccess`** says whether an agent may act without asking the user, which decides whether a Codex agent's message to it needs a card.
+- **`RecipientAccess`** says whether an agent may act without asking the user, which decides whether a Codex agent's message to it needs a card, and whether one from `plume agent message` waits for the user.
 - **`AgentMessaging`** is the app side of `plume agent list` and `plume agent message`: it finds the recipient, refuses what can't work, and hands the coordinator a note.
 - **`CodexAgentTools`** offers the same two commands, and `plume quota watch` and `unwatch`, to a Codex tab as dynamic tools, because its sandbox blocks the CLI's socket. It calls the same `CLICommandHandler` methods. Only a message can ask the user first. `docs/codex-protocol.md` covers when it does, and what a subagent gets.
 - **`ChildSessionFormats`** holds every piece of text the models see.
@@ -200,7 +200,7 @@ Each queue entry is a `QueuedMessage` with its own identity. Its parts are eithe
 - **A working parent batches notes** until its turn ends. Then the same checks apply: the notes go in if no child is working, or if a waking message has waited out its 2 s.
 - **The wake turn ends in Desktop's footer** (`ChildSessionFormats.wakeFooter(sessionsStillWorking:)`, picked when the wake goes in): a `<side-sessions-event>` of prose that starts "None of the sessions you started is working now; their notes are above.", or, while some child still works, "Some of the sessions you started are still working; the notes so far are above, and theirs follow when they arrive." It tells the model how to read the notes, to merge a child's branch only as the "Starting other sessions" instructions say, which say nothing of merging, and to start nothing the user did not ask for. A note carried in front of the user's own message gets no footer.
 - **After the user interrupts the parent, nothing wakes it**, a message included. Every note waits for the user's next message, which carries them in front (`userMessagePreamble`). A message the user queued before the interrupt counts as that next message: once it starts, wakes resume. If the tab is itself a child, a brief or `send_message` from its parent ends the interrupt too, since the user may never type there. Another agent's message or a quota alert never does. One of those already in a session's queue, after a relaunch say, goes back to being held when the user stops the turn.
-- **While a Codex parent's proposed plan waits for the user, nothing wakes it** (`Activity.parentAwaitsPlanAnswer`), because a new turn would take the plan's card away. Every note goes with the user's answer. Only text from the user or the parent settles a plan (`CodexItemStore.isAskedFor(userMessage:)`). Claude Code and Antigravity ask about a plan inside a running turn, so they need no such rule.
+- **While a Codex parent's proposed plan waits for the user, nothing wakes it** (`Activity.parentAwaitsPlanAnswer`), because a new turn would take the plan's card away. Feedback the user types on the plan carries every note, and so does their next message. An answer without feedback carries none, and ends an interrupt as a message does. Only text from the user or the parent settles a plan (`CodexItemStore.isAskedFor(userMessage:)`). Claude Code and Antigravity ask about a plan inside a running turn, so they need no such rule.
 - **There is no wake cap.**
 - **Closing the parent's tab drops its notes.** Its children stay open and render as top-level tabs.
 
@@ -214,7 +214,7 @@ A session whose process has exited is resumed to take a note through `AgentLaunc
 - **A working agent reads it when its turn ends.**
 - **`--quiet` never wakes.** The note is held and rides in front of the next message the user sends. A parent's brief or `send_message` to the recipient carries it too (`takeHeldFromOutside`), since the user may never type in a child. Another waking note takes it along as well.
 - **An agent the user interrupted stays asleep, and the note waits for the user's next message**, or, in a child, until its parent puts it back to work. The policy forgets an interrupt when Plume quits, so `AgentMessaging` also reads the tab's status.
-- **A message that leaves the recipient's queue unsent is held** for its next turn, as a wake note is (`HostMessageOrigin.outsideNotes`): after an interrupt, say, or when the user edits their own text in the same queued message. One the user removes is gone for good, wherever it waits (`ChildSessionCoordinator.removeWaitingMessages`), and its sender is told.
+- **A message that leaves the recipient's queue unsent is held** for its next turn, as a wake note is (`HostMessageOrigin.outsideNotes`): after an interrupt, say, or when the user edits their own text in the same queued message. Notes that rode the message Plume sends to resume a stopped turn are held too when Claude Code never took it. One the user removes is gone for good, wherever it waits (`ChildSessionCoordinator.removeWaitingMessages`), and its sender is told.
 - **The sender of a removed message gets a notice** (`ChildSessionFormats.messageRemovedNote`): "The user removed your message to the session "Fix login" (<id>) before its agent read it: "<excerpt>" Don't send it again unless the user asks you to." The excerpt is up to 120 characters. The rule covers every message an agent sent on purpose, a parent's or child's `send_message` included.
   - A turn report, a quota alert and Plume's own notes have no sender to tell. A notice names no sender either, so removing one tells no one and there is no loop.
   - The notice follows the rules of a message to that agent, and wakes it. It is held if the removed message was `--quiet` or the user stopped the sender. It is dropped if the sender's tab is closed, archived or can't receive messages.
@@ -229,18 +229,30 @@ A session whose process has exited is resumed to take a note through `AgentLaunc
   - Remove drops a note for good, a turn report included. The child's turn has already ended, so nothing waits on its report, and the child's next one arrives as usual. A removed report's reply gets no "Also sent to parent" tag. A note that says the user started a proposal or an offer has no Remove button (`Note.isRemovable`), because the agent has no other word that the session runs.
   - The chip holds the whole text, because Remove discards the whole text. It shows four lines, the last one fading out, and a click shows the rest from the start of the message, below any fade.
   - The order is the order one turn delivers them: held messages first, then those that wake.
-  - The caption says what sends it. Whatever starts the next turn takes every note, so all of a tab's chips say the same (`WaitingAgentMessage.Timing`):
+  - The caption says what sends it. Whatever starts the next turn takes every note, so all of a tab's chips say the same (`WaitingAgentMessage.Timing`), except one held for the user ([Agents with more access](#agents-with-more-access)):
     - "Sends when the agent is free" when a message among them wakes the agent.
     - "Sends when the agent and its child sessions are free" when only a child's turn report does, since that also waits for the other children.
-    - "Sends with your next message" when nothing wakes the agent, or the user interrupted it.
-    - "Sends with your answer to the plan" while a Codex plan waits. Approving the plan or asking for changes submits a message as the user, which carries every note.
+    - "Sends with your next message" when nothing wakes the agent, or the user interrupted it, or the message is held for the user.
+    - "Sends with your next message or plan feedback" while a Codex plan waits. An answer with no feedback typed carries no note, because the user wrote none of it. A note that wakes then goes when the turn that answer starts ends, and a held one waits for the user's next message. A Codex question the user answers by picking options is the same, and an answer they type counts as a message of theirs (`CodexSession.onAnsweredWithoutTyping`).
 - **A quota alert is such a note with no sender.** `ChildSessionCoordinator.deliverQuotaAlert` first tries the running turn, then follows these rules. It names its quota windows (`Note.quotaWindows`), so a newer alert or the end of the watch can withdraw it unread, even after Plume wrote it to the CLI. Its footer event is `quota_alert`, which the chat draws as one line without a sender's row. `docs/cli.md` (Quota alerts) covers when one is sent.
 
-Four things differ from a child's note:
+### Agents with more access
+
+An agent that may have to ask the user can't wake one that never does. When the recipient is in Bypass Permissions or Full Access, or Plume can't tell its access (`RecipientAccess`), `AgentMessaging.send` holds the message for the user. Every other mode counts as limited, so a sender in Manual still wakes a recipient in Auto or Accept Edits, which does some things without asking that the sender can't.
+
+- **Only a message the user writes carries it** (`Note.needsUser`). Another note's wake, a parent's brief or `send_message`, the message Plume sends to resume a stopped turn, and a Codex plan or question answered without typing all leave it waiting. Its chip says "Sends with your next message" whatever the others say, or names the plan feedback too while a plan waits. A message the user queued before it arrived carries it too.
+- **It isn't held when the sender surely has as much access**: a headless agent whose running, selected and relaunch modes are all unrestricted. A Codex sender must also be running, with an approval policy that lets it message anyone without a card (`CodexAgentTools.messageGate`). A terminal agent's mode is unknown, so its message is held. A Plume subagent shares its parent's tab ID, so all of that parent's subagents have to be unrestricted. An unverified sender never qualifies.
+- **`plume_message_agent` keeps its own rule**, an approval card before the message is sent, so an approved message isn't held as well. `send_message` between a parent and its child is unchanged. A parent that uses `plume agent message` instead gets the rule above.
+- **The recipient's access is read again before each delivery the user didn't write**: a wake, a parent's message, or a resumed turn. `Note.isFromLimitedSender` records whether the sender qualified when it sent the message. If it didn't and the recipient is no longer limited, say because the user approved its plan into Bypass Permissions, the message is held for the user from then on. The sender's receipt still says "Queued". This covers a `plume_message_agent` message sent while the recipient was limited too. A message already handed to the recipient's session, such as one waiting for its process to restart, isn't checked again.
+
+### How the recipient reads it
+
+Five things differ from a child's note:
 
 - **The turn is not parent-driven.** Its origin is `.outsideNotes`, not `.fromParent`, so a child that another agent wakes sends its parent no turn report. This holds even when the sender is its parent: only a brief or `send_message` asks for a report.
 - **The wake footer is left off** when every note in the turn came from outside, because the footer talks about "the sessions you started". A turn that also carries a child's note keeps it.
 - **The text says whose it is** (`ChildSessionFormats.messageFromAgentNote`): it names the sender and its ID, says the text is that agent's and not the user's instruction, and gives the command that answers it. It asks for an answer only if one is needed, because every message starts a turn. A sender in a terminal tab can't receive an answer, and the text says so.
+- **A sender that didn't prove its tab is marked unverified.** The text says so, the chat names it "Fix login (unverified)" with no link, and it never counts as the recipient's parent or child. `docs/cli.md` (The tab secret) covers the proof.
 - **The footer carries `"from_unrelated":true`** when the sender is neither the recipient's parent nor its child, so the chat places the row above the message without looking the sender up.
 
 A note whose `childID` is nil has no sender. Plume can send its own text that way.
@@ -291,7 +303,7 @@ agent-message.wait from=Child to=<task 1's tab> text="All tests pass" kind=repor
 invoke target='{"id":"queued-message-remove-button","label":"Schema is final"}'
 ```
 
-For a real delivery, messages between any agents need no command of their own: run the built `plume` against the debug build's CLI socket, as one of its tabs. `PLUME_TAB_ID` picks the sender.
+For a real delivery, messages between any agents need no command of their own: run the built `plume` against the debug build's CLI socket, as one of its tabs. `PLUME_TAB_ID` picks the sender. Without that tab's `PLUME_TAB_SECRET`, the message arrives unverified.
 
 ```
 PLUME_SOCKET=<app support>/run/cli.sock PLUME_TAB_ID=<sender tab id> \

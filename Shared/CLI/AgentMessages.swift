@@ -46,17 +46,32 @@ nonisolated struct AgentMessageReceipt: Codable, Equatable, Sendable {
     var delivery: AgentDeliveryState
     /// Nil unless `delivery` is `held`, or when Plume can't tell why it is.
     var holdReason: AgentHoldReason?
+    /// Whether it waits for the user's own message, because the recipient may
+    /// act without asking them. Not an `AgentHoldReason`, which an older
+    /// `plume` would fail to decode.
+    var needsUser: Bool?
 
     var text: String { text(for: .commandLine) }
 
     func text(for surface: AgentCommandSurface) -> String {
         let recipient = "\"\(name)\" (\(id.uuidString))"
+        if needsUser == true {
+            return "Held for \(recipient), because it may act without asking the user; it reads the message with the next one the user sends it. Don't send it again. \(Self.lostOnQuit)"
+        }
         return switch delivery {
         case .sent: "Sent to \(recipient)."
         case .soon: "Sent to \(recipient); it reads the message within a few seconds."
         case .queued: "Queued for \(recipient); it reads the message when its current turn ends."
-        case .held: "Held for \(recipient)\(because(surface)); it reads the message with its next turn, and this message doesn't start one."
+        case .held: "Held for \(recipient)\(because(surface)); it reads the message \(whenHeldIsRead). \(Self.lostOnQuit)"
         }
+    }
+
+    private static let lostOnQuit = "If Plume quits first, the message is lost."
+
+    private var whenHeldIsRead: String {
+        holdReason == .planAwaitsAnswer
+            ? "with the user's feedback on the plan, or after the turn their answer starts"
+            : "with its next turn, and this message doesn't start one"
     }
 
     /// The recipient a receipt's text names, for a chat that kept only the text.
@@ -90,6 +105,9 @@ nonisolated extension CLIRequest {
         var text: String
         /// Holds the text for the recipient's next turn instead of waking it.
         var quiet: Bool
+        /// The calling tab's `PLUME_TAB_SECRET`. Without it the message still
+        /// goes, marked unverified.
+        var secret: String?
 
         /// What a call that names no agent or carries no text is told.
         static func missing(to: String?, text: String?) -> String? {

@@ -305,6 +305,24 @@ struct AntigravityChildSessionTests {
         #expect(!outcome.isParentDriven)
     }
 
+    @Test func plumesOwnWordsCarryNoPreamble() async {
+        let (session, _) = makeSession()
+        defer { cleanup(session) }
+        var asked = 0
+        let outcomes = Outcomes()
+        session.userMessagePreamble = {
+            asked += 1
+            return nil
+        }
+        session.onTurnFinished = { outcomes.values.append($0) }
+        session.start(workingDirectory: "/tmp/ag-parent")
+        await waitForObservedCondition { session.isReady }
+
+        _ = session.submit(QueuedMessage(parts: [.plume([.text("Continue")])]))
+        await waitForObservedCondition { !outcomes.values.isEmpty }
+        #expect(asked == 0)
+    }
+
     @Test func removingQueuedMessageAndStopReturnUnsentHostMessages() {
         let (session, _) = makeSession()
         var returned: [[HostMessage]] = []

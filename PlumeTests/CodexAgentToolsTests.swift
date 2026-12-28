@@ -134,10 +134,12 @@ struct CodexAgentToolsTests {
         let cody = try agent("Cody", provider: .codex)
         let (ben, dan) = (try agent("Ben", lines: toolLines), try agent("Dan", lines: commandLines))
         defer { forget(cody, ben, dan) }
+        dan.permissionMode = .manual
 
         let sent = tools(cody).run(.message(to: "ben", text: "Schema is final", quiet: false))
         #expect(sent == .success("Sent to \"Ben\" (\(ben.id.uuidString))."))
-        #expect(handler.messageAgent(.init(tabID: cody.id, to: "Dan", text: "Schema is final", quiet: false)).ok)
+        let secret = CLITabSecret.secret(for: cody.id, holder: .tab)
+        #expect(handler.messageAgent(.init(tabID: cody.id, to: "Dan", text: "Schema is final", quiet: false, secret: secret)).ok)
 
         func content(_ lines: Lines) throws -> JSONValue {
             let line = try #require(lines.all.first { $0.contains("Schema is final") })
@@ -595,6 +597,22 @@ struct CodexAgentToolsTests {
             try await start(session, on: server, profile: profile)
         }
         try await body(session, server)
+    }
+
+    /// Its messages wake an agent that never asks only while it never asks either.
+    @Test(arguments: [("on-request", true), ("never", true), ("untrusted", false), ("someone_new", false)])
+    func aFullAccessAgentThatStillAsksIsNotUnrestricted(policy: String, isUnrestricted: Bool) async throws {
+        try await withCody(policy: policy, profile: .codexDangerFullAccess) { session, server in
+            AgentSessionManager.shared.debugHold(session)
+            let cody = try #require(TaskStore.openTab(session.tabID, in: context))
+            cody.permissionModeRaw = AgentPermissionPreset.codexDangerFullAccess.id
+            #expect(session.isWorking)
+            #expect(RecipientAccess.isSurelyUnrestricted(cody) == isUnrestricted)
+            server.turn("completed", "turn")
+            await waitFor { !session.isWorking }
+            #expect(RecipientAccess.isSurelyUnrestricted(cody) == isUnrestricted)
+            #expect(RecipientAccess(of: cody) == .unrestricted)
+        }
     }
 
     @Test(arguments: [CodexCollaborationMode.default, .plan])

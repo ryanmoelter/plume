@@ -38,6 +38,54 @@ struct ChildSessionWakePolicyTests {
         #expect(policy.userWillSend().all == [note(childA, "a")])
     }
 
+    @Test func onlyTheUsersMessageCarriesANoteThatNeedsTheUser() {
+        var policy = ChildSessionWakePolicy()
+        var held = message(childA, "held")
+        held.needsUser = true
+        var outside = ChildSessionWakePolicy.Note(childID: childA, text: "outside", kind: .fromOutside)
+        outside.needsUser = true
+        for note in [held, outside] { #expect(policy.noteArrived(note, wakes: false, idle) == nil) }
+
+        #expect(policy.noteArrived(note(childB, "b"), wakes: true, idle) == [note(childB, "b")])
+        #expect(policy.takeHeldFromOutside(parentIsLimited: true).isEmpty)
+        #expect(policy.plumeWillSend(parentIsLimited: true).all.isEmpty)
+        #expect(policy.userWillSend().all == [held, outside])
+        #expect(policy.isEmpty)
+    }
+
+    @Test func aLimitedSendersNoteComesToNeedTheUserWithItsReadersAccess() {
+        var limited = ChildSessionWakePolicy.Note(childID: childA, text: "limited", kind: .fromOutside)
+        limited.isFromLimitedSender = true
+        let other = ChildSessionWakePolicy.Note(childID: childB, text: "other", kind: .fromOutside)
+        var needsUser = limited
+        needsUser.needsUser = true
+        func waiting() -> ChildSessionWakePolicy {
+            var policy = ChildSessionWakePolicy()
+            for note in [limited, other] { _ = policy.noteArrived(note, wakes: true, .init(parentIsWorking: true)) }
+            return policy
+        }
+
+        var policy = waiting()
+        #expect(policy.parentTurnFinished(interrupted: false, .init()) == [limited, other])
+
+        policy = waiting()
+        #expect(policy.parentTurnFinished(interrupted: false, .init(parentIsLimited: false)) == [other])
+        #expect(policy.messageWakeDeadline == nil)
+        // It stays with the user when its reader is limited again.
+        #expect(policy.childrenChanged(.init()) == nil)
+        #expect(policy.userWillSend().all == [needsUser])
+
+        // Its access is read once a turn of its could go.
+        policy = waiting()
+        #expect(policy.parentTurnFinished(interrupted: false, .init(parentIsWorking: true, parentIsLimited: false)) == nil)
+        #expect(policy.parentTurnFinished(interrupted: false, .init()) == [limited, other])
+
+        policy = ChildSessionWakePolicy()
+        #expect(policy.notesPutBack(.init(waking: [limited]), .init(parentIsLimited: false)) == nil)
+        #expect(policy.plumeWillSend(parentIsLimited: false).all.isEmpty)
+        #expect(policy.held == [needsUser])
+    }
+
     @Test func notesAFailedWakeCouldNotDeliverWaitForTheUser() {
         var policy = ChildSessionWakePolicy()
         let due = policy.noteArrived(note(childA, "a"), wakes: true, idle) ?? []
@@ -187,7 +235,7 @@ struct ChildSessionWakePolicyTests {
         let outside = ChildSessionWakePolicy.Note(childID: nil, text: "alert", kind: .fromOutside, quotaWindows: ["5h"])
         #expect(policy.noteArrived(outside, wakes: true, idle) == nil)
         #expect(policy.isInterrupted)
-        #expect(policy.takeHeldFromOutside().isEmpty)
+        #expect(policy.takeHeldFromOutside(parentIsLimited: true).isEmpty)
 
         policy.parentPutToWork()
         #expect(!policy.isInterrupted)

@@ -262,13 +262,14 @@ enum AgentLauncher {
             return
         }
         let opensChat = session.holdsOpeningMessage
+        let isUserWritten = draft.hasContent || queue(of: session).contains(where: \.parts.areUserWritten)
         var messages: [[UserContentBlock]] = []
         while !session.queuedMessages.isEmpty {
             if let queued = session.removeQueuedMessage(at: 0, .undelivered) { messages.append(queued) }
         }
         let merged = (messages + [draft]).mergedIntoOneTurn
         guard !merged.isEmpty else { return }
-        let message = QueuedMessage(parts: [.user(merged)], opensChat: opensChat)
+        let message = QueuedMessage(parts: [isUserWritten ? .user(merged) : .plume(merged)], opensChat: opensChat)
         let resumed = relaunchHeadless(task: task, tab: tab, returning: merged, preflight: preflight)
         if let codex = resumed as? CodexSession {
             codex.submit(message)

@@ -52,11 +52,14 @@ The code is split three ways:
 
 **`issue` names its target as `tab new` does**: `--task`, else the tab `PLUME_TAB_ID` names, in whatever task holds it when the request arrives, else `PLUME_TASK_ID`. It fails loudly on the same terms. Links belong to agent tabs. From an agent tab, child sessions included, link and unlink act on that tab alone. With `--task`, from a terminal tab, or from `PLUME_TASK_ID`, a link lands on the task's first top-level agent tab, one whose parent is not an agent tab in the same task (`TaskStore.primaryAgentTab`), and lands in the task's own legacy links when there is none. An unlink there demotes the issue on every agent tab where it is working, children included, and touches no other agent tab; when no tab has it working, the unlink lands on the first top-level agent tab. The app validates the issue with `LinearIdentifier.normalize`, so a pasted issue URL works and anything else fails with exit 1. Linking clears an earlier unlink, and a team the Linear catalog hasn't seen triggers a catalog refresh so the issue can resolve. It is a command rather than a Plume-served MCP tool because every tab, terminal, headless Claude and Codex alike, already carries the tool and the IDs that name its task.
 
-**`agent message` is from the tab `PLUME_TAB_ID` names**, and fails loudly. The recipient is a tab ID or a whole name in any case, never a prefix. It exits 1 when no agent has the name, when several do (it lists their IDs), when the recipient is the caller, runs in a terminal or has no conversation to resume, and when the caller is not an open agent tab. A Plume subagent has its parent's `PLUME_TAB_ID`, so its message is from its parent. The delivery it prints is one of these:
+**`agent message` is from the tab `PLUME_TAB_ID` names**, and fails loudly. The recipient is a tab ID or a whole name in any case, never a prefix. It exits 1 when no agent has the name, when several do (it lists their IDs), when the recipient is the caller, runs in a terminal or has no conversation to resume, and when the caller is not an open agent tab. A Plume subagent has its parent's `PLUME_TAB_ID`, so its message is from its parent. The tool also sends `PLUME_TAB_SECRET`, which proves the tab ([The tab secret](#the-tab-secret)). The delivery it prints is one of these:
 
 - **Sent**: the recipient was idle and starts a turn on it. While that agent's own child sessions work, the message goes in within a few seconds.
 - **Queued**: the recipient is working and reads it when its turn ends.
-- **Held**: it goes in front of the recipient's next turn, and nothing starts that turn. The receipt says why: `--quiet`, an agent the user stopped, or a Codex agent whose plan waits for the user's answer. It gives no reason when Plume should have woken the agent and could not.
+- **Held**: it goes in front of the recipient's next turn, and nothing starts that turn. The receipt says why: `--quiet`, an agent the user stopped, or a Codex agent whose plan waits for the user's answer. It gives no reason when Plume should have woken the agent and could not. A message held for a plan goes with the user's feedback on it, or after the turn their answer starts. A `--quiet` one never starts a turn, so its receipt gives `--quiet` as the reason while a plan waits too. A plan answered without feedback leaves it waiting, and so does a Codex question answered by picking options.
+- **Held for the user**: the recipient may act without asking the user, and the sender may not, so only the user's own next message to it carries the text. `docs/child-sessions.md` (Agents with more access) has the rule.
+
+A held message lives only in memory, so it is lost if Plume quits first. The receipt says so.
 
 An argument that starts with a dash and contains a space is text, so a message may be a list. `--` ends the options. `docs/child-sessions.md` covers when a message arrives, what the receiving agent and the user see, and the notice the sender gets if the user removes the message unread.
 
@@ -125,6 +128,7 @@ The app exports these into every tab's process, terminal and agent alike, and in
 | `PLUME_SOCKET` | The socket this app serves (`CLIServer.shared.socketPath`), so a debug or worktree build's tabs reach that build. Omitted when the server failed to start. |
 | `PLUME_CLI` | The path of this app's bundled tool (`Contents/Helpers/plume`). Omitted when the bundle doesn't carry it. |
 | `PLUME_TAB_ID` | The tab's UUID |
+| `PLUME_TAB_SECRET` | Proves that a request comes from the tab `PLUME_TAB_ID` names. See [The tab secret](#the-tab-secret). |
 | `PLUME_TASK_ID` | The task's UUID |
 | `PLUME_SUBAGENT` | `1` for a subagent Plume started, whose `PLUME_TAB_ID` names the tab hosting it. Absent everywhere else. |
 | `CODEX_SANDBOX` | Set by Codex, not Plume, on each command it runs in its sandbox. A blocked `agent` or `quota watch` command reads it to name the Codex tool instead. |
@@ -139,6 +143,14 @@ A Claude Code terminal tab already carried `PLUME_TAB_ID` and `PLUME_TASK_ID` fo
 At launch the app unsets any of these it inherited, along with `PLUME_EVENTS_DIR` (`LoginShellCommand.dropInheritedInstanceKeys`), so no child inherits them. A debug Plume launched from another Plume's tab would otherwise hand its own children that Plume's socket and IDs.
 
 Outside any Plume tab, `PLUME_SOCKET` is unset and the tool uses the installed app's socket, `~/Library/Application Support/Plume/run/cli.sock`. With `PLUME_TAB_ID` or `PLUME_TASK_ID` set but no `PLUME_SOCKET`, the tab's app serves no socket, and the installed app's may belong to a different Plume. The tool then reaches no app: `notify` goes straight to OSC 777, and `tab new` fails.
+
+### The tab secret
+
+A tab ID is no proof of who calls, because `plume agent list` prints every one. `PLUME_TAB_SECRET` is an HMAC of the tab's ID under a key the app makes at launch and keeps only in memory (`CLITabSecret`). A subagent gets a different secret from the tab hosting it. Only `agent.message` checks it. Never print or log it.
+
+Without a valid secret the message is still delivered, as **unverified**, and an agent that may act without asking the user gets it only with the user's next message. It never reads as the recipient's parent or child, its text says Plume could not verify the sender, the chat adds "(unverified)" to the name and doesn't link it, and the agent it names isn't told if the user removes it. Refusing would break callers that are honest: an older `plume` on the user's `PATH`, a `tmux` server that outlived a relaunch of Plume, or a tool that strips the environment.
+
+The secret stops an agent from passing as another by naming its tab ID. **It is not a boundary between processes of the same user.** Such a process can read another's environment, and anything a tab starts inherits that tab's secret. An agent that prints its environment also leaves the secret where its CLI records the conversation, and it works there until Plume quits: the transcript for Claude Code, and `thread_history_1.sqlite` as well for Codex.
 
 ## Socket
 
@@ -209,7 +221,7 @@ Requests name a `command` and carry its `params`:
 
 `issue.link` and `issue.unlink` name their target as `tab.new` does and answer `{"ok":true,"taskID":"<uuid>","tabID":"<uuid>","issue":"PLUME-287"}`, with the identifier uppercased. `tabID` is the tab the link landed on, and is absent from an unlink that reached the whole task. `issue` is an identifier or a Linear issue URL; anything else fails.
 
-`agent.list` answers with `agents`, each an `AgentListing`: `id`, `name`, `provider`, `task`, `taskID`, `status`, `statusLabel`, `isCaller`, `canReceive`, and `reason` when it can't. `tabID` is optional and marks the caller. `agent.message` answers with `agentReceipt`, `{"id":"<uuid>","name":"Fix login","delivery":"sent"}`, where `delivery` is `sent`, `soon`, `queued` or `held`.
+`agent.list` answers with `agents`, each an `AgentListing`: `id`, `name`, `provider`, `task`, `taskID`, `status`, `statusLabel`, `isCaller`, `canReceive`, and `reason` when it can't. `tabID` is optional and marks the caller. `agent.message` answers with `agentReceipt`, `{"id":"<uuid>","name":"Fix login","delivery":"sent"}`, where `delivery` is `sent`, `soon`, `queued` or `held`. A message held for the user has `delivery` `held` and `"needsUser":true`. Its optional `secret` is the caller's `PLUME_TAB_SECRET`.
 
 `settings.open` brings Plume forward and shows the Settings window, on `section` when given. `section` is optional and names a `SettingsPane`, such as `projects`; an unknown one fails. Both commands need an open main window, and `wt` falls back on any refusal as it does for an unreachable app. Responses carry `ok`, plus `error` on failure and whatever the command returns:
 

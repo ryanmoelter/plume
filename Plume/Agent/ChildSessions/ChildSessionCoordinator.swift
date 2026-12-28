@@ -101,6 +101,10 @@ final class ChildSessionCoordinator {
         session.userMessagePreamble = { [weak self] in
             self?.takePreamble(forParent: tabID)
         }
+        session.recoveryPreamble = { [weak self, weak tab] in
+            guard let self, let tab else { return nil }
+            return self.takeRecoveryPreamble(for: tab)
+        }
         session.onHostMessagesReturned = { [weak self, weak tab] messages, reason in
             guard let self, let tab, tab.isSessionOpen else { return }
             self.hostMessagesReturned(messages, by: tab, reason)
@@ -132,6 +136,7 @@ final class ChildSessionCoordinator {
         }
         session.agentTools = CodexAgentTools(tab: tab)
         session.userMessagePreamble = { [weak self] in self?.takePreamble(forParent: tabID) }
+        session.onAnsweredWithoutTyping = { [weak self] in self?.policies[tabID]?.parentPutToWork() }
         session.onHostMessagesWritten = { [weak self, weak tab] messages in
             guard let self, let tab else { return }
             self.recordReplies(in: messages, sent: true, toParent: tab)
@@ -1070,7 +1075,7 @@ final class ChildSessionCoordinator {
         }
         return .init(
             parentIsWorking: HostMessageDelivery.isWorking(parent), childIsWorking: !working.isEmpty,
-            parentAwaitsPlanAnswer: awaitsPlanAnswer(parent), now: now
+            parentAwaitsPlanAnswer: awaitsPlanAnswer(parent), parentIsLimited: RecipientAccess(of: parent) == .limited, now: now
         )
     }
 
@@ -1113,7 +1118,7 @@ final class ChildSessionCoordinator {
     ) -> Bool {
         let wasInterrupted = policies[child.id]?.isInterrupted == true
         policies[child.id]?.parentPutToWork()
-        let waiting = policies[child.id]?.takeHeldFromOutside() ?? []
+        let waiting = policies[child.id]?.takeHeldFromOutside(parentIsLimited: RecipientAccess(of: child) == .limited) ?? []
         let carried = waiting.isEmpty ? nil : HostMessage(notes: waiting)
         let message = HostMessage(display: [.text(display)], wire: [.text(text)], origin: origin)
         if HostMessageDelivery.submit([carried, message].compactMap(\.self), to: child, in: task) {
@@ -1132,8 +1137,9 @@ final class ChildSessionCoordinator {
 
     /// Notes the user took off the parent's queue are held for its next
     /// turn, whoever starts it. Notes that rode a message the user withdrew
-    /// go back as they were, so a waking one still wakes the parent. A
-    /// parent's message goes back to the parent as a held note that gives
+    /// go back as they were, so a waking one still wakes the parent. Those
+    /// Claude Code never took are held, since a wake could relaunch a CLI
+    /// that is still exiting. A parent's message goes back to the parent as a held note that gives
     /// `reason`.
     private func hostMessagesReturned(_ messages: [HostMessage], by tab: TaskTab, _ reason: HostMessageReturn) {
         guard tabRemovingForUser != tab.id else { return hostMessagesDiscarded(messages, by: tab) }
@@ -1142,6 +1148,8 @@ final class ChildSessionCoordinator {
             switch message.origin {
             case .notes(let notes), .outsideNotes(let notes, _):
                 hold(notes, for: tab)
+            case .preamble(let taken) where reason == .undelivered && tab.provider == .claudeCode:
+                hold(taken.all, for: tab)
             case .preamble(let taken):
                 putBack(taken, for: tab)
             case .fromParent(let text):
@@ -1255,10 +1263,14 @@ final class ChildSessionCoordinator {
     }
 
     private func takePreamble(forParent tabID: UUID) -> HostMessage? {
-        guard var policy = policies[tabID] else { return nil }
-        let taken = policy.userWillSend()
-        policies[tabID] = policy
-        guard !taken.all.isEmpty else { return nil }
+        guard let taken = policies[tabID]?.userWillSend(), !taken.all.isEmpty else { return nil }
+        return HostMessage(preamble: taken)
+    }
+
+    private func takeRecoveryPreamble(for tab: TaskTab) -> HostMessage? {
+        guard let taken = policies[tab.id]?.plumeWillSend(parentIsLimited: RecipientAccess(of: tab) == .limited),
+              !taken.all.isEmpty
+        else { return nil }
         return HostMessage(preamble: taken)
     }
 

@@ -39,6 +39,7 @@ struct AgentCommandLineTests {
         (CLIRequest.listAgents(.init(tabID: UUID())), "agent.list"),
         (.listAgents(.init()), "agent.list"),
         (.messageAgent(.init(tabID: UUID(), to: "Ben", text: "Line one\nLine two", quiet: true)), "agent.message"),
+        (.messageAgent(.init(tabID: UUID(), to: "Ben", text: "Hi", quiet: false, secret: "c2VjcmV0")), "agent.message"),
     ])
     func requestsRoundTrip(_ request: CLIRequest, name: String) throws {
         let line = try CLILineCodec.encode(request)
@@ -91,10 +92,30 @@ struct AgentCommandLineTests {
             AgentMessageReceipt(id: id, name: "Ben", delivery: .held, holdReason: reason).text
         }
         let start = "Held for \"Ben\" (\(id.uuidString))"
-        let end = "; it reads the message with its next turn, and this message doesn't start one."
+        let lost = " If Plume quits first, the message is lost."
+        let end = "; it reads the message with its next turn, and this message doesn't start one.\(lost)"
+        let afterPlan = "; it reads the message with the user's feedback on the plan, or after the turn their answer starts.\(lost)"
         #expect(text(.stoppedByUser) == "\(start), because the user stopped it\(end)")
-        #expect(text(.planAwaitsAnswer) == "\(start), because its plan waits for the user's answer\(end)")
+        #expect(text(.planAwaitsAnswer) == "\(start), because its plan waits for the user's answer\(afterPlan)")
         #expect(text(.quiet) == "\(start), because you sent it with --quiet\(end)")
         #expect(text(nil) == start + end)
+    }
+
+    @Test func aReceiptThatNeedsTheUserSaysSoAndStillNamesItsRecipient() throws {
+        let receipt = AgentMessageReceipt(id: UUID(), name: "Ben", delivery: .held, needsUser: true)
+        #expect(receipt.text.contains("because it may act without asking the user"))
+        #expect(receipt.text.hasSuffix("If Plume quits first, the message is lost."))
+        #expect(AgentMessageReceipt.recipient(in: receipt.text)?.id == receipt.id)
+    }
+
+    /// What a `plume` from before `needsUser` decodes.
+    @Test func anOlderToolStillReadsTheReceipt() throws {
+        struct OldReceipt: Decodable {
+            var delivery: AgentDeliveryState
+            var holdReason: AgentHoldReason?
+        }
+        let data = try JSONEncoder().encode(AgentMessageReceipt(id: UUID(), name: "Ben", delivery: .held, needsUser: true))
+        let old = try JSONDecoder().decode(OldReceipt.self, from: data)
+        #expect(old.delivery == .held && old.holdReason == nil)
     }
 }

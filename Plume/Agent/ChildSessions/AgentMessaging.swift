@@ -86,7 +86,18 @@ struct AgentMessaging {
         }
     }
 
-    func send(_ request: CLIRequest.MessageAgent) -> Result<AgentMessageReceipt, Refusal> {
+    /// What Plume knows of who asks to send.
+    nonisolated enum Caller: Equatable {
+        /// `CLIRequest.MessageAgent.tabID` is only a claim.
+        case unverified
+        case agent
+        /// One that `CLIRequest.MessageAgent.tabID`'s agent started.
+        case subagent
+        /// A Codex tool call, which `CodexAgentTools.decide` let through.
+        case codexTool
+    }
+
+    func send(_ request: CLIRequest.MessageAgent, by caller: Caller) -> Result<AgentMessageReceipt, Refusal> {
         let agents = agents().map(\.tab)
         guard let sender = agents.first(where: { $0.id == request.tabID }) else { return .failure(.noCallingAgent) }
         let recipient: TaskTab
@@ -100,15 +111,36 @@ struct AgentMessaging {
 
         // The policy forgets an interrupt when Plume quits; the status does not.
         let isInterrupted = StatusEngine.shared.ownStatus(forTab: recipient.id) == .interrupted
-        let delivery = coordinator.deliver(
-            Self.note(request.text, from: sender, to: recipient, isQuiet: request.quiet),
-            to: recipient, wakes: !request.quiet && !isInterrupted
-        )
-        let isHeld = delivery == .heldForUser
+        let isRecipientLimited = RecipientAccess(of: recipient) == .limited
+        let isSenderLimited = isLimited(sender, as: caller)
+        // The user, or the sender's own access, already let a Codex tool's
+        // message through to the access the recipient has now.
+        let needsUser = !isRecipientLimited && isSenderLimited && caller != .codexTool
+        var note = Self.note(request.text, from: sender, to: recipient, isQuiet: request.quiet, isVerified: caller != .unverified)
+        note.needsUser = needsUser
+        note.isFromLimitedSender = isSenderLimited && (isRecipientLimited || needsUser)
+        let delivery = coordinator.deliver(note, to: recipient, wakes: !request.quiet && !isInterrupted && !needsUser)
+        let isHeld = delivery == .heldForUser && !needsUser
         return .success(AgentMessageReceipt(
             id: recipient.id, name: name, delivery: .init(delivery),
-            holdReason: isHeld ? holdReason(for: recipient, isInterrupted: isInterrupted, isQuiet: request.quiet) : nil
+            holdReason: isHeld ? holdReason(for: recipient, isInterrupted: isInterrupted, isQuiet: request.quiet) : nil,
+            needsUser: needsUser ? true : nil
         ))
+    }
+
+    /// Whether the sender might have to ask the user for something. Only its
+    /// messages to an agent that isn't limited wait for the user, so one in
+    /// Manual still wakes one in Auto or Accept Edits.
+    private func isLimited(_ sender: TaskTab, as caller: Caller) -> Bool {
+        // Neither the secret nor the tool call says which subagent it is.
+        let subagents = PlumeSubagentStore.shared.children(of: sender.id)
+        let areSubagentsUnrestricted = subagents.allSatisfy(RecipientAccess.isSurelyUnrestricted)
+        return switch caller {
+        case .unverified: true
+        case .agent: !RecipientAccess.isSurelyUnrestricted(sender)
+        case .subagent: subagents.isEmpty || !areSubagentsUnrestricted
+        case .codexTool: !RecipientAccess.isSurelyUnrestricted(sender) || !areSubagentsUnrestricted
+        }
     }
 
     func recipient(_ reference: String) -> Result<TaskTab, Refusal> {
@@ -116,10 +148,12 @@ struct AgentMessaging {
     }
 
     static func note(
-        _ text: String, from sender: TaskTab, to recipient: TaskTab, isQuiet: Bool
+        _ text: String, from sender: TaskTab, to recipient: TaskTab, isQuiet: Bool, isVerified: Bool = true
     ) -> ChildSessionWakePolicy.Note {
-        let isChild = sender.parentTabID == recipient.id
-        let relation: ChildSessionFormats.SenderRelation = if recipient.parentTabID == sender.id {
+        let isChild = isVerified && sender.parentTabID == recipient.id
+        let relation: ChildSessionFormats.SenderRelation = if !isVerified {
+            .unverified
+        } else if recipient.parentTabID == sender.id {
             .parent
         } else {
             isChild ? .child : .unrelated
@@ -136,16 +170,18 @@ struct AgentMessaging {
             text: text
         )
         return .init(
-            childID: sender.id, text: note, kind: isChild ? .message : .fromOutside, waitingID: UUID(), isQuiet: isQuiet
+            childID: isVerified ? sender.id : nil, text: note, kind: isChild ? .message : .fromOutside, waitingID: UUID(), isQuiet: isQuiet
         )
     }
 
-    /// What the sender can't see comes before the `--quiet` it chose. Nil when
-    /// the message should have woken the recipient and Plume couldn't reach it.
+    /// An interrupt comes before the `--quiet` the sender chose, which it
+    /// can't see. A plan comes after, because its answer lets go only of a
+    /// message that wakes. Nil when the message should have woken the
+    /// recipient and Plume couldn't reach it.
     private func holdReason(for recipient: TaskTab, isInterrupted: Bool, isQuiet: Bool) -> AgentHoldReason? {
         if isInterrupted || coordinator.isInterrupted(recipient) { return .stoppedByUser }
-        if coordinator.awaitsPlanAnswer(recipient) { return .planAwaitsAnswer }
-        return isQuiet ? .quiet : nil
+        if isQuiet { return .quiet }
+        return coordinator.awaitsPlanAnswer(recipient) ? .planAwaitsAnswer : nil
     }
 
     /// An ID, else a whole name in any case. Never a prefix, so a message
@@ -198,7 +234,16 @@ extension CLICommandHandler {
 
     func messageAgent(_ params: CLIRequest.MessageAgent, surface: AgentCommandSurface = .commandLine) -> CLIResponse {
         guard let messaging = agentMessaging else { return .failure(AgentMessaging.Refusal.noOpenWindow.message) }
-        switch messaging.send(params) {
+        let caller: AgentMessaging.Caller = switch surface {
+        case .codexTool: .codexTool
+        case .commandLine:
+            switch CLITabSecret.holder(of: params.secret, for: params.tabID) {
+            case .tab: .agent
+            case .subagent: .subagent
+            case nil: .unverified
+            }
+        }
+        switch messaging.send(params, by: caller) {
         case .success(let receipt):
             var response = CLIResponse.success
             response.agentReceipt = receipt
