@@ -461,6 +461,14 @@ struct VMManagerTests {
         #expect(manager.hasVMFromBefore)
     }
 
+    @Test func aGuestThatWouldNotStopIsAVMFromBefore() async throws {
+        try await stopFailsAfterRelease()
+        try #require(state(1) == .failed)
+        try #require(manager.slot(1)?.stillRunning == true)
+        #expect(manager.slots.allSatisfy { $0.lease == nil })
+        #expect(manager.hasVMFromBefore)
+    }
+
     @Test func aDifferentWorktreeIsRefused() async throws {
         _ = try await manager.claim(owner: .label("a"), worktree: "/wt/one", branch: nil)
         await #expect(throws: VMManager.Failure.worktreeMismatch(key: "vm:1", held: "/wt/one", wanted: "/wt/two")) {

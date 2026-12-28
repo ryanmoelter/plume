@@ -421,7 +421,10 @@ struct DeviceFoldTests {
     @Test func anUnofferedPostureIsIgnored() async {
         let connection = FoldableConnection(postures: [.closed, .open], posture: .open)
         let session = await connectedSession(to: connection)
+        await waitUntil { session.posture == .open }
         session.setPosture(.halfOpen)
+        // An offered posture shows here at once.
+        #expect(session.posture == .open)
         #expect(connection.setPostures.isEmpty)
     }
 
