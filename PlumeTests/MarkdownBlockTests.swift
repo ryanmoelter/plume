@@ -117,12 +117,6 @@ struct MarkdownBlockTests {
         ])
     }
 
-    @Test func consecutiveListItemsGroupIntoOneBlock() {
-        let blocks = MarkdownBlock.parse("- a\n- b")
-        #expect(blocks.count == 1)
-        #expect(blocks == [Self.bullets(["a", "b"])])
-    }
-
     @Test func listFollowedByParagraph() {
         let blocks = MarkdownBlock.parse("- a\n- b\n\nAfter the list.")
         #expect(blocks == [

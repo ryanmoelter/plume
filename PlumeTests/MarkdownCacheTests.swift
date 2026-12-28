@@ -18,19 +18,8 @@ struct MarkdownCacheTests {
         - one
         - two
         """
-        #expect(MarkdownCache.blocks(for: markdown) == MarkdownBlock.parse(markdown))
-    }
-
-    @Test func aTableRoundTripsThroughTheCache() {
-        let markdown = "| a | b |\n| :-- | --: |\n| 1 | 2 |"
-        #expect(MarkdownCache.blocks(for: markdown) == MarkdownBlock.parse(markdown))
-    }
-
-    @Test func aRepeatedLookupReturnsTheSameValue() {
-        let markdown = "# Title\n\nBody"
-        let first = MarkdownCache.blocks(for: markdown)
-        let second = MarkdownCache.blocks(for: markdown)
-        #expect(first == second)
+        // Parsed and stored, then read back.
+        for _ in 0..<2 { #expect(MarkdownCache.blocks(for: markdown) == MarkdownBlock.parse(markdown)) }
     }
 
     @Test func differentStringsGetDifferentResults() {

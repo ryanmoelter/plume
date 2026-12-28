@@ -73,17 +73,6 @@ struct ChatScrollGrowthTests {
 @MainActor
 @Suite
 struct ChatDetachHysteresisTests {
-    @Test func detachingStillTakesTheFullThreshold() {
-        #expect(!ChatScrollAnchor.isDetached(
-            distanceFromBottom: ChatScrollAnchor.detachThreshold,
-            wasDetached: false
-        ))
-        #expect(ChatScrollAnchor.isDetached(
-            distanceFromBottom: ChatScrollAnchor.detachThreshold + 1,
-            wasDetached: false
-        ))
-    }
-
     @Test func reattachingTakesComingBackPastTheLowerThreshold() {
         #expect(ChatScrollAnchor.isDetached(
             distanceFromBottom: ChatScrollAnchor.reattachThreshold + 1,

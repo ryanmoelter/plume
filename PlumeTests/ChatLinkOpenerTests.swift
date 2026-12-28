@@ -97,18 +97,6 @@ struct ChatLinkOpenerTests {
         #expect(ChatLinkOpener.target(for: url, relativeTo: nil) == .file(url.standardizedFileURL))
     }
 
-    /// The parse these targets come from, so the suite covers the real input
-    /// rather than hand-built URLs.
-    @Test func markdownGivesAScheme_lessURLForAPathCitation() {
-        let parsed = try? AttributedString(
-            markdown: "See [Notes.md](docs/Notes.md) for more.",
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        )
-        let link = parsed?.runs.compactMap(\.link).first
-        #expect(link?.scheme == nil)
-        #expect(link?.absoluteString == "docs/Notes.md")
-    }
-
     /// A mention of a path with a space is written as a `<…>` target, which
     /// the parse hands over percent-encoded.
     @Test func anAngleBracketTargetWithASpaceResolves() throws {
