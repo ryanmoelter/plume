@@ -293,6 +293,8 @@ final class CodexSession: AgentSession, SideQuestionSession {
     @ObservationIgnored var childSessionTools: CodexChildSessionTools?
     @ObservationIgnored var agentTools: CodexAgentTools?
     @ObservationIgnored var userMessagePreamble: (() -> HostMessage?)?
+    /// Told in its place for a plan or question the user answered with a click alone.
+    @ObservationIgnored var onAnsweredWithoutTyping: (() -> Void)?
     @ObservationIgnored private var runningChildTools: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var childToolApprovals: [String: PlumeToolRun] = [:]
     @ObservationIgnored private var pendingOffers: Set<String> = []
@@ -327,6 +329,13 @@ final class CodexSession: AgentSession, SideQuestionSession {
     /// The selected profile and the running turn's. Nil stands for one Plume doesn't know.
     var permissionProfilesInUse: [String?] {
         [selectedPermissionProfile] + (isWorking ? [runningSettings(forTurn: currentTurnID)?.profile] : [])
+    }
+
+    /// Whether the running and the selected settings both let this agent
+    /// message one with any access, without a card.
+    var messagesAnyAgentUnasked: Bool {
+        let running = isWorking ? runningSettings(forTurn: currentTurnID) : selectedSettings
+        return !hasExited && CodexAgentTools.messageGate(running: running, selected: selectedSettings) == .allow
     }
 
     /// A Plume tool call that waits for the user, or is about to run.
@@ -908,7 +917,10 @@ final class CodexSession: AgentSession, SideQuestionSession {
             guard let threadID = sessionID else { return }
             answeringAsyncQuestionIDs.insert(request.id)
             queuePaused = false
-            send(QueuedMessage(parts: [.user(blocks)]), threadID: threadID, answering: request)
+            send(
+                QueuedMessage(parts: [request.isTyped(answers) ? .user(blocks) : .plume(blocks)]),
+                threadID: threadID, answering: request
+            )
         }
     }
 
@@ -1024,8 +1036,10 @@ final class CodexSession: AgentSession, SideQuestionSession {
             return
         }
         var turn = OutgoingTurn(parts: parts, opensChat: message.opensChat)
-        if turn.userBlocks != nil, let preamble = userMessagePreamble?() {
-            turn.preamble = [preamble]
+        if parts.areUserWritten {
+            turn.preamble = [userMessagePreamble?()].compactMap(\.self)
+        } else if turn.userBlocks != nil {
+            onAnsweredWithoutTyping?()
         }
         let sent = turn.userBlocks == nil ? nil : recordingSent(turn.display, turnID: nil)
         if let sent { sentMessages.append(sent) }
@@ -1402,9 +1416,9 @@ final class CodexSession: AgentSession, SideQuestionSession {
         collaborationMode = .default
         planProposal = nil
         let feedback = feedback.trimmingCharacters(in: .whitespacesAndNewlines)
-        submit(text: feedback.isEmpty
-            ? "Implement the proposed plan."
-            : "Implement the proposed plan with this feedback:\n\n\(feedback)")
+        answerPlan(feedback.isEmpty
+            ? .plume([.text("Implement the proposed plan.")])
+            : .user([.text("Implement the proposed plan with this feedback:\n\n\(feedback)")]))
         return true
     }
 
@@ -1414,10 +1428,15 @@ final class CodexSession: AgentSession, SideQuestionSession {
         collaborationMode = .plan
         planProposal = nil
         let feedback = feedback.trimmingCharacters(in: .whitespacesAndNewlines)
-        submit(text: feedback.isEmpty
-            ? "Revise the proposed plan and present a new proposal."
-            : "Revise the proposed plan with this feedback:\n\n\(feedback)")
+        answerPlan(feedback.isEmpty
+            ? .plume([.text("Revise the proposed plan and present a new proposal.")])
+            : .user([.text("Revise the proposed plan with this feedback:\n\n\(feedback)")]))
         return true
+    }
+
+    private func answerPlan(_ answer: QueuedMessage.Part) {
+        hasUserSubmitted = true
+        submit(QueuedMessage(parts: [answer]))
     }
 
     func answer(_ permission: PendingPermission, answers: [String: String]) {

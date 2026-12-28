@@ -965,6 +965,12 @@ struct CodexSessionTests {
             }
         }
 
+        func addSender() throws -> (TaskTab, AgentMessaging) {
+            let task = TaskStore.createTask(in: context, title: "Sender", siblings: [])
+            try context.save()
+            return (try #require(task.tabs.first), AgentMessaging(context: context, coordinator: coordinator))
+        }
+
         func forget() {
             _ = AgentSessionManager.shared.detachSession(for: tab.id)
             coordinator.tabForgotten(tab.id)
@@ -1328,11 +1334,137 @@ struct CodexSessionTests {
         #expect(!agent.session.isWorking)
         #expect(agent.session.planProposal != nil)
 
-        try await waitUntil { agent.session.implementPlan() }
+        try await waitUntil { agent.session.implementPlan(feedback: "Keep the old API") }
         try await waitUntil { requests("turn/start", agent).count == 2 }
         let answer = try #require(requests("turn/start", agent).last)
-        #expect(answer.contains("quota_alert") && answer.contains("Implement the proposed plan."))
+        #expect(answer.contains("quota_alert") && answer.contains("Keep the old API"))
         #expect(agent.session.planProposal == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func aReceiptPromisesATurnAfterThePlanOnlyToAMessageThatWakes(isQuiet: Bool) async throws {
+        let agent = try NotedAgent()
+        defer { agent.forget() }
+        _ = try await startedTurn(agent.session, client: agent.client, sent: agent.sent)
+        agent.session.setPermissionProfile(.codexWorkspace)
+        try agent.receive("item/completed", Self.plan)
+        agent.finishTurn()
+        let (sender, messaging) = try agent.addSender()
+
+        let receipt = try messaging.send(
+            .init(tabID: sender.id, to: agent.tab.id.uuidString, text: "Schema is final", quiet: isQuiet), by: .agent
+        ).get()
+        #expect(receipt.delivery == .held && receipt.needsUser == nil)
+        #expect(receipt.holdReason == (isQuiet ? .quiet : .planAwaitsAnswer))
+    }
+
+    @Test(arguments: [true, false], ["", "Keep the old API"])
+    func onlyTypedFeedbackOnAPlanCarriesHeldNotes(approves: Bool, feedback: String) async throws {
+        let agent = try NotedAgent()
+        defer { agent.forget() }
+        _ = try await startedTurn(agent.session, client: agent.client, sent: agent.sent)
+        try agent.receive("item/completed", Self.plan)
+        agent.finishTurn()
+        #expect(agent.coordinator.deliver(Self.alertNote, to: agent.tab, wakes: false) == .heldForUser)
+
+        try await waitUntil {
+            approves ? agent.session.implementPlan(feedback: feedback) : agent.session.requestPlanChanges(feedback)
+        }
+        try await waitUntil { requests("turn/start", agent).count == 2 }
+        #expect(requests("turn/start", agent).last?.contains("quota_alert") == !feedback.isEmpty)
+        #expect((agent.session.userMessagePreamble?() != nil) == feedback.isEmpty)
+    }
+
+    @Test(arguments: ["Blue", "Teal"])
+    func onlyATypedAnswerToAQuestionCarriesHeldNotes(answer: String) async throws {
+        let agent = try NotedAgent()
+        defer { agent.forget() }
+        _ = try await startedTurn(agent.session, client: agent.client, sent: agent.sent)
+        try agent.receive("item/completed", [
+            "id": .string("question"), "type": .string("agentMessage"), "text": .string("Which color?"),
+            "questions": .array([.object(["title": .string("Which color?"), "options": .array([.string("Blue"), .string("Green")])])])
+        ])
+        agent.finishTurn()
+        #expect(agent.coordinator.deliver(Self.alertNote, to: agent.tab, wakes: false) == .heldForUser)
+
+        let question = try #require(agent.session.asyncQuestions.first)
+        try await waitUntil { agent.session.canAnswerAsyncQuestion(question) }
+        agent.session.answerAsyncQuestion(question, answers: [question.questions[0].id: answer])
+        try await waitUntil { requests("turn/start", agent).count == 2 }
+        let isTyped = answer == "Teal"
+        #expect(requests("turn/start", agent).last?.contains(answer) == true)
+        #expect(requests("turn/start", agent).last?.contains("quota_alert") == isTyped)
+        #expect((agent.session.userMessagePreamble?() != nil) == !isTyped)
+    }
+
+    @Test func pickingAnOptionEndsAnInterrupt() async throws {
+        let agent = try NotedAgent()
+        defer { agent.forget() }
+        _ = try await startedTurn(agent.session, client: agent.client, sent: agent.sent)
+        try agent.receive("item/completed", [
+            "id": .string("question"), "type": .string("agentMessage"), "text": .string("Which color?"),
+            "questions": .array([.object(["title": .string("Which color?"), "options": .array([.string("Blue")])])])
+        ])
+        agent.session.setPermissionProfile(.codexWorkspace)
+        agent.session.submit(text: "Carry on")
+        agent.finishTurn()
+        try await waitUntil { requests("turn/start", agent).count == 2 }
+        // The access is known once Plume has read the answer.
+        try answerTurnStart(agent, id: "turn-2")
+        agent.startTurn("turn-2")
+        // An interrupted turn takes its own questions with it, not older ones.
+        let question = try #require(agent.session.asyncQuestions.first)
+        try await waitUntil { RecipientAccess(of: agent.tab) == .limited }
+        agent.finishTurn("interrupted", id: "turn-2")
+        #expect(agent.coordinator.deliver(Self.alertNote, to: agent.tab, wakes: true) == .heldForUser)
+
+        try await waitUntil { agent.session.canAnswerAsyncQuestion(question) }
+        agent.session.answerAsyncQuestion(question, answers: [question.questions[0].id: "Blue"])
+        try await waitUntil { requests("turn/start", agent).count == 3 }
+        let pick = try #require(requests("turn/start", agent).last)
+        #expect(pick.contains("Blue") && !pick.contains("quota_alert"))
+        try answerTurnStart(agent, id: "turn-3")
+        agent.startTurn("turn-3")
+        try await waitUntil { RecipientAccess(of: agent.tab) == .limited }
+
+        agent.finishTurn(id: "turn-3")
+        try #require(agent.session.isWorking)
+        try await waitUntil { requests("turn/start", agent).count == 4 }
+        #expect(requests("turn/start", agent).last?.contains("quota_alert") == true)
+    }
+
+    /// Plume can't tell the access of an agent whose `turn/start` Codex
+    /// hasn't answered.
+    @Test func aQueuedParentsMessageDoesNotHoldALimitedAgentsNotes() async throws {
+        let agent = try NotedAgent()
+        defer { agent.forget() }
+        _ = try await startedTurn(agent.session, client: agent.client, sent: agent.sent)
+        agent.session.setPermissionProfile(.codexWorkspace)
+        agent.session.submit(text: "Carry on")
+        agent.finishTurn()
+        try await waitUntil { requests("turn/start", agent).count == 2 }
+        try answerTurnStart(agent, id: "turn-2")
+        agent.startTurn("turn-2")
+        try await waitUntil { RecipientAccess(of: agent.tab) == .limited }
+        agent.session.submit(QueuedMessage(parts: [.host(HostMessage(
+            display: [.text("Rebase first")], wire: [.text("Rebase first")], origin: .fromParent(text: "Rebase first")
+        ))]))
+        var note = ChildSessionWakePolicy.Note(childID: nil, text: "Schema is final", kind: .fromOutside)
+        note.isFromLimitedSender = true
+        #expect(agent.coordinator.deliver(note, to: agent.tab, wakes: true) == .queued)
+
+        agent.finishTurn(id: "turn-2")
+        #expect(RecipientAccess(of: agent.tab) == .unknown)
+        try await waitUntil { requests("turn/start", agent).count == 3 }
+        #expect(requests("turn/start", agent).last?.contains("Rebase first") == true)
+        try answerTurnStart(agent, id: "turn-3")
+        agent.startTurn("turn-3")
+        try await waitUntil { RecipientAccess(of: agent.tab) == .limited }
+
+        agent.finishTurn(id: "turn-3")
+        try #require(agent.session.isWorking)
+        try await waitUntil { requests("turn/start", agent).count == 4 }
+        #expect(requests("turn/start", agent).last?.contains("Schema is final") == true)
     }
 
     /// The relaunch learns of the plan only once it has read the history.

@@ -26,6 +26,14 @@ nonisolated struct CodexAsyncQuestion: Identifiable, Equatable {
         self.questions = questions
     }
 
+    /// Whether the user typed any of `answers` rather than picking an option.
+    func isTyped(_ answers: [String: String]) -> Bool {
+        questions.contains { question in
+            guard let answer = answers[question.id]?.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
+            return !question.options.contains { $0.label == answer }
+        }
+    }
+
     func reply(answers: [String: String]) -> String? {
         let lines = questions.compactMap { question -> String? in
             guard let text = answers[question.id] else { return nil }

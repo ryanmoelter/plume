@@ -415,8 +415,11 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// in front. A withdrawn message hands it back through
     /// `onHostMessagesReturned`.
     @ObservationIgnored var userMessagePreamble: (() -> HostMessage?)?
+    /// Read in its place for a turn that holds no word of the user's, such as
+    /// the message that resumes a stopped turn with no user there.
+    @ObservationIgnored var recoveryPreamble: (() -> HostMessage?)?
     /// Preambles already taken for a message that never reached the CLI,
-    /// which the next one carries instead.
+    /// which the next one the user writes carries instead.
     @ObservationIgnored private var unsentPreamble: [HostMessage] = []
     /// Handed host messages the user took off the queue or withdrew, which
     /// never reach the composer.
@@ -499,7 +502,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             reportStatus(.awaitingReply, notifiable: false)
         }
         turnRecovery.send = { [weak self] text in
-            self?.submit(QueuedMessage(parts: [.user([.text(text)])], isRecoveryContinue: true))
+            self?.submit(QueuedMessage(parts: [.plume([.text(text)])], isRecoveryContinue: true))
         }
     }
 
@@ -797,16 +800,20 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         guard turn.userBlocks != nil,
               !turn.body.plainText.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/")
         else { return turn }
+        guard turn.parts.areUserWritten else {
+            turn.preamble = [recoveryPreamble?()].compactMap(\.self).filter { $0.wire.hasContent }
+            return turn
+        }
         // Always asked, so the host learns the user is sending and newer notes ride along.
-        turn.preamble = (unsentPreamble + [userMessagePreamble?()].compactMap { $0 }).filter { $0.wire.hasContent }
+        turn.preamble = (unsentPreamble + [userMessagePreamble?()].compactMap(\.self)).filter { $0.wire.hasContent }
         unsentPreamble = []
         return turn
     }
 
     /// Puts a turn the CLI never took back in the queue, as one message.
-    /// Its host messages keep their wire form and marker, and the preamble
-    /// waits for the next message the user sends.
-    private func requeue(_ turn: OutgoingTurn, atFront: Bool) {
+    /// Its host messages keep their wire form and marker. `sent` is the turn
+    /// as the CLI was sent it, when some of its parts went elsewhere.
+    private func requeue(_ turn: OutgoingTurn, atFront: Bool, sentAs sent: OutgoingTurn? = nil) {
         let message = QueuedMessage(
             parts: turn.parts, isRecoveryContinue: turn.isRecoveryContinue,
             isSettingsCommand: turn.isSettingsCommand, opensChat: turn.opensChat
@@ -816,12 +823,19 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         } else {
             queue.append(message)
         }
-        restorePreamble(of: turn)
         onHostMessagesParked?(turn.preamble + turn.hosts)
+        restorePreamble(of: sent ?? turn)
     }
 
+    /// The preamble of a turn the user wrote waits for the next one they
+    /// write. No other turn reads `unsentPreamble`, so theirs go back to the
+    /// host.
     private func restorePreamble(of turn: OutgoingTurn) {
-        unsentPreamble = turn.preamble + unsentPreamble
+        if turn.parts.areUserWritten {
+            unsentPreamble = turn.preamble + unsentPreamble
+        } else {
+            returnToHost(turn.preamble, .undelivered)
+        }
     }
 
     /// Host messages queued or sent into a turn that the CLI has not taken in.
@@ -862,7 +876,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         var returned: [QueuedMessage] = []
         var unreturnable: [UnansweredLine] = []
         for line in unread.reversed() {
-            guard var turn = line.turn, !turn.isSettingsCommand else { continue }
+            guard let sent = line.turn, !sent.isSettingsCommand else { continue }
+            var turn = sent
             if turn.isRecoveryContinue, !wasInterrupted {
                 hostMessagesToContinue = line.continuing
             } else if hasStarted || wasInterrupted, let message = turn.userMessage {
@@ -873,12 +888,12 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
                 }
                 turn = turn.withoutUserParts
                 guard !turn.parts.isEmpty else {
-                    restorePreamble(of: turn)
                     onHostMessagesParked?(turn.preamble)
+                    restorePreamble(of: sent)
                     continue
                 }
             }
-            requeue(turn, atFront: true)
+            requeue(turn, atFront: true, sentAs: sent)
         }
         unanswered += unreturnable
         if wasInterrupted { returnToHost(queue.takeUnasked(), .undelivered) }
@@ -1801,7 +1816,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         pickedEffort = newEffort
         guard !hasExited else { return }
         let command: [UserContentBlock] = [.text(ModelEffortCommand.setEffort(newEffort))]
-        _ = submit(QueuedMessage(parts: [.user(command)], isSettingsCommand: true), midTurn: queuedMessageDelivery())
+        _ = submit(QueuedMessage(parts: [.plume(command)], isSettingsCommand: true), midTurn: queuedMessageDelivery())
     }
 
     func resolve(_ permission: PendingPermission, with decision: PermissionDecision) {
@@ -2784,25 +2799,27 @@ struct HostMessageTally: Equatable {
 struct QueuedMessage: Identifiable, Equatable {
     enum Part: Equatable {
         case user([UserContentBlock])
+        /// Plume's words, sent as the user's.
+        case plume([UserContentBlock])
         case host(HostMessage)
 
         var display: [UserContentBlock] {
             switch self {
-            case .user(let blocks): blocks
+            case .user(let blocks), .plume(let blocks): blocks
             case .host(let message): message.display
             }
         }
 
         var wire: [UserContentBlock] {
             switch self {
-            case .user(let blocks): blocks
+            case .user(let blocks), .plume(let blocks): blocks
             case .host(let message): message.wire
             }
         }
 
         var isAskedFor: Bool {
             switch self {
-            case .user: true
+            case .user, .plume: true
             case .host(let message): message.isFromParent
             }
         }
@@ -2849,11 +2866,19 @@ extension [QueuedMessage.Part] {
         compactMap { if case .host(let message) = $0 { message } else { nil } }
     }
 
-    /// What the user wrote, merged, or nil when they wrote none of it.
+    /// What goes as the user's words, merged, or nil when none of it does.
     var userBlocks: [UserContentBlock]? {
-        let written = compactMap { if case .user(let blocks) = $0 { blocks } else { nil } }
+        let written = compactMap { part -> [UserContentBlock]? in
+            switch part {
+            case .user(let blocks), .plume(let blocks): blocks
+            case .host: nil
+            }
+        }
         return written.isEmpty ? nil : written.mergedIntoOneTurn
     }
+
+    /// Whether the user wrote any of it.
+    var areUserWritten: Bool { contains { if case .user = $0 { true } else { false } } }
 
     /// Whether the user or the parent session sent any of them, rather than
     /// only another agent or Plume.

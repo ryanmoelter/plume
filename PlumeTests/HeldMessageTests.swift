@@ -243,6 +243,34 @@ struct HeldMessageTests {
         }
     }
 
+    /// The user's words leave the turn before its preamble finds a place.
+    @Test(arguments: [true, false])
+    func thePreambleOfAReturnedMessageWaitsForTheNextOne(carriesHost: Bool) throws {
+        try withTab { (_, tab) throws in
+            let session = startedSession(in: tab)
+            let preamble = HostMessage(display: [.text("note")], wire: [.text("held note")], origin: .preamble(.init()))
+            session.userMessagePreamble = { preamble }
+            var returned: [HostMessage] = []
+            session.onHostMessagesReturned = { messages, _ in returned += messages }
+            let brief = brief()
+            session.submit(QueuedMessage(parts: [.user([.text("Hello")])] + (carriesHost ? [.host(brief)] : [])))
+            session.debugAnswerInitialize()
+
+            session.debugExit(status: 1, errorLine: "boom")
+
+            #expect(DraftStore.shared.draft(forTab: tab.id) == "Hello")
+            #expect(session.queue.flatMap(\.parts) == (carriesHost ? [.host(brief)] : []))
+            #expect(returned.isEmpty)
+
+            let relaunched = makeSession()
+            var lines: [String] = []
+            relaunched.debugLineSink = { lines.append($0) }
+            relaunched.inherit(from: session)
+            relaunched.submit(text: "Again")
+            #expect(lines.last?.contains("held note") == true && lines.last?.contains("Again") == true)
+        }
+    }
+
     @Test func aConversationThatStartedKeepsItsMessageWhereItIs() throws {
         try withTab { (_, tab) throws in
             let session = startedSession(in: tab)

@@ -856,7 +856,7 @@ final class AntigravitySession: AgentSession {
 
     private func sendTurn(parts: [QueuedMessage.Part], sessionID: String) {
         var turn = OutgoingTurn(parts: parts)
-        if turn.userBlocks != nil, let preamble = userMessagePreamble?() {
+        if turn.parts.areUserWritten, let preamble = userMessagePreamble?() {
             turn.preamble = [preamble]
         }
         let shown = turn.transcriptBlocks

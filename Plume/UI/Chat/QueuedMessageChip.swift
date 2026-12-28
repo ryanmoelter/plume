@@ -15,7 +15,7 @@ struct QueuedMessageItem: Identifiable {
 
         var symbol: String {
             switch self {
-            case .waiting(.withNextMessage), .waiting(.withPlanAnswer): "envelope"
+            case .waiting(.withNextMessage), .waiting(.withPlanFeedback): "envelope"
             case .queued, .waiting: "clock"
             case .delivering, .withdrawing, .absorbed: "arrow.up.circle"
             }
@@ -41,7 +41,7 @@ struct QueuedMessageItem: Identifiable {
             case .queued: "Queued — not sent yet"
             case .waiting(.whenAgentIsFree): "Waiting for the agent — it starts a turn on its own"
             case .waiting(.whenChildSessionsAreFree): "Waiting for the agent and its child sessions — it starts a turn on its own"
-            case .waiting(.withNextMessage), .waiting(.withPlanAnswer): "Waiting for you — it doesn't start a turn"
+            case .waiting(.withNextMessage), .waiting(.withPlanFeedback): "Waiting for you — it doesn't start a turn"
             case .delivering: "Sent — Claude reads it after its current step"
             case .withdrawing: "Withdrawing…"
             case .absorbed: "Too late to withdraw — Claude already has it"
@@ -51,7 +51,7 @@ struct QueuedMessageItem: Identifiable {
         var controlValue: String {
             switch self {
             case .waiting(.withNextMessage): "held"
-            case .waiting(.withPlanAnswer): "held for plan"
+            case .waiting(.withPlanFeedback): "held for plan"
             case .queued, .waiting: "queued"
             case .delivering, .withdrawing, .absorbed: "sent"
             }

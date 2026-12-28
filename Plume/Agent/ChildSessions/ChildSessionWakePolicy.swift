@@ -14,6 +14,9 @@ import Foundation
 ///   with `wake_when_done: false`) is held and rides in front of the parent's
 ///   next turn. A turn report replaces the same child's held report; a
 ///   message is never dropped or replaced.
+/// - A note that needs the user waits for the user's own next message, and no
+///   other turn carries it. One from a limited sender comes to need the user
+///   if its reader is no longer limited when it is due.
 /// - After the user interrupts the parent, nothing wakes it: every note waits
 ///   for the user's next message, or for one from the session that started it.
 ///   Nothing wakes it while a plan of its waits for the user's answer either.
@@ -44,6 +47,12 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
         var isRemovable = true
         /// Whether its sender asked that it wake no one.
         var isQuiet = false
+        /// Whether only a message the user writes may carry it, because its
+        /// reader could act on it without asking.
+        var needsUser = false
+        /// Whether its sender might have to ask the user for what a reader
+        /// that isn't limited does without asking.
+        var isFromLimitedSender = false
         /// Whether it tells its reader that the user removed a message of its.
         var isRemovalNotice = false
 
@@ -65,6 +74,8 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
         /// A finished plan waits for the user's answer, which a turn no one
         /// asked for would get ahead of.
         var parentAwaitsPlanAnswer = false
+        /// Whether the parent's `RecipientAccess` is `.limited`.
+        var parentIsLimited = true
         var now = Date()
     }
 
@@ -209,21 +220,50 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
     /// The work never arrived, so the interrupt still stands.
     mutating func parentCouldNotReach() { isInterrupted = true }
 
+    /// What a message Plume sends in the user's name carries, such as the one
+    /// that resumes a turn the CLI cut off.
+    mutating func plumeWillSend(parentIsLimited: Bool) -> Taken {
+        isInterrupted = false
+        if !parentIsLimited { holdLimitedSendersNotes() }
+        return takeAllButThoseNeedingUser()
+    }
+
     /// The held notes no child sent, for a turn someone other than the user
     /// starts. None while the tab is interrupted.
-    mutating func takeHeldFromOutside() -> [Note] {
+    mutating func takeHeldFromOutside(parentIsLimited: Bool) -> [Note] {
         guard !isInterrupted else { return [] }
-        defer { held.removeAll { $0.kind == .fromOutside } }
-        return held.filter { $0.kind == .fromOutside }
+        if !parentIsLimited { holdLimitedSendersNotes() }
+        func isTaken(_ note: Note) -> Bool { note.kind == .fromOutside && !note.needsUser }
+        defer { held.removeAll(where: isTaken) }
+        return held.filter(isTaken)
+    }
+
+    private mutating func holdLimitedSendersNotes() {
+        func isMoved(_ note: Note) -> Bool { note.isFromLimitedSender && !note.needsUser }
+        guard (held + waking).contains(where: isMoved) else { return }
+        held += waking.filter(isMoved)
+        waking.removeAll(where: isMoved)
+        for index in held.indices where isMoved(held[index]) { held[index].needsUser = true }
+        if !waking.contains(where: { $0.kind != .turnReport }) { messageWaitingSince = nil }
     }
 
     private mutating func dueWake(_ activity: Activity) -> [Note]? {
         guard !isInterrupted, !activity.parentIsWorking, !activity.parentAwaitsPlanAnswer, !waking.isEmpty
         else { return nil }
+        // Only for an idle parent: while Codex starts a turn, a limited one's access is unknown.
+        if !activity.parentIsLimited { holdLimitedSendersNotes() }
+        guard !waking.isEmpty else { return nil }
         if activity.childIsWorking || waking.allSatisfy(\.isRemovalNotice) {
             guard let messageWakeDeadline, activity.now >= messageWakeDeadline else { return nil }
         }
-        return takeAll().all
+        return takeAllButThoseNeedingUser().all
+    }
+
+    private mutating func takeAllButThoseNeedingUser() -> Taken {
+        let kept = held.filter(\.needsUser)
+        held.removeAll(where: \.needsUser)
+        defer { held = kept }
+        return takeAll()
     }
 
     private mutating func takeAll() -> Taken {

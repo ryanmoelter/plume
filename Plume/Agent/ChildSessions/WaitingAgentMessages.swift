@@ -58,14 +58,15 @@ nonisolated struct WaitingAgentMessage: Identifiable, Equatable {
         /// can be long after the agent is free.
         case whenChildSessionsAreFree
         case withNextMessage
-        case withPlanAnswer
+        /// Approving a plan with no feedback carries nothing.
+        case withPlanFeedback
 
         var caption: String {
             switch self {
             case .whenAgentIsFree: "Sends when the agent is free"
             case .whenChildSessionsAreFree: "Sends when the agent and its child sessions are free"
             case .withNextMessage: "Sends with your next message"
-            case .withPlanAnswer: "Sends with your answer to the plan"
+            case .withPlanFeedback: "Sends with your next message or plan feedback"
             }
         }
     }
@@ -77,9 +78,9 @@ nonisolated struct WaitingAgentMessage: Identifiable, Equatable {
     let timing: Timing
     var isRemovable = true
 
-    /// Every waiting message goes with the user's answer to a plan.
+    /// Nothing wakes the agent while a plan waits.
     func timing(awaitingPlanAnswer: Bool) -> Timing {
-        awaitingPlanAnswer ? .withPlanAnswer : timing
+        awaitingPlanAnswer ? .withPlanFeedback : timing
     }
 }
 
@@ -101,10 +102,11 @@ final class WaitingAgentMessages {
 nonisolated extension ChildSessionWakePolicy {
     /// In the order one turn delivers them: the held, then those that wake.
     var waitingMessages: [WaitingAgentMessage] {
-        (held + waking).compactMap { WaitingAgentMessage($0, timing: timing) }
+        (held + waking).compactMap { WaitingAgentMessage($0, timing: $0.needsUser ? .withNextMessage : timing) }
     }
 
-    /// The same for every note, because whatever starts the turn takes all.
+    /// The same for every note but those that need the user, because whatever
+    /// starts the turn takes all the others.
     private var timing: WaitingAgentMessage.Timing {
         if isInterrupted || waking.isEmpty { return .withNextMessage }
         return waking.contains { $0.kind != .turnReport } ? .whenAgentIsFree : .whenChildSessionsAreFree

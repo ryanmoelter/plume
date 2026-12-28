@@ -134,6 +134,8 @@ strings. Plume shows the question card only for live structured questions.
 It never infers a question from Markdown or reopens a card from history.
 The agent can keep working. Answering sends the titles and answers as user
 text through `turn/steer` during work or `turn/start` after completion.
+An answer that starts a turn carries the notes that wait for the user's next
+message only if the user typed some of it. Picked options carry none.
 Dismissal sends nothing. Neither path changes Codex's tool availability,
 collaboration mode or the blocking `item/tool/requestUserInput` protocol.
 
