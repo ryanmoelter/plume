@@ -554,6 +554,234 @@ struct AntigravityBackgroundTaskTrackerTests {
         #expect(bgTracker.inFlight(tabID: tabID, now: start).isEmpty)
     }
 
+    // MARK: - Recurring Schedules, Title/Output False Positives & Bounds
+
+    @Test func recurringCronStaysActiveAcrossFiringsAndHonorsMaxIterations() throws {
+        var clock = start
+        let bgTracker = BackgroundTaskTracker()
+        let agTracker = AntigravityBackgroundTaskTracker(tracker: bgTracker, now: { clock })
+        let tabID = UUID()
+
+        // Unlimited cron, bounded cron (MaxIterations: 2), and one-shot timer.
+        agTracker.receiveToolCall(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("c_unlim"),
+            "name": .string("schedule"),
+            "status": .string("completed"),
+            "rawInput": .object([
+                "CronExpression": .string("*/5 * * * *"),
+                "Prompt": .string("Watch deploy"),
+            ]),
+            "rawOutput": .string("Task id: cron-unlimited"),
+        ]))
+        agTracker.receiveToolCall(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("c_bound"),
+            "name": .string("schedule"),
+            "status": .string("completed"),
+            "rawInput": .object([
+                "CronExpression": .string("*/5 * * * *"),
+                "MaxIterations": .number(2),
+                "Prompt": .string("Check twice"),
+            ]),
+            "rawOutput": .string("Task id: cron-bounded"),
+        ]))
+        agTracker.receiveToolCall(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("t_once"),
+            "name": .string("schedule"),
+            "status": .string("completed"),
+            "rawInput": .object([
+                "DurationSeconds": .number(300),
+                "Prompt": .string("One-shot"),
+            ]),
+            "rawOutput": .string("Task id: timer-once"),
+        ]))
+        #expect(Set(bgTracker.inFlight(tabID: tabID, now: clock).map(\.id)) == ["cron-unlimited", "cron-bounded", "timer-once"])
+
+        // One-shot timer retires on first fire.
+        agTracker.receiveMessageText(tabID: tabID, text: "Timer \"timer-once\" fired")
+        #expect(Set(bgTracker.inFlight(tabID: tabID, now: clock).map(\.id)) == ["cron-unlimited", "cron-bounded"])
+
+        // Advance clock by 20 minutes and fire both crons once: both stay active, startedAt refreshes.
+        clock = start.addingTimeInterval(20 * 60)
+        agTracker.receiveMessageText(tabID: tabID, text: "Cron \"cron-unlimited\" triggered")
+        agTracker.receiveMessageText(tabID: tabID, text: "Schedule \"cron-bounded\" fired")
+        let afterFirstFire = bgTracker.inFlight(tabID: tabID, now: clock)
+        #expect(Set(afterFirstFire.map(\.id)) == ["cron-unlimited", "cron-bounded"])
+        #expect(try #require(afterFirstFire.first { $0.id == "cron-unlimited" }).startedAt == clock)
+
+        // Advance another 20 minutes (40 minutes after original start): refreshed unlimited cron is still alive.
+        clock = start.addingTimeInterval(40 * 60)
+        #expect(Set(bgTracker.inFlight(tabID: tabID, now: clock).map(\.id)) == ["cron-unlimited", "cron-bounded"])
+
+        // Second fire retires bounded cron (MaxIterations: 2), unlimited cron stays active.
+        agTracker.receiveMessageText(tabID: tabID, text: "Schedule \"cron-bounded\" fired")
+        agTracker.receiveMessageText(tabID: tabID, text: "Cron \"cron-unlimited\" fired")
+        #expect(bgTracker.inFlight(tabID: tabID, now: clock).map(\.id) == ["cron-unlimited"])
+
+        // Terminal verb or manage_task kill retires the unlimited cron immediately.
+        agTracker.receiveMessageText(tabID: tabID, text: "Cron \"cron-unlimited\" was stopped")
+        #expect(bgTracker.inFlight(tabID: tabID, now: clock).isEmpty)
+
+        // Also verify manage_task kill retires an unlimited cron.
+        agTracker.receiveToolCall(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("c_unlim_2"),
+            "name": .string("schedule"),
+            "status": .string("completed"),
+            "rawInput": .object(["CronExpression": .string("*/5 * * * *"), "Prompt": .string("Watch again")]),
+            "rawOutput": .string("Task id: cron-kill-me"),
+        ]))
+        #expect(bgTracker.inFlight(tabID: tabID, now: clock).map(\.id) == ["cron-kill-me"])
+        agTracker.receiveToolCall(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("kill_cron"),
+            "name": .string("manage_task"),
+            "status": .string("completed"),
+            "rawInput": .object(["Action": .string("kill"), "TaskId": .string("cron-kill-me")]),
+            "rawOutput": .string("Killed cron-kill-me"),
+        ]))
+        #expect(bgTracker.inFlight(tabID: tabID, now: clock).isEmpty)
+    }
+
+    @Test func backgroundedCommandWithSubagentOrWorkflowNameInTitleIsTracked() {
+        let (agTracker, bgTracker) = makeTracker()
+        let tabID = UUID()
+
+        let titles = [
+            "grep send_message Plume/",
+            "inspect run_workflow script",
+            "search invoke_subagent callers",
+            "test manage_subagents cleanup",
+        ]
+        for (index, title) in titles.enumerated() {
+            agTracker.receiveToolCall(tabID: tabID, update: .object([
+                "sessionUpdate": .string("tool_call"),
+                "toolCallId": .string("cmd_title_\(index)"),
+                "name": .string("run_command"),
+                "kind": .string("execute"),
+                "title": .string(title),
+                "status": .string("completed"),
+                "rawOutput": .string("Tool is running as a background task with task id: bg-title-\(index)"),
+            ]))
+        }
+
+        // Also verify rawName == nil with kind == "execute" and a non-prefix title containing a tool name.
+        agTracker.receiveToolCall(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("cmd_nil_name"),
+            "kind": .string("execute"),
+            "title": .string("grep send_message"),
+            "status": .string("completed"),
+            "rawOutput": .string("Tool is running as a background task with task id: bg-nil-name"),
+        ]))
+
+        // True prefix titles with rawName == nil remain excluded.
+        agTracker.receiveToolCall(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("sub_prefix"),
+            "kind": .string("execute"),
+            "title": .string("invoke_subagent: researcher"),
+            "status": .string("completed"),
+            "rawOutput": .string("Tool is running as a background task with task id: excluded-sub"),
+        ]))
+
+        let ids = Set(bgTracker.inFlight(tabID: tabID, now: start).map(\.id))
+        #expect(ids == ["bg-title-0", "bg-title-1", "bg-title-2", "bg-title-3", "bg-nil-name"])
+    }
+
+    @Test func synchronousCommandPrintingBackgroundTaskPhraseIsNotTracked() {
+        let (agTracker, bgTracker) = makeTracker()
+        let tabID = UUID()
+
+        // Completed command wrapper containing the phrase inside Command output.
+        agTracker.receiveToolCall(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("sync_wrapper"),
+            "name": .string("run_command"),
+            "status": .string("completed"),
+            "rawOutput": .string(
+                "Command exited with code 0.\n\nCommand output:\n"
+                    + "Tool is running as a background task with task id: fake-wrapper-1"
+            ),
+        ]))
+
+        // Mid-log occurrence in stdout without wrapper.
+        agTracker.receiveToolCall(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("sync_midlog"),
+            "name": .string("run_command"),
+            "status": .string("completed"),
+            "rawOutput": .string(
+                "Running grep...\n"
+                    + "AntigravityBackgroundTaskTrackerTests.swift:40: Tool is running as a background task with task id: fake-midlog-1"
+            ),
+        ]))
+
+        // Long multi-line output (> 20 lines) without Log output: section.
+        let longLines = (1...25).map { "line \($0)" }.joined(separator: "\n")
+        agTracker.receiveToolCall(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("sync_long"),
+            "name": .string("run_command"),
+            "status": .string("completed"),
+            "rawOutput": .string("Background task with task id: fake-long-1\n\(longLines)"),
+        ]))
+
+        #expect(bgTracker.inFlight(tabID: tabID, now: start).isEmpty)
+
+        // Real harness acknowledgement with Log output: section IS tracked.
+        agTracker.receiveToolCall(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("real_bg_with_logs"),
+            "name": .string("run_command"),
+            "status": .string("completed"),
+            "rawOutput": .string(
+                "Tool is running as a background task with task id: real-bg-1\n"
+                    + "Task logs are available at: file:///tmp/real-bg-1.log\n"
+                    + "Log output:\n\(longLines)"
+            ),
+        ]))
+        #expect(bgTracker.inFlight(tabID: tabID, now: start).map(\.id) == ["real-bg-1"])
+
+        // Short background ack in rawOutput is still tracked even when content holds > 20 lines of rendered preview.
+        agTracker.receiveToolCall(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("real_bg_with_long_content"),
+            "name": .string("run_command"),
+            "status": .string("completed"),
+            "rawOutput": .string("Tool is running as a background task with task id: real-bg-2"),
+            "content": .array([
+                .object(["type": .string("text"), "text": .string(longLines)]),
+            ]),
+        ]))
+        #expect(Set(bgTracker.inFlight(tabID: tabID, now: start).map(\.id)) == ["real-bg-1", "real-bg-2"])
+    }
+
+    @Test func multiMegabyteCommandOutputIsBoundedAndDoesNotScanTail() {
+        let (agTracker, bgTracker) = makeTracker()
+        let tabID = UUID()
+
+        let hugePadding = String(repeating: "x", count: 2 * 1024 * 1024)
+        let hugeString = hugePadding + "\nTool is running as a background task with task id: tail-ignored"
+        let extracted = AntigravityBackgroundTaskTracker.extractText(from: .string(hugeString))
+        #expect(extracted.utf8.count <= 8_192)
+
+        // Massive nested JSON object does not serialize on @MainActor.
+        let hugeObject: JSONValue = .object(["blob": .string(hugePadding)])
+        #expect(AntigravityBackgroundTaskTracker.extractText(from: hugeObject).isEmpty)
+
+        agTracker.receiveToolCall(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("huge_cmd"),
+            "name": .string("run_command"),
+            "status": .string("completed"),
+            "rawOutput": .string(hugeString),
+        ]))
+        #expect(bgTracker.inFlight(tabID: tabID, now: start).isEmpty)
+    }
+
     // MARK: - Helpers
 
     private func registerCommand(
