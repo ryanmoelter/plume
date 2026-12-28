@@ -177,6 +177,7 @@ nonisolated final class ReviewDraftStore: Sendable {
 
     let directory: URL
     private let writeDelay: Duration
+    private let beforeWrite: @Sendable () async -> Void
     private let queue = DispatchQueue(label: "ReviewDraftStore", qos: .utility)
     private let pending = OSAllocatedUnfairLock<[String: PendingWrite]>(initialState: [:])
 
@@ -187,9 +188,15 @@ nonisolated final class ReviewDraftStore: Sendable {
         let url: URL
     }
 
-    init(directory: URL, writeDelay: Duration = .milliseconds(400)) {
+    /// `beforeWrite` runs once a save's delay is over, so a test can hold it there.
+    init(
+        directory: URL,
+        writeDelay: Duration = .milliseconds(400),
+        beforeWrite: @escaping @Sendable () async -> Void = {}
+    ) {
         self.directory = directory
         self.writeDelay = writeDelay
+        self.beforeWrite = beforeWrite
     }
 
     nonisolated func file(forKey key: String) -> URL {
@@ -207,29 +214,36 @@ nonisolated final class ReviewDraftStore: Sendable {
         }
     }
 
-    nonisolated func save(_ comments: [ReviewComment], key: String) {
+    @discardableResult
+    nonisolated func save(_ comments: [ReviewComment], key: String) -> Task<Void, Never> {
         let url = file(forKey: key)
         let directory = directory
         let delay = writeDelay
+        let beforeWrite = beforeWrite
         let queue = queue
         let pending = pending
         let token = UUID()
-        let task = Task.detached(priority: .utility) {
-            try? await Task.sleep(for: delay)
-            guard !Task.isCancelled else { return }
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                queue.async {
-                    Self.write(comments, to: url, in: directory)
-                    continuation.resume()
+        // Scheduled under the lock, so the write always finds its own entry.
+        return pending.withLock { writes in
+            let task = Task.detached(priority: .utility) {
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled else { return }
+                await beforeWrite()
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    queue.async {
+                        defer { continuation.resume() }
+                        // A save past its delay can reach the queue after a later one.
+                        guard pending.withLock({ $0[key]?.token == token }) else { return }
+                        Self.write(comments, to: url, in: directory)
+                        pending.withLock { writes in
+                            if writes[key]?.token == token { writes[key] = nil }
+                        }
+                    }
                 }
             }
-            pending.withLock { writes in
-                if writes[key]?.token == token { writes[key] = nil }
-            }
-        }
-        pending.withLock { writes in
             writes[key]?.task.cancel()
             writes[key] = PendingWrite(token: token, task: task, comments: comments, url: url)
+            return task
         }
     }
 
@@ -241,14 +255,15 @@ nonisolated final class ReviewDraftStore: Sendable {
 
     /// Writes every scheduled save now, blocking, for app termination.
     nonisolated func flushNow() {
-        let writes = pending.withLock { writes in
-            defer { writes = [:] }
-            return Array(writes.values)
-        }
-        for write in writes { write.task.cancel() }
-        let directory = directory
         queue.sync {
-            for write in writes { Self.write(write.comments, to: write.url, in: directory) }
+            let writes = pending.withLock { writes in
+                defer { writes = [:] }
+                return Array(writes.values)
+            }
+            for write in writes {
+                write.task.cancel()
+                Self.write(write.comments, to: write.url, in: directory)
+            }
         }
     }
 
