@@ -1258,13 +1258,16 @@ enum TaskStore {
         FileMediaStore.shared.forget(tabID: tabID)
     }
 
-    /// Deleting a group would cascade to its tasks, so move them to Ungrouped first.
+    /// Deleting a group would cascade to its tasks, so move them to the end of Ungrouped first.
     static func deleteGroup(_ group: TaskGroup, in context: ModelContext, keepingTasks: Bool = true) {
         if keepingTasks {
-            for task in group.tasks {
+            let ungrouped = listed((try? context.fetch(FetchDescriptor<WorkTask>())) ?? []).filter { $0.group == nil }
+            let moving = group.tasks.sorted { $0.orderIndex < $1.orderIndex }
+            for task in moving {
                 task.group = nil
             }
             group.tasks = []
+            reindex(ungrouped.sorted { $0.orderIndex < $1.orderIndex } + moving)
         }
         context.delete(group)
     }
