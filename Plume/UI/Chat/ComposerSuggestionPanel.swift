@@ -141,7 +141,7 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
 
     private var rowInset: CGFloat { ComposerPanelMetrics.suggestionRowInset }
     private var textPadding: CGFloat { rowPadding ?? ComposerPanelMetrics.suggestionRowPadding }
-    private var verticalPadding: CGFloat { Spacing.xxs }
+    private var verticalPadding: CGFloat { Spacing.rowEdge }
 
     private func rowChrome(_ item: Item, at index: Int, isSelected: Bool) -> some View {
         row(index, item)

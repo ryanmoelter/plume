@@ -359,7 +359,7 @@ private struct SidebarFooterRow: View {
         .animation(.default, value: detail)
         .animation(.default, value: detailSymbol)
         .padding(.horizontal, Spacing.s)
-        .padding(.vertical, Spacing.xxs)
+        .padding(.vertical, Spacing.rowEdge)
         .contentShape(.rect)
     }
 

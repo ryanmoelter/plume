@@ -253,7 +253,7 @@ private struct KeepAwakeReasonRow: View {
                     .help(detail)
             }
             .padding(.horizontal, Spacing.xs)
-            .padding(.vertical, Spacing.xxs)
+            .padding(.vertical, Spacing.rowEdge)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)

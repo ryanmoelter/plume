@@ -194,7 +194,8 @@ private struct ReviewQueueGroupView: View, ThemedView {
         }
         .padding(.horizontal, ReviewQueueRow.horizontalPadding)
         .environment(\.infoPaneRowWash, InfoPaneRowWash(
-            inset: ReviewQueueRow.horizontalPadding, cornerRadius: SidebarMetrics.selectionCornerRadius
+            inset: ReviewQueueRow.horizontalPadding, verticalInset: ReviewQueueRow.verticalPadding,
+            cornerRadius: SidebarMetrics.selectionCornerRadius
         ))
         .onChange(of: storedExpansion) { _, stored in
             if stored != isShown { isShown = stored }
@@ -212,6 +213,8 @@ private struct ReviewQueueGroupView: View, ThemedView {
 /// and actions menu at the trailing edge.
 struct ReviewQueueRow: View, ThemedView {
     static let horizontalPadding: CGFloat = Spacing.s
+    /// Two lines to a row, so the rows stand further apart than a pane's.
+    static let verticalPadding: CGFloat = Spacing.xs
 
     let row: ReviewQueue.Row
     let group: ReviewQueue.Group
@@ -306,7 +309,7 @@ struct ReviewQueueRow: View, ThemedView {
         .foregroundStyle(Emphasis.subtle.textHierarchy)
         .plumeHover { isHoveringMenu = $0 }
         .padding(-OverlaidControlWash.inset)
-        .padding(.bottom, InfoPaneLayout.rowVerticalPadding)
+        .padding(.bottom, Self.verticalPadding)
         .help("Pull Request Actions")
         .plumeID(AccessibilityID.homeReviewRowMenu, label: label)
         .background { RowMenuItemRegistrations(entries: menuEntries, label: label) }

@@ -271,7 +271,7 @@ private struct ReviewFileList: View, ThemedView {
                     .fixedSize()
             }
             .padding(.horizontal, Spacing.xs)
-            .padding(.vertical, Spacing.xxs)
+            .padding(.vertical, Spacing.rowEdge)
             .contentShape(.rect)
             // The unemphasized selection keeps the colored counts readable.
             .background(isSelected ? Color(nsColor: .unemphasizedSelectedContentBackgroundColor) : .clear, in: .rect(cornerRadius: 5))

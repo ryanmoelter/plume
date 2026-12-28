@@ -130,7 +130,7 @@ struct StatusRowColumns {
 
     /// How far the hover wash reaches past the badge and the chevron.
     static let washInset: CGFloat = Spacing.xs
-    static let verticalPadding: CGFloat = Spacing.xxs
+    static let verticalPadding: CGFloat = Spacing.rowEdge
 
     /// The badge in the info pane's icon column, under its section's icon.
     static let infoPane = StatusRowColumns(

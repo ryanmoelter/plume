@@ -8,8 +8,9 @@ import Foundation
 /// size everywhere:
 ///
 /// - `xxxs`: a title and its subtitle.
-/// - `xxs`: a glyph and its label; chips in a row; above and below a
-///   one-line row.
+/// - `xxs`: a glyph and its label; chips in a row.
+/// - `rowEdge`: above and below a row in a list, so two rows' text sits `s`
+///   apart.
 /// - `xs`: separate items in a row, stacked rows, an icon column and its
 ///   text, the ends of a chip, above and below a bar.
 /// - `s`: the inside of a card, popover or bar, and its sections.
@@ -30,6 +31,8 @@ nonisolated enum Spacing {
     static let xxl = scale.xxl
     static let xxxl = scale.xxxl
     static let xxxxl = scale.xxxxl
+
+    static let rowEdge = s / 2
 
     private static let scale = SpacingScale(base: 16)
 }

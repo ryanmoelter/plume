@@ -602,7 +602,7 @@ struct HomeRow: View, ThemedView {
             }
             .padding(.horizontal, Self.horizontalPadding)
             .padding(.trailing, bleed)
-            .padding(.vertical, isProminent ? Spacing.xs : Spacing.xxs)
+            .padding(.vertical, isProminent ? Spacing.xs : Spacing.rowEdge)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 RoundedRectangle(cornerRadius: SidebarMetrics.selectionCornerRadius)

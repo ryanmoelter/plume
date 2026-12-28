@@ -9,7 +9,7 @@ enum SidebarMetrics {
     /// From the selection fill to the row's content.
     static let rowHorizontalPadding: CGFloat = Spacing.s
     /// Above and below a row's content, inside its fill.
-    static let rowVerticalPadding: CGFloat = 6
+    static let rowVerticalPadding: CGFloat = Spacing.rowEdge
     /// Above and below the Home and Reviews rows' content, inside their
     /// `rowVerticalPadding`.
     static let pinnedRowContentPadding: CGFloat = Spacing.xxxs

@@ -784,7 +784,7 @@ struct InfoPaneRowButtonStyle: ButtonStyle {
                 : showsWash ? colors.surfaceTint : Color.clear
             configuration.label
                 .padding(.horizontal, wash.inset)
-                .padding(.vertical, InfoPaneLayout.rowVerticalPadding)
+                .padding(.vertical, wash.verticalInset)
                 .contentShape(.rect(cornerRadius: wash.cornerRadius))
                 .background(fill, in: .rect(cornerRadius: wash.cornerRadius))
                 .plumeHover { isHovering = $0 }
@@ -876,9 +876,10 @@ extension StatusRowColumns {
 }
 
 /// How far a clickable row's hover wash and click target reach past its
-/// content on each side.
+/// content.
 struct InfoPaneRowWash {
     var inset: CGFloat
+    var verticalInset = InfoPaneLayout.rowVerticalPadding
     var cornerRadius: CGFloat
 
     static let rounded = InfoPaneRowWash(inset: SubagentRow.Columns.washInset, cornerRadius: 6)

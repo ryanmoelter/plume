@@ -126,7 +126,8 @@ private struct IssuesList: View, ThemedView {
                                 }
                             }
                             .environment(\.infoPaneRowWash, InfoPaneRowWash(
-                                inset: ReviewQueueRow.horizontalPadding, cornerRadius: SidebarMetrics.selectionCornerRadius
+                                inset: ReviewQueueRow.horizontalPadding, verticalInset: ReviewQueueRow.verticalPadding,
+                                cornerRadius: SidebarMetrics.selectionCornerRadius
                             ))
                         )
                         .padding(.bottom, Spacing.xxl)

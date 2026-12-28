@@ -143,7 +143,7 @@ struct ProjectsSettingsPane: View {
                     Text("Add Project…")
                 }
                 .padding(.horizontal, Self.rowPadding)
-                .padding(.vertical, Spacing.xxs)
+                .padding(.vertical, Spacing.rowEdge)
             }
             .buttonStyle(.borderless)
             .foregroundStyle(Self.accent)
@@ -176,7 +176,7 @@ struct ProjectsSettingsPane: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, Self.rowPadding)
-        .padding(.vertical, Spacing.xxs)
+        .padding(.vertical, Spacing.rowEdge)
         .background(
             RoundedRectangle(cornerRadius: 6)
                 .fill(isSelected ? Self.accent.opacity(0.15) : .clear)

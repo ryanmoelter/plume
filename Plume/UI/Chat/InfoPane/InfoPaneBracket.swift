@@ -25,6 +25,7 @@ enum InfoPaneBracketLevel {
 /// curls down into a bar along the section's rows.
 struct InfoPaneBracketedSection<Header: View, Rows: View>: View, ThemedView {
     @Environment(\.theme) var theme
+    @Environment(\.infoPaneRowWash) private var rowWash
 
     let isExpanded: Bool
     /// False for a header with nothing to disclose, which draws no stub.
@@ -63,7 +64,7 @@ struct InfoPaneBracketedSection<Header: View, Rows: View>: View, ThemedView {
                 stubEndX: stub.endX,
                 stubY: headerHeight / 2,
                 cornerRadius: level.cornerRadius,
-                barEndInset: InfoPaneLayout.rowVerticalPadding
+                barEndInset: rowWash.verticalInset
             ),
             collapsedColor: colors.selection,
             expandedColor: colors.divider

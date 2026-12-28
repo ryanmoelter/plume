@@ -31,7 +31,7 @@ struct SidebarBuildLabel: View, ThemedView {
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, Spacing.s)
-                .padding(.vertical, Spacing.xxs)
+                .padding(.vertical, Spacing.rowEdge)
                 .padding(.horizontal, SidebarFooterMetrics.inset)
                 .help(helpText)
                 .plumeID(
