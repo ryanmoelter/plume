@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.23.0-beta.3 (57)
+
+- Improve drag and drop experience
+  - Preview where a dragged tab or task will drop
+  - Hold a task over a closed group to open it
+- Pick task, group and accent colors from a color wheel
+- Animate edits in the composer and Markdown tabs
+- Open splits with a smooth slide
+- Always show an agent that needs you in the sidebar, even when others are folded
+- Keep old chats longer
+  - Claude Code deletes chats after 30 days, and Plume can now raise that to 10 years, in Settings > Agents
+  - Say when a chat has already been deleted, and offer a new one
+- Labs: Open Linear issue links in Plume
+  - Choose Plume or Linear for each project, in Settings > Projects
+- Better Antigravity support (beta)
+  - Find Antigravity chats in search, and resume old ones
+  - Read a saved chat when Antigravity can't connect
+  - Show plan progress in the info pane and sidebar
+  - Link extra folders to a chat
+  - Keep your Mac awake during background work
+  - Choose the mode new chats start in, in Settings > Agents
+  - Ask before a new chat deletes the old one's saved history
+  - Tell a lost chat from a sign-in problem
+  - Fix the context meter jumping when a turn uses several tools
+- Misc fixes
+  - Fix failed messages being lost when starting a chat
+  - Fix Claude agents not running at the effort shown in the composer
+  - Fix taps and typing in simulator tabs while Apple's Device Hub is open
+  - Fix undo and redo not updating a draft
+  - Fix missing bullets after outdenting a list item with items under it
+  - Fix image sizes on non-Retina displays
+  - Stop pasting an internal ID when you drop a tab, task or group on the composer
+
 ## 0.23.0-beta.2 (56)
 
 - Fix a crash when a macOS VM shuts down
