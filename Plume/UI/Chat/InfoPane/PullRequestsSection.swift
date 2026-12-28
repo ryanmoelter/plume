@@ -170,7 +170,7 @@ enum PullRequestStatusOrder {
     static func sorted<Element>(_ elements: [Element], summary: (Element) -> PullRequestSummary?) -> [Element] {
         elements.enumerated()
             .map { (offset: $0.offset, element: $0.element, rank: rank(summary($0.element))) }
-            .sorted { $0.rank != $1.rank ? $0.rank < $1.rank : $0.offset < $1.offset }
+            .sorted { ($0.rank, $0.offset) < ($1.rank, $1.offset) }
             .map(\.element)
     }
 }
