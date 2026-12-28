@@ -83,6 +83,46 @@ enum PlumeSlashCommand {
         return .remoteControl(name: tokens.count == 2 ? String(tokens[1]) : nil)
     }
 
+    /// Commands Plume supplies to the autocomplete menu for `provider`.
+    static func commands(
+        for provider: AgentProviderKind,
+        hasConversation: Bool,
+        hasLiveSession: Bool,
+        reportedNames: Set<String>
+    ) -> [SlashCommand] {
+        switch provider {
+        case .claudeCode:
+            return all.filter { command in
+                guard !reportedNames.contains(command.name) else { return false }
+                switch command.name {
+                case "btw": return hasConversation
+                case "add-dir", "cd": return true
+                default: return hasLiveSession
+                }
+            }
+        case .antigravity:
+            return all.filter { command in
+                command.name == "add-dir" && !reportedNames.contains(command.name)
+            }
+        case .codex:
+            return []
+        }
+    }
+
+    /// Recognizes a Plume-served slash command supported by `provider`.
+    static func parse(_ text: String, for provider: AgentProviderKind) -> Parsed? {
+        guard let parsed = parse(text) else { return nil }
+        switch provider {
+        case .claudeCode:
+            return parsed
+        case .antigravity:
+            if case .addDirectory = parsed { return parsed }
+            return nil
+        case .codex:
+            return nil
+        }
+    }
+
     /// A path pasted from Terminal often arrives quoted, or with its spaces
     /// backslash-escaped.
     static func unquoted(_ path: String) -> String {

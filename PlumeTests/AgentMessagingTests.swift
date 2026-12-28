@@ -500,6 +500,7 @@ struct AgentMessagingTests {
         let request = try #require(ben.lines.holding("cancel_async_message").last)
         #expect(ben.lines.holding("cancel_async_message").count == 1)
         if cliExits {
+            ben.session.debugAnswerInitialize()
             ben.session.debugExit(status: 1, errorLine: nil)
         } else {
             let id = try #require(JSONDecoder().decode(JSONValue.self, from: Data(request.utf8))["request_id"]?.stringValue)
@@ -732,6 +733,44 @@ struct AgentMessagingTests {
         coordinator.tabForgotten(ben.tab.id)
         clock.passDebounce()
         #expect(ana.lines.all.isEmpty && waiting(for: ana).isEmpty)
+    }
+
+    private func failResume(_ session: HeadlessSession) throws {
+        let line = #"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["No conversation found with session ID: 1111"]}"#
+        session.handle(try #require(StreamJSONDecoder.decode(line: line)))
+        session.debugExit(status: 1, errorLine: nil)
+    }
+
+    /// One note opened the failed turn, and the other was still queued.
+    @Test func startingOverAChatKeepsTheNotesItsAgentNeverRead() throws {
+        let (ana, ben) = (try agent("Ana"), try agent("Ben"))
+        defer { forget(ana, ben) }
+        _ = try send("Schema is final", from: ana, to: "Ben").get()
+        clock.passDebounce()
+        let queued = AgentMessaging.note("Tests are green", from: ana.tab, to: ben.tab, isQuiet: false)
+        ben.session.submit(.init(parts: [.host(HostMessage(notes: [queued]))]))
+        try failResume(ben.session)
+
+        coordinator.chatStartingOver(ben.tab)
+
+        let held = try #require(ben.session.userMessagePreamble?()).wire.plainText
+        #expect(ChildSessionFormats.events(inNotes: held).map(\.text).sorted() == ["Schema is final", "Tests are green"])
+    }
+
+    @Test func startingOverAChildTellsItsParentTheMessageWasNotDelivered() throws {
+        let ana = try agent("Ana")
+        let ben = try agent("Ben", childOf: ana.tab)
+        defer { forget(ana, ben) }
+        ben.session.submit(.init(parts: [.host(HostMessage(
+            display: [.text("Run the tests")], wire: [.text("Run the tests")], origin: .fromParent(text: "Run the tests")
+        ))]))
+        try failResume(ben.session)
+
+        coordinator.chatStartingOver(ben.tab)
+
+        let held = try #require(ana.session.userMessagePreamble?()).wire.plainText
+        #expect(held.contains("could not be delivered"))
+        #expect(!held.contains("The user closed"))
     }
 
     @Test func aNoticeIsAnEventLineAboutTheRecipient() throws {

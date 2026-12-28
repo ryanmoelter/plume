@@ -127,7 +127,7 @@ Control ids: `markdown-details-toggle` (label is the summary, value `expanded` o
 
 ## Opening a pull request
 
-Each project picks where its pull request links open (Settings ▸ Projects ▸ "Open pull requests in"): Plume, GitHub or Linear Diffs. The choice is `ProjectSettings.pullRequestDestination`, and nil means the user made none.
+Each project picks where its pull request links open (Settings ▸ Projects ▸ "Open GitHub pull requests in"): Plume, GitHub or Linear Diffs. The choice is `ProjectSettings.pullRequestDestination`, and nil means the user made none.
 
 - With no choice, the destination is Plume while the Review lab is on, and GitHub otherwise. `PullRequestRouting.effectiveDestination` holds the rule. The setting itself lives in `Shared/`, where the CLI also reads it and treats Plume as GitHub.
 - An explicit choice wins. An explicit Plume with the lab off opens GitHub.

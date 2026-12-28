@@ -230,12 +230,14 @@ private extension InfoPaneFacts.LinearIssueFacts {
     }
 }
 
-/// Clicking opens the issue in Linear, which the open mark atop the trailing
-/// edge shows, with the actions menu below it. A mentioned issue opens its
-/// menu instead, so the menu takes the open mark's place. A working issue
-/// with no URL yet also opens its menu, and shows no mark.
+/// Clicking opens the issue where its project's setting says. The open mark
+/// sits atop the trailing edge, with the actions menu below it. A mentioned
+/// issue opens its menu instead, so the menu takes the open mark's place. A
+/// working issue with no URL yet also opens its menu, and shows no mark.
 struct IssueRow: View, ThemedView {
     @Environment(\.openIssueTab) private var openIssueTab
+    @Environment(\.openSettings) private var openSettings
+    @Environment(\.chatLinkDirectory) private var linkDirectory
     @Environment(\.theme) var theme
 
     let issue: InfoPaneFacts.LinearIssueFacts
@@ -337,7 +339,7 @@ struct IssueRow: View, ThemedView {
     private func activate() {
         guard RowsMovedGuard.allowsActivation(rowsMovedAt: rowsMovedAt) else { return }
         if issue.role == .working, let url = issue.url {
-            NSWorkspace.shared.open(url)
+            ChatLinkOpener.open(.web(url), directory: linkDirectory)
         } else {
             RowMenu.popUp(menuEntries)
         }
@@ -368,14 +370,16 @@ struct IssueRow: View, ThemedView {
     }
 
     private var menuEntries: [RowMenu.Entry] {
-        Self.menuEntries(issue: issue, showsBubble: showsBubble, actions: actions, openIssueTab: openIssueTab)
+        Self.menuEntries(issue: issue, showsBubble: showsBubble, actions: actions, openIssueTab: openIssueTab, openSettings: openSettings)
     }
 
     static func menuEntries(
         issue: InfoPaneFacts.LinearIssueFacts,
         showsBubble: Bool,
         actions: InfoPaneLinearActions,
-        openIssueTab: ((IssueTabTarget) -> Void)?
+        openIssueTab: ((IssueTabTarget) -> Void)?,
+        openSettings: OpenSettingsAction,
+        labEnabled: Bool = AppSettings.shared.labsIssuesEnabled
     ) -> [RowMenu.Entry] {
         let identifier = issue.identifier
         var entries: [RowMenu.Entry] = []
@@ -385,9 +389,9 @@ struct IssueRow: View, ThemedView {
             })
             entries.append(.divider)
         }
-        if AppSettings.shared.labsIssuesEnabled, let openIssueTab, let url = issue.url,
+        if labEnabled, let openIssueTab, let url = issue.url,
            let target = LinearStore.shared.issueTabTarget(identifier: identifier, url: url) {
-            entries.append(.action("Open Issue in Tab", "info-pane-linear-open-tab", isEnabled: true) {
+            entries.append(.action("Open in Plume", "info-pane-linear-open-tab", isEnabled: true) {
                 openIssueTab(target)
             })
         }
@@ -403,6 +407,12 @@ struct IssueRow: View, ThemedView {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(url.absoluteString, forType: .string)
         })
+        if labEnabled {
+            entries.append(.action("Always Open Issues In…", AccessibilityID.infoPaneLinearAlwaysOpenInButton, isEnabled: true) {
+                UserDefaults.standard.set(SettingsPane.projects.rawValue, forKey: SettingsPane.selectionKey)
+                openSettings()
+            })
+        }
         if issue.role == .working {
             entries.append(.divider)
             entries.append(.action("Unpin from Conversation", AccessibilityID.infoPaneLinearUnlinkButton, isEnabled: !issue.sources.contains(.pullRequest)) {

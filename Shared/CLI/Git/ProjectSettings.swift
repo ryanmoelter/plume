@@ -27,6 +27,8 @@ nonisolated struct ProjectSettings: Codable, Equatable, Sendable {
     var linearOrgIDs: [String]?
     /// Where this project's pull request links open. Default: Plume with the Review lab on, GitHub otherwise.
     var pullRequestDestination: PullRequestDestination?
+    /// Where this project's Linear issue links open. Default: Plume with the Issues lab on, Linear otherwise.
+    var linearIssueDestination: LinearIssueDestination?
 
     init(
         baseBranch: String? = nil,
@@ -36,7 +38,8 @@ nonisolated struct ProjectSettings: Codable, Equatable, Sendable {
         protectedWorktrees: [String]? = nil,
         ignoredPendingChecks: [String]? = nil,
         linearOrgIDs: [String]? = nil,
-        pullRequestDestination: PullRequestDestination? = nil
+        pullRequestDestination: PullRequestDestination? = nil,
+        linearIssueDestination: LinearIssueDestination? = nil
     ) {
         self.baseBranch = baseBranch
         self.branchPrefix = branchPrefix
@@ -46,6 +49,7 @@ nonisolated struct ProjectSettings: Codable, Equatable, Sendable {
         self.ignoredPendingChecks = ignoredPendingChecks
         self.linearOrgIDs = linearOrgIDs
         self.pullRequestDestination = pullRequestDestination
+        self.linearIssueDestination = linearIssueDestination
     }
 
     /// These settings over `fallback`: each non-nil field here wins, and a
@@ -59,7 +63,8 @@ nonisolated struct ProjectSettings: Codable, Equatable, Sendable {
             protectedWorktrees: protectedWorktrees ?? fallback.protectedWorktrees,
             ignoredPendingChecks: ignoredPendingChecks ?? fallback.ignoredPendingChecks,
             linearOrgIDs: linearOrgIDs ?? fallback.linearOrgIDs,
-            pullRequestDestination: pullRequestDestination ?? fallback.pullRequestDestination
+            pullRequestDestination: pullRequestDestination ?? fallback.pullRequestDestination,
+            linearIssueDestination: linearIssueDestination ?? fallback.linearIssueDestination
         )
     }
 }

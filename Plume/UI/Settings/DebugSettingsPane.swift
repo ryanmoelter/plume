@@ -26,7 +26,7 @@ struct DebugSettingsPane: View {
                 Text("Fixtures")
             }
 
-            Section("Codex") {
+            Section("Progress") {
                 Toggle("Show progress in the info pane", isOn: $settings.showsCodexProgressInInfoPane)
                     .plumeID(
                         AccessibilityID.settingsCodexProgressInInfoPaneToggle,

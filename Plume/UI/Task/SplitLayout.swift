@@ -25,6 +25,12 @@ struct SplitLayout: Equatable {
         )
     }
 
+    private init(panes: [Pane], width: CGFloat, minimumPaneWidth: CGFloat) {
+        self.panes = panes
+        self.width = width
+        self.minimumPaneWidth = minimumPaneWidth
+    }
+
     private init(paneCount: Int, leadingWidth leading: CGFloat, width: CGFloat, minimumPaneWidth: CGFloat) {
         self.width = width
         self.minimumPaneWidth = minimumPaneWidth
@@ -42,7 +48,7 @@ struct SplitLayout: Equatable {
     var isSplit: Bool { panes.count > 1 }
 
     var dividerX: CGFloat? {
-        isSplit ? panes[0].width : nil
+        isSplit ? panes[0].x + panes[0].width : nil
     }
 
     func pane(_ index: Int) -> Pane? {
@@ -69,6 +75,20 @@ struct SplitLayout: Equatable {
             paneCount: 2, leadingWidth: clampedDividerX((dividerX + offset).rounded()),
             width: width, minimumPaneWidth: minimumPaneWidth
         )
+    }
+
+    /// A frame of this split opening. `narrowingPane` starts at the full
+    /// width; the other keeps its final width and starts past the edge.
+    func opening(narrowingPane: Int, progress: CGFloat) -> SplitLayout {
+        guard isSplit, progress < 1 else { return self }
+        let final = panes[0].width
+        let start = narrowingPane == 0 ? width : -Self.dividerWidth
+        let divider = (start + (final - start) * max(0, progress)).rounded()
+        let trailingX = divider + Self.dividerWidth
+        let frames = narrowingPane == 0
+            ? [Pane(x: 0, width: divider), Pane(x: trailingX, width: panes[1].width)]
+            : [Pane(x: divider - final, width: final), Pane(x: trailingX, width: width - trailingX)]
+        return SplitLayout(panes: frames, width: width, minimumPaneWidth: minimumPaneWidth)
     }
 
     /// The side a drop at `x` lands on: the pane under it while split,

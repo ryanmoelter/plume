@@ -108,6 +108,8 @@ enum AccessibilityID {
     static let homeComposerError = "home-composer-error"
     static let homeSkillsInstallButton = "home-skills-install-button"
     static let homeSkillsNotNowButton = "home-skills-not-now-button"
+    static let homeRetentionNotNowButton = "home-retention-not-now-button"
+    static let homeRetentionKeepButton = "home-retention-keep-button"
     static let homeComposerGroupMenu = "home-composer-group-menu"
     static let homeComposerProjectMenu = "home-composer-project-menu"
     static let homeComposerSubfolderMenu = "home-composer-subfolder-menu"
@@ -124,6 +126,7 @@ enum AccessibilityID {
     static let linearCreateKeyLink = "linear-create-key-link"
     static let deviceToolbarPlacement = "device-toolbar-placement"
     static let pullRequestDestinationPicker = "pull-request-destination-picker"
+    static let linearIssueDestinationPicker = "linear-issue-destination-picker"
     static let settingsAboutReleaseNotesLink = "settings-about-release-notes-link"
     static let linearShowIssuesToggle = "linear-show-issues-toggle"
     static let linearBareIssueChipsToggle = "linear-bare-issue-chips-toggle"
@@ -147,6 +150,19 @@ enum AccessibilityID {
     static let settingsSidebarBoldAgentAttentionToggle = "settings-sidebar-bold-agent-attention-toggle"
     static let settingsAlwaysShowsCreditAndFableQuotaToggle = "settings-always-shows-credit-and-fable-quota-toggle"
     static let settingsReadsClaudeUsageToggle = "settings-reads-claude-usage-toggle"
+    static let settingsTranscriptRetentionStatus = "settings-transcript-retention-status"
+    static let settingsTranscriptRetentionValue = "settings-transcript-retention-value"
+    static let settingsTranscriptRetentionWarning = "settings-transcript-retention-warning"
+    static let keepTranscriptsSpinner = "keep-transcripts-spinner"
+    static let settingsKeepTranscriptsButton = "settings-keep-transcripts-button"
+    static let keepTranscriptsConfirmButton = "keep-transcripts-confirm-button"
+    static let keepTranscriptsCancelButton = "keep-transcripts-cancel-button"
+    static let chatStartNewChatButton = "chat-start-new-chat-button"
+    static let chatStartNewChatConfirm = "chat-start-new-chat-confirm"
+    static let chatStartNewChatCancel = "chat-start-new-chat-cancel"
+    static let chatUnsentNotice = "chat-unsent-notice"
+    static let chatHeldNotice = "chat-held-notice"
+    static let settingsDefaultAntigravityModePicker = "settings-default-antigravity-mode-picker"
     static let settingsAntigravityAutoCompactField = "settings-antigravity-auto-compact-field"
     static let settingsRemoteControlForNewSessionsPicker = "settings-remote-control-for-new-sessions-picker"
     static let settingsAutoContinuesStoppedRepliesToggle = "settings-auto-continues-stopped-replies-toggle"
@@ -422,6 +438,7 @@ enum AccessibilityID {
     /// The turn summary picker. `value` is the mode's raw value (`off`,
     /// `oneLine`, `bullets`); setting it picks one.
     static let turnSummaryPicker = "turn-summary-picker"
+    static let animateTypedTextToggle = "animate-typed-text-toggle"
     static let shutDownEmulatorMenuItem = "shut-down-emulator-menu-item"
     static let deviceSurface = "device-surface"
     static let deviceBackButton = "device-back-button"
@@ -554,6 +571,7 @@ enum AccessibilityID {
     static let workspaceWorktreeMenu = "workspace-worktree-menu"
     static let workspaceSubfolderMenu = "workspace-subfolder-menu"
     static let workspaceFolderMenu = "workspace-folder-menu"
+    static let workspaceResumeConversation = "workspace-resume-conversation"
     static let workspaceNewWorktreeItem = "workspace-new-worktree-item"
     static let workspaceWorktreeItem = "workspace-worktree-item"
     static let workspaceSubfolderItem = "workspace-subfolder-item"
@@ -731,6 +749,7 @@ enum AccessibilityID {
     static let infoPaneLinearIssueRow = "info-pane-linear-issue-row"
     static let infoPaneLinearCopyButton = "info-pane-linear-copy-button"
     static let infoPaneLinearCopyLinkButton = "info-pane-linear-copy-link-button"
+    static let infoPaneLinearAlwaysOpenInButton = "info-pane-linear-always-open-in-button"
     static let infoPaneLinearMoveToMentionedButton = "info-pane-linear-move-to-mentioned-button"
     static let infoPaneLinearOpenButton = "info-pane-linear-open-button"
     static let infoPaneLinearLinkToConversationButton = "info-pane-linear-link-to-conversation-button"
@@ -1020,4 +1039,12 @@ enum AccessibilityID {
     static let sidebarSearchMoreRow = "sidebar-search-more-row"
     /// Twin of Edit ▸ Find ▸ Search All Conversations….
     static let searchConversationsInvoke = "search-conversations-invoke"
+
+    // MARK: Resume session sheet
+
+    static let resumeSessionSearchField = "resume-session-search-field"
+    static let resumeSessionRow = "resume-session-row"
+    static let resumeSessionEmptyState = "resume-session-empty-state"
+    static let resumeSessionRetryButton = "resume-session-retry-button"
+    static let resumeSessionCancelButton = "resume-session-cancel-button"
 }

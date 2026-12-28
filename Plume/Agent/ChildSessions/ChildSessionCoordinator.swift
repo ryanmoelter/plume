@@ -20,15 +20,18 @@ final class ChildSessionCoordinator {
     private let prepareWorktree: PrepareWorktree
     private let now: @MainActor () -> Date
     private let scheduleCheck: ScheduleCheck
+    private let preflight: ClaudePreflight
 
     init(
         prepareWorktree: @escaping PrepareWorktree = ChildSessionWorkspace.worktree,
         now: @escaping @MainActor () -> Date = Date.init,
-        scheduleCheck: @escaping ScheduleCheck = ChildSessionCoordinator.sleepUntil
+        scheduleCheck: @escaping ScheduleCheck = ChildSessionCoordinator.sleepUntil,
+        preflight: ClaudePreflight = .live
     ) {
         self.prepareWorktree = prepareWorktree
         self.now = now
         self.scheduleCheck = scheduleCheck
+        self.preflight = preflight
     }
 
     static func sleepUntil(_ date: Date, _ check: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
@@ -215,6 +218,14 @@ final class ChildSessionCoordinator {
         // Stopping it hands the same messages back.
         (session as? AntigravitySession)?.onHostMessagesReturned = nil
         recheckWake(of: parent, excluding: child.id)
+    }
+
+    /// A chat starting over keeps its tab, so what its agent never read goes
+    /// back as it does after a failed send. Call before the session is discarded.
+    func chatStartingOver(_ tab: TaskTab) {
+        guard let session = AgentSessionManager.shared.existingSession(for: tab.id) as? HeadlessSession else { return }
+        hostMessagesReturned(session.hostMessagesLostWithChat, by: tab, .undelivered)
+        if let parent = parent(of: tab) { recheckWake(of: parent, excluding: tab.id) }
     }
 
     /// A restart stops the child's old process without finishing its turn,
@@ -431,7 +442,10 @@ final class ChildSessionCoordinator {
             if parent.provider == .claudeCode {
                 TabLaunchChoices(parent).apply(to: child)
                 if let model = live.model { child.model = model }
-                if let effort = live.effort { child.effort = effort }
+                if let effort = live.effort {
+                    child.effort = effort
+                    child.isEffortUserChosen = true
+                }
             }
             child.transport = .headless
             child.permissionMode = mode
@@ -440,6 +454,7 @@ final class ChildSessionCoordinator {
             child.permissionModeRaw = AgentPermissionPreset.codexWorkspace.id
         case .antigravity:
             child.transport = .headless
+            child.permissionModeRaw = AgentPermissionPreset.antigravityDefault.id
         }
         if let model = request.model {
             child.model = model
@@ -491,7 +506,7 @@ final class ChildSessionCoordinator {
             resumeSessionID: isFork ? parentSessionID : nil,
             fork: isFork ? HeadlessCommand.Fork(newSessionID: newSessionID, cutAfterMessageUUID: forkCut) : nil,
             sessionID: isFork ? nil : newSessionID,
-            effort: child.isEffortUserChosen ? child.effort : nil
+            preflight: preflight
         )
         let session = AgentSessionManager.shared.existingSession(for: child.id)
         guard let session, !session.hasExited else {
@@ -512,8 +527,7 @@ final class ChildSessionCoordinator {
                 guard let self, let child, child.isSessionOpen, let task = child.task ?? self.parent(of: child)?.task else { return false }
                 let relaunched = AgentLauncher.relaunchForkWithoutCut(
                     task: task, tab: child, resumeSessionID: parentSessionID, newSessionID: newSessionID,
-                    effort: child.isEffortUserChosen ? child.effort : nil,
-                    resending: [QueuedMessage(parts: [.host(opening)])]
+                    preflight: self.preflight
                 ) as? HeadlessSession
                 if relaunched == nil || relaunched?.hasExited == true {
                     let reason = relaunched.map(Self.launchFailure) ?? "no session was created"
@@ -526,7 +540,7 @@ final class ChildSessionCoordinator {
                 return true
             }
         }
-        HostMessageDelivery.submit([opening], to: session)
+        HostMessageDelivery.submit([opening], to: session, opensChat: true)
         if request.presentation == .subagent { PlumeSubagentStore.shared.didLaunch(child) }
         return .success(child)
     }
@@ -1293,7 +1307,7 @@ final class ChildSessionCoordinator {
                 let running = session.flatMap { $0.hasExited ? nil : $0 }
                 permissionMode = running.map { $0.confirmedPermissionMode.known ?? .manual } ?? AgentLauncher.launchPermissionMode(of: tab)
                 model = running?.model ?? tab.model
-                effort = running?.effort ?? tab.effort
+                effort = running?.effort ?? (tab.isEffortUserChosen ? tab.effort : nil)
             case .codex:
                 let session = AgentSessionManager.shared.existingSession(for: tab.id) as? CodexSession
                 let collaboration = session.flatMap { $0.hasExited ? nil : $0.childSessionCollaborationMode }
@@ -1304,8 +1318,14 @@ final class ChildSessionCoordinator {
             case .antigravity:
                 let session = AgentSessionManager.shared.existingSession(for: tab.id) as? AntigravitySession
                 let running = session.flatMap { $0.hasExited ? nil : $0 }
+                let resolvedModeID = AgentLauncher.resolvedAntigravityModeID(
+                    tabModeRaw: tab.permissionModeRaw,
+                    resumeSessionID: tab.agentSessionID,
+                    isChildSession: tab.isChildSession,
+                    appDefault: AppSettings.shared.defaultAntigravityModePreset
+                )
                 permissionMode = running?.permissionMode
-                    ?? tab.permissionModeRaw.flatMap(AntigravitySession.permissionMode(forModeID:))
+                    ?? resolvedModeID.flatMap(AntigravitySession.permissionMode(forModeID:))
                     ?? .manual
                 model = running?.model ?? tab.model
                 effort = running?.effort ?? tab.effort

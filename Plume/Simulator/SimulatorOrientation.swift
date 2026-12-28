@@ -54,6 +54,12 @@ nonisolated extension SimulatorDevice {
 
     /// Nil when the device lies flat, or the guest has published no orientation.
     var physicalRotation: DeviceRotation? {
+        notificationState(Self.orientationNotification).flatMap(DeviceRotation.init(deviceOrientation:))
+    }
+
+    /// The state of one of the guest's Darwin notifications, nil when it can't be read. Takes about
+    /// 1 ms, or most of a second while the guest boots.
+    func notificationState(_ name: String) -> UInt64? {
         let selector = NSSelectorFromString("darwinNotificationGetState:name:error:")
         guard object.responds(to: selector) else { return nil }
         typealias GetState = @convention(c) (
@@ -62,8 +68,8 @@ nonisolated extension SimulatorDevice {
         var state: UInt64 = 0
         var error: NSError?
         let read = unsafeBitCast(object.method(for: selector), to: GetState.self)(
-            object, selector, &state, Self.orientationNotification as NSString, &error)
-        return read.boolValue ? DeviceRotation(deviceOrientation: state) : nil
+            object, selector, &state, name as NSString, &error)
+        return read.boolValue ? state : nil
     }
 
     /// Calls `onChange` on `queue` for each change, until the observation is released.

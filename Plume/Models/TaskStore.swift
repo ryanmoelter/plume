@@ -481,7 +481,7 @@ enum TaskStore {
     }
 
     /// `tab` and the children attached to it, in strip order.
-    private static func subtree(of tab: TaskTab, in tabs: [TaskTab]) -> [TaskTab] {
+    static func subtree(of tab: TaskTab, in tabs: [TaskTab]) -> [TaskTab] {
         guard let block = grouping(of: tabs).block(of: tab.id) else { return [tab] }
         return Array(tabs[block])
     }
@@ -774,25 +774,32 @@ enum TaskStore {
     /// takes focus, and a pane left empty closes; a reorder within one strip
     /// leaves focus alone.
     static func moveTab(_ tab: TaskTab, toPane pane: Int, at position: Int? = nil, in task: WorkTask) {
-        guard !tab.isPinned else { return }
+        guard let (panes, isReorder) = rearranged(task, moving: tab, toPane: pane, at: position) else { return }
+        commit(panes, to: task, focusing: isReorder ? task.selectedTabID : tab.id)
+        if !isReorder { selectTab(tab, in: task) }
+    }
+
+    /// `task`'s panes as `moveTab(_:toPane:at:in:)` would leave them, before
+    /// an emptied pane closes, or nil when it would do nothing.
+    static func panes(of task: WorkTask, moving tab: TaskTab, toPane pane: Int, at position: Int?) -> [[TaskTab]]? {
+        rearranged(task, moving: tab, toPane: pane, at: position)?.panes.map(\.tabs)
+    }
+
+    private static func rearranged(
+        _ task: WorkTask, moving tab: TaskTab, toPane pane: Int, at position: Int?
+    ) -> (panes: [PaneState], isReorder: Bool)? {
         var panes = paneStates(of: task)
         guard panes.indices.contains(pane),
               let source = panes.firstIndex(where: { $0.tabs.contains { $0.id == tab.id } }),
               let move = plannedMove(
                 of: tab, from: panes[source].tabs, to: source == pane ? nil : panes[pane].tabs, at: position
               )
-        else { return }
+        else { return nil }
         let shownBefore = panes[pane].shown
         let moved = take(move.ids, from: &panes[source])
         panes[pane].tabs.insert(contentsOf: moved, at: min(move.gap, panes[pane].tabs.count))
-        if source == pane {
-            panes[pane].shown = shownBefore
-            commit(panes, to: task, focusing: task.selectedTabID)
-            return
-        }
-        panes[pane].shown = tab.id
-        commit(panes, to: task, focusing: tab.id)
-        selectTab(tab, in: task)
+        panes[pane].shown = source == pane ? shownBefore : tab.id
+        return (panes, source == pane)
     }
 
     /// Where dropping `tab` at `position` would put it in `pane`'s strip,
@@ -974,6 +981,7 @@ enum TaskStore {
             .onRemoteControlIntentChanged = nil
         guard AgentSessionManager.shared.existingSession(for: tab.id) == nil else {
             tab.agentSessionID = nil
+            if tab.provider == .antigravity { AntigravityItemStore.shared.stopSaving(tabID: tab.id) }
             return
         }
         tab.agentSessionID = nil
@@ -983,7 +991,107 @@ enum TaskStore {
         AntigravityItemStore.shared.forget(tabID: tab.id)
         AntigravitySubagentStore.shared.forget(tabID: tab.id)
         AntigravityCatalogStore.shared.forget(tabID: tab.id)
+        AntigravityBackgroundTaskTracker.shared.forget(tabID: tab.id)
         TitleStore.shared.beginNewConversation(forTab: tab.id)
+    }
+
+    /// What the user wrote into `tab` that the agent never answered, in the
+    /// order written, the composer's own draft last.
+    static func unsentContent(
+        of tab: TaskTab, drafts: DraftStore = .shared
+    ) -> (text: String, images: [ChatImage], isCommand: Bool) {
+        let session = AgentSessionManager.shared.existingSession(for: tab.id)
+        let written = ((session as? HeadlessSession)?.unansweredMessages
+            ?? AntigravityItemStore.shared.unansweredMessages(forTab: tab.id))
+            + ((session as? HeadlessSession)?.queuedUserMessages
+                ?? AgentLauncher.queue(of: session).compactMap(\.parts.userBlocks))
+        let first = PendingFirstMessageStore.shared.message(forTab: tab.id)?.text ?? ""
+        return unsentContent([[.text(first)]] + written, ofTab: tab.id, drafts: drafts)
+    }
+
+    private static func unsentContent(
+        _ written: [[UserContentBlock]], ofTab tabID: UUID, drafts: DraftStore
+    ) -> (text: String, images: [ChatImage], isCommand: Bool) {
+        let messages = written.map(\.plainText)
+        var sent = UnsentText.joined(messages.map(asTyped))
+        var draft = drafts.draft(forTab: tabID)
+        let images = (written.flatMap(\.images) + drafts.attachments(forTab: tabID))
+            .reduce(into: [ChatImage]()) { if !$0.contains($1) { $0.append($1) } }
+        if draft.isEmpty, images.isEmpty, let command = loneCommand(messages) {
+            return (command, images, true)
+        }
+        if !sent.isEmpty {
+            // A leading `!` would turn the restored prose into a shell command.
+            if sent.hasPrefix("!") { sent = "\\" + sent }
+            if drafts.isCommandMode(forTab: tabID), !draft.isEmpty { draft = "!" + draft }
+        }
+        return (UnsentText.joined([sent, draft]), images, false)
+    }
+
+    private static var shellTranscript: Regex<(Substring, Substring)> {
+        /<bash-input>((?s:.)*?)<\/bash-input>\n<bash-stdout>(?s:.)*?<\/bash-exit>/
+    }
+
+    /// A sent shell command with its output, back as the `!ls` the user typed.
+    private static func asTyped(_ message: String) -> String {
+        message.replacing(shellTranscript) { "!\($0.1)" }
+    }
+
+    /// The command, when the only message is a shell command that ran. Text
+    /// that merely starts with `!` was sent as prose.
+    private static func loneCommand(_ messages: [String]) -> String? {
+        let distinct = Set(messages.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }).subtracting([""])
+        guard distinct.count == 1, let match = distinct.first?.wholeMatch(of: shellTranscript) else { return nil }
+        return String(match.1)
+    }
+
+    /// Whether `startNewChat` would delete the only copy Plume has of an
+    /// Antigravity chat's history.
+    static func newChatDeletesHistory(of tab: TaskTab) -> Bool {
+        tab.provider == .antigravity
+            && AntigravityItemStore.shared.holdsHistoryBeyondUnansweredMessages(forTab: tab.id)
+    }
+
+    /// Starts over a chat that can't be reopened. The dead session is closed
+    /// first, and what the agent never answered goes back into the composer.
+    static func startNewChat(
+        _ tab: TaskTab, drafts: DraftStore = .shared,
+        startingOver: (TaskTab) -> Void = { ChildSessionCoordinator.shared.chatStartingOver($0) }
+    ) {
+        let unsent = unsentContent(of: tab, drafts: drafts)
+        startingOver(tab)
+        AgentSessionManager.shared.closeSession(for: tab.id)
+        UntrustedDirectoryStore.shared.clear(tabID: tab.id)
+        InheritedForkHistory.shared.forget(tabID: tab.id)
+        startFresh(tab)
+        if let task = tab.task {
+            StatusEngine.shared.setStatus(.notStarted, taskID: task.id, tabID: tab.id)
+        }
+        restore(unsent, toTab: tab.id, drafts: drafts)
+    }
+
+    /// Puts messages ahead of the composer's own draft, for the user to send
+    /// or change.
+    static func returnToComposer(_ written: [[UserContentBlock]], of tab: TaskTab, drafts: DraftStore = .shared) {
+        returnToComposer(written, ofTab: tab.id, drafts: drafts)
+    }
+
+    static func returnToComposer(_ written: [[UserContentBlock]], ofTab tabID: UUID, drafts: DraftStore) {
+        restore(unsentContent(written, ofTab: tabID, drafts: drafts), toTab: tabID, drafts: drafts)
+    }
+
+    private static func restore(
+        _ unsent: (text: String, images: [ChatImage], isCommand: Bool), toTab tabID: UUID, drafts: DraftStore
+    ) {
+        // A shell command on its own stays one.
+        if unsent.isCommand {
+            drafts.setCommandMode(true, forTab: tabID)
+        } else if unsent.text != drafts.draft(forTab: tabID).trimmingCharacters(in: .whitespacesAndNewlines) {
+            drafts.setCommandMode(false, forTab: tabID)
+        }
+        drafts.setDraft(unsent.text, forTab: tabID)
+        drafts.clearAttachments(forTab: tabID)
+        drafts.attach(unsent.images, toTab: tabID)
     }
 
     // MARK: - Delete
@@ -1137,9 +1245,10 @@ enum TaskStore {
         CodexSubagentStore.shared.forget(tabID: tabID)
         CodexItemStore.shared.forget(tabID: tabID)
         CodexCatalogStore.shared.forget(tabID: tabID)
-        AntigravityItemStore.shared.forget(tabID: tabID)
+        AntigravityItemStore.shared.forget(tabID: tabID, removeCachedHistory: !capturingHistory)
         AntigravitySubagentStore.shared.forget(tabID: tabID)
         AntigravityCatalogStore.shared.forget(tabID: tabID)
+        AntigravityBackgroundTaskTracker.shared.forget(tabID: tabID)
         UntrustedDirectoryStore.shared.clear(tabID: tabID)
         LinearMentionTracker.shared.forget(tabID: tabID)
         LinkedPullRequestStore.shared.release(owner: tabID)
@@ -1351,21 +1460,43 @@ enum TaskStore {
 
     // MARK: - Reorder
 
-    static func move(_ tasks: [WorkTask], from offsets: IndexSet, to destination: Int) {
-        var ordered = tasks.sorted { $0.orderIndex < $1.orderIndex }
-        ordered.move(fromOffsets: offsets, toOffset: destination)
-        reindex(ordered)
+    /// The order the sidebar shows `groups` and `tasks` in, with the groups
+    /// in `opened` open and the one in `folded` closed, whatever their own
+    /// state.
+    static func sidebarOrder(
+        of tasks: [WorkTask],
+        in groups: [TaskGroup],
+        opened: Set<UUID> = [],
+        folded: UUID? = nil
+    ) -> SidebarOrder {
+        let byGroup = Dictionary(grouping: tasks.sorted { $0.orderIndex < $1.orderIndex }) { $0.group?.id }
+        let sections = groups.sorted { $0.orderIndex < $1.orderIndex }.map { group in
+            SidebarOrder.Section(
+                group: group.id,
+                tasks: (byGroup[group.id] ?? []).map(\.id),
+                isOpen: folded != group.id && (group.isExpanded || opened.contains(group.id))
+            )
+        }
+        return SidebarOrder(sections: sections + [SidebarOrder.Section(group: nil, tasks: (byGroup[nil] ?? []).map(\.id))])
+    }
+
+    /// Puts `tasks` and `groups` in `order`, moving a task whose section
+    /// changed into its new group.
+    static func arrange(_ tasks: [WorkTask], in groups: [TaskGroup], as order: SidebarOrder) {
+        let tasksByID = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0) })
+        let groupsByID = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, $0) })
+        for section in order.sections {
+            let group = section.group.flatMap { groupsByID[$0] }
+            let members = section.tasks.compactMap { tasksByID[$0] }
+            for task in members where task.group?.id != group?.id { task.group = group }
+            reindex(members)
+        }
+        reindex(order.sections.compactMap { $0.group.flatMap { groupsByID[$0] } })
     }
 
     static func move(_ task: WorkTask, to group: TaskGroup?, siblings: [WorkTask]) {
         task.group = group
         task.orderIndex = nextIndex(after: siblings.filter { $0.id != task.id })
-    }
-
-    static func moveGroups(_ groups: [TaskGroup], from offsets: IndexSet, to destination: Int) {
-        var ordered = groups.sorted { $0.orderIndex < $1.orderIndex }
-        ordered.move(fromOffsets: offsets, toOffset: destination)
-        reindex(ordered)
     }
 
     // MARK: - Cross-task tab moves

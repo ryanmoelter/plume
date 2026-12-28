@@ -5,8 +5,9 @@ import Foundation
 /// A key can only toggle it, never read it, so it starts off, as a fresh boot does. A boot turns
 /// it off, so a state recorded under another boot is dropped.
 ///
-/// Each simulator's state has its own lock, held across a whole toggle or paste so two clients
-/// never interleave them.
+/// Each simulator's state has its own lock, held across a whole toggle or Indigo paste so two clients
+/// never interleave them. A paste through `dtuhidd` leaves Caps Lock alone and may wait for the guest,
+/// so it takes no lock.
 nonisolated final class SimulatorGuestCapsLock: @unchecked Sendable {
     static let shared = SimulatorGuestCapsLock()
 

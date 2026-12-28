@@ -289,4 +289,14 @@ struct ChildSessionFormatsTests {
         }
         #expect(prose == "What next?")
     }
+
+    @Test(arguments: [
+        (AgentProviderKind.claudeCode, "Claude Code inherits this session's effort."),
+        (.codex, "Claude Code uses Plume's default."),
+        (.antigravity, "Claude Code uses Plume's default."),
+    ])
+    func theEffortSchemaNamesWhereAClaudeChildsDefaultComesFrom(parent: AgentProviderKind, text: String) {
+        let schema = ChildSessionFormats.inputSchema(of: .startSession, parentProvider: parent)
+        #expect(schema["properties"]?["effort"]?["description"]?.stringValue?.contains(text) == true)
+    }
 }

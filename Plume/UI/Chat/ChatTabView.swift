@@ -14,6 +14,7 @@ struct ChatTabView: View, ThemedView {
     @Environment(\.theme) var theme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.splitOpeningStep) private var splitOpeningStep
     @Environment(\.modelContext) private var modelContext
     @Environment(\.contentReadinessOwner) private var readinessOwner
     @State private var settings = AppSettings.shared
@@ -34,6 +35,7 @@ struct ChatTabView: View, ThemedView {
     @State private var planFile = MarkdownFileStore()
     @State private var planFeedbackFocused = false
     @State private var resumeSheetShown = false
+    @State private var isConfirmingNewChat = false
     /// The subagent whose transcript is open over the chat, by id — held as an
     /// id rather than the value so the overlay follows the subagent's live
     /// re-reads instead of freezing at the moment it was opened.
@@ -134,27 +136,31 @@ struct ChatTabView: View, ThemedView {
                     .map { ($0 as? CodexSession)?.isLoadingHistory ?? false }
             )
         case .antigravity:
-            if let session = AgentSessionManager.shared.existingSession(for: tab.id) {
-                return tab.agentSessionID?.isEmpty == false
-                    && ((session as? AntigravitySession)?.isLoadingHistory ?? false)
-            }
-            guard tab.transport == .headless else { return false }
-            return AgentAutoResume.shouldResume(
-                agentSessionID: tab.agentSessionID,
-                workingDirectoryPath: TabDirectoryStore.shared.directory(for: tab),
-                hasExistingSurfaceSession: false,
-                directoryExists: { FileManager.default.fileExists(atPath: $0) }
+            return CodexTranscriptArrival.isComing(
+                hasThreadID: tab.agentSessionID?.isEmpty == false,
+                isRestoring: AntigravityItemStore.shared.isRestoring(forTab: tab.id),
+                restoreFoundNoHistory: AntigravityItemStore.shared.restoreFoundNoHistory(forTab: tab.id),
+                sessionLoadingHistory: AgentSessionManager.shared.existingSession(for: tab.id)
+                    .map { ($0 as? AntigravitySession)?.isLoadingHistory ?? false }
             )
         }
     }
 
     private var contentBranch: ChatContentBranch {
         .pick(
-            forkFailedToStart: headlessSession?.startFailure?.replacesInheritedHistory == true,
+            failureReplacesConversation: failureReplacesConversation,
             hasTranscriptMessages: !transcriptMessages.isEmpty,
             hasConversationMessages: !conversationMessages.isEmpty,
             hasPlan: hasPlan
         )
+    }
+
+    /// A failed fork that was given something to do keeps its chat, which has
+    /// the retry and the composer that the full-pane failure has no room for.
+    private var failureReplacesConversation: Bool {
+        guard let failure = headlessSession?.startFailure, failure.replacesConversation else { return false }
+        guard failure.replacesInheritedHistory else { return true }
+        return claudeSession?.keepsFailedFork != true
     }
 
     private func advanceSurface(to stage: ChatSurfaceStage) {
@@ -174,7 +180,7 @@ struct ChatTabView: View, ThemedView {
     private var conversationMessages: [ChatMessage] {
         OptimisticChatReconciler.messages(
             transcript: inheritedForkMessages + transcriptMessages,
-            pending: pendingFirstMessage,
+            pending: pendingFirstMessage?.heldBack(by: headlessSession),
             sent: headlessSession?.sentMessages ?? []
         )
     }
@@ -415,6 +421,10 @@ struct ChatTabView: View, ThemedView {
         claudeSession.flatMap { $0.hasExited ? nil : $0 }
     }
 
+    private var liveAntigravitySession: AntigravitySession? {
+        (headlessSession as? AntigravitySession).flatMap { $0.hasExited ? nil : $0 }
+    }
+
     private var folderRowsInput: FolderRowsInput {
         if let codex = headlessSession as? CodexSession, !codex.hasExited {
             return FolderRowsInput(
@@ -422,6 +432,14 @@ struct ChatTabView: View, ThemedView {
                 launchDirectory: codex.launchDirectory,
                 added: tab.additionalDirectories,
                 launched: codex.hasPendingAdditionalDirectories ? codex.appliedAdditionalDirectories : nil
+            )
+        }
+        if let antigravity = liveAntigravitySession {
+            return FolderRowsInput(
+                workingDirectory: gitDirectory,
+                launchDirectory: antigravity.launchDirectory,
+                added: tab.additionalDirectories,
+                launched: antigravity.isRestartPending ? antigravity.launchAdditionalDirectories : nil
             )
         }
         let live = liveClaudeSession
@@ -437,6 +455,13 @@ struct ChatTabView: View, ThemedView {
         if let codex = headlessSession as? CodexSession,
            !codex.hasExited, codex.hasPendingAdditionalDirectories {
             return FolderRestartFacts(blockers: [], canRestartNow: false, appliesOnNextTurn: true)
+        }
+        if let antigravity = liveAntigravitySession, antigravity.isRestartPending {
+            return FolderRestartFacts(
+                blockers: antigravity.restartBlockers,
+                canRestartNow: AdditionalDirectoryStore.canRestartNow(antigravity),
+                hasFailed: antigravity.hasFailedRestart
+            )
         }
         guard let live = liveClaudeSession, live.isRestartPending else { return nil }
         return FolderRestartFacts(
@@ -497,7 +522,7 @@ struct ChatTabView: View, ThemedView {
             subagentChildren: nesting.children,
             planTitle: hasPlan ? planTitle : nil,
             turnProgress: settings.showsCodexProgressInInfoPane
-                ? (headlessSession as? CodexSession)?.turnProgress : nil,
+                ? headlessSession?.turnProgress : nil,
             folder: checkout?.projectName ?? gitDirectory.map { ($0 as NSString).lastPathComponent },
             folderRows: FolderRowsCache.shared.rows(for: tab.id),
             canEditFolders: FolderEditingPolicy.canEdit(provider: tab.provider, transport: tab.transport),
@@ -621,10 +646,10 @@ struct ChatTabView: View, ThemedView {
     /// it — `conversationMessages` is.
     @ViewBuilder
     private func content(linearLinks: [LinkedLinearIssue]) -> some View {
-        // A fork that never started has only the inherited history to show,
-        // which would hide why it failed and what to do instead.
+        // Inherited history, or messages that will never be answered, would
+        // hide why the chat failed and what to do instead.
         let branch = contentBranch
-        if branch == .forkStartFailure, let startFailure = headlessSession?.startFailure {
+        if branch == .failedStart, let startFailure = headlessSession?.startFailure {
             startFailureState(startFailure)
         } else if branch == .conversation {
             conversationView(messages: conversationMessages, linearLinks: linearLinks)
@@ -652,6 +677,7 @@ struct ChatTabView: View, ThemedView {
             // The tracking rides on `content` rather than on the chain below,
             // which is already at the type-checker's limit.
             content(linearLinks: linearLinks)
+                .modifier(StartNewChatConfirmation(tab: tab, isPresented: $isConfirmingNewChat))
                 .onChange(of: Set(linearLinks.filter { $0.role == .mentioned }.map(\.identifier)), initial: true) { _, mentioned in
                     LinearMentionTracker.shared.observe(mentioned: mentioned, tabID: tab.id)
                 }
@@ -695,9 +721,16 @@ struct ChatTabView: View, ThemedView {
             if !Task.isCancelled { FolderRowsCache.shared.setRows(rows, for: tab.id) }
         }
         .task(id: tab.agentSessionID) {
-            guard tab.provider == .codex, let threadID = tab.agentSessionID, !threadID.isEmpty else { return }
-            await CodexItemStore.shared.restore(tabID: tab.id, threadID: threadID)
-            await CodexSubagentStore.shared.restore(tabID: tab.id, taskID: task.id, parentThreadID: threadID)
+            guard let sessionID = tab.agentSessionID, !sessionID.isEmpty else { return }
+            switch tab.provider {
+            case .codex:
+                await CodexItemStore.shared.restore(tabID: tab.id, threadID: sessionID)
+                await CodexSubagentStore.shared.restore(tabID: tab.id, taskID: task.id, parentThreadID: sessionID)
+            case .antigravity:
+                await AntigravityItemStore.shared.restore(tabID: tab.id, sessionID: sessionID)
+            case .claudeCode:
+                break
+            }
         }
         .onChange(of: gitDirectory, initial: true) { previous, current in
             if let previous { GitStateStore.shared.release(previous) }
@@ -854,6 +887,50 @@ struct ChatTabView: View, ThemedView {
         }
     }
 
+    private func errorBanner(_ error: String) -> some View {
+        let failure = headlessSession?.startFailure
+        let missing = failure?.remedy == .startNewChat
+        let shown = failure?.bannerText(for: error) ?? error
+        let isTrustQuestion = if case .trustDirectory = failure?.remedy { true } else { false }
+        return ChatErrorBannerLayout(stacksWhenNarrow: !isTrustQuestion) {
+            Label {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(shown)
+                        .textSelection(.enabled)
+                        .plumeID(AccessibilityID.chatErrorBanner, value: shown)
+                    if !missing, let heldNotice {
+                        Text(heldNotice)
+                            .plumeID(AccessibilityID.chatHeldNotice, value: heldNotice)
+                    }
+                }
+            } icon: {
+                Image(systemName: "exclamationmark.triangle")
+            }
+        } actions: {
+            if missing {
+                Button("Start New Chat", action: startNewChat)
+                    .plumeID(AccessibilityID.chatStartNewChatButton, invoke: startNewChat)
+            } else if case let .trustDirectory(path) = failure?.remedy {
+                TrustFolderActions(
+                    path: path, layout: .inline,
+                    onTrusted: relaunchAfterTrust, onOpenTerminal: openTerminalTab,
+                    onRetry: relaunchAfterTrust
+                )
+            } else if headlessSession?.hasExited == true {
+                Button("Reconnect") { reconnectAgent() }
+                    .plumeID(AccessibilityID.chatStartFailureRetry, invoke: reconnectAgent)
+                if failure?.offersNewChat == true {
+                    Button("Start New Chat", action: startNewChat)
+                        .plumeID(AccessibilityID.chatStartNewChatButton, invoke: startNewChat)
+                }
+            }
+        }
+        .font(.callout)
+        .padding(10)
+        .background(.regularMaterial, in: .rect(cornerRadius: 10))
+        .listItemPadding(vertical: false)
+    }
+
     /// The floating bottom chrome: any queued messages, waiting their turn
     /// over the conversation, above the glass panel that holds the plan bar,
     /// composer and statusline.
@@ -865,26 +942,10 @@ struct ChatTabView: View, ThemedView {
     private func bottomChrome(transcript: Transcript) -> some View {
         VStack(spacing: dimensions.panelContentInset) {
             if let error = headlessSession?.lastError, !error.isEmpty, !isErrorCoveredByRecovery(error) {
-                HStack(alignment: .top) {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .textSelection(.enabled)
-                        .plumeID(AccessibilityID.chatErrorBanner, value: error)
-                    if case let .trustDirectory(path) = headlessSession?.startFailure?.remedy {
-                        TrustFolderActions(
-                            path: path, layout: .inline,
-                            onTrusted: relaunchAfterTrust, onOpenTerminal: openTerminalTab
-                        )
-                    } else if headlessSession?.hasExited == true, headlessSession?.startFailure?.remedy != .closeTab {
-                        Button("Reconnect") { reconnectAgent() }
-                            .plumeID(AccessibilityID.chatStartFailureRetry, invoke: reconnectAgent)
-                    }
-                }
-                .font(.callout)
-                .padding(10)
-                .background(.regularMaterial, in: .rect(cornerRadius: 10))
-                .listItemPadding(vertical: false)
+                errorBanner(error)
             }
-            if tab.provider == .codex, CodexItemStore.shared.isSavedCopy(forTab: tab.id) {
+            if (tab.provider == .codex && CodexItemStore.shared.isSavedCopy(forTab: tab.id))
+                || (tab.provider == .antigravity && AntigravityItemStore.shared.isSavedCopy(forTab: tab.id)) {
                 Label("Saved conversation — reconnect to refresh history.", systemImage: "clock.arrow.circlepath")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -1108,7 +1169,7 @@ struct ChatTabView: View, ThemedView {
 
     private func composerProgress(paneShowsSteps: Bool) -> CodexComposerProgress? {
         CodexComposerProgress(
-            progress: (headlessSession as? CodexSession)?.turnProgress,
+            progress: headlessSession?.turnProgress,
             paneShowsSteps: settings.showsCodexProgressInInfoPane && paneShowsSteps,
             maxHeight: chatHeight > 0 ? min(160, chatHeight / 4) : 160
         )
@@ -1516,7 +1577,8 @@ struct ChatTabView: View, ThemedView {
     /// is nothing on disk to read them from yet.
     private func conversationView(messages: [ChatMessage], linearLinks: [LinkedLinearIssue]) -> some View {
         let transcript = transcript ?? Transcript()
-        let geometry = sideInfoPaneGeometry
+        let geometry = splitOpeningStep.map(sideInfoPaneGeometry(during:)) ?? sideInfoPaneGeometry
+        let isSplitOpening = splitOpeningStep != nil
         return ChatMessageList(
             messages: messages,
             status: status,
@@ -1527,6 +1589,7 @@ struct ChatTabView: View, ThemedView {
             onOpenPlan: hasPlan ? { openPlan() } : nil,
             topInset: geometry.chatTopInset,
             trailingReserve: geometry.chatTrailingReserve,
+            isSplitOpening: isSplitOpening,
             topTrailingReserve: geometry.isPinned ? 0 : collapsedInfoPaneSize.width + geometry.trailingInset,
             sidePane: sideInfoPane(geometry: geometry, linearLinks: linearLinks),
             stage: surfaceStage,
@@ -1548,7 +1611,7 @@ struct ChatTabView: View, ThemedView {
             if surfaceStage.mountsComposer {
                 bottomChrome(transcript: transcript)
                     .padding(.trailing, reserve)
-                    .animation(.easeOut(duration: 0.22), value: reserve)
+                    .animation(isSplitOpening || reduceMotion ? nil : .easeOut(duration: 0.22), value: reserve)
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
@@ -1557,8 +1620,10 @@ struct ChatTabView: View, ThemedView {
             conversationWidth.update(width, redraws: redraws)
             Self.lastConversationWidth = width
         }
-        .onChange(of: geometry.isPinned) { _, isPinned in
-            guard conversationWidth.value > 0, settings.infoPaneState == .expanded else { return }
+        // Held while a split opens, so both ends of the reserve are decided
+        // from the form the pane had before it.
+        .onChange(of: isSplitOpening ? nil : geometry.isPinned) { _, isPinned in
+            guard let isPinned, conversationWidth.value > 0, settings.infoPaneState == .expanded else { return }
             setShowsInfoPaneBeside(isPinned)
         }
     }
@@ -1577,6 +1642,20 @@ struct ChatTabView: View, ThemedView {
 
     private var sideInfoPaneGeometry: InfoPaneLayout.SideGeometry {
         sideInfoPaneGeometry(width: conversationWidth.observed)
+    }
+
+    /// Decided for the width the pane settles at, so the info pane changes
+    /// form once. A pane that closes does so along with the split.
+    private func sideInfoPaneGeometry(during step: SplitOpeningStep) -> InfoPaneLayout.SideGeometry {
+        var geometry = sideInfoPaneGeometry(width: step.finalWidth)
+        let start = sideInfoPaneGeometry(width: step.startWidth)
+        geometry.chatTrailingReserve = start.chatTrailingReserve
+            + (geometry.chatTrailingReserve - start.chatTrailingReserve) * step.progress
+        if start.isPinned, !geometry.isPinned {
+            geometry.paneWidth = start.paneWidth
+            geometry.openness = 1 - step.progress
+        }
+        return geometry
     }
 
     private func sideInfoPaneGeometry(width: CGFloat) -> InfoPaneLayout.SideGeometry {
@@ -1707,6 +1786,7 @@ struct ChatTabView: View, ThemedView {
         newTab.isModelUserChosen = tab.isModelUserChosen
         newTab.permissionMode = tab.permissionMode
         newTab.effort = tab.effort
+        newTab.isEffortUserChosen = tab.isEffortUserChosen
         newTab.additionalDirectories = tab.additionalDirectories
         newTab.integrationsData = tab.integrationsData
         // The fork writes no transcript until its first turn, so it opens on
@@ -1846,10 +1926,11 @@ struct ChatTabView: View, ThemedView {
                 .multilineTextAlignment(.center)
                 .textSelection(.enabled)
                 .frame(maxWidth: 480)
+            heldMessagesNotice
             Button("Retry") {
                 reconnectAgent()
             }
-            .accessibilityIdentifier("agent-retry-button")
+            .plumeID(AccessibilityID.chatStartFailureRetry, invoke: reconnectAgent)
             Button("New \(tab.provider.displayName) Tab") {
                 TaskStore.addTab(to: task, kind: .agent, provider: tab.provider, pane: tab.paneIndex, in: modelContext)
             }
@@ -1877,7 +1958,10 @@ struct ChatTabView: View, ThemedView {
                 .emphasis(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 360)
-            TrustFolderActions(path: path, onTrusted: relaunchAfterTrust, onOpenTerminal: openTerminalTab)
+            heldMessagesNotice
+            TrustFolderActions(
+                path: path, onTrusted: relaunchAfterTrust, onOpenTerminal: openTerminalTab, onRetry: relaunchAfterTrust
+            )
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1895,7 +1979,9 @@ struct ChatTabView: View, ThemedView {
                 .emphasis(.secondary)
             Text(failure.title)
                 .font(.headline)
-            if let detail = failure.detail {
+            if failure.remedy == .startNewChat {
+                missingChatExplanation(failure.detail ?? "")
+            } else if let detail = failure.detail {
                 ChatNoticeRow(notice: ChatNotice(kind: .error, title: detail, detail: nil))
                     .frame(maxWidth: 420)
             }
@@ -1913,15 +1999,21 @@ struct ChatTabView: View, ThemedView {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 360)
             }
+            if !failure.replacesConversation { heldMessagesNotice }
             HStack(spacing: 12) {
-                // A retry can't start a fork that failed, so this offers to
-                // drop the empty fork tab instead.
+                // The CLI would usually refuse the fork again, so this offers
+                // to drop the empty fork tab instead.
                 if failure.replacesInheritedHistory {
                     Button("Close This Tab") {
                         TaskStore.closeTab(tab, in: modelContext)
                     }
                     .buttonStyle(.borderedProminent)
                     .plumeID(AccessibilityID.chatForkFailureCloseTab)
+                } else if failure.remedy == .startNewChat {
+                    Button("Start New Chat", action: startNewChat)
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(isFocused ? .defaultAction : nil)
+                        .plumeID(AccessibilityID.chatStartNewChatButton, invoke: startNewChat)
                 } else if case let .trustDirectory(path) = failure.remedy {
                     TrustFolderActions(
                         path: path,
@@ -1930,34 +2022,66 @@ struct ChatTabView: View, ThemedView {
                         onRetry: relaunchAfterTrust
                     )
                 } else {
-                    Button("Try Again", action: retryAfterStartFailure)
-                        .buttonStyle(.borderedProminent)
-                        .plumeID(AccessibilityID.chatStartFailureRetry)
-                    Button("Open Terminal Tab") {
-                        TaskStore.addTab(to: task, kind: .terminal, pane: tab.paneIndex, in: modelContext)
-                    }
-                    .plumeID(AccessibilityID.chatTrustOpenTerminal)
+                    FailedStartButtonLayout { startFailureRetryButtons(failure) }
                 }
             }
             Spacer()
         }
+        .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// Relaunches the way Reconnect does, so messages sent since the refusal
-    /// keep their order, behind the message the refused launch was carrying.
-    /// With nothing to send or resume, the tab returns to its empty state.
-    /// The trust write is slow enough for the tab to close or recover
-    /// meanwhile, so this checks it still needs the retry.
+    @ViewBuilder
+    private func startFailureRetryButtons(_ failure: ChatStartFailure) -> some View {
+        Button("Try Again", action: retryAfterStartFailure)
+            .buttonStyle(.borderedProminent)
+            .plumeID(AccessibilityID.chatStartFailureRetry, invoke: retryAfterStartFailure)
+        if failure.offersNewChat {
+            Button("Start New Chat", action: startNewChat)
+                .plumeID(AccessibilityID.chatStartNewChatButton, invoke: startNewChat)
+        }
+        Button("Open Terminal Tab") {
+            TaskStore.addTab(to: task, kind: .terminal, pane: tab.paneIndex, in: modelContext)
+        }
+        .plumeID(AccessibilityID.chatTrustOpenTerminal)
+    }
+
+    @ViewBuilder
+    private func missingChatExplanation(_ detail: String) -> some View {
+        Text(detail)
+            .font(.callout)
+            .emphasis(.secondary)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: 360)
+        let unsent = TaskStore.unsentContent(of: tab)
+        if !unsent.text.isEmpty || !unsent.images.isEmpty {
+            Text(ChatStartFailure.unsentNotice)
+                .font(.callout)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 360)
+                .plumeID(AccessibilityID.chatUnsentNotice, value: ChatStartFailure.unsentNotice)
+        }
+    }
+
+    private func startNewChat() {
+        if TaskStore.newChatDeletesHistory(of: tab) {
+            isConfirmingNewChat = true
+        } else {
+            TaskStore.startNewChat(tab)
+        }
+    }
+
+    /// Relaunches the way Reconnect does, which sends what the refused launch
+    /// was holding. With nothing to send or resume, the tab returns to its
+    /// empty state. The trust write is slow enough for the tab to close or
+    /// recover meanwhile, so this checks it still needs the retry.
     private func relaunchAfterTrust() {
         guard !tab.isDeleted, tab.task != nil, isRefusedForTrust else { return }
-        let opening = UntrustedDirectoryStore.shared.refusedMessage(forTab: tab.id) ?? []
-        let hasQueue = !(headlessSession?.queuedMessages.isEmpty ?? true)
-        guard opening.hasContent || hasQueue || tab.agentSessionID?.isEmpty == false else {
+        guard tab.agentSessionID?.isEmpty == false else {
             retryAfterStartFailure()
             return
         }
-        AgentLauncher.relaunchHeadless(task: tab.task ?? task, tab: tab, opening: opening)
+        AgentLauncher.relaunchHeadless(task: tab.task ?? task, tab: tab)
     }
 
     private var isRefusedForTrust: Bool {
@@ -1970,26 +2094,26 @@ struct ChatTabView: View, ThemedView {
         TaskStore.addTab(to: task, kind: .terminal, pane: tab.paneIndex, in: modelContext)
     }
 
-    /// Drops the dead session so the tab returns to its empty state, ready to
-    /// launch again on the next message. The PATH probe is re-run because
-    /// installing the CLI is the fix this offers.
     private func retryAfterStartFailure() {
-        switch tab.provider {
-        case .codex:
-            reconnectAgent()
-        case .antigravity:
-            ClaudeCLILocator.invalidate()
-            if tab.agentSessionID?.isEmpty == false || !(headlessSession?.queuedMessages.isEmpty ?? true) {
-                reconnectAgent()
-            } else {
-                AgentSessionManager.shared.closeSession(for: tab.id)
-                StatusEngine.shared.setStatus(.notStarted, taskID: task.id, tabID: tab.id)
-            }
-        case .claudeCode:
-            ClaudeCLILocator.invalidate()
-            AgentSessionManager.shared.closeSession(for: tab.id)
-            UntrustedDirectoryStore.shared.clear(tabID: tab.id)
-            StatusEngine.shared.setStatus(.notStarted, taskID: task.id, tabID: tab.id)
+        AgentLauncher.retryFailedStart(task: tab.task ?? task, tab: tab)
+    }
+
+    private var heldNotice: String? {
+        guard let headlessSession, headlessSession.hasExited else { return nil }
+        return ChatStartFailure.heldNotice(
+            for: AgentLauncher.queue(of: headlessSession),
+            offersNewChat: headlessSession.startFailure?.offersNewChat == true
+        )
+    }
+
+    @ViewBuilder
+    private var heldMessagesNotice: some View {
+        if let heldNotice {
+            Text(heldNotice)
+                .font(.callout)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 360)
+                .plumeID(AccessibilityID.chatHeldNotice, value: heldNotice)
         }
     }
 
@@ -2046,6 +2170,10 @@ struct ChatTabView: View, ThemedView {
     }
 
     private func persistEffort(_ effort: AgentEffort?) {
+        if let claude = headlessSession as? HeadlessSession {
+            AgentLauncher.persistEffort(of: claude, to: tab)
+            return
+        }
         guard let effort, tab.effort != effort else { return }
         tab.effort = effort
     }

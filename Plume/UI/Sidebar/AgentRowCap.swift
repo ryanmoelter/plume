@@ -12,14 +12,6 @@ enum AgentRowCap {
         let toggleSymbol: String?
     }
 
-    static func layout(total: Int, isExpanded: Bool) -> Layout {
-        guard total > limit else { return Layout(visibleCount: total, toggleTitle: nil, toggleSymbol: nil) }
-        if isExpanded {
-            return Layout(visibleCount: total, toggleTitle: "Show fewer", toggleSymbol: "chevron.up")
-        }
-        return Layout(visibleCount: limit, toggleTitle: "Show \(total - limit) more", toggleSymbol: "chevron.down")
-    }
-
     static func toggleValue(isExpanded: Bool, isHovered: Bool) -> String {
         ([isExpanded ? "expanded" : "collapsed"] + (isHovered ? ["hovered"] : [])).joined(separator: "; ")
     }
@@ -32,13 +24,13 @@ enum AgentRowCap {
     }
 
     /// `lines` folded past the limit. Folding never hides the focused
-    /// agent's header, and the toggle counts only what it does hide.
+    /// agent's header, nor one whose agent `awaitsUser`: a child's status shows
+    /// on no header but its own. The toggle counts only what it does hide.
     static func fold(_ lines: [TaskRowDetails.Line], isExpanded: Bool, focusedTabID: UUID?) -> Folded {
         let total = TaskRowDetails.headerCount(lines)
-        guard total > limit else {
-            return Folded(lines: lines, layout: layout(total: total, isExpanded: isExpanded), hiddenTabIDs: [])
+        let folded = TaskRowDetails.lines(lines, keepingHeaders: limit) {
+            $0.tabID == focusedTabID || $0.status.awaitsUser
         }
-        let folded = TaskRowDetails.lines(lines, keepingHeaders: limit, alsoKeeping: focusedTabID)
         let hidden = folded.hiddenTabIDs.count
         if isExpanded {
             let toggles = hidden > 0

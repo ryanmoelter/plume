@@ -43,6 +43,17 @@ struct StartFreshTests {
         #expect(TitleStore.shared.source(forTab: tab.id) == nil)
     }
 
+    /// Only Antigravity's history has no copy outside Plume.
+    @Test func theDialogSaysWhatHappensToTheOldConversation() {
+        let name = AppIdentity.displayName
+        for provider in [AgentProviderKind.claudeCode, .codex] {
+            #expect(StartFreshDialogModifier.message(for: provider)
+                == "This discards \(name)'s link to the previous conversation. The transcript stays on disk, but \(name) won't be able to resume it.")
+        }
+        #expect(StartFreshDialogModifier.message(for: .antigravity)
+            == "This deletes \(name)'s saved copy of the previous conversation. It can't be recovered, so copy anything you need first. Antigravity may still have its own copy.")
+    }
+
     /// A fresh conversation follows the new-session setting again, whatever
     /// the old one's Remote Control was.
     @Test(arguments: [false, true])
@@ -61,6 +72,157 @@ struct StartFreshTests {
 
         #expect(tab.remoteControlIntent == nil)
         #expect(tab.remoteControlName == nil)
+    }
+
+    /// Unlike `startFresh`, this closes the registered session first, so the
+    /// tab really starts over.
+    @Test func startingANewChatDropsTheDeadSessionAndKeepsWhatWasTyped() throws {
+        let context = try context()
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let tab = try #require(task.tabs.first)
+        defer { forgetSharedState(of: tab) }
+        tab.agentSessionID = "session-abc"
+        tab.sessionJSONLPath = "/tmp/session-abc.jsonl"
+        let session = try #require(
+            AgentSessionManager.shared.session(for: tab.id, taskID: task.id) as? HeadlessSession
+        )
+        defer { AgentSessionManager.shared.closeSession(for: tab.id) }
+        let image = ChatImage(mediaType: "image/png", base64: "abc")
+        session.submit(blocks: [.text("still here"), .image(image)])
+        let drafts = DraftStore(file: nil)
+
+        TaskStore.startNewChat(tab, drafts: drafts)
+
+        #expect(AgentSessionManager.shared.existingSession(for: tab.id) == nil)
+        #expect(tab.agentSessionID == nil)
+        #expect(tab.sessionJSONLPath == nil)
+        #expect(drafts.draft(forTab: tab.id) == "still here")
+        #expect(drafts.attachments(forTab: tab.id) == [image])
+    }
+
+    /// A tab whose registered session takes lines and has no process.
+    private func missingChat() throws -> (ModelContext, TaskTab, HeadlessSession) {
+        let context = try context()
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let tab = try #require(task.tabs.first)
+        let session = try #require(
+            AgentSessionManager.shared.session(for: tab.id, taskID: task.id) as? HeadlessSession
+        )
+        session.debugLineSink = { _ in }
+        return (context, tab, session)
+    }
+
+    private func close(_ tab: TaskTab) {
+        AgentSessionManager.shared.closeSession(for: tab.id)
+        PendingFirstMessageStore.shared.forget(tabID: tab.id)
+        forgetSharedState(of: tab)
+    }
+
+    private func failResume(_ session: HeadlessSession) throws {
+        let line = #"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["No conversation found with session ID: 1111"]}"#
+        session.handle(try #require(StreamJSONDecoder.decode(line: line)))
+        session.debugExit(status: 1, errorLine: nil)
+    }
+
+    @Test func aNewChatRestoresSentMessagesBeforeTheDraft() throws {
+        let (context, tab, session) = try missingChat()
+        defer { close(tab); _ = context }
+        session.submit(blocks: [.text("first")])
+        try failResume(session)
+        let drafts = DraftStore(file: nil)
+        drafts.setDraft("half typed", forTab: tab.id)
+
+        TaskStore.startNewChat(tab, drafts: drafts)
+
+        #expect(drafts.draft(forTab: tab.id) == "first\n\nhalf typed")
+    }
+
+    /// The first message's row is the pending message, which holds no images.
+    @Test func aNewChatRestoresTheFirstMessageOnceWithItsImage() throws {
+        let (context, tab, session) = try missingChat()
+        defer { close(tab); _ = context }
+        let image = ChatImage(mediaType: "image/png", base64: "abc")
+        PendingFirstMessageStore.shared.set(OptimisticFirstMessage(text: "look"), forTab: tab.id)
+        session.submit(blocks: [.text("look"), .image(image)])
+        try failResume(session)
+        let drafts = DraftStore(file: nil)
+
+        TaskStore.startNewChat(tab, drafts: drafts)
+
+        #expect(drafts.draft(forTab: tab.id) == "look")
+        #expect(drafts.attachments(forTab: tab.id) == [image])
+    }
+
+    @Test func aNewChatNeverLeavesProseInCommandMode() throws {
+        let (context, tab, session) = try missingChat()
+        defer { close(tab); _ = context }
+        session.submit(blocks: [.text("!important: read this")])
+        try failResume(session)
+        let drafts = DraftStore(file: nil)
+        drafts.setCommandMode(true, forTab: tab.id)
+        drafts.setDraft("rm -rf build", forTab: tab.id)
+
+        TaskStore.startNewChat(tab, drafts: drafts)
+
+        #expect(!drafts.isCommandMode(forTab: tab.id))
+        #expect(drafts.draft(forTab: tab.id) == "\\!important: read this\n\n!rm -rf build")
+    }
+
+    @Test func aNewChatLeavesACommandOnItsOwnAsOne() throws {
+        let (context, tab, _) = try missingChat()
+        defer { close(tab); _ = context }
+        let drafts = DraftStore(file: nil)
+        drafts.setCommandMode(true, forTab: tab.id)
+        drafts.setDraft("ls", forTab: tab.id)
+
+        TaskStore.startNewChat(tab, drafts: drafts)
+
+        #expect(drafts.isCommandMode(forTab: tab.id))
+        #expect(drafts.draft(forTab: tab.id) == "ls")
+    }
+
+    @Test func aNewChatLeavesOutOtherAgentsMessagesAndReportsTheClose() throws {
+        let (context, tab, session) = try missingChat()
+        defer { close(tab); _ = context }
+        session.submit(blocks: [.text("mine")])
+        let note = ChildSessionWakePolicy.Note(childID: nil, text: "from another agent", kind: .fromOutside)
+        session.submit(.init(parts: [.host(HostMessage(notes: [note]))]))
+        let drafts = DraftStore(file: nil)
+        var hadSessionWhenReported = false
+
+        TaskStore.startNewChat(tab, drafts: drafts) { closing in
+            hadSessionWhenReported = AgentSessionManager.shared.existingSession(for: closing.id) != nil
+        }
+
+        #expect(drafts.draft(forTab: tab.id) == "mine")
+        #expect(hadSessionWhenReported)
+    }
+
+    @Test func aNewChatRestoresACommandSentToAMissingChatAsOne() throws {
+        let (context, tab, session) = try missingChat()
+        defer { close(tab); _ = context }
+        let result = CommandModeResult(command: "ls -l", stdout: "a\nb", stderr: "", exitCode: 0)
+        session.submit(blocks: [.text(result.transcriptText)])
+        try failResume(session)
+        let drafts = DraftStore(file: nil)
+
+        TaskStore.startNewChat(tab, drafts: drafts)
+
+        #expect(drafts.isCommandMode(forTab: tab.id))
+        #expect(drafts.draft(forTab: tab.id) == "ls -l")
+    }
+
+    @Test func aNewChatKeepsProseStartingWithAnExclamationMarkOutOfCommandMode() throws {
+        let (context, tab, session) = try missingChat()
+        defer { close(tab); _ = context }
+        session.submit(blocks: [.text("!important")])
+        try failResume(session)
+        let drafts = DraftStore(file: nil)
+
+        TaskStore.startNewChat(tab, drafts: drafts)
+
+        #expect(!drafts.isCommandMode(forTab: tab.id))
+        #expect(drafts.draft(forTab: tab.id) == "\\!important")
     }
 
     @Test func aReplacedSessionNoLongerWritesTheIntent() throws {

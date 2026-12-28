@@ -138,6 +138,7 @@ struct AgentsSettingsPane: View {
                             value: settings.readsClaudeUsage ? "on" : "off",
                             invoke: { readsClaudeUsage.wrappedValue.toggle() }
                         )
+                    TranscriptRetentionRow()
                 }
             }
 
@@ -163,6 +164,19 @@ struct AgentsSettingsPane: View {
 
             if isInstalled(.antigravity) {
                 Section {
+                    Picker("New tabs start in", selection: $settings.defaultAntigravityModeRaw) {
+                        ForEach(AgentPermissionPreset.antigravityPresets) { mode in
+                            Text(mode.label).tag(mode.id)
+                        }
+                    }
+                    .plumeID(
+                        AccessibilityID.settingsDefaultAntigravityModePicker,
+                        value: settings.defaultAntigravityModeRaw,
+                        setValue: { raw in
+                            guard AgentPermissionPreset.antigravityPresets.contains(where: { $0.id == raw }) else { return }
+                            settings.defaultAntigravityModeRaw = raw
+                        }
+                    )
                     LabeledContent("Auto-compact limit") {
                         TextField(
                             "Auto-compact limit",

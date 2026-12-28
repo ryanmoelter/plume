@@ -46,6 +46,10 @@ final class TaskTab {
     /// The CLI's own identifier for this conversation, passed back to it to
     /// resume: a Claude Code `session_id`, or a Codex `threadId`.
     var agentSessionID: String?
+    /// The Antigravity conversation Plume opened here and has sent nothing to.
+    /// The agent may not have saved it, so if it can't be reopened a new one
+    /// may take its place. Any other conversation is never replaced.
+    var unusedAgentSessionID: String? = nil
     /// An agent tab that has ever held a session; see `WorkTask.hasNeverStarted`.
     var hasAgentSession: Bool { kind == .agent && agentSessionID != nil }
     var sessionJSONLPath: String?
@@ -71,7 +75,8 @@ final class TaskTab {
     /// running session's effort back from the CLI, so this is the only record
     /// of it across a relaunch.
     var effortRaw: String?
-    /// Only explicit effort choices override a Codex resume response.
+    /// Whether `effortRaw` is a user's pick rather than a snapshot. Only a pick
+    /// overrides the default for Claude Code, or a Codex resume response.
     var isEffortUserChosen: Bool = false
     /// The model to launch with, chosen before the tab has a session. Nil
     /// leaves `--model` off, so the CLI picks its own default. A running

@@ -59,7 +59,7 @@ struct ChatImageView: View, ThemedView {
 
     private var placeholder: some View {
         Label(
-            image.isOversized ? "Image too large to show" : "Image could not be decoded",
+            image.missingReason,
             systemImage: "photo"
         )
         .font(typography.caption.font)

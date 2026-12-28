@@ -37,6 +37,10 @@ nonisolated extension [UserContentBlock] {
         }.joined(separator: "\n")
     }
 
+    var images: [ChatImage] {
+        compactMap { if case .image(let image) = $0 { image } else { nil } }
+    }
+
     var hasContent: Bool {
         contains {
             switch $0 {

@@ -6,9 +6,9 @@ import Observation
 @MainActor
 @Observable
 final class AntigravityItemStore {
-    static let shared = AntigravityItemStore()
+    static let shared = AntigravityItemStore(cache: .shared)
 
-    struct ToolCallSnapshot: Equatable {
+    nonisolated struct ToolCallSnapshot: Codable, Sendable, Equatable {
         let id: String
         var title: String?
         var rawToolName: String?
@@ -24,27 +24,91 @@ final class AntigravityItemStore {
         var planFilePath: String?
     }
 
-    fileprivate struct PlanEntry: Equatable {
+    nonisolated struct PlanEntry: Codable, Sendable, Equatable {
         let content: String
         let status: String
         let priority: String?
     }
 
-    fileprivate enum EntryKind: Equatable {
-        case user(blocks: [ChatBlock])
+    nonisolated enum UserBlock: Codable, Sendable, Equatable {
+        case markdown(String)
+        case image(ChatImage)
+    }
+
+    nonisolated enum EntryKind: Codable, Sendable, Equatable {
+        case user(blocks: [UserBlock])
         case assistantText(text: String, images: [ChatImage])
         case thought(text: String)
         case toolCall(ToolCallSnapshot)
         case plan(entries: [PlanEntry])
     }
 
-    fileprivate struct Entry: Equatable {
+    nonisolated struct Entry: Codable, Sendable, Equatable {
         let id: String
         var kind: EntryKind
         var isLive: Bool
+        /// Set on a message the user wrote until a turn answers it.
+        /// Antigravity may not have saved it.
+        var unanswered: Unanswered? = nil
+        /// A user message's text as Antigravity got it, when the chat shows
+        /// something else.
+        var sentText: String? = nil
+
+        func normalizedForCache() -> Entry {
+            var entry = self
+            entry.isLive = false
+            return entry
+        }
+
+        /// What the user wrote here, if nothing answered it. An image the
+        /// history cache had no room for is left out.
+        var unansweredBlocks: [UserContentBlock]? {
+            guard let unanswered, case .user(let blocks) = kind else { return nil }
+            let shown = blocks.compactMap { block -> UserContentBlock? in
+                switch block {
+                case .markdown(let text): .text(text)
+                case .image(let image): image.isNotSaved ? nil : .image(image)
+                }
+            }
+            guard let text = unanswered.text else { return shown }
+            return (text.isEmpty ? [] : [.text(text)]) + shown.images.map { .image($0) }
+        }
+
+        /// Whether the entry shows anything `unansweredBlocks` lacks.
+        var holdsMoreThanUnanswered: Bool {
+            guard let unanswered, case .user(let blocks) = kind else { return true }
+            return unanswered.text != nil || blocks.contains { block in
+                if case .image(let image) = block { image.isNotSaved } else { false }
+            }
+        }
+
+        /// Without its image data, for a snapshot with no room for it. Nil
+        /// when it has none.
+        var withoutImageData: Entry? {
+            func emptied(_ image: ChatImage) -> ChatImage { ChatImage(mediaType: image.mediaType, base64: "") }
+            var entry = self
+            switch kind {
+            case .user(let blocks):
+                entry.kind = .user(blocks: blocks.map { block in
+                    if case .image(let image) = block { .image(emptied(image)) } else { block }
+                })
+            case .assistantText(let text, let images):
+                entry.kind = .assistantText(text: text, images: images.map(emptied))
+            case .thought, .toolCall, .plan:
+                return nil
+            }
+            return entry.kind == kind ? nil : entry
+        }
     }
 
-    fileprivate struct TabState {
+    /// A message no turn has answered.
+    nonisolated struct Unanswered: Codable, Sendable, Equatable {
+        /// The user's own text, when the message shows notes from other
+        /// sessions around it. Nil when the user wrote everything shown.
+        var text: String?
+    }
+
+    fileprivate nonisolated struct TabState: Sendable {
         var order: [String] = []
         var entries: [String: Entry] = [:]
         var nextSequence = 0
@@ -53,6 +117,14 @@ final class AntigravityItemStore {
         var activeUserID: String?
         var activePlanID: String?
         var planFilePath: String?
+
+        var orderedEntries: [Entry] { order.compactMap { entries[$0] } }
+
+        func hasOutput(after index: Int) -> Bool {
+            order[(index + 1)...].contains { id in
+                if case .user? = entries[id]?.kind { false } else { true }
+            }
+        }
 
         mutating func nextID(prefix: String) -> String {
             nextSequence += 1
@@ -102,6 +174,9 @@ final class AntigravityItemStore {
     fileprivate final class Tab {
         var state: TabState?
         var revision: Int = 0
+        var isSavedCopy = false
+        var isRestoring = false
+        var hasCompletedRestore = false
         @ObservationIgnored var rendered: Transcript?
         @ObservationIgnored var positions: [String: Int] = [:]
         @ObservationIgnored var changed: Set<String> = []
@@ -113,20 +188,351 @@ final class AntigravityItemStore {
         }
     }
 
+    private enum CacheOp {
+        case schedule(@Sendable () -> AntigravityHistoryCache.Snapshot)
+        case remove
+    }
+
     // Per-tab observable storage: mutations to one tab never invalidate
     // observers of another tab.
     @ObservationIgnored private var tabs: [UUID: Tab] = [:]
+    /// Observed only by conversation search while active, never by per-tab
+    /// transcript views, preserving per-tab observation isolation.
+    private(set) var contentRevisions: [UUID: UInt64] = [:]
     @ObservationIgnored private var replayStaging: [UUID: TabState] = [:]
-    @ObservationIgnored var onLatestItemChanged: ((UUID, String) -> Void)?
-    @ObservationIgnored private var reportedLatestItems: [UUID: String] = [:]
+    @ObservationIgnored private let cache: AntigravityHistoryCache?
+    @ObservationIgnored private var sessionIDs: [UUID: String] = [:]
+    @ObservationIgnored private var bindings: [UUID: UUID] = [:]
+    @ObservationIgnored private var tabsNotSaving: Set<UUID> = []
+    @ObservationIgnored private var hydratedTabs: Set<UUID> = []
+    @ObservationIgnored private var activeRestores: [UUID: (binding: UUID, task: Task<Void, Never>)] = [:]
+    @ObservationIgnored private var pendingCacheOps: [UUID: CacheOp] = [:]
+    @ObservationIgnored private var cacheWriteTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored var onLatestItemChanged: ((UUID, String?) -> Void)?
+    @ObservationIgnored private var reportedLatestItems: [UUID: String?] = [:]
 
-    init() {}
+    init(cache: AntigravityHistoryCache? = nil) {
+        self.cache = cache
+    }
 
     private func tab(for tabID: UUID) -> Tab {
         if let existing = tabs[tabID] { return existing }
         let created = Tab()
         tabs[tabID] = created
         return created
+    }
+
+    func bind(tabID: UUID, sessionID: String) {
+        bind(tabID: tabID, sessionID: sessionID, schedulesSave: true)
+    }
+
+    private func bind(tabID: UUID, sessionID: String, schedulesSave: Bool) {
+        guard !sessionID.isEmpty else { return }
+        tabsNotSaving.remove(tabID)
+        if sessionIDs[tabID] == sessionID {
+            if schedulesSave, tabs[tabID]?.state != nil {
+                persist(tabID: tabID)
+            }
+            return
+        }
+        let hadPreviousSession = sessionIDs[tabID] != nil
+        if hadPreviousSession {
+            hydratedTabs.remove(tabID)
+            activeRestores.removeValue(forKey: tabID)
+            reportedLatestItems.removeValue(forKey: tabID)
+            if let tab = tabs[tabID] {
+                tab.invalidateCache()
+                tab.state = nil
+                tab.isSavedCopy = false
+                tab.isRestoring = false
+                tab.hasCompletedRestore = false
+                tab.revision += 1
+            }
+        }
+        sessionIDs[tabID] = sessionID
+        bindings[tabID] = UUID()
+        if hadPreviousSession || tabs[tabID]?.state != nil {
+            bumpContentRevision(forTab: tabID)
+        }
+        if schedulesSave, tabs[tabID]?.state != nil {
+            persist(tabID: tabID)
+        }
+    }
+
+    func isSavedCopy(forTab tabID: UUID) -> Bool {
+        tab(for: tabID).isSavedCopy
+    }
+
+    /// Whether the history cache finished loading with nothing saved and no
+    /// item has arrived since, so only a live ACP session could supply history.
+    func restoreFoundNoHistory(forTab tabID: UUID) -> Bool {
+        let tab = tab(for: tabID)
+        return tab.hasCompletedRestore && tab.state == nil
+    }
+
+    /// Whether a history cache load for the tab is currently in flight.
+    func isRestoring(forTab tabID: UUID) -> Bool {
+        tab(for: tabID).isRestoring
+    }
+
+    func restore(tabID: UUID, sessionID: String) async {
+        guard !sessionID.isEmpty else { return }
+        bind(tabID: tabID, sessionID: sessionID, schedulesSave: false)
+        guard let cache, !hydratedTabs.contains(tabID), let binding = bindings[tabID] else {
+            persist(tabID: tabID)
+            return
+        }
+        if let existing = activeRestores[tabID], existing.binding == binding {
+            await existing.task.value
+            return
+        }
+        let tab = tab(for: tabID)
+        if tab.hasCompletedRestore && tab.state != nil {
+            return
+        }
+        tab.isRestoring = true
+        let writeTask = cacheWriteTasks[tabID]
+        let restoreTask = Task { @MainActor [weak self] in
+            await writeTask?.value
+            let snapshot = await cache.load(tabID: tabID, sessionID: sessionID)
+            guard let self else { return }
+            if self.activeRestores[tabID]?.binding == binding {
+                self.activeRestores.removeValue(forKey: tabID)
+            }
+            guard self.bindings[tabID] == binding else { return }
+            let currentTab = self.tab(for: tabID)
+            currentTab.isRestoring = false
+            guard !self.hydratedTabs.contains(tabID) else { return }
+            currentTab.hasCompletedRestore = true
+            guard let snapshot else { return }
+            let hadLiveState = self.tabs[tabID]?.state != nil
+            self.restoreSnapshot(tabID: tabID, snapshot: snapshot, persistAfter: hadLiveState)
+        }
+        activeRestores[tabID] = (binding: binding, task: restoreTask)
+        await restoreTask.value
+    }
+
+    /// Restores a cached snapshot into the tab. Cached entries are placed first
+    /// in `snapshot.order`, followed by any pre-restore live entries. Colliding
+    /// generated sequence IDs on pre-restore live entries are remapped above
+    /// the merged sequence high-water mark so no cached entry is dropped or
+    /// reordered, while server-owned IDs (such as tool calls) let live win.
+    func restoreSnapshot(tabID: UUID, snapshot: AntigravityHistoryCache.Snapshot) {
+        restoreSnapshot(tabID: tabID, snapshot: snapshot, persistAfter: true)
+    }
+
+    private func restoreSnapshot(
+        tabID: UUID,
+        snapshot: AntigravityHistoryCache.Snapshot,
+        persistAfter: Bool
+    ) {
+        guard !hydratedTabs.contains(tabID) else { return }
+        let existing = tabs[tabID]?.state ?? TabState()
+
+        var merged = TabState()
+        merged.planFilePath = existing.planFilePath ?? snapshot.planFilePath
+
+        var maxSequence = existing.nextSequence
+        for id in snapshot.order {
+            if let sequence = Self.sequenceNumber(in: id) {
+                maxSequence = max(maxSequence, sequence)
+            }
+        }
+        for id in existing.order {
+            if let sequence = Self.sequenceNumber(in: id) {
+                maxSequence = max(maxSequence, sequence)
+            }
+        }
+        maxSequence = max(maxSequence, snapshot.order.count + existing.order.count)
+        merged.nextSequence = maxSequence
+
+        var snapshotIDs = Set<String>()
+        var keptLiveInPlace = Set<String>()
+        var insertedFromCache = false
+        for id in snapshot.order {
+            guard snapshotIDs.insert(id).inserted,
+                  let cachedEntry = snapshot.entries[id]
+            else { continue }
+            if let liveEntry = existing.entries[id], Self.generatedSequencePrefix(of: id) == nil {
+                merged.order.append(id)
+                merged.entries[id] = liveEntry
+                keptLiveInPlace.insert(id)
+            } else {
+                merged.order.append(id)
+                merged.entries[id] = cachedEntry.normalizedForCache()
+                insertedFromCache = true
+            }
+        }
+
+        var remappedIDs: [String: String] = [:]
+        for id in existing.order {
+            guard !keptLiveInPlace.contains(id),
+                  let liveEntry = existing.entries[id]
+            else { continue }
+            let targetID: String
+            if merged.entries[id] != nil, let prefix = Self.generatedSequencePrefix(of: id) {
+                targetID = merged.nextID(prefix: prefix)
+                remappedIDs[id] = targetID
+            } else {
+                targetID = id
+            }
+            merged.order.append(targetID)
+            merged.entries[targetID] = Entry(
+                id: targetID, kind: liveEntry.kind, isLive: liveEntry.isLive, unanswered: liveEntry.unanswered,
+                sentText: liveEntry.sentText
+            )
+        }
+
+        merged.activeAssistantID = existing.activeAssistantID.map { remappedIDs[$0] ?? $0 }
+        merged.activeThoughtID = existing.activeThoughtID.map { remappedIDs[$0] ?? $0 }
+        merged.activeUserID = existing.activeUserID.map { remappedIDs[$0] ?? $0 }
+        merged.activePlanID = existing.activePlanID.map { remappedIDs[$0] ?? $0 }
+        merged.nextSequence = max(merged.nextSequence, merged.order.count)
+
+        let tab = tab(for: tabID)
+        tab.invalidateCache()
+        tab.state = merged
+        if insertedFromCache {
+            tab.isSavedCopy = true
+        }
+        tab.revision += 1
+        bumpContentRevision(forTab: tabID)
+        reportLatestItem(tabID: tabID)
+        if persistAfter {
+            persist(tabID: tabID)
+        }
+    }
+
+    /// Marks the tab's live session attached and authoritative, clearing the
+    /// saved-copy badge while keeping any restored entries intact (for example
+    /// after `session/resume`) and scheduling persistence.
+    func historyHydrated(tabID: UUID) {
+        hydratedTabs.insert(tabID)
+        if let tab = tabs[tabID] {
+            tab.isSavedCopy = false
+            tab.isRestoring = false
+        }
+        persist(tabID: tabID)
+    }
+
+    func flush(tabID: UUID) async {
+        while let task = cacheWriteTasks[tabID] {
+            await task.value
+        }
+        await cache?.flush(tabID: tabID)
+    }
+
+    func flushAll() async {
+        while !cacheWriteTasks.isEmpty {
+            let tasks = Array(cacheWriteTasks.values)
+            for task in tasks {
+                await task.value
+            }
+        }
+        await cache?.flushAll()
+    }
+
+    func boundSnapshotReader(tabID: UUID, sessionID: String) -> (@Sendable () -> AntigravityHistoryCache.Snapshot)? {
+        guard sessionIDs[tabID] == sessionID else { return nil }
+        return snapshotReader(tabID: tabID, sessionID: sessionID)
+    }
+
+    func snapshotReader(tabID: UUID, sessionID: String) -> (@Sendable () -> AntigravityHistoryCache.Snapshot)? {
+        guard let state = tabs[tabID]?.state else { return nil }
+        return { Self.snapshot(state: state, sessionID: sessionID) }
+    }
+
+    func snapshot(forTab tabID: UUID, sessionID: String) -> AntigravityHistoryCache.Snapshot? {
+        tabs[tabID]?.state.map { Self.snapshot(state: $0, sessionID: sessionID) }
+    }
+
+    private nonisolated static func snapshot(
+        state: TabState,
+        sessionID: String,
+        updatedAt: Date = Date()
+    ) -> AntigravityHistoryCache.Snapshot {
+        var orderedIDs: [String] = []
+        orderedIDs.reserveCapacity(state.order.count)
+        var normalizedEntries: [String: Entry] = [:]
+        normalizedEntries.reserveCapacity(state.order.count)
+        for id in state.order {
+            guard let entry = state.entries[id] else { continue }
+            orderedIDs.append(id)
+            normalizedEntries[id] = entry.normalizedForCache()
+        }
+        return AntigravityHistoryCache.Snapshot(
+            sessionID: sessionID,
+            updatedAt: updatedAt,
+            order: orderedIDs,
+            entries: normalizedEntries,
+            planFilePath: state.planFilePath
+        )
+    }
+
+    private nonisolated static let generatedSequencePrefixes: Set<String> = [
+        "user",
+        "assistant",
+        "thought",
+        "plan"
+    ]
+
+    private nonisolated static func generatedSequencePrefix(of id: String) -> String? {
+        guard let dash = id.lastIndex(of: "-") else { return nil }
+        let prefix = String(id[..<dash])
+        guard generatedSequencePrefixes.contains(prefix) else { return nil }
+        let suffix = id[id.index(after: dash)...]
+        guard let value = Int(suffix), value > 0 else { return nil }
+        return prefix
+    }
+
+    /// Leaves out numbers so large that counting on from them could overflow.
+    /// The agent chooses its own tool call IDs.
+    private nonisolated static func sequenceNumber(in id: String) -> Int? {
+        guard let dash = id.lastIndex(of: "-") else { return nil }
+        let suffix = id[id.index(after: dash)...]
+        guard let value = Int(suffix), value > 0, value < Int.max / 2 else { return nil }
+        return value
+    }
+
+    private func reportLatestItem(tabID: UUID) {
+        guard tabs[tabID]?.state != nil else { return }
+        let latest = latestItemID(forTab: tabID)
+        if let reported = reportedLatestItems[tabID], reported == latest { return }
+        reportedLatestItems[tabID] = latest
+        onLatestItemChanged?(tabID, latest)
+    }
+
+    private func bumpContentRevision(forTab tabID: UUID) {
+        contentRevisions[tabID, default: 0] &+= 1
+    }
+
+    private func persist(tabID: UUID) {
+        guard let cache,
+              let sessionID = sessionIDs[tabID],
+              let tab = tabs[tabID],
+              !tabsNotSaving.contains(tabID),
+              !tab.isRestoring,
+              tab.state != nil,
+              let readSnapshot = snapshotReader(tabID: tabID, sessionID: sessionID)
+        else { return }
+        enqueueCacheOp(.schedule(readSnapshot), forTab: tabID)
+    }
+
+    private func enqueueCacheOp(_ op: CacheOp, forTab tabID: UUID) {
+        guard let cache else { return }
+        pendingCacheOps[tabID] = op
+        guard cacheWriteTasks[tabID] == nil else { return }
+        cacheWriteTasks[tabID] = Task { [weak self] in
+            while let self, let next = self.pendingCacheOps.removeValue(forKey: tabID) {
+                switch next {
+                case .schedule(let readSnapshot):
+                    await cache.schedule(tabID: tabID, readSnapshot: readSnapshot)
+                case .remove:
+                    await cache.remove(tabID: tabID)
+                }
+            }
+            self?.cacheWriteTasks.removeValue(forKey: tabID)
+        }
     }
 
     func revision(forTab tabID: UUID) -> Int {
@@ -230,9 +636,16 @@ final class AntigravityItemStore {
         return transcript
     }
 
-    func recordUserMessage(tabID: UUID, blocks: [UserContentBlock], id: String? = nil) {
-        let chatBlocks = Self.chatBlocks(from: blocks)
-        guard !chatBlocks.isEmpty else { return }
+    /// `written` is the part of `blocks` the user wrote, which Start New Chat
+    /// returns if no turn answers it. `sent` is what Antigravity gets, if it
+    /// isn't `blocks`. Returns the message's ID.
+    @discardableResult
+    func recordUserMessage(
+        tabID: UUID, blocks: [UserContentBlock], written: [UserContentBlock]? = nil,
+        sent: [UserContentBlock]? = nil, id: String? = nil
+    ) -> String? {
+        let userBlocks = Self.userBlocks(from: blocks)
+        guard !userBlocks.isEmpty else { return nil }
 
         var state = tabs[tabID]?.state ?? TabState()
         var changedIDs = state.closeActiveStreaming(keepPlan: false)
@@ -240,9 +653,47 @@ final class AntigravityItemStore {
         if state.entries[entryID] == nil {
             state.order.append(entryID)
         }
-        state.entries[entryID] = Entry(id: entryID, kind: .user(blocks: chatBlocks), isLive: false)
+        state.entries[entryID] = Entry(
+            id: entryID, kind: .user(blocks: userBlocks), isLive: false,
+            unanswered: written.map { Unanswered(text: Self.userBlocks(from: $0) == userBlocks ? nil : $0.plainText) },
+            sentText: sent.map(\.plainText).flatMap { $0 == blocks.plainText ? nil : $0 }
+        )
         changedIDs.append(entryID)
         commit(state, forTab: tabID, changedIDs: changedIDs)
+        return entryID
+    }
+
+    /// What the user wrote in `tabID` that no turn has answered.
+    func unansweredMessages(forTab tabID: UUID) -> [[UserContentBlock]] {
+        guard let state = tabs[tabID]?.state else { return [] }
+        return state.order.compactMap { state.entries[$0]?.unansweredBlocks }
+    }
+
+    /// Whether anything came back after message `id`.
+    func hasOutput(afterMessage id: String, forTab tabID: UUID) -> Bool {
+        guard let state = tabs[tabID]?.state, let index = state.order.lastIndex(of: id) else { return false }
+        return state.hasOutput(after: index)
+    }
+
+    func markMessageAnswered(tabID: UUID, id: String) {
+        guard var state = tabs[tabID]?.state, state.entries[id]?.unanswered != nil else { return }
+        state.entries[id]?.unanswered = nil
+        commit(state, forTab: tabID, changedIDs: [id])
+    }
+
+    /// Whether forgetting `tabID` loses anything but messages Start New Chat
+    /// returns. A saved copy still being read counts, since it may.
+    func holdsHistoryBeyondUnansweredMessages(forTab tabID: UUID) -> Bool {
+        guard let tab = tabs[tabID] else { return false }
+        if tab.isRestoring { return true }
+        guard let state = tab.state else { return false }
+        return state.order.contains { id in
+            state.entries[id]?.holdsMoreThanUnanswered == true
+        }
+    }
+
+    func holdsMessages(forTab tabID: UUID) -> Bool {
+        tabs[tabID]?.state?.order.isEmpty == false
     }
 
     func applySessionUpdate(tabID: UUID, update: JSONValue) {
@@ -282,11 +733,34 @@ final class AntigravityItemStore {
             commit(state, forTab: tabID, changedIDs: changedIDs)
         } else if hadActive {
             tab.state = state
+            persist(tabID: tabID)
         }
+    }
+
+    /// Reads the saved copy of `sessionID` unless the tab already shows it. An
+    /// unanswered message may be nowhere else.
+    func restoreBeforeReplay(tabID: UUID, sessionID: String) async {
+        bind(tabID: tabID, sessionID: sessionID)
+        guard !holdsMessages(forTab: tabID) else { return }
+        await restore(tabID: tabID, sessionID: sessionID)
     }
 
     func beginReplay(tabID: UUID) {
         replayStaging[tabID] = TabState()
+    }
+
+    /// The unanswered messages the replay about to be committed lacks, which
+    /// the commit drops. One the replay does hold, still without a reply, stays
+    /// unanswered.
+    func takeMessagesMissingFromReplay(tabID: UUID) -> [[UserContentBlock]] {
+        guard let current = tabs[tabID]?.state, var staged = replayStaging[tabID] else { return [] }
+        let match = AntigravityReplayMatch(current: current.orderedEntries, replayed: staged.orderedEntries)
+        for (id, unanswered) in match.found {
+            guard let index = staged.order.firstIndex(of: id), !staged.hasOutput(after: index) else { continue }
+            staged.entries[id]?.unanswered = unanswered
+        }
+        replayStaging[tabID] = staged
+        return match.missing
     }
 
     func commitReplay(tabID: UUID) {
@@ -296,18 +770,16 @@ final class AntigravityItemStore {
             tab.invalidateCache()
             tab.state = staged
             tab.revision += 1
-            if let latest = staged.order.last {
-                if reportedLatestItems[tabID] != latest {
-                    reportedLatestItems[tabID] = latest
-                    onLatestItemChanged?(tabID, latest)
-                }
-            } else {
-                reportedLatestItems.removeValue(forKey: tabID)
-            }
+            bumpContentRevision(forTab: tabID)
+            reportLatestItem(tabID: tabID)
+            persist(tabID: tabID)
         } else if tab.state == nil {
             tab.invalidateCache()
             tab.state = TabState()
             tab.revision += 1
+            bumpContentRevision(forTab: tabID)
+            reportLatestItem(tabID: tabID)
+            persist(tabID: tabID)
         }
     }
 
@@ -317,20 +789,49 @@ final class AntigravityItemStore {
 
     func discardReplayAndClear(tabID: UUID) {
         replayStaging.removeValue(forKey: tabID)
+        sessionIDs.removeValue(forKey: tabID)
+        bindings.removeValue(forKey: tabID)
+        tabsNotSaving.remove(tabID)
+        hydratedTabs.remove(tabID)
+        activeRestores.removeValue(forKey: tabID)
         let tab = tab(for: tabID)
         tab.invalidateCache()
         tab.state = TabState()
+        tab.isSavedCopy = false
+        tab.isRestoring = false
+        tab.hasCompletedRestore = false
         tab.revision += 1
-        reportedLatestItems.removeValue(forKey: tabID)
+        bumpContentRevision(forTab: tabID)
+        reportLatestItem(tabID: tabID)
+        enqueueCacheOp(.remove, forTab: tabID)
     }
 
-    func forget(tabID: UUID) {
+    /// Deletes the saved copy and saves nothing more until the tab opens a
+    /// conversation again. Leaves the chat on screen alone.
+    func stopSaving(tabID: UUID) {
+        tabsNotSaving.insert(tabID)
+        enqueueCacheOp(.remove, forTab: tabID)
+    }
+
+    func forget(tabID: UUID, removeCachedHistory: Bool = true) {
+        contentRevisions.removeValue(forKey: tabID)
         replayStaging.removeValue(forKey: tabID)
         reportedLatestItems.removeValue(forKey: tabID)
+        sessionIDs.removeValue(forKey: tabID)
+        bindings.removeValue(forKey: tabID)
+        tabsNotSaving.remove(tabID)
+        hydratedTabs.remove(tabID)
+        activeRestores.removeValue(forKey: tabID)
         if let tab = tabs.removeValue(forKey: tabID) {
             tab.invalidateCache()
             tab.state = nil
+            tab.isSavedCopy = false
+            tab.isRestoring = false
+            tab.hasCompletedRestore = false
             tab.revision = 0
+        }
+        if removeCachedHistory {
+            enqueueCacheOp(.remove, forTab: tabID)
         }
     }
 
@@ -426,7 +927,7 @@ final class AntigravityItemStore {
                 state.entries[activeID] = Entry(id: activeID, kind: .user(blocks: blocks), isLive: false)
                 changedIDs.append(activeID)
             } else {
-                var blocks: [ChatBlock] = []
+                var blocks: [UserBlock] = []
                 if !extracted.text.isEmpty { blocks.append(.markdown(extracted.text)) }
                 for image in extracted.images { blocks.append(.image(image)) }
                 let id = state.nextID(prefix: "user")
@@ -592,24 +1093,68 @@ final class AntigravityItemStore {
         }
         tab.state = state
         tab.revision += 1
-        if let latest = state.order.last, reportedLatestItems[tabID] != latest {
-            reportedLatestItems[tabID] = latest
-            onLatestItemChanged?(tabID, latest)
-        }
+        bumpContentRevision(forTab: tabID)
+        reportLatestItem(tabID: tabID)
+        persist(tabID: tabID)
     }
 
     // MARK: - Mapping to ChatMessage
 
-    private static func splittingSessionNotes(_ block: ChatBlock) -> [ChatBlock] {
+    private nonisolated static func splittingSessionNotes(_ block: ChatBlock) -> [ChatBlock] {
         guard case .markdown(let text) = block else { return [block] }
         return InjectedContent.blocksSplittingSessionNotes(text) { [.markdown($0)] } ?? [block]
+    }
+
+    private nonisolated static func planMarkdown(from entries: [PlanEntry]) -> String {
+        let lines = entries.map { item -> String in
+            switch item.status {
+            case "completed":
+                return "- [x] \(item.content)"
+            case "in_progress":
+                return "- [ ] **\(item.content)**"
+            default:
+                return "- [ ] \(item.content)"
+            }
+        }
+        return "## Plan\n\n" + lines.joined(separator: "\n")
+    }
+
+    nonisolated static func proseMessage(_ entry: Entry) -> ChatMessage? {
+        switch entry.kind {
+        case .user(let blocks):
+            let chatBlocks = blocks.flatMap { block -> [ChatBlock] in
+                switch block {
+                case .markdown(let text):
+                    return splittingSessionNotes(.markdown(text))
+                case .image:
+                    return []
+                }
+            }
+            return chatBlocks.isEmpty ? nil : ChatMessage(id: entry.id, role: .user, blocks: chatBlocks, timestamp: nil, isLive: false)
+        case .assistantText(let text, _):
+            guard !text.isEmpty else { return nil }
+            return ChatMessage(id: entry.id, role: .assistant, blocks: [.markdown(text)], timestamp: nil, isLive: false)
+        case .plan(let entries):
+            guard !entries.isEmpty else { return nil }
+            return ChatMessage(id: entry.id, role: .assistant, blocks: [.markdown(planMarkdown(from: entries))], timestamp: nil, isLive: false)
+        case .thought, .toolCall:
+            return nil
+        }
     }
 
     private static func chatMessage(from entry: Entry) -> ChatMessage? {
         switch entry.kind {
         case .user(let blocks):
             guard !blocks.isEmpty else { return nil }
-            return ChatMessage(id: entry.id, role: .user, blocks: blocks.flatMap(splittingSessionNotes), timestamp: nil, isLive: false)
+            let chatBlocks: [ChatBlock] = blocks.flatMap { block -> [ChatBlock] in
+                switch block {
+                case .markdown(let text):
+                    return splittingSessionNotes(.markdown(text))
+                case .image(let image):
+                    return [.image(image)]
+                }
+            }
+            return ChatMessage(id: entry.id, role: .user, blocks: chatBlocks, timestamp: nil, isLive: false)
 
         case .assistantText(let text, let images):
             var blocks: [ChatBlock] = []
@@ -627,17 +1172,7 @@ final class AntigravityItemStore {
             return ChatMessage(id: entry.id, role: .assistant, blocks: [.toolCall(call)], timestamp: nil, isLive: entry.isLive)
 
         case .plan(let entries):
-            let lines = entries.map { item -> String in
-                switch item.status {
-                case "completed":
-                    return "- [x] \(item.content)"
-                case "in_progress":
-                    return "- [ ] **\(item.content)**"
-                default:
-                    return "- [ ] \(item.content)"
-                }
-            }
-            let markdown = "## Plan\n\n" + lines.joined(separator: "\n")
+            let markdown = planMarkdown(from: entries)
             return ChatMessage(id: entry.id, role: .assistant, blocks: [.markdown(markdown)], timestamp: nil, isLive: entry.isLive)
         }
     }
@@ -1100,7 +1635,7 @@ final class AntigravityItemStore {
         }
     }
 
-    private static func chatBlocks(from blocks: [UserContentBlock]) -> [ChatBlock] {
+    private static func userBlocks(from blocks: [UserContentBlock]) -> [UserBlock] {
         blocks.map { block in
             switch block {
             case .text(let text): .markdown(text)

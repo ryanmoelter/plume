@@ -20,6 +20,34 @@ class MarkdownTextCoordinator: NSObject, NSTextViewDelegate {
     /// against the old text without touching the window's.
     private let undoManager = UndoManager()
 
+    override init() {
+        super.init()
+        let center = NotificationCenter.default
+        for name in [Notification.Name.NSUndoManagerWillUndoChange, .NSUndoManagerWillRedoChange] {
+            center.addObserver(self, selector: #selector(undoWillChangeText), name: name, object: undoManager)
+        }
+        for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
+            center.addObserver(self, selector: #selector(undoDidChangeText), name: name, object: undoManager)
+        }
+    }
+
+    @objc private func undoWillChangeText(_ notification: Notification) {
+        settledTextVersion = textView?.textVersion
+        textView?.lineMotion?.prepare()
+    }
+
+    /// NSTextView undoes a change in its text storage without calling
+    /// `didChangeText()`, which would leave the text unstyled and whatever
+    /// it is bound to with the text from before the undo.
+    @objc private func undoDidChangeText(_ notification: Notification) {
+        guard let textView, textView.textVersion != settledTextVersion else { return }
+        textView.didChangeText()
+    }
+
+    /// The text version last styled by `textDidChange(_:)`, or the one an
+    /// undo starts from.
+    private var settledTextVersion: Int?
+
     /// Called when the text's laid-out height may have changed.
     func contentDidReflow() {}
 
@@ -44,7 +72,10 @@ class MarkdownTextCoordinator: NSObject, NSTextViewDelegate {
             : NSFont.composerBody(ofSize: fontSize)
         let isWholeText = textView.string != text || self.fontSize != fontSize
             || (textView as? MarkdownTextView)?.bodyFont != bodyFont
-        if isWholeText { (textView as? MarkdownTextView)?.chipTransition?.finish() }
+        if isWholeText {
+            (textView as? MarkdownTextView)?.chipTransition?.finish()
+            (textView as? MarkdownTextView)?.lineMotion?.finish()
+        }
         self.fontSize = fontSize
         var selectedRanges = textView.selectedRanges
         if textView.string != text {
@@ -121,7 +152,7 @@ class MarkdownTextCoordinator: NSObject, NSTextViewDelegate {
         let documentEnd = layoutManager.documentRange.endLocation
         guard let markdown = textView as? MarkdownTextView, !markdown.laysOutWholeText else { return documentEnd }
         let bottom = CGPoint(x: 0, y: markdown.visibleLayoutRect.maxY)
-        return layoutManager.textLayoutFragment(for: bottom)?.rangeInElement.endLocation ?? documentEnd
+        return layoutManager.liveFragment(at: bottom)?.rangeInElement.endLocation ?? documentEnd
     }
 
     private let titleFitter = ComposerReferenceTitleFitter()
@@ -146,7 +177,8 @@ class MarkdownTextCoordinator: NSObject, NSTextViewDelegate {
         let chips = titleFitter.applyingLimits(to: referenceChips(in: text, caret: caret), in: text)
         if let markdown = textView as? MarkdownTextView, let transition = markdown.chipTransition, transition.isEnabled,
            markdown.referenceChips != chips {
-            if animatesChips {
+            // A chip transition draws the final layout, without the slides.
+            if animatesChips, markdown.lineMotion?.isRunning != true {
                 transition.chipsWillChange(from: markdown.referenceChips, to: chips, in: markdown)
             } else {
                 transition.chipsWillChangeAtOnce(from: markdown.referenceChips, to: chips)
@@ -224,6 +256,7 @@ class MarkdownTextCoordinator: NSObject, NSTextViewDelegate {
 
     func textDidChange(_ notification: Notification) {
         guard let textView = notification.object as? NSTextView else { return }
+        settledTextVersion = (textView as? MarkdownTextView)?.textVersion
         let newText = textView.string
         textDidChange(to: newText, in: textView)
         lastKeystrokeCost.restyle = debugDuration {

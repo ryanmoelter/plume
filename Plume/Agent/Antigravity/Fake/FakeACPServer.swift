@@ -15,24 +15,33 @@ nonisolated struct FakeACPServer: Sendable {
     struct SeededSession: Equatable, Sendable {
         let id: String
         let cwd: String
+        let title: String?
+        let updatedAt: Date?
         let model: String
         let mode: String
         let thoughtLevel: String
+        let additionalDirectories: [String]
         let history: [RecordedTurn]
 
         init(
             id: String,
             cwd: String = "/tmp/fake-project",
+            title: String? = nil,
+            updatedAt: Date? = nil,
             model: String = "gemini-4-neon",
             mode: String = "default",
             thoughtLevel: String = "medium",
+            additionalDirectories: [String] = [],
             history: [RecordedTurn] = []
         ) {
             self.id = id
             self.cwd = cwd
+            self.title = title
+            self.updatedAt = updatedAt
             self.model = model
             self.mode = mode
             self.thoughtLevel = thoughtLevel
+            self.additionalDirectories = additionalDirectories
             self.history = history
         }
     }
@@ -41,11 +50,14 @@ nonisolated struct FakeACPServer: Sendable {
         let id: String
         let cwd: String
         let systemPromptAppend: String?
+        var title: String?
+        var updatedAt: Date
+        var additionalDirectories: [String]
         var currentModel: String
         var currentMode: String
         var currentThoughtLevel: String
         var turnCount: Int
-        var totalTokensUsed: Int
+        var contextUsedTokens: Int
         var totalCostUSD: Double
         var history: [RecordedTurn]
     }
@@ -105,12 +117,16 @@ nonisolated struct FakeACPServer: Sendable {
     ]
 
     private static let contextWindowSize = 1_000_000
+    /// Fixed epoch (`2026-01-01T00:00:00Z`) for deterministic session timestamps.
+    static let deterministicEpoch = Date(timeIntervalSince1970: 1_767_225_600)
 
     let knobs: FakeACPKnobs
     /// When `true`, turn frames are queued inside `activeTurn` so a transport can
     /// deliver them one at a time via `nextStreamedLine()` and handle mid-stream
     /// `session/cancel` deterministically.
     let streamsStepByStep: Bool
+    /// Optional page size for `session/list` pagination tests (`nil` returns all).
+    let listPageSize: Int?
 
     private(set) var isInitialized = false
     private(set) var clientInfo: JSONValue?
@@ -118,6 +134,7 @@ nonisolated struct FakeACPServer: Sendable {
     private(set) var activeTurn: ActiveTurn?
 
     private(set) var sessionCounter = 0
+    private(set) var timestampCounter = 0
     private var toolCallCounter = 0
     private var requestCounter = 0
 
@@ -129,24 +146,39 @@ nonisolated struct FakeACPServer: Sendable {
         scenario: FakeACPScenario = .default,
         knobs: FakeACPKnobs? = nil,
         streamsStepByStep: Bool = false,
-        seededSessions: [SeededSession] = []
+        seededSessions: [SeededSession] = [],
+        listPageSize: Int? = nil
     ) {
         self.knobs = knobs ?? FakeACPKnobs(scenario: scenario)
         self.streamsStepByStep = streamsStepByStep
+        self.listPageSize = listPageSize
+        var initialTick = 0
         for seeded in seededSessions {
+            let timestamp: Date
+            if let provided = seeded.updatedAt {
+                timestamp = provided
+            } else {
+                initialTick += 1
+                timestamp = Self.timestamp(forTick: initialTick)
+            }
+            let derivedTitle = seeded.title ?? seeded.history.first.flatMap { Self.titleFromPrompt($0.userText) }
             sessions[seeded.id] = SessionState(
                 id: seeded.id,
                 cwd: seeded.cwd,
                 systemPromptAppend: nil,
+                title: derivedTitle,
+                updatedAt: timestamp,
+                additionalDirectories: seeded.additionalDirectories,
                 currentModel: seeded.model,
                 currentMode: seeded.mode,
                 currentThoughtLevel: seeded.thoughtLevel,
                 turnCount: seeded.history.count,
-                totalTokensUsed: seeded.history.count * 4_200,
+                contextUsedTokens: seeded.history.count * 4_200,
                 totalCostUSD: Double(seeded.history.count) * 0.012,
                 history: seeded.history
             )
         }
+        self.timestampCounter = initialTick
     }
 
     /// Processes one inbound JSON-RPC 2.0 line and returns zero or more outbound
@@ -167,14 +199,16 @@ nonisolated struct FakeACPServer: Sendable {
         }
     }
 
-    /// Restores persisted sessions and the session ID counter from a shared
-    /// debug store so `session/load` and `session/resume` survive reconnects.
+    /// Restores persisted sessions and counters from a shared debug store so
+    /// `session/list`, `session/load`, and `session/resume` survive reconnects.
     mutating func restorePersistedSessions(
         _ persisted: [String: SessionState],
-        sessionCounter: Int
+        sessionCounter: Int,
+        timestampCounter: Int = 0
     ) {
         sessions = persisted
         self.sessionCounter = max(self.sessionCounter, sessionCounter)
+        self.timestampCounter = max(self.timestampCounter, timestampCounter)
     }
 
     /// Pops the next queued streaming frame when `streamsStepByStep` is enabled.
@@ -208,12 +242,14 @@ nonisolated struct FakeACPServer: Sendable {
         }
 
         if knobs.failingMethods.contains(method) {
-            return [encodeError(id: id, code: -32000, message: "Simulated ACP failure for \(method)")]
+            return [encodeError(id: id, code: knobs.failureCode, message: "Simulated ACP failure for \(method)")]
         }
 
         switch method {
         case "session/new":
             return handleSessionNew(id: id, params: params)
+        case "session/list":
+            return handleSessionList(id: id, params: params)
         case "session/load":
             return handleSessionLoad(id: id, params: params)
         case "session/resume":
@@ -240,7 +276,7 @@ nonisolated struct FakeACPServer: Sendable {
             )]
         }
         if knobs.failingMethods.contains("initialize") {
-            return [encodeError(id: id, code: -32000, message: "Simulated ACP failure for initialize")]
+            return [encodeError(id: id, code: knobs.failureCode, message: "Simulated ACP failure for initialize")]
         }
 
         isInitialized = true
@@ -251,7 +287,9 @@ nonisolated struct FakeACPServer: Sendable {
             "agentCapabilities": .object([
                 "loadSession": .bool(true),
                 "sessionCapabilities": .object([
-                    "resume": .object([:])
+                    "list": .object([:]),
+                    "resume": .object([:]),
+                    "additionalDirectories": .object([:])
                 ]),
                 "promptCapabilities": .object([
                     "image": .bool(true),
@@ -272,16 +310,20 @@ nonisolated struct FakeACPServer: Sendable {
         let sessionID = nextSessionID()
         let cwd = params["cwd"]?.stringValue ?? ""
         let systemPromptAppend = params["_meta"]?["antigravity"]?["systemPrompt"]?["append"]?.stringValue
+        let additionalDirectories = (params["additionalDirectories"]?.arrayValue ?? []).compactMap(\.stringValue)
 
         let state = SessionState(
             id: sessionID,
             cwd: cwd,
             systemPromptAppend: systemPromptAppend,
+            title: nil,
+            updatedAt: nextTimestamp(),
+            additionalDirectories: additionalDirectories,
             currentModel: "gemini-4-neon",
             currentMode: "default",
-            currentThoughtLevel: "medium",
+            currentThoughtLevel: knobs.newSessionThoughtLevel,
             turnCount: 0,
-            totalTokensUsed: 0,
+            contextUsedTokens: 0,
             totalCostUSD: 0,
             history: []
         )
@@ -293,12 +335,76 @@ nonisolated struct FakeACPServer: Sendable {
         ]))]
     }
 
+    private func handleSessionList(id: ACPRPC.RequestID, params: JSONValue) -> [String] {
+        let rawCwd = params["cwd"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let filterCwd = (rawCwd?.isEmpty == false) ? rawCwd.map(Self.standardizedPath) : nil
+
+        let matching = sessions.values
+            .filter { state in
+                guard let filterCwd else { return true }
+                return Self.standardizedPath(state.cwd) == filterCwd
+            }
+            .sorted { lhs, rhs in
+                if lhs.updatedAt != rhs.updatedAt {
+                    return lhs.updatedAt > rhs.updatedAt
+                }
+                return lhs.id < rhs.id
+            }
+
+        let slice: ArraySlice<SessionState>
+        let nextCursor: String?
+        if let pageSize = listPageSize, pageSize > 0 {
+            let startIndex: Int
+            if let cursor = params["cursor"]?.stringValue {
+                guard let parsed = Int(cursor), parsed >= 0 else {
+                    return [encodeError(id: id, code: -32602, message: "Invalid cursor")]
+                }
+                startIndex = parsed
+            } else {
+                startIndex = 0
+            }
+            if startIndex >= matching.count {
+                slice = []
+                nextCursor = nil
+            } else {
+                let endIndex = min(startIndex + pageSize, matching.count)
+                slice = matching[startIndex..<endIndex]
+                nextCursor = endIndex < matching.count ? "\(endIndex)" : nil
+            }
+        } else {
+            slice = matching[...]
+            nextCursor = nil
+        }
+
+        let items: [JSONValue] = slice.map { state in
+            var fields: [String: JSONValue] = [
+                "sessionId": .string(state.id),
+                "cwd": .string(state.cwd),
+                "updatedAt": .string(Self.formatISO8601(state.updatedAt))
+            ]
+            if let title = state.title, !title.isEmpty {
+                fields["title"] = .string(title)
+            }
+            return .object(fields)
+        }
+
+        var result: [String: JSONValue] = [
+            "sessions": .array(items)
+        ]
+        if let nextCursor {
+            result["nextCursor"] = .string(nextCursor)
+        }
+        return [encodeResponse(id: id, result: .object(result))]
+    }
+
     private mutating func handleSessionLoad(id: ACPRPC.RequestID, params: JSONValue) -> [String] {
         guard let sessionID = params["sessionId"]?.stringValue,
-              let state = sessions[sessionID]
+              var state = sessions[sessionID]
         else {
             return [encodeError(id: id, code: -32602, message: "Unknown session")]
         }
+        state.additionalDirectories = (params["additionalDirectories"]?.arrayValue ?? []).compactMap(\.stringValue)
+        sessions[sessionID] = state
 
         var lines: [String] = []
         for turn in state.history {
@@ -331,10 +437,12 @@ nonisolated struct FakeACPServer: Sendable {
 
     private mutating func handleSessionResume(id: ACPRPC.RequestID, params: JSONValue) -> [String] {
         guard let sessionID = params["sessionId"]?.stringValue,
-              let state = sessions[sessionID]
+              var state = sessions[sessionID]
         else {
             return [encodeError(id: id, code: -32602, message: "Unknown session")]
         }
+        state.additionalDirectories = (params["additionalDirectories"]?.arrayValue ?? []).compactMap(\.stringValue)
+        sessions[sessionID] = state
 
         return [encodeResponse(id: id, result: .object([
             "sessionId": .string(sessionID),
@@ -429,12 +537,16 @@ nonisolated struct FakeACPServer: Sendable {
         }
 
         if knobs.scenario == .error && knobs.failingMethods.isEmpty {
-            return [encodeError(id: id, code: -32000, message: "Simulated ACP prompt failure")]
+            return [encodeError(id: id, code: knobs.failureCode, message: "Simulated ACP prompt failure")]
         }
 
         let userText = Self.extractPromptText(from: params["prompt"])
+        if state.title == nil {
+            state.title = Self.titleFromPrompt(userText)
+        }
+        state.updatedAt = nextTimestamp()
         state.turnCount += 1
-        state.totalTokensUsed += 4_200
+        state.contextUsedTokens += 4_200
         state.totalCostUSD += 0.012
         sessions[sessionID] = state
 
@@ -610,7 +722,7 @@ nonisolated struct FakeACPServer: Sendable {
             ])))
             if let state = sessions[turn.sessionID] {
                 frames.append(encodeUsageUpdate(sessionID: turn.sessionID, state: state))
-                frames.append(encodePromptEndTurn(id: turn.promptRequestID, state: state))
+                frames.append(encodePromptEndTurn(id: turn.promptRequestID, state: state, llmCallCount: 2))
             } else {
                 frames.append(encodeResponse(id: turn.promptRequestID, result: .object([
                     "stopReason": .string("end_turn")
@@ -650,7 +762,7 @@ nonisolated struct FakeACPServer: Sendable {
             ])))
             if let state = sessions[turn.sessionID] {
                 frames.append(encodeUsageUpdate(sessionID: turn.sessionID, state: state))
-                frames.append(encodePromptEndTurn(id: turn.promptRequestID, state: state))
+                frames.append(encodePromptEndTurn(id: turn.promptRequestID, state: state, llmCallCount: 2))
             } else {
                 frames.append(encodeResponse(id: turn.promptRequestID, result: .object([
                     "stopReason": .string("end_turn")
@@ -731,7 +843,7 @@ nonisolated struct FakeACPServer: Sendable {
             ])))
             if let state = sessions[turn.sessionID] {
                 frames.append(encodeUsageUpdate(sessionID: turn.sessionID, state: state))
-                frames.append(encodePromptEndTurn(id: turn.promptRequestID, state: state))
+                frames.append(encodePromptEndTurn(id: turn.promptRequestID, state: state, llmCallCount: 2))
             } else {
                 frames.append(encodeResponse(id: turn.promptRequestID, result: .object([
                     "stopReason": .string("end_turn")
@@ -763,7 +875,7 @@ nonisolated struct FakeACPServer: Sendable {
             ])))
             if let state = sessions[turn.sessionID] {
                 frames.append(encodeUsageUpdate(sessionID: turn.sessionID, state: state))
-                frames.append(encodePromptEndTurn(id: turn.promptRequestID, state: state))
+                frames.append(encodePromptEndTurn(id: turn.promptRequestID, state: state, llmCallCount: 2))
             } else {
                 frames.append(encodeResponse(id: turn.promptRequestID, result: .object([
                     "stopReason": .string("end_turn")
@@ -917,7 +1029,7 @@ nonisolated struct FakeACPServer: Sendable {
         ])))
 
         frames.append(encodeUsageUpdate(sessionID: sessionID, state: state))
-        frames.append(encodePromptEndTurn(id: promptRequestID, state: state))
+        frames.append(encodePromptEndTurn(id: promptRequestID, state: state, llmCallCount: 3))
         return (frames, fullReply)
     }
 
@@ -1020,7 +1132,7 @@ nonisolated struct FakeACPServer: Sendable {
         ])))
 
         frames.append(encodeUsageUpdate(sessionID: sessionID, state: state))
-        frames.append(encodePromptEndTurn(id: promptRequestID, state: state))
+        frames.append(encodePromptEndTurn(id: promptRequestID, state: state, llmCallCount: 4))
         return (frames, replyText)
     }
 
@@ -1079,7 +1191,7 @@ nonisolated struct FakeACPServer: Sendable {
         ])))
 
         frames.append(encodeUsageUpdate(sessionID: sessionID, state: state))
-        frames.append(encodePromptEndTurn(id: promptRequestID, state: state))
+        frames.append(encodePromptEndTurn(id: promptRequestID, state: state, llmCallCount: 3))
         return (frames, replyText)
     }
 
@@ -1110,7 +1222,7 @@ nonisolated struct FakeACPServer: Sendable {
             ])))
         }
         frames.append(encodeUsageUpdate(sessionID: sessionID, state: state))
-        frames.append(encodePromptEndTurn(id: promptRequestID, state: state))
+        frames.append(encodePromptEndTurn(id: promptRequestID, state: state, llmCallCount: 1))
         return (frames, fullReply)
     }
 
@@ -1332,8 +1444,30 @@ nonisolated struct FakeACPServer: Sendable {
     }
 
     private mutating func nextSessionID() -> String {
-        sessionCounter += 1
+        repeat { sessionCounter += 1 } while sessions["sess_fake_\(sessionCounter)"] != nil
         return "sess_fake_\(sessionCounter)"
+    }
+
+    private mutating func nextTimestamp() -> Date {
+        timestampCounter += 1
+        return Self.timestamp(forTick: timestampCounter)
+    }
+
+    private static func timestamp(forTick tick: Int) -> Date {
+        deterministicEpoch.addingTimeInterval(TimeInterval(tick * 60))
+    }
+
+    private static func standardizedPath(_ path: String) -> String {
+        URL(fileURLWithPath: path).standardizedFileURL.path
+    }
+
+    private static func titleFromPrompt(_ text: String) -> String? {
+        let shortened = SessionJSONLReader.shortenedOpeningLine(text)
+        return shortened.isEmpty ? nil : shortened
+    }
+
+    private static func formatISO8601(_ date: Date) -> String {
+        date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: false))
     }
 
     private mutating func nextToolCallID() -> String {
@@ -1397,7 +1531,7 @@ nonisolated struct FakeACPServer: Sendable {
     private func encodeUsageUpdate(sessionID: String, state: SessionState) -> String {
         encodeSessionUpdate(sessionID: sessionID, update: .object([
             "sessionUpdate": .string("usage_update"),
-            "used": .number(Double(state.totalTokensUsed)),
+            "used": .number(Double(state.contextUsedTokens)),
             "size": .number(Double(Self.contextWindowSize)),
             "cost": .object([
                 "amount": .number(state.totalCostUSD),
@@ -1406,13 +1540,23 @@ nonisolated struct FakeACPServer: Sendable {
         ]))
     }
 
-    private func encodePromptEndTurn(id: ACPRPC.RequestID, state: SessionState) -> String {
-        encodeResponse(id: id, result: .object([
+    private func encodePromptEndTurn(
+        id: ACPRPC.RequestID,
+        state: SessionState,
+        llmCallCount: Int = 1
+    ) -> String {
+        let calls = max(llmCallCount, 1)
+        let perCallOutput = 1_200
+        let perCallInput = max(state.contextUsedTokens - perCallOutput, 0)
+        let turnInput = perCallInput * calls
+        let turnOutput = perCallOutput * calls
+        let turnTotal = turnInput + turnOutput
+        return encodeResponse(id: id, result: .object([
             "stopReason": .string("end_turn"),
             "usage": .object([
-                "inputTokens": .number(3_000),
-                "outputTokens": .number(1_200),
-                "totalTokens": .number(Double(state.totalTokensUsed))
+                "inputTokens": .number(Double(turnInput)),
+                "outputTokens": .number(Double(turnOutput)),
+                "totalTokens": .number(Double(turnTotal))
             ]),
             "cost": .object([
                 "amount": .number(state.totalCostUSD),

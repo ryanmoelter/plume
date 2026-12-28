@@ -371,7 +371,7 @@ enum ComposerDecorations {
         /// paragraphs at either edge counts.
         func lineIndices(showing rect: NSRect, in lines: [MarkdownLine]) -> ClosedRange<Int> {
             func indices(atY y: CGFloat) -> ClosedRange<Int>? {
-                guard let fragment = layoutManager.textLayoutFragment(for: CGPoint(x: 0, y: y - origin.y)) else { return nil }
+                guard let fragment = layoutManager.liveFragment(at: CGPoint(x: 0, y: y - origin.y)) else { return nil }
                 let start = contentStorage.offset(from: contentStorage.documentRange.location, to: fragment.rangeInElement.location)
                 let end = contentStorage.offset(from: contentStorage.documentRange.location, to: fragment.rangeInElement.endLocation)
                 let first = MarkdownLineStructure.lineIndex(containing: start, in: lines)
@@ -615,5 +615,15 @@ enum ComposerDecorations {
         guard let frame = context.runRect(lines[run.lines.lowerBound], lines[run.lines.upperBound]) else { return nil }
         let x = context.columnStart + context.metrics.quoteBarX(level: run.level)
         return NSRect(x: x, y: frame.minY, width: context.metrics.quoteBarWidth, height: frame.height)
+    }
+}
+
+extension NSTextLayoutManager {
+    /// The fragment of the text at `point`. After an edit over several
+    /// lines, TextKit can leave a fragment of no text just below the last
+    /// line, which claims to start at 0.
+    func liveFragment(at point: CGPoint) -> NSTextLayoutFragment? {
+        guard let fragment = textLayoutFragment(for: point), fragment.textElement != nil else { return nil }
+        return fragment
     }
 }

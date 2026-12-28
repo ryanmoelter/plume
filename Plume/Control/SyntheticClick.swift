@@ -19,17 +19,19 @@ enum SyntheticClick {
     }
 
     /// `point` is in the window's AppKit coordinates. The window is made key
-    /// (not activated) first, so a first mouse-down is not swallowed.
+    /// (not activated) first, so a first mouse-down is not swallowed. False
+    /// when the app never took the mouse-up off its queue.
+    @discardableResult
     static func perform(
         at point: NSPoint, in window: NSWindow, clickCount: Int = 1, modifiers: NSEvent.ModifierFlags = [], hold: Duration = releaseDelay
-    ) async {
+    ) async -> Bool {
         guard let down = event(.leftMouseDown, at: point, in: window, clickCount: clickCount, modifiers: modifiers),
               let up = event(.leftMouseUp, at: point, in: window, clickCount: clickCount, modifiers: modifiers)
-        else { return }
+        else { return false }
         SyntheticHover.move(to: point, in: window)
         ControlOverlay.overlay(for: window).flashClick(at: point)
         window.makeKey()
-        await deliver(
+        return await deliver(
             down, at: point, in: window, mouseUp: up.eventNumber, then: [FollowUp(delay: hold) { NSApp.postEvent(up, atStart: false) }]
         )
     }
@@ -83,9 +85,10 @@ enum SyntheticClick {
         return view
     }
 
+    @discardableResult
     private static func deliver(
         _ down: NSEvent, at point: NSPoint, in window: NSWindow, mouseUp: Int, then followUps: [FollowUp]
-    ) async {
+    ) async -> Bool {
         let watch = MouseUpWatch(eventNumber: mouseUp)
         defer { watch.stop() }
         let total = followUps.reduce(Duration.zero) { $0 + $1.delay }
@@ -117,7 +120,7 @@ enum SyntheticClick {
                 followUp.action()
             }
         }
-        await watch.wait()
+        return await watch.wait()
     }
 
     /// A posted mouse-down whose `view` must accept first mouse while its
@@ -220,28 +223,57 @@ enum SyntheticClick {
 /// every main-actor job.
 @MainActor
 private final class MouseUpWatch {
+    private let eventNumber: Int
     private var isSeen = false
     private var monitor: Any?
 
     init(eventNumber: Int) {
+        self.eventNumber = eventNumber
+        Self.installEventHook()
+        Self.active[eventNumber] = self
+        // `NSApplication.run` can dequeue without going through the hooked
+        // method, and a tracking loop dequeues without running monitors.
         monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
             if event.eventNumber == eventNumber { self?.isSeen = true }
             return event
         }
     }
 
-    func wait() async {
+    func wait() async -> Bool {
         let deadline = ContinuousClock.now + .seconds(2)
         while !isSeen, ContinuousClock.now < deadline {
-            do { try await Task.sleep(for: .milliseconds(10)) } catch { return }
+            do { try await Task.sleep(for: .milliseconds(10)) } catch { return isSeen }
         }
-        // The monitor runs just before the event is dispatched.
+        // The event is seen just before it is handled.
         await Task.yield()
+        return isSeen
     }
 
     func stop() {
+        Self.active[eventNumber] = nil
         monitor.map(NSEvent.removeMonitor)
         monitor = nil
+    }
+
+    private static var active: [Int: MouseUpWatch] = [:]
+    private static var isHookInstalled = false
+
+    private static func installEventHook() {
+        guard !isHookInstalled else { return }
+        isHookInstalled = true
+        let selector = #selector(NSApplication.nextEvent(matching:until:inMode:dequeue:))
+        guard let method = class_getInstanceMethod(NSApplication.self, selector) else { return }
+        typealias NextEvent = @convention(c) (NSApplication, Selector, UInt64, NSDate?, NSString, Bool) -> NSEvent?
+        let original = unsafeBitCast(method_getImplementation(method), to: NextEvent.self)
+        let replacement: @convention(block) (NSApplication, UInt64, NSDate?, NSString, Bool) -> NSEvent? = {
+            app, mask, date, mode, dequeue in
+            let event = original(app, selector, mask, date, mode, dequeue)
+            if dequeue, let event, event.type == .leftMouseUp {
+                MainActor.assumeIsolated { active[event.eventNumber]?.isSeen = true }
+            }
+            return event
+        }
+        method_setImplementation(method, imp_implementationWithBlock(replacement))
     }
 }
 

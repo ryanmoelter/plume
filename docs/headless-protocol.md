@@ -72,6 +72,29 @@ The default is a separate value again: a *fresh* run with no `--model` reported 
 
 **What Plume does with this.** On a resume `--model` is omitted unless the user picked a model on that tab since the conversation last ran. The tab's snapshot is a record of what the conversation used, not a choice, so passing it back would be a no-op at best and would override a model the user changed inside the CLI at worst. `HeadlessCommand.arguments` takes `isModelExplicitlyChosen` for exactly this.
 
+## Effort at launch
+
+Every launch passes `--effort`: the user's pick for the tab, or else Settings ▸ Agents ▸ "New agent tabs think at". `ComposerSettings.claudeLaunchEffort` resolves it. `tab.effort` without `isEffortUserChosen` only records what the last session ran at, so it is never passed.
+
+`initialize` lists `supportsEffort` and `supportedEffortLevels` per model, and `get_settings` reports the level that runs as `applied.effort`. Measured on 2.1.358, without running a turn:
+
+| Launch | `applied.effort` |
+| --- | --- |
+| `--model haiku --effort high` (Haiku 5.5) | `high` |
+| `--model claude-haiku-4-5-20251001 --effort high` | null, with no error |
+| `--model claude-haiku-4-5-20251001 --effort high`, then `set_model` to `claude-haiku-5-5` | `high` |
+| `--model claude-haiku-4-5-20251001`, then `set_model` to `claude-haiku-5-5` | `medium` |
+| `--model claude-haiku-5-5 --effort medium`, then `/effort low`, then `set_model` to Haiku 4.5 and back | `low` |
+| `--model claude-haiku-4-5-20251001 --effort medium`, then `/effort high`, then `set_model` to `claude-haiku-5-5` | `high` |
+| `--model claude-opus-4-6 --effort xhigh` | `high` |
+| `--effort low` with `CLAUDE_CODE_EFFORT_LEVEL=max` | `max` |
+
+The flag outlives a model that ignores it, so Plume passes the effort unchanged on every model and lets the CLI lower it. The composer shows the level the CLI lowers to, the highest supported one below, and hides its effort control on a model that takes none. The environment variable still beats the flag.
+
+`/effort <level>` runs in the CLI itself: its result has `num_turns` 0 and no cost, and it changes only that session. It survives `set_model` too, so Plume sends it once. A process forgets it on exit, so Plume records a typed `/effort <level>` as the tab's pick, as its effort menu does, and the next launch passes it. Other arguments, such as `auto` and `ultracode`, go to the CLI unrecorded.
+
+Plume doesn't read the user's own Claude Code effort, and the flag overrides it. That effort isn't one value: `modelSettings` holds a level per model, project and managed files can set `effortLevel`, and the CLI ignores a user-level `effortLevel` on Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2 and newer ([settings reference](https://code.claude.com/docs/en/settings-reference.md#effortlevel)).
+
 ## Model aliases
 
 **Every current model is 1M at its bare ID. Only older models have a 200K form.** Measured against 2.1.355 from the `init` event's `model`, the `result` event's `modelUsage.<id>.contextWindow`, and `get_context_usage`:
@@ -767,11 +790,45 @@ For a CLI that sends no `api_error`, Plume reads a usage limit from an `is_error
 
 **A tab due to continue on its own reads `monitoring`**, not `error`, and sends no notification: nothing is wanted from the user yet. Cancel keeps the banner without its countdown. Cancel, Dismiss and Switch to Manual all settle the tab to `awaitingReply`. Quitting drops the pending continue, so the tab comes back as `interruptedByRestart`. A relaunch that fails holds the continue for the next one.
 
-**A reply that stopped early is read from the same fields.** `TurnRecoveryReason.stoppedEarlyCause` treats these as stops that continuing can get past: `stop_reason: "max_tokens"` on a completed turn, and a `terminal_reason` of `max_turns`, `api_error` with a 5xx status, a throttling 429, or no status (any other 4xx would fail again), `model_error`, `malformed_tool_use_exhausted`, `aborted_streaming`, `aborted_tools` or `rapid_refill_breaker`. The rest are deliberate or would only repeat: `completed`, `blocking_limit` (a full context window), `prompt_too_long`, `image_error`, `hook_stopped`, `stop_hook_prevented`, `tool_deferred` and `background_requested`. A user's interrupt is never an early stop, and neither is a classifier abort. Two more early stops come from outside the stream: `claude` exiting while a turn runs (`HeadlessSession.handleExit`), and Plume quitting or crashing mid-turn, which a marker file per running turn records (`TurnInFlightMarkers`, read by `TurnCutOff`). Quitting leaves the marker; closing a session on purpose removes it. An exit before the CLI answered `initialize` or reported `init` is a failed launch, not an early stop. A resumed session reports `init` only on its first turn, so an idle resumed process that exits has still started, and a pending continue survives it. Plume's continue for an early stop is its own, since the CLI's mentions a limit: "Your previous reply stopped before it finished. Continue the task from where you left off; do not repeat work that is already complete." It too shows as a short "Continue", marked as sent by Plume. When the process is gone, Continue queues the continue on the dead session and relaunches it with `--resume`, which carries the queue to the new process. If the user already queued a message, Continue sends that instead of the continue. Reconnect, and Refresh on an exited tab, carry the banner and its pending continue to the new session. A cut-off turn's transcript is found by session id (`SessionJSONLReader.locateTranscript`), never the tab's stored path. With Settings ▸ Agents ▸ "Continue replies that stop early" on, the continue goes out on its own 3 seconds after the stop, at most twice in a row before another message is sent. An aborted stream (`aborted_streaming`, `aborted_tools`) never continues on its own, because the stop may have come from outside Plume, such as Remote Control. A cut-off turn continues on its own only if it was active in the last 30 minutes, measured from the later of the marker's start and the transcript's modification time.
+**A reply that stopped early is read from the same fields.** `TurnRecoveryReason.stoppedEarlyCause` treats these as stops that continuing can get past: `stop_reason: "max_tokens"` on a completed turn, and a `terminal_reason` of `max_turns`, `api_error` with a 5xx status, a throttling 429, or no status (any other 4xx would fail again), `model_error`, `malformed_tool_use_exhausted`, `aborted_streaming`, `aborted_tools` or `rapid_refill_breaker`. The rest are deliberate or would only repeat: `completed`, `blocking_limit` (a full context window), `prompt_too_long`, `image_error`, `hook_stopped`, `stop_hook_prevented`, `tool_deferred` and `background_requested`. A user's interrupt is never an early stop, and neither is a classifier abort. Two more early stops come from outside the stream: `claude` exiting while a turn runs (`HeadlessSession.handleExit`), and Plume quitting or crashing mid-turn, which a marker file per running turn records (`TurnInFlightMarkers`, read by `TurnCutOff`). Quitting leaves the marker; closing a session on purpose removes it. An exit before `init` is a failed launch, not an early stop, so Plume never offers or sends a continue for one. See [An exit while starting](#an-exit-while-starting). A resumed session reports `init` only on its first turn, so a pending continue it inherited survives an idle exit once the CLI has said anything. Plume's continue for an early stop is its own, since the CLI's mentions a limit: "Your previous reply stopped before it finished. Continue the task from where you left off; do not repeat work that is already complete." It too shows as a short "Continue", marked as sent by Plume. When the process is gone, Continue queues the continue on the dead session and relaunches it with `--resume`, which carries the queue to the new process. If the user already queued a message, Continue sends that instead of the continue. Reconnect, and Refresh on an exited tab, carry the banner and its pending continue to the new session. A cut-off turn's transcript is found by session id (`SessionJSONLReader.locateTranscript`), never the tab's stored path. With Settings ▸ Agents ▸ "Continue replies that stop early" on, the continue goes out on its own 3 seconds after the stop, at most twice in a row before another message is sent. An aborted stream (`aborted_streaming`, `aborted_tools`) never continues on its own, because the stop may have come from outside Plume, such as Remote Control. A cut-off turn continues on its own only if it was active in the last 30 minutes, measured from the later of the marker's start and the transcript's modification time.
 
 **Auto mode's classifier has no event of its own.** A refusal it hands to a person arrives as an ordinary `can_use_tool` with `decision_reason_type: "classifier"`. One it decides itself is a `tool_result` with `is_error: true` whose text, from the binary, reads "Permission for this action was denied by the Claude Code auto mode classifier. Reason: …", plus an entry in `permission_denials`. Plume marks that tool row "Blocked by auto mode" when the result is an error that opens with that text (`AutoModeDenial`), so the mark survives a relaunch. After repeated refusals a headless run gives up, and the `result` text reads "Agent aborted: too many classifier denials in headless mode". Plume answers that with a banner that offers to switch the tab to Manual.
 
 Two attempts to provoke a classifier refusal on 2.1.340 with `--permission-mode auto` and `claude-haiku-5-5` failed: a `git push --force` to a nonexistent remote and a `curl … | sh` both ran, because the user's prompt asked for them explicitly. Neither produced a `can_use_tool`; both results had `"permission_denials":[]`.
+
+## An exit while starting
+
+Plume writes `initialize` before any message, and the CLI reads its input in order. It answers `initialize`, or sends the MCP requests that come before that answer, before it acts on a message. So output tells Plume whether a message can have been read. `HeadlessSession.settleUnread` applies this when a process exits, to what Plume wrote to that process:
+
+| What the CLI printed | What happens to the message |
+| --- | --- |
+| Nothing | It goes back to the front of the queue. Reconnect or Try Again sends it. |
+| Something, but no `init` | The CLI may have read it, so Plume never sends it again on its own. The user's part goes back in the composer, ahead of the draft. A message from another session, or Plume's own continue, waits in the queue for Reconnect or Try Again. |
+| `init` | The conversation has begun, and the message stays in it. |
+
+A message sent into the running turn follows the same table. After `init` it goes back to the front of the queue if the model hadn't taken it, and to the composer if it had.
+
+If the user interrupted the message, their part goes back in the composer in the first case too. A `rate_limit_event` can come before `init`, so output without `init` doesn't prove the message was unread. No capture covers a CLI that crashes after it reads a message and before it prints anything.
+
+Without `init`, nothing is saved under the session id the launch would have created, so a retry repeats that launch: the same `--session-id`, or the same fork (`HeadlessSession.unstartedLaunch`). If the transcript exists anyway, the retry resumes it. A `generate_session_title` request that the process never answered is sent again by the next one.
+
+The retry launches with the tab's current model, mode and effort, the effort as `--effort`. A `/effort` command that Plume queued is dropped when the process exits, so it is never held, counted or returned as a message.
+
+Quitting moves what a failed start holds into the tab's saved draft (`AgentSessionManager.moveHeldMessagesToDrafts`), images included. Switching the tab to the terminal does the same with everything the session would lose (`AgentLauncher.saveUnsentMessages`). The terminal has no composer, so the draft shows once the tab switches back.
+
+## Resuming a deleted transcript
+
+Claude Code deletes transcripts older than `cleanupPeriodDays`, which defaults to 30 ([settings reference](https://code.claude.com/docs/en/settings-reference.md)). `--resume` of a deleted session exits 1, prints `No conversation found with session ID: <id>` to stderr, and emits a `result` with `subtype: "error_during_execution"`, that line in `errors`, and no `result` text. `ChatStartFailure.isMissingSession` matches the line, and the chat says it is no longer saved and offers Start New Chat (`TaskStore.startNewChat`). It puts back in the composer what the user sent since the last turn that succeeded (`HeadlessSession.unansweredMessages`), what is still queued and the draft, with a sent shell command back as `!command`. Messages from other agents stay out of the composer: `ChildSessionCoordinator.chatStartingOver` returns the unread ones as from a failed send, so notes wait for the tab's next turn and a parent hears its message was not delivered.
+
+**One sweep covers every project's transcripts, with the value of the folder the session runs in.** Measured on 2.1.358 with a scratch `HOME` and `CLAUDE_CONFIG_DIR`, two project folders each holding a 30-day-old and a new transcript, `3650` in the user's file and `7` in project A's `.claude/settings.json`. A session in project B deleted nothing (`retention_sweep` event, `period_days` 3650, `transcripts_deleted` 0). A session in project A deleted the old transcript of both projects (`period_days` 7, `transcripts_deleted` 2). The sweep runs without a sign-in.
+
+`TranscriptRetention` reads the effective value and, on the user's confirmation, writes `cleanupPeriodDays` into the user's settings file. While the login shell sets `CLAUDE_CONFIG_DIR` elsewhere, or can't be asked, Plume shows no value. It refuses to write when:
+
+- managed settings set the key, since they override the file. By default the highest managed source with any policy key supplies the whole policy; a lower source fills the key only under `managedSourcesBehavior: "merge"` ([managed settings](https://code.claude.com/docs/en/managed-settings.md)).
+- the login shell sets `CLAUDE_CONFIG_DIR` to another folder, which Plume doesn't edit.
+- the file is invalid, read-only, or no longer matches what the confirmation showed.
+
+A project's shorter value can delete every project's older chats, so Plume names those projects and still writes. For each tab folder it takes the value that applies: `settings.local.json` in the main checkout's root, then in the folder, then the folder's `settings.json` ([settings](https://code.claude.com/docs/en/settings.md)).
 
 ## Error-shaped control responses
 

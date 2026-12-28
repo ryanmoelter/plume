@@ -6,6 +6,7 @@ struct IssuesDetailView: View, ThemedView {
 
     @Bindable var state: IssueDetailState
     let detail: LinearBrowserDetail
+    let directory: String?
     let resolveIssue: (LinearBrowserIssue) -> LinearIssue
     let startSession: (LinearIssue) -> Void
     let openIssue: (LinearBrowserIssue) -> Void
@@ -55,7 +56,8 @@ struct IssuesDetailView: View, ThemedView {
                     .frame(maxWidth: .infinity)
                 }
             }
-            .environment(\.openURL, OpenURLAction { [isFixture = state.isFixture] url in
+            .environment(\.openURL, OpenURLAction { [isFixture = state.isFixture, directory] url in
+                if LinearIssueRouting.follow(url, directory: directory) { return .handled }
                 guard !isFixture, Self.webURL(url.absoluteString) != nil else { return .discarded }
                 return .systemAction
             })
@@ -122,7 +124,9 @@ struct IssuesDetailView: View, ThemedView {
             ForEach(detail.links.indices, id: \.self) { index in
                 let link = detail.links[index]
                 let url = Self.webURL(link.url)
-                let open: () -> Void = { if let url { openURL(url) } }
+                let open: () -> Void = {
+                    if let url, !LinearIssueRouting.follow(url, directory: directory) { openURL(url) }
+                }
                 Button(link.title, systemImage: "link", action: open)
                     .buttonStyle(.link)
                     .tint(colors.selection)

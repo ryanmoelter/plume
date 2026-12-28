@@ -13,8 +13,15 @@ nonisolated enum ACPCommand {
     /// When `autoCompactOverride` is valid, prefixes `env AGY_CLI_AUTO_COMPACT_OVERRIDE=...`
     /// so Plume's Settings value takes precedence even if the user's login shell rc
     /// exports a different value when `AgentProcess` runs `$SHELL -lic`.
-    static func arguments(autoCompactOverride: String? = nil) -> [String] {
+    static func arguments(
+        autoCompactOverride: String? = nil,
+        additionalDirectories: [String] = []
+    ) -> [String] {
         var argv = [AgentProviderKind.antigravity.cliCommand, "acp"]
+        for directory in additionalDirectories where !directory.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            argv.append("--add-dir")
+            argv.append(directory)
+        }
         if let autoCompactOverride,
            let validated = validatedAutoCompactOverride(autoCompactOverride) {
             argv = ["env", "\(autoCompactOverrideEnvironmentKey)=\(validated)"] + argv

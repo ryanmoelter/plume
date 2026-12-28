@@ -75,6 +75,16 @@ struct AppSettingsTests {
         #expect(reloaded.animateCharacterReveal)
     }
 
+    @Test(arguments: [true, false]) func typedTextAnimationStartsAsChatMotionWas(animatesChat: Bool) {
+        let defaults = makeDefaults()
+        defaults.set(animatesChat, forKey: "animateRowHeight")
+        AppSettings(defaults: defaults).animateChatMotion = !animatesChat
+
+        let reloaded = AppSettings(defaults: defaults)
+        #expect(reloaded.animateTypedText == animatesChat)
+        #expect(reloaded.animateChatMotion != animatesChat)
+    }
+
     @Test func composerSendKeyDefaultsToReturnOnAFreshInstall() {
         let (defaults, domainName) = makeDefaultsWithDomainName()
         let settings = AppSettings(defaults: defaults, domainName: domainName)
@@ -199,6 +209,32 @@ struct AppSettingsTests {
         let settings = AppSettings(defaults: defaults)
         #expect(settings.defaultProvider == .antigravity)
         #expect(settings.defaultEffort == .xhigh)
+    }
+
+    @Test func defaultAntigravityModeDefaultsPersistsAndFallsBack() {
+        let defaults = makeDefaults()
+        let initial = AppSettings(defaults: defaults)
+        #expect(initial.defaultAntigravityModeRaw == AgentPermissionPreset.antigravityDefault.id)
+        #expect(initial.defaultAntigravityModePreset == .antigravityDefault)
+
+        initial.defaultAntigravityModeRaw = AgentPermissionPreset.antigravityPlan.id
+        let reloadedPlan = AppSettings(defaults: defaults)
+        #expect(reloadedPlan.defaultAntigravityModeRaw == "plan")
+        #expect(reloadedPlan.defaultAntigravityModePreset == .antigravityPlan)
+
+        reloadedPlan.defaultAntigravityModeRaw = AgentPermissionPreset.antigravityAcceptEdits.id
+        let reloadedAccept = AppSettings(defaults: defaults)
+        #expect(reloadedAccept.defaultAntigravityModePreset == .antigravityAcceptEdits)
+
+        defaults.set("unknown-mode", forKey: "defaultAntigravityModeRaw")
+        let reloadedUnknown = AppSettings(defaults: defaults)
+        #expect(reloadedUnknown.defaultAntigravityModeRaw == AgentPermissionPreset.antigravityDefault.id)
+        #expect(reloadedUnknown.defaultAntigravityModePreset == .antigravityDefault)
+
+        defaults.set("", forKey: "defaultAntigravityModeRaw")
+        let reloadedEmpty = AppSettings(defaults: defaults)
+        #expect(reloadedEmpty.defaultAntigravityModeRaw == AgentPermissionPreset.antigravityDefault.id)
+        #expect(reloadedEmpty.defaultAntigravityModePreset == .antigravityDefault)
     }
 
     @Test func antigravityAutoCompactOverrideDefaultsEmptyPersistsAndValidates() {

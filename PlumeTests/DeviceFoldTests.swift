@@ -58,9 +58,10 @@ private nonisolated final class FoldableConnection: DeviceConnecting, @unchecked
         AsyncThrowingStream { continuation in lock.withLock { _frames = continuation } }
     }
 
-    func show(_ posture: DevicePosture?, rotation: DeviceRotation = .portrait) throws {
+    func show(_ posture: DevicePosture?, rotation: DeviceRotation = .portrait, mounting: DeviceRotation = .portrait) throws {
         var frame = try Self.blankFrame(rotation: rotation)
         frame.posture = posture
+        frame.mounting = mounting
         _ = lock.withLock { _frames }?.yield(frame)
     }
 
@@ -231,7 +232,7 @@ struct SimulatorFoldTests {
         #expect(session.slowFold == nil)
     }
 
-    @Test func reconnectingDuringASlowFoldEndsItsProgress() async {
+    @Test func reconnectingDuringASlowFoldEndsItsProgress() async throws {
         let connection = FoldableConnection(postures: [.closed, .open], posture: .closed)
         let sleeper = ManualSleeper()
         let session = await connectedSimulator(to: connection, sink: sink, slowFoldSleep: { await sleeper.sleep($0) })
@@ -245,13 +246,33 @@ struct SimulatorFoldTests {
         #expect(session.slowFold == .open)
 
         session.locate()
-        await waitUntil { session.state == .connected }
+        await waitUntil { session.state == .connected && session.isStreaming && session.posture == .closed }
         #expect(session.state == .connected)
         #expect(session.slowFold == nil)
+        #expect(session.posture == .closed)
+        // A fold still pending would ignore the frame's posture.
+        try connection.show(.open)
+        await waitUntil { sink.presented.count == 1 }
+        #expect(session.posture == .open)
         answer.finish()
         for _ in 0..<100 { await Task.yield() }
         #expect(session.slowFold == nil)
-        #expect(session.posture == .closed)
+        #expect(session.posture == .open)
+    }
+
+    @Test func aLatePostureReadThatCantTellKeepsTheFramesPosture() async throws {
+        let connection = FoldableConnection(postures: [.closed, .open], posture: nil)
+        let (answered, answer) = AsyncStream.makeStream(of: Void.self)
+        connection.whileReadingPosture = { for await _ in answered {} }
+        let session = await connectedSimulator(to: connection, sink: sink)
+        await waitUntil { connection.postureReads == 1 }
+        try connection.show(.open)
+        await waitUntil { session.posture == .open }
+        #expect(session.posture == .open)
+
+        answer.finish()
+        for _ in 0..<100 { await Task.yield() }
+        #expect(session.posture == .open)
     }
 
     @Test func aTurnAndAFoldInQuickSuccessionBothReachTheDevice() async {
@@ -287,6 +308,24 @@ struct SimulatorFoldTests {
         await waitUntil { session.pendingTurn == nil }
         #expect(session.pendingTurn == nil)
         #expect(session.rotation == .landscape)
+    }
+
+    @Test func twoTurnsAroundAFoldTurnTheDeviceTwice() async throws {
+        let connection = FoldableConnection(postures: [.closed, .open], posture: .closed)
+        let session = await connectedSimulator(to: connection, sink: sink)
+        try connection.show(.closed)
+        await waitUntil { sink.presented.count == 1 }
+        let (answered, answer) = AsyncStream.makeStream(of: Void.self)
+        connection.whileRotating = { for await _ in answered {} }
+
+        session.rotate(clockwise: true)
+        await waitUntil { connection.rotations.count == 1 }
+        try connection.show(.open, rotation: .landscape, mounting: .landscape)
+        await waitUntil { sink.presented.count == 2 }
+        session.rotate(clockwise: true)
+        await waitUntil { connection.rotations.count == 2 }
+        #expect(connection.rotations == [.reverseLandscape, .reversePortrait])
+        answer.finish()
     }
 
     @Test func aLatePostureReadDoesntUndoAClick() async {

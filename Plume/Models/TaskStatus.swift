@@ -144,6 +144,12 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
         }
     }
 
+    /// Whether nothing more happens until the user acts: a summons, an error,
+    /// or a turn that quitting cut off.
+    var awaitsUser: Bool {
+        wantsAttention || self == .error || self == .interruptedByRestart
+    }
+
     /// How a snapshot of this status reads once the app has restarted.
     ///
     /// Quitting kills every agent, so a status that claimed something was
@@ -314,7 +320,7 @@ nonisolated enum AgentProviderKind: String, CaseIterable, Sendable, Identifiable
 
     var supportsFork: Bool { self == .claudeCode }
     var supportsDynamicEfforts: Bool { self == .codex || self == .antigravity }
-    var supportsAdditionalDirectories: Bool { self == .claudeCode || self == .codex }
+    var supportsAdditionalDirectories: Bool { self == .claudeCode || self == .codex || self == .antigravity }
     var supportsRemoteControl: Bool { self == .claudeCode || self == .codex }
     var supportsSendNow: Bool { self != .antigravity }
     var supportsChildSessions: Bool { self == .claudeCode || self == .codex || self == .antigravity }

@@ -37,6 +37,7 @@ nonisolated struct ControlServerRequest: Decodable {
         case "hover": command = .hover(try HoverParams(from: decoder))
         case "clear": command = .clear(try ClearParams(from: decoder))
         case "drag": command = .drag(try DragParams(from: decoder))
+        case "dragStep": command = .dragStep(try DragStepParams(from: decoder))
         case "key": command = .key(try KeyParams(from: decoder))
         case "menu": command = .menu
         case "windowSize": command = .windowSize(try WindowSizeParams(from: decoder))
@@ -118,6 +119,7 @@ nonisolated enum ControlCommand {
     case hover(HoverParams)
     case clear(ClearParams)
     case drag(DragParams)
+    case dragStep(DragStepParams)
     case key(KeyParams)
     case menu
     case windowSize(WindowSizeParams)
@@ -959,6 +961,39 @@ nonisolated struct DragResult: Encodable {
     var destinations: [DragDestination]?
 }
 
+/// One step of a replayed in-app drag, which stays in flight between calls.
+nonisolated struct DragStepParams: Decodable {
+    enum Phase: String, Decodable {
+        /// Picks up `text` from `target`, at its center or at `x`, `y`.
+        case begin
+        /// Carries it to `target`'s center or to `x`, `y`, over `seconds`.
+        case move
+        case drop
+        /// Ends the drag as Esc does.
+        case cancel
+    }
+
+    var phase: Phase
+    /// A Plume payload, such as `plume-tab:<id>`.
+    var text: String?
+    var target: ControlTarget?
+    var x: Double?
+    var y: Double?
+    var seconds: Double?
+    var windowNumber: Int?
+}
+
+nonisolated struct DragStepResult: Encodable {
+    /// The view under the pointer that takes the drag, or nil when none does.
+    var view: String?
+    /// What that view last answered: empty when it refuses the drag.
+    var operation: [String]
+    /// Whether a `drop` landed.
+    var dropped: Bool?
+    /// What `InAppDrag` draws after the step.
+    var feedback: [String]
+}
+
 nonisolated struct DragDestination: Encodable {
     var view: String
     var frame: Rect
@@ -1355,6 +1390,7 @@ nonisolated enum ControlResult: Encodable {
     case hierarchy(HierarchyResult)
     case hover(HoverResult)
     case drag(DragResult)
+    case dragStep(DragStepResult)
     case key(KeyResult)
     case menu(MenuResult)
     case windowSize(WindowSizeResult)
@@ -1398,6 +1434,7 @@ nonisolated enum ControlResult: Encodable {
         case .hierarchy(let v): try v.encode(to: encoder)
         case .hover(let v): try v.encode(to: encoder)
         case .drag(let v): try v.encode(to: encoder)
+        case .dragStep(let v): try v.encode(to: encoder)
         case .key(let v): try v.encode(to: encoder)
         case .menu(let v): try v.encode(to: encoder)
         case .windowSize(let v): try v.encode(to: encoder)

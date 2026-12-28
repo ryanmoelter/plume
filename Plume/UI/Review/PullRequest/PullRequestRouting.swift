@@ -34,16 +34,19 @@ enum PullRequestRouting {
 }
 
 /// Opens a pull request as a tab in the task on screen, in the window the
-/// click came from. Each `TaskDetailView` registers itself with its window,
-/// because a chat row is hosted in AppKit and inherits no environment to
-/// carry a handler.
-@MainActor
-final class PullRequestOpening {
+/// click came from.
+final class PullRequestOpening: WindowLinkOpening<PullRequestReference> {
     static let shared = PullRequestOpening { (NSApp.keyWindow?.windowNumber, NSApp.mainWindow?.windowNumber) }
+}
 
+/// Opens a link's target in the window the click came from. Each
+/// `TaskDetailView` registers itself with its window, because a chat row is
+/// hosted in AppKit and inherits no environment to carry a handler.
+@MainActor
+class WindowLinkOpening<Target> {
     private final class Entry {
         weak var window: NSWindow?
-        var handler: ((PullRequestReference) -> Void)?
+        var handler: ((Target) -> Void)?
     }
 
     private let activeWindowNumbers: () -> (key: Int?, main: Int?)
@@ -55,7 +58,7 @@ final class PullRequestOpening {
 
     var isAvailable: Bool { target() != nil }
 
-    func register(owner: UUID, handler: @escaping (PullRequestReference) -> Void) {
+    func register(owner: UUID, handler: @escaping (Target) -> Void) {
         entry(for: owner).handler = handler
     }
 
@@ -84,18 +87,23 @@ final class PullRequestOpening {
 
     /// False when neither the key nor the main window can open the link in Plume.
     @discardableResult
-    func open(_ reference: PullRequestReference) -> Bool {
+    func open(_ link: Target) -> Bool {
         guard let handler = target() else { return false }
-        handler(reference)
+        handler(link)
         return true
     }
 
-    private func target() -> ((PullRequestReference) -> Void)? {
+    private func target() -> ((Target) -> Void)? {
         let windows = entries.filter { $0.value.handler != nil }.mapValues { $0.window?.windowNumber }
         let active = activeWindowNumbers()
-        guard let owner = Self.owner(among: windows, keyWindow: active.key, mainWindow: active.main) else { return nil }
+        guard let owner = Self.owner(among: windows, keyWindow: active.key, mainWindow: active.main)
+            ?? ownerWithoutActiveWindow(among: Array(windows.keys))
+        else { return nil }
         return entries[owner]?.handler
     }
+
+    /// The owner to use when neither the key nor the main window has one.
+    func ownerWithoutActiveWindow(among owners: [UUID]) -> UUID? { nil }
 
     /// The owner whose window is the key window, else the main window.
     nonisolated static func owner(among windows: [UUID: Int?], keyWindow: Int?, mainWindow: Int?) -> UUID? {

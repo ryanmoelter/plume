@@ -552,11 +552,11 @@ struct TaskRowView: View {
     }
 
     private var sidebarProgress: CodexTurnProgress? {
-        let tabs = task.orderedLiveTabs.filter { $0.kind == .agent && $0.provider == .codex && $0.transport == .headless }
+        let tabs = task.orderedLiveTabs.filter { $0.kind == .agent && $0.transport == .headless }
         let focused = focusedAgentTabID
         var firstUnfinished: CodexTurnProgress?
         for tab in tabs {
-            if let session = AgentSessionManager.shared.existingSession(for: tab.id) as? CodexSession,
+            if let session = AgentSessionManager.shared.existingSession(for: tab.id),
                let progress = session.turnProgress, progress.sidebarStep != nil {
                 if tab.id == focused { return progress }
                 if firstUnfinished == nil { firstUnfinished = progress }

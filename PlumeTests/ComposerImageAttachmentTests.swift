@@ -179,6 +179,20 @@ struct ComposerNSTextViewDragTests {
         #expect(textView.draggingEntered(FakeDraggingInfo(pasteboard: pasteboard)) == .copy)
     }
 
+    @Test func aSidebarItemIsRefused() {
+        let textView = ComposerNSTextView()
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("test-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        pasteboard.setString(SidebarDragItem.group(UUID()).payload, forType: .string)
+
+        let info = FakeDraggingInfo(pasteboard: pasteboard)
+        #expect(textView.draggingEntered(info) == [])
+        #expect(textView.draggingUpdated(info) == [])
+        #expect(!textView.performDragOperation(info))
+        #expect(textView.string.isEmpty)
+    }
+
     @Test func performDragOperationWithNoOnAttachImagesFallsThrough() {
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }

@@ -124,6 +124,8 @@ private extension CodexTurnProgress.Status {
         case .pending: "circle"
         case .inProgress: "ellipsis.circle.fill"
         case .completed: "checkmark.circle"
+        case .skipped: "minus.circle"
+        case .failed: "xmark.circle"
         }
     }
 }

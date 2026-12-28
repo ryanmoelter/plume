@@ -13,6 +13,11 @@ final class ACPClient {
         case exited(status: Int32, message: String?)
         case server(code: Int, message: String, data: JSONValue? = nil)
 
+        var serverCode: Int? {
+            guard case .server(let code, _, _) = self else { return nil }
+            return code
+        }
+
         var errorDescription: String? {
             switch self {
             case .notRunning:
@@ -86,7 +91,11 @@ final class ACPClient {
         self.launchesProcess = writeLine == nil
     }
 
-    func start(workingDirectory: String, environment: [String: String] = [:]) throws {
+    func start(
+        workingDirectory: String,
+        environment: [String: String] = [:],
+        additionalDirectories: [String] = []
+    ) throws {
         guard launchesProcess else { return }
         guard process == nil else { return }
         lifecycleGeneration += 1
@@ -104,7 +113,8 @@ final class ACPClient {
         )
         try handler.start(
             arguments: ACPCommand.arguments(
-                autoCompactOverride: environment[ACPCommand.autoCompactOverrideEnvironmentKey]
+                autoCompactOverride: environment[ACPCommand.autoCompactOverrideEnvironmentKey],
+                additionalDirectories: additionalDirectories
             ),
             workingDirectory: workingDirectory.isEmpty ? nil : workingDirectory,
             environment: environment
@@ -178,12 +188,15 @@ final class ACPClient {
         handleExit(status: status, message: stderr)
     }
 
-    func stop() {
+    @discardableResult
+    func stop() -> AgentProcess? {
         lifecycleGeneration += 1
-        process?.terminate()
+        let stopping = process
+        stopping?.terminate()
         process = nil
         writeLine = nil
         drainPending(with: CancellationError())
+        return stopping
     }
 
     private func handleExit(status: Int32, message: String?) {

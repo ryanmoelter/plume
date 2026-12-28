@@ -16,6 +16,7 @@ nonisolated struct SimulatorKeyStroke: Equatable, Sendable {
 nonisolated enum SimulatorKeyboardUsage {
     static let leftShift: UInt32 = 0xE1
     static let capsLock: UInt32 = 0x39
+    private static let letters: ClosedRange<UInt32> = 0x04...0x1D
     /// The longest paste typed, so touches and buttons queued behind one wait seconds, not minutes.
     static let pasteLimit = 4_096
 
@@ -30,19 +31,21 @@ nonisolated enum SimulatorKeyboardUsage {
         return nil
     }
 
+    /// Whether Caps Lock makes `usage` a capital that needs Shift, with `held` already down. Control
+    /// and Option make something else of a letter, which Shift would change and a real Caps Lock doesn't.
+    static func capsLockShifts(_ usage: UInt32, held: Set<UInt32>) -> Bool {
+        letters.contains(usage) && held.isDisjoint(with: [0xE0, 0xE4, leftShift, 0xE5, 0xE2, 0xE6])
+    }
+
     /// The keys that type the first `limit` characters of `text`, skipping those without a US key.
-    /// Caps Lock would flip each letter's case, so a guest with it on has it turned off for the text
-    /// and back on after.
-    static func keyEvents(typing text: String, capsLockOn: Bool, limit: Int = pasteLimit) -> [SimulatorKeyEvent] {
-        let capsToggle = [SimulatorKeyEvent(usage: capsLock, phase: .down), SimulatorKeyEvent(usage: capsLock, phase: .up)]
-        var events = capsLockOn ? capsToggle : []
+    static func keyEvents(typing text: String, limit: Int = pasteLimit) -> [SimulatorKeyEvent] {
+        var events: [SimulatorKeyEvent] = []
         for stroke in text.prefix(limit).compactMap(keyStroke(for:)) {
             if stroke.shift { events.append(SimulatorKeyEvent(usage: leftShift, phase: .down)) }
             events.append(SimulatorKeyEvent(usage: stroke.usage, phase: .down))
             events.append(SimulatorKeyEvent(usage: stroke.usage, phase: .up))
             if stroke.shift { events.append(SimulatorKeyEvent(usage: leftShift, phase: .up)) }
         }
-        if capsLockOn { events += capsToggle }
         return events
     }
 

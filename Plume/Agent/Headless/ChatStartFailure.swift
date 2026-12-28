@@ -25,10 +25,23 @@ nonisolated struct ChatStartFailure: Equatable {
         /// Nothing can start this tab: a fork that never launched has no
         /// conversation to reconnect to.
         case closeTab
+        /// Nothing to resume, so the tab starts over.
+        case startNewChat
     }
 
     /// Whether the chat shows this in place of the history a fork inherited.
     var replacesInheritedHistory: Bool { remedy == .redoInstead || remedy == .closeTab }
+
+    /// Whether this shows in place of the conversation while there is no
+    /// transcript, rather than beside the messages sent into it.
+    var replacesConversation: Bool { replacesInheritedHistory || remedy == .startNewChat }
+
+    /// What the conversation's banner says for `error`, which for a failed fork
+    /// doesn't mention the fork.
+    func bannerText(for error: String) -> String {
+        if remedy == .startNewChat { return Self.missingChatBanner }
+        return replacesInheritedHistory && error != title ? "\(title). \(error)" : error
+    }
 
     /// The refusal `AgentLauncher` reports when it will not spawn into a
     /// directory Claude Code has no record of trusting.
@@ -57,6 +70,27 @@ nonisolated struct ChatStartFailure: Equatable {
             remedy: .retry
         )
     }
+
+    /// The process ended without an error, and without reading the message.
+    static let exitedUnread = ChatStartFailure(
+        title: "Claude Code couldn't start",
+        detail: "Claude Code closed before it read your message.",
+        remedy: .retry
+    )
+
+    /// The process ended without an error after it may have read the message.
+    static let exitedUnanswered = ChatStartFailure(
+        title: "Claude Code couldn't start",
+        detail: "Claude Code closed before it answered. Your message is back in the composer.",
+        remedy: .retry
+    )
+
+    /// The process ended without an error, and what it was sent waits for a retry.
+    static let exitedUnfinished = ChatStartFailure(
+        title: "Claude Code couldn't start",
+        detail: "Claude Code closed before it answered.",
+        remedy: .retry
+    )
 
     /// A fork that the CLI refused.
     ///
@@ -95,9 +129,7 @@ nonisolated struct ChatStartFailure: Equatable {
     /// non-forking launch means something else.
     ///
     /// Every outcome is `.redoInstead`, including a line neither known mode
-    /// matches: the fork tab records a session id the CLI never wrote, so a
-    /// retry resumes a conversation that does not exist and fails again with
-    /// different wording.
+    /// matches, since forking again would usually be refused the same way.
     static func forkRefusal(error: String?) -> ChatStartFailure {
         guard let error = error?.trimmingCharacters(in: .whitespacesAndNewlines),
               !error.isEmpty else { return .forkFailed(detail: nil) }
@@ -127,6 +159,9 @@ nonisolated struct ChatStartFailure: Equatable {
     /// already says everything.
     let detail: String?
     let remedy: Remedy
+    /// Whether to offer a new chat beside `remedy`, for a conversation that
+    /// may never reopen.
+    var offersNewChat = false
 
     /// Nil when the session is healthy or stopped cleanly: only a nonzero
     /// exit with something to say is worth interrupting the empty state for.
@@ -152,19 +187,133 @@ nonisolated struct ChatStartFailure: Equatable {
                 remedy: .installCLI
             )
         }
+        if isMissingSession(error) { return missingChat }
         return ChatStartFailure(title: "\(name) couldn't start", detail: error, remedy: .retry)
+    }
+
+    /// The transcript is gone, or was never written, as with an unused fork.
+    static let missingChat = ChatStartFailure(
+        title: "This chat is no longer saved",
+        detail: "Claude Code may have deleted it. It deletes chats that haven't been used for a while. See how long it keeps them in Settings\u{00A0}▸\u{00A0}Agents.",
+        remedy: .startNewChat
+    )
+
+    static let unsentNotice = "Your message wasn't sent. Start New Chat puts it back in the composer."
+
+    /// Says that `queue` waits for the chat to start, counting only what the
+    /// user wrote if they wrote any of it. Nil for a queue that holds only
+    /// Plume's own continue. A chat that may never reopen `offersNewChat`,
+    /// which returns only what the user wrote.
+    @MainActor static func heldNotice(for queue: [QueuedMessage], offersNewChat: Bool = false) -> String? {
+        let waiting = queue.filter { !$0.isPlumesOwn }
+        guard !waiting.isEmpty else { return nil }
+        let written = waiting.count { $0.parts.userBlocks != nil }
+        let when = offersNewChat ? "if this chat reopens" : "when this chat starts"
+        func returning(_ them: String) -> String {
+            offersNewChat ? " Start New Chat puts \(them) back in the composer." : ""
+        }
+        return switch (written, waiting.count) {
+        case (1, _): "Your message hasn't been sent. It sends \(when)." + returning("it")
+        case (2..., _): "Your \(written) messages haven't been sent. They send \(when)." + returning("them")
+        case (_, 1): "A queued message is waiting. It sends \(when)."
+        default: "\(waiting.count) queued messages are waiting. They send \(when)."
+        }
+    }
+
+    /// Said over a conversation still on screen.
+    static let missingChatBanner = "This chat is no longer saved, so Claude can't continue it. Copy anything you need before you start a new chat."
+
+    /// The CLI's line for a session with no transcript on disk.
+    static func isMissingSession(_ error: String) -> Bool {
+        error.localizedCaseInsensitiveContains("no conversation found with session ID")
+    }
+
+    /// Whether the agent refused because of the sign-in or the network, which
+    /// a new chat wouldn't get past either. ACP has a code for a missing
+    /// conversation and one for a missing sign-in, though an agent may send the
+    /// second for either. Anything else goes by the wording.
+    static func isSignInOrConnectionProblem(_ error: String, code: Int? = nil) -> Bool {
+        if code == ACPRPC.ErrorCode.resourceNotFound { return false }
+        let wording = agentWording(in: error)
+        if wording.contains(signInOrConnectionWording) { return true }
+        return code == ACPRPC.ErrorCode.authenticationRequired && !wording.contains(lostConversationWording)
+    }
+
+    /// The error in lowercase without the paths and quoted names in it, which
+    /// can hold any word. A JSON error is read for its message and codes.
+    private static func agentWording(in error: String) -> String {
+        jsonMessage(in: error)
+            .replacing("\u{2019}", with: "'")
+            .replacing("_", with: " ")
+            .lowercased()
+            .replacing(/"([^"]*)"|`([^`]*)`/) { match in
+                let quoted = match.1 ?? match.2 ?? ""
+                return quoted.hasPrefix("agy ") ? " \(quoted) " : " "
+            }
+            .replacing(/\S*\/\S*/) { match in
+                let words = match.0.split(separator: "/", omittingEmptySubsequences: false)
+                return words.allSatisfy(connectionWords.contains) ? words.joined(separator: " ") : " "
+            }
+    }
+
+    /// Words written with a slash between them, as in "network/connection".
+    private static let connectionWords: Set<Substring> = ["network", "connection", "internet", "sign-in", "login", "auth"]
+
+    private static func jsonMessage(in error: String) -> String {
+        guard let start = error.firstIndex(of: "{"), let end = error.lastIndex(of: "}"), start < end,
+              let json = try? JSONDecoder().decode(JSONValue.self, from: Data(error[start...end].utf8))
+        else { return error }
+        var parts = [String(error[..<start]), String(error[error.index(after: end)...])]
+        func read(_ value: JSONValue) {
+            if let items = value.arrayValue { return items.forEach(read) }
+            for key in ["message", "status", "reason", "detail", "error", "code"] {
+                guard let field = value[key] else { continue }
+                if let text = field.stringValue {
+                    parts.append(text)
+                } else if let number = field.intValue {
+                    parts.append("code \(number)")
+                } else {
+                    read(field)
+                }
+            }
+        }
+        read(json)
+        return parts.joined(separator: " . ")
+    }
+
+    private static var signInOrConnectionWording: Regex<Substring> {
+        #/
+            \b(?:
+                sign(?:ed)?[\ \-](?:in|into|out) | log(?:ged)?[\ \-](?:in|into|out)
+                | login\ (?:(?:has|is|was)\ )?(?:required|expired|failed|again|to|needed)
+                | (?:please|must|(?:need|have)\ to)\ login | agy\ (?:auth|login)
+                | (?:re\-?|un)?authenticat\w* | unauthori[sz]ed | credentials? | (?:code|status|http|error)[\ :]+401
+                | (?:access|auth|oauth|bearer|refresh|id)\ token
+                | token\ (?:has\ |is\ |was\ )?(?:expired|revoked) | (?:expired|revoked)\ token
+                | (?:network|connection)(?:error|failed|failure|refused|reset|closed|timeout)?
+                | offline | timed\ out | timeout(?:error)? | unreachable
+            )\b
+        /#
+    }
+
+    private static var lostConversationWording: Regex<Substring> {
+        #/
+            \b(?:conversation|session|chat|thread)\b .{0,80}?
+                \b(?:not\ (?:be\ )?found|(?:doesn't|does\ not|no\ longer)\ exists?)\b
+            | \b(?:no|unknown|(?:couldn't|could\ not|can't|cannot|unable\ to)\ find)\ (?:\S+\ ){0,2}?
+                (?:conversation|session|chat|thread)\b
+        /#
     }
 
     /// The shell's own wording, which differs per shell and per locale of
     /// phrasing: `zsh: command not found: claude`, `sh: claude: command not
-    /// found`, `… : No such file or directory`. Matching the command name
-    /// alongside the phrase keeps an unrelated missing binary from claiming
-    /// the CLI is the thing that's absent.
+    /// found`, `… : No such file or directory`. The command name has to sit
+    /// right beside the phrase: another binary can be the missing one, and an
+    /// installed CLI names itself in errors about things it couldn't find.
     private static func isCommandNotFound(_ error: String, command: String) -> Bool {
-        let lowered = error.lowercased()
-        guard lowered.contains(command) else { return false }
-        return lowered.contains("command not found")
-            || lowered.contains("no such file or directory")
-            || lowered.contains("not found")
+        let name = #"(?:\S*/)?["'`‘’]?\#(NSRegularExpression.escapedPattern(for: command))["'`‘’]?"#
+        let phrase = "(?:command not found|no such file or directory|not found)"
+        let pattern = #"(?:^|\s)\#(name): \#(phrase)|\#(phrase): \#(name)(?:\s|$)"#
+        return error.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
     }
 }

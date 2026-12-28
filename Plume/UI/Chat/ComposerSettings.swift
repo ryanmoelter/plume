@@ -24,11 +24,11 @@ struct ComposerSettings {
         var followsClaudeCode = false
         /// The user's own `model` setting for Claude Code, as written.
         var claudeConfiguredModelID: String?
+        var antigravityMode: AgentPermissionPreset?
 
         /// Reads the app's settings and, through them, the CLI's own.
         @MainActor
-        static func resolved(task: WorkTask?) -> Defaults {
-            let settings = AppSettings.shared
+        static func resolved(task: WorkTask?, settings: AppSettings = .shared) -> Defaults {
             let pinned = settings.defaultClaudeModel.pinnedModel
             let configuredID = pinned == nil ? ClaudeCodeSettingsResolver.configuredModelID() : nil
             return Defaults(
@@ -40,7 +40,8 @@ struct ComposerSettings {
                 effort: settings.defaultEffort,
                 model: pinned ?? configuredID.flatMap(AgentModel.recognizing),
                 followsClaudeCode: pinned == nil,
-                claudeConfiguredModelID: configuredID
+                claudeConfiguredModelID: configuredID,
+                antigravityMode: settings.defaultAntigravityModePreset
             )
         }
     }
@@ -87,7 +88,9 @@ struct ComposerSettings {
         let selected = session?.effort ?? tab.effort
         switch provider {
         case .claudeCode:
-            return selected ?? defaults.effort
+            let running = session?.hasExited == false ? session?.effort : nil
+            let shown = running ?? claudeLaunchEffort
+            return shown.closest(in: claudeEffortLevels) ?? shown
         case .codex:
             if let selected, efforts.contains(selected) { return selected }
             return CodexCatalogStore.shared.defaultEffort(for: tab.id, modelID: model?.id)
@@ -106,6 +109,23 @@ struct ComposerSettings {
             return efforts.first ?? selected ?? .medium
         }
     }
+
+    /// What a Claude Code launch passes as `--effort`, whatever the model
+    /// takes. The CLI lowers it per model and applies the original again after
+    /// a switch, while a level lowered here would stay lowered.
+    ///
+    /// An effort nobody picked only records what the last session ran at, so
+    /// the tab follows the default instead.
+    var claudeLaunchEffort: AgentEffort {
+        (tab.isEffortUserChosen ? tab.effort : nil)
+            ?? AppSettings.resolvedEffort(defaults.effort, for: .claudeCode)
+    }
+
+    private var claudeEffortLevels: [AgentEffort] {
+        guard let model else { return provider.efforts }
+        return claudeCatalog?.effortLevels(for: model) ?? model.presumedClaudeEfforts
+    }
+
     var permissionMode: PermissionMode? {
         session.map(\.permissionMode) ?? tab.permissionMode ?? defaults.permissionMode
     }
@@ -195,10 +215,13 @@ struct ComposerSettings {
         guard installed, !(session is AntigravitySession) else { return }
         await antigravityCatalogs.refresh(in: antigravityWorkingDirectory)
     }
+    /// False for a Claude model that has no effort levels.
+    var takesEffort: Bool { provider != .claudeCode || !claudeEffortLevels.isEmpty }
+
     var efforts: [AgentEffort] {
         switch provider {
         case .claudeCode:
-            return provider.efforts
+            return claudeEffortLevels
         case .codex:
             return CodexCatalogStore.shared.efforts(for: tab.id, modelID: model?.id)
         case .antigravity:
@@ -237,6 +260,11 @@ struct ComposerSettings {
             if let raw = tab.permissionModeRaw, !raw.isEmpty {
                 return permissionPresets.first(where: { $0.id == raw })
                     ?? AgentPermissionPreset(id: raw, label: raw)
+            }
+            let hasResumeID = tab.agentSessionID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            if !tab.isChildSession, !hasResumeID, let configured = defaults.antigravityMode {
+                return permissionPresets.first(where: { $0.id == configured.id })
+                    ?? configured
             }
             let catalogDefault = (session as? AntigravitySession)?.catalogStore
                 .defaultMode(for: tab.id, workingDirectory: antigravityWorkingDirectory)
@@ -356,8 +384,14 @@ struct ComposerSettings {
         guard provider != tab.provider else { return true }
         guard canChangeProvider else { return false }
 
-        if AgentSessionManager.shared.existingSession(for: tab.id)?.hasExited == true {
-            AgentSessionManager.shared.closeSession(for: tab.id)
+        if let session = AgentSessionManager.shared.existingSession(for: tab.id) {
+            // Before the provider changes: what the old one never answered goes
+            // back in the composer, for the user to send to the new one.
+            if session.queuedMessages.isEmpty, (session as? HeadlessSession)?.unansweredMessages.isEmpty != false {
+                AgentSessionManager.shared.closeSession(for: tab.id)
+            } else {
+                TaskStore.startNewChat(tab)
+            }
         }
         antigravityCatalogs.forget(tabID: tab.id)
         // Another provider has its own quota.
@@ -406,6 +440,16 @@ struct ComposerSettings {
         tab.effort = effort
         tab.isEffortUserChosen = true
         session?.setEffort(effort)
+    }
+
+    /// Picks the level a typed `/effort <level>` names, so a relaunch passes
+    /// it. False for any other text, and for a tab that isn't headless Claude
+    /// Code, which the caller sends as typed.
+    func runEffortCommand(_ text: String) -> Bool {
+        guard provider == .claudeCode, tab.transport == .headless,
+              let effort = ModelEffortCommand.claudeEffort(in: text) else { return false }
+        setEffort(effort)
+        return true
     }
 
     func setPermissionMode(_ mode: PermissionMode) {

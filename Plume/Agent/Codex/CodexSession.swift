@@ -830,6 +830,11 @@ final class CodexSession: AgentSession, SideQuestionSession {
         return submit(QueuedMessage(parts: [.user(normalized)]))
     }
 
+    func submitOpening(_ blocks: [UserContentBlock]) {
+        hasUserSubmitted = true
+        submit(QueuedMessage(parts: [.user(blocks)], opensChat: true))
+    }
+
     @discardableResult
     func submit(_ message: QueuedMessage) -> AgentDelivery {
         if openingMessage == nil, !message.display.plainText.isEmpty { openingMessage = message.display.plainText }
@@ -843,7 +848,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
             return .queued
         }
         queuePaused = false
-        send(parts: message.parts, threadID: threadID)
+        send(message, threadID: threadID)
         return .sent
     }
 
@@ -965,16 +970,17 @@ final class CodexSession: AgentSession, SideQuestionSession {
         }
     }
 
-    private func send(parts: [QueuedMessage.Part], threadID: String) {
+    private func send(_ message: QueuedMessage, threadID: String) {
+        let parts = message.parts
         if replacesWorkspaceRoots && !supportsWorkspaceRoots {
-            queue.insert(QueuedMessage(parts: parts), at: 0)
+            queue.insert(message, at: 0)
             captureUnsentParentBrief()
             reportFailure(SessionFailure.unsupportedWorkspaceRoots)
             stop()
             reportChildOutcome(text: lastError, isError: true, exited: true)
             return
         }
-        var turn = OutgoingTurn(parts: parts)
+        var turn = OutgoingTurn(parts: parts, opensChat: message.opensChat)
         if turn.userBlocks != nil, let preamble = userMessagePreamble?() {
             turn.preamble = [preamble]
         }
@@ -1087,14 +1093,13 @@ final class CodexSession: AgentSession, SideQuestionSession {
             returnToHost(queue.takeUnasked(), .undelivered)
             guard !queue.isEmpty else { return }
         }
-        let next = sendsQueueAsOneTurn ? takeQueueAsOneTurn() : queue.removeFirst().parts
-        send(parts: next, threadID: threadID)
+        send(sendsQueueAsOneTurn ? takeQueueAsOneTurn() : queue.removeFirst(), threadID: threadID)
     }
 
-    private func takeQueueAsOneTurn() -> [QueuedMessage.Part] {
+    private func takeQueueAsOneTurn() -> QueuedMessage {
         sendsQueueAsOneTurn = false
         defer { queue = [] }
-        return queue.flatMap(\.parts)
+        return QueuedMessage(parts: queue.flatMap(\.parts), opensChat: holdsOpeningMessage)
     }
 
     private func finishTurnStart(
@@ -1127,7 +1132,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         guard pendingTurnStartSequence == sequence else { return }
         pendingTurnStartSequence = nil
         if let failure = error as? CodexAppServerClient.Failure, failure == .notRunning {
-            queue.insert(QueuedMessage(parts: turn.parts), at: 0)
+            queue.insert(QueuedMessage(parts: turn.parts, opensChat: turn.opensChat), at: 0)
             if !turn.preamble.isEmpty { onHostMessagesReturned?(turn.preamble, .undelivered) }
         }
         // Once the request was written, a transport failure cannot tell us
@@ -2349,7 +2354,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         queuePaused = true
         sendsQueueAsOneTurn = false
         lastError = hasActiveWriterConflict
-            ? "Continue in the app or terminal using this conversation. Close it there, then try again here. Your unsent messages are kept."
+            ? "Continue in the app or terminal using this conversation. Close it there, then try again here."
             : (error as? CodexAppServerClient.Failure).map(String.init(describing:)) ?? error.localizedDescription
         StatusEngine.shared.setStatus(.error, taskID: taskID, tabID: tabID, notifiable: hasUserSubmitted)
     }

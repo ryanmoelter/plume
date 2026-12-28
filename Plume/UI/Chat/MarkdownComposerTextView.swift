@@ -125,6 +125,7 @@ struct MarkdownComposerTextView: NSViewRepresentable {
         defer { context.coordinator.isUpdatingView = false }
         let textView = view.composerTextView
         view.chipTransition.fieldEdge = context.environment.composerFieldEdge
+        context.environment.composerFieldEdge?.lineMotion = view.lineMotion
         context.coordinator.onSend = onSend
         context.coordinator.placeholder = placeholder
         context.coordinator.onTextChange = onTextChange
@@ -460,18 +461,27 @@ final class ComposerNSTextView: MarkdownTextView {
     /// Claims a drag only when it actually carries images, so a text drag
     /// still lands as an insertion.
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        carriesAttachableImages(sender.draggingPasteboard) ? .copy : super.draggingEntered(sender)
+        if carriesSidebarItem(sender) { return [] }
+        return carriesAttachableImages(sender.draggingPasteboard) ? .copy : super.draggingEntered(sender)
     }
 
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        carriesAttachableImages(sender.draggingPasteboard) ? .copy : super.draggingUpdated(sender)
+        if carriesSidebarItem(sender) { return [] }
+        return carriesAttachableImages(sender.draggingPasteboard) ? .copy : super.draggingUpdated(sender)
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        if carriesSidebarItem(sender) { return false }
         let images = attachableImages(on: sender.draggingPasteboard)
         guard !images.isEmpty else { return super.performDragOperation(sender) }
         onAttachImages?(images)
         return true
+    }
+
+    /// A tab, task or group on its way elsewhere, whose payload is plain text
+    /// `NSTextView` would insert.
+    private func carriesSidebarItem(_ sender: any NSDraggingInfo) -> Bool {
+        sender.draggingPasteboard.string(forType: .string).flatMap(SidebarDragItem.init(payload:)) != nil
     }
 
     override var nestsPastedLinks: Bool { false }
@@ -679,6 +689,8 @@ final class ScrollableComposerTextView: NSView {
     private let chipTransitionOverlay = ComposerChipTransitionOverlay()
     private(set) lazy var chipTransition = ComposerChipTransitionController(textView: composerTextView, overlay: chipTransitionOverlay)
 
+    private(set) lazy var lineMotion = ComposerLineMotionController(textView: composerTextView)
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         setUp()
@@ -754,6 +766,12 @@ final class ScrollableComposerTextView: NSView {
         ])
         addSubview(chipTransitionOverlay)
         composerTextView.chipTransition = chipTransition
+        composerTextView.lineMotion = lineMotion
+        lineMotion.hasEasedEdge = { [weak self] in self?.chipTransition.fieldEdge?.eases == true }
+        lineMotion.needsNewHeight = { [weak self] in
+            guard let self else { return false }
+            return abs(contentHeight(forWidth: bounds.width) - bounds.height) > Self.heightTolerance
+        }
         chipTransition.wholeTextHeight = { [weak self] in self?.wholeTextHeight }
         chipTransition.maxHeight = { [weak self] in self?.maxContentHeight ?? .infinity }
     }

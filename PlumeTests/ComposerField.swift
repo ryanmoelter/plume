@@ -14,6 +14,8 @@ enum ComposerField {
         var width: CGFloat = 400
         var animation: Animation? = .snappy(duration: 0.2)
         var crossfadeAnimation: Animation? = .easeInOut(duration: 0.2)
+        /// Nil slides with `animation`.
+        var slideAnimation: Animation?
         var referenceResolver: ComposerReferenceResolver?
         let palette = ReferenceChipPalette(
             colors: Palette(colorScheme: .dark, definitions: nil), colorScheme: .dark, linearStrategy: .themePalette
@@ -49,7 +51,7 @@ enum ComposerField {
             composer.referencePalette = draft.palette
             return VStack(spacing: 0) {
                 Spacer(minLength: 0)
-                ComposerFieldStack(animation: draft.animation, crossfadeAnimation: draft.crossfadeAnimation, growsUp: true) {
+                ComposerFieldStack(animation: draft.animation, crossfadeAnimation: draft.crossfadeAnimation, slideAnimation: draft.slideAnimation ?? draft.animation, growsUp: true) {
                     FieldTopMarker().frame(height: 1)
                 } field: {
                     composer.padding(.horizontal, -5)
@@ -115,6 +117,8 @@ enum ComposerField {
             host.resizeCheckScheduler = checks
             host.chipTransition.reducesMotionOverride = false
             host.chipTransition.durationOverride = 0
+            // The slide of the first text would outlast this.
+            host.lineMotion.reducesMotionOverride = true
             view.composerCoordinator?.linkSource.store = store ?? Self.offlineStore()
             window.makeFirstResponder(view)
             view.insertText(text, replacementRange: NSRange(location: 0, length: 0))

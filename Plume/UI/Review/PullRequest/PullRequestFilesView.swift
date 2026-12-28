@@ -123,8 +123,13 @@ private struct PullRequestFilesLoaded: View, ThemedView {
         }
         .reviewFileNavigation(model: model, isFocused: isFocused)
         .onAppear {
-            model.threadContent = { [reviewing, session] id in
-                AnyView(PullRequestInlineThread(id: id, reviewing: reviewing, session: session))
+            model.threadContent = { [reviewing, session, directory = model.directory] id in
+                AnyView(
+                    PullRequestInlineThread(id: id, reviewing: reviewing, session: session)
+                        .environment(\.openURL, OpenURLAction { url in
+                            LinearIssueRouting.follow(url, directory: directory) ? .handled : .systemAction
+                        })
+                )
             }
             updateThreads()
             model.retain()

@@ -21,22 +21,19 @@ struct ThemePaletteView: View {
             Text(definition.name)
                 .font(.subheadline)
                 .foregroundStyle(foreground.opacity(0.7))
-            // The extended grid is too wide to share a row with the captions.
-            let layout = extended
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
-                : AnyLayout(HStackLayout(alignment: .center, spacing: 14))
-            layout {
-                PaletteSwatchGrid(
+            HStack(spacing: 22) {
+                PaletteWheel(
                     color: color(for:),
                     ringColor: foreground,
                     selection: selection,
                     extended: extended,
                     lumNames: extendedColors?.isLum == true,
+                    scale: SwatchMetrics.regular / SwatchMetrics.compact,
                     plumeID: AccessibilityID.settingsAccentSwatch,
                     plumeLabel: label,
                     onSelect: { onSelect($0) }
                 )
-                HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 16) {
                     captions
                 }
             }
@@ -58,7 +55,7 @@ struct ThemePaletteView: View {
         CaptionedSwatch("Text", captionColor: foreground.opacity(0.7)) {
             Circle()
                 .fill(foreground)
-                .frame(width: PaletteSwatchGrid.swatchSize, height: PaletteSwatchGrid.swatchSize)
+                .frame(width: SwatchMetrics.regular, height: SwatchMetrics.regular)
         }
         CaptionedSwatch("System", captionColor: foreground.opacity(0.7)) {
             PaletteSwatch(

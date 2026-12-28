@@ -156,6 +156,11 @@ final class FakeControlBackend: ControlBackend {
         return DragResult(dropped: true)
     }
 
+    func dragStep(_ params: DragStepParams) async throws -> DragStepResult {
+        try record("dragStep")
+        return DragStepResult(operation: [], feedback: [])
+    }
+
     func screenshot(_ params: ScreenshotParams) throws -> ScreenshotResult {
         try record("screenshot")
         return ScreenshotResult(path: "/dev/null", width: 0, height: 0, scale: 1)

@@ -49,7 +49,9 @@ struct VMStopWaitTests {
         }
     }
 
-    let wait = VMStopWait(deadline: .seconds(60), pollInterval: .milliseconds(1))
+    /// Long enough that a loaded Mac never reaches it.
+    private static let unreachable = Duration.seconds(3600)
+    let wait = VMStopWait(deadline: unreachable, pollInterval: .milliseconds(1))
 
     @Test func aGuestThatStopsWithinItsGraceIsNeverForced() async {
         let vm = FakeVM([.stoppable, .stoppable, .stopped])
@@ -223,7 +225,7 @@ struct VMStopWaitTests {
             process.terminate()
         }()
         await #expect(throws: VMHost.Failure(message: "test-clone isn't locked")) {
-            _ = try await runtime.start(generation: 1, worktree: nil, serviceWait: .seconds(60))
+            _ = try await runtime.start(generation: 1, worktree: nil, serviceWait: Self.unreachable)
         }
         try await exit
     }

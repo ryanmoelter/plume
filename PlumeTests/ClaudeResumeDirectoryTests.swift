@@ -181,8 +181,7 @@ struct ClaudeResumeDirectoryTests {
         AgentLauncher.launch(message: "Hello", task: task, tab: tab)
         try FileManager.default.removeItem(at: folder)
 
-        let held = try #require(UntrustedDirectoryStore.shared.refusedMessage(forTab: tab.id))
-        AgentLauncher.relaunchHeadless(task: task, tab: tab, opening: held)
+        AgentLauncher.relaunchHeadless(task: task, tab: tab)
 
         #expect(try session(of: tab).queuedMessages.map(\.plainText) == ["Hello"])
     }

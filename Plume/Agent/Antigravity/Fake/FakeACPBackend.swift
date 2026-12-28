@@ -11,6 +11,7 @@ final class FakeACPDebugStore {
     private struct Bucket {
         var sessions: [String: FakeACPServer.SessionState] = [:]
         var sessionCounter: Int = 0
+        var timestampCounter: Int = 0
     }
 
     private var buckets: [FakeACPKnobs: Bucket] = [:]
@@ -23,12 +24,21 @@ final class FakeACPDebugStore {
         buckets[knobs]?.sessionCounter ?? 0
     }
 
+    func timestampCounter(for knobs: FakeACPKnobs) -> Int {
+        buckets[knobs]?.timestampCounter ?? 0
+    }
+
     func save(
         sessions: [String: FakeACPServer.SessionState],
         sessionCounter: Int,
+        timestampCounter: Int,
         for knobs: FakeACPKnobs
     ) {
-        buckets[knobs] = Bucket(sessions: sessions, sessionCounter: sessionCounter)
+        buckets[knobs] = Bucket(
+            sessions: sessions,
+            sessionCounter: sessionCounter,
+            timestampCounter: timestampCounter
+        )
     }
 
     func reset() {
@@ -65,22 +75,20 @@ nonisolated enum FakeACPBackend {
         return makeClient(knobs: knobs, seededSessions: [], store: ephemeral ? nil : .shared)
     }
 
-    /// Isolated constructor for unit tests supplying explicit knobs (no shared store).
+    /// Isolated constructor for unit tests supplying explicit knobs (no shared store by default).
     @MainActor
     static func makeClient(
         knobs: FakeACPKnobs,
-        seededSessions: [FakeACPServer.SeededSession] = []
+        seededSessions: [FakeACPServer.SeededSession] = [],
+        listPageSize: Int? = nil,
+        store: FakeACPDebugStore? = nil
     ) -> ACPClient {
-        makeClient(knobs: knobs, seededSessions: seededSessions, store: nil)
-    }
-
-    @MainActor
-    private static func makeClient(
-        knobs: FakeACPKnobs,
-        seededSessions: [FakeACPServer.SeededSession],
-        store: FakeACPDebugStore?
-    ) -> ACPClient {
-        let transport = FakeACPTransport(knobs: knobs, seededSessions: seededSessions, store: store)
+        let transport = FakeACPTransport(
+            knobs: knobs,
+            seededSessions: seededSessions,
+            listPageSize: listPageSize,
+            store: store
+        )
         let client = ACPClient { line in
             transport.write(line: line)
         }
@@ -108,6 +116,7 @@ private final class FakeACPTransport {
     init(
         knobs: FakeACPKnobs,
         seededSessions: [FakeACPServer.SeededSession],
+        listPageSize: Int? = nil,
         store: FakeACPDebugStore?
     ) {
         self.knobs = knobs
@@ -116,7 +125,8 @@ private final class FakeACPTransport {
         self.server = FakeACPServer(
             knobs: knobs,
             streamsStepByStep: knobs.delayMS > 0,
-            seededSessions: seededSessions
+            seededSessions: seededSessions,
+            listPageSize: listPageSize
         )
         syncFromStore()
     }
@@ -126,16 +136,18 @@ private final class FakeACPTransport {
         inboundQueue.append(line)
         if !isProcessingInbound {
             isProcessingInbound = true
+            let delay = Self.method(of: line) == "initialize" ? knobs.connectDelayMS : 0
             Task { @MainActor [weak self] in
+                if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
                 self?.drainInbound()
             }
         }
         return true
     }
 
-    private static func isPrompt(_ line: String) -> Bool {
+    private static func method(of line: String) -> String? {
         let message = try? JSONDecoder().decode(JSONValue.self, from: Data(line.utf8))
-        return message?["method"]?.stringValue == "session/prompt"
+        return message?["method"]?.stringValue
     }
 
     private func cancelPump() {
@@ -156,7 +168,7 @@ private final class FakeACPTransport {
             syncFromStore()
             let immediate = server.handle(line: line)
             syncToStore()
-            if store != nil, Self.isPrompt(line), !knobs.failingMethods.contains("session/prompt") {
+            if store != nil, Self.method(of: line) == "session/prompt", !knobs.failingMethods.contains("session/prompt") {
                 FakeAntigravityUsage.shared.recordTurn()
             }
             if !server.hasQueuedStreamFrames {
@@ -212,7 +224,8 @@ private final class FakeACPTransport {
         guard let store else { return }
         server.restorePersistedSessions(
             store.sessions(for: knobs),
-            sessionCounter: store.sessionCounter(for: knobs)
+            sessionCounter: store.sessionCounter(for: knobs),
+            timestampCounter: store.timestampCounter(for: knobs)
         )
     }
 
@@ -221,6 +234,7 @@ private final class FakeACPTransport {
         store.save(
             sessions: server.sessions,
             sessionCounter: server.sessionCounter,
+            timestampCounter: server.timestampCounter,
             for: knobs
         )
     }

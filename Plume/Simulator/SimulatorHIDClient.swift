@@ -5,7 +5,6 @@ import CoreGraphics
 import Darwin
 import Foundation
 import ObjectiveC
-import Synchronization
 import XPC
 
 nonisolated enum SimulatorTouchPhase: Sendable, Hashable {
@@ -46,31 +45,38 @@ nonisolated enum SimulatorButton: Sendable, Hashable, CaseIterable {
     case volumeUp
     case volumeDown
 
-    static let usagePage: UInt32 = 0x0C
-
     /// From DeviceKit's chrome.json.
-    var usage: UInt32 {
+    var usage: SimulatorUsage {
         switch self {
-        case .power: 0x30
-        case .volumeUp: 0xE9
-        case .volumeDown: 0xEA
+        case .power: SimulatorUsage(page: SimulatorUsage.consumerPage, code: 0x30)
+        case .volumeUp: SimulatorUsage(page: SimulatorUsage.consumerPage, code: 0xE9)
+        case .volumeDown: SimulatorUsage(page: SimulatorUsage.consumerPage, code: 0xEA)
         }
     }
 }
 
-/// A foldable's hardware button. Its guest ignores the Indigo ones.
-nonisolated enum SimulatorButtonMessage {
-    static func make(_ button: SimulatorButton, _ phase: SimulatorKeyPhase) -> xpc_object_t {
+/// A USB HID usage: a key or a hardware button.
+nonisolated struct SimulatorUsage: Hashable, Sendable {
+    static let keyboardPage: UInt32 = 0x07
+    static let consumerPage: UInt32 = 0x0C
+
+    let page: UInt32
+    let code: UInt32
+}
+
+/// A key or a hardware button for `dtuhidd`, whose button service takes both.
+nonisolated enum SimulatorUsageMessage {
+    static func make(_ usage: SimulatorUsage, _ phase: SimulatorKeyPhase) -> xpc_object_t {
         let payload = xpc_dictionary_create(nil, nil, 0)
-        xpc_dictionary_set_uint64(payload, "usagePage", UInt64(SimulatorButton.usagePage))
-        xpc_dictionary_set_uint64(payload, "usageCode", UInt64(button.usage))
+        xpc_dictionary_set_uint64(payload, "usagePage", UInt64(usage.page))
+        xpc_dictionary_set_uint64(payload, "usageCode", UInt64(usage.code))
         xpc_dictionary_set_uint64(payload, "state", phase == .down ? 1 : 2)
         return SimulatorGuestService.button.message(payload)
     }
 }
 
-/// A touch on one of a foldable's screens. Its cover takes no Indigo touch: the guest either drops one
-/// or crashes on it.
+/// A touch for `dtuhidd`, on one of the device's screens. A foldable's cover takes no other: the guest
+/// either drops an Indigo touch there or crashes on it.
 nonisolated enum SimulatorDigitizerMessage {
     /// `display` is the screen's `screenID`.
     static func make(_ phase: SimulatorTouchPhase, at point: CGPoint, edge: SimulatorTouchEdge, display: UInt32) -> xpc_object_t {
@@ -94,17 +100,6 @@ nonisolated enum SimulatorDigitizerMessage {
     }
 }
 
-/// Which of a foldable's screens a touch goes to: the one it began on, though a fold may swap them.
-nonisolated struct SimulatorTouchedDisplay {
-    private var began: UInt32?
-
-    mutating func display(for phase: SimulatorTouchPhase, shown: UInt32?) -> UInt32? {
-        if phase == .down { began = shown }
-        defer { if phase == .up { began = nil } }
-        return began ?? shown
-    }
-}
-
 /// Keeps the time between a touch's events when its first one waited for the guest, since iOS ignores
 /// a tap that ends as it begins.
 nonisolated struct SimulatorTouchPace {
@@ -120,8 +115,23 @@ nonisolated struct SimulatorTouchPace {
     }
 }
 
-/// Sends touches, keys and hardware buttons to a booted simulator as Indigo HID messages, the way
-/// Simulator.app does, through SimulatorKit's `SimDeviceLegacyHIDClient`.
+/// What `SimulatorHIDClient` needs from a simulator, so tests can stand in for one.
+nonisolated protocol SimulatorInputDevice: AnyObject, Sendable {
+    var udid: String { get }
+    var name: String { get }
+    var isBooted: Bool { get }
+    var bootIdentity: Date? { get }
+    var isFoldable: Bool { get }
+    var inputPath: SimulatorInputPath { get }
+    func connect(to service: SimulatorGuestService, onLost: @escaping @Sendable () -> Void) throws -> xpc_connection_t
+    /// SimulatorKit's `SimDeviceLegacyHIDClient`.
+    func makeIndigoClient() throws -> NSObject
+    func launchSpringBoard() throws
+}
+
+/// Sends touches, keys and hardware buttons to a booted simulator. They go as Indigo HID messages, the
+/// way Simulator.app sends them, through SimulatorKit's `SimDeviceLegacyHIDClient`, or to
+/// `dtuhidd` when the guest listens to that instead.
 ///
 /// Every call returns at once and runs in order on a private queue. The client doesn't survive the
 /// device shutting down, so a send that fails with a disconnect rebuilds it before the next one.
@@ -132,104 +142,124 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
 
     /// The digitizer, which also takes arbitrary (page, usage) buttons.
     private static let digitizerTarget: UInt32 = 0x32
-    private static let keyboardUsagePage: UInt32 = 0x07
     private static let pressDuration: useconds_t = 50_000
 
-    private typealias MouseFunc = @convention(c) (
+    typealias MouseFunc = @convention(c) (
         UnsafePointer<CGPoint>, UnsafePointer<CGPoint>?, UInt32, Int32, CGFloat, CGFloat, UInt32
     ) -> UnsafeMutableRawPointer?
-    private typealias HIDArbitraryFunc = @convention(c) (UInt32, UInt32, UInt32, UInt32) -> UnsafeMutableRawPointer?
-    private typealias KeyboardFunc = @convention(c) (UInt32, UInt32) -> UnsafeMutableRawPointer?
-    private typealias DigitalCrownFunc = @convention(c) (Double) -> UnsafeMutableRawPointer?
-    private typealias SendFunc = @convention(c) (AnyObject, Selector, UnsafeMutableRawPointer, ObjCBool, AnyObject?, AnyObject?) -> Void
+    typealias HIDArbitraryFunc = @convention(c) (UInt32, UInt32, UInt32, UInt32) -> UnsafeMutableRawPointer?
+    typealias KeyboardFunc = @convention(c) (UInt32, UInt32) -> UnsafeMutableRawPointer?
+    typealias DigitalCrownFunc = @convention(c) (Double) -> UnsafeMutableRawPointer?
+    typealias SendFunc = @convention(c) (AnyObject, Selector, UnsafeMutableRawPointer, ObjCBool, AnyObject?, AnyObject?) -> Void
 
-    private struct Functions {
+    /// SimulatorKit's Indigo message builders.
+    struct Functions {
         let mouse: MouseFunc
         let hidArbitrary: HIDArbitraryFunc?
         let keyboard: KeyboardFunc?
         let digitalCrown: DigitalCrownFunc?
-
-        init() throws {
-            func symbol<T>(_ name: String, as type: T.Type) -> T? {
-                dlsym(UnsafeMutableRawPointer(bitPattern: -2), name).map { unsafeBitCast($0, to: type) }
-            }
-            guard let mouse = symbol("IndigoHIDMessageForMouseNSEvent", as: MouseFunc.self) else {
-                throw SimulatorNativeError("IndigoHIDMessageForMouseNSEvent is missing from SimulatorKit")
-            }
-            self.mouse = mouse
-            hidArbitrary = symbol("IndigoHIDMessageForHIDArbitrary", as: HIDArbitraryFunc.self)
-            keyboard = symbol("IndigoHIDMessageForKeyboardArbitrary", as: KeyboardFunc.self)
-            digitalCrown = symbol("IndigoHIDMessageForDigitalCrownEvent", as: DigitalCrownFunc.self)
-        }
     }
 
-    private static let sendSelector = NSSelectorFromString("sendWithMessage:freeWhenDone:completionQueue:completion:")
+    fileprivate static let sendSelector = NSSelectorFromString("sendWithMessage:freeWhenDone:completionQueue:completion:")
 
-    private let device: SimulatorDevice
+    private let device: any SimulatorInputDevice
     private let functions: Functions
     private let onDeviceGone: @Sendable () -> Void
     private let queue = DispatchQueue(label: "com.ryanmoelter.Plume.simulator-hid", qos: .userInteractive)
     private var client: NSObject?
     private var completion: AnyObject?
-    private var guestServices: [SimulatorGuestService: (id: UUID, connection: xpc_connection_t)] = [:]
+    private let guest: SimulatorGuestInput
     private let isFoldable: Bool
-    private var touchedDisplay = SimulatorTouchedDisplay()
+    private var gesturePaths = SimulatorGesturePaths()
+    private var indigoTouch: (point: CGPoint, edge: SimulatorTouchEdge)?
+    private var indigoUsages: Set<SimulatorUsage> = []
+    private var dropsTouch = false
     private var touchPace = SimulatorTouchPace()
     private let capsLock: SimulatorGuestCapsLock
+    private var typesCapitals = false
     private var needsReconnect = false
     private var closed = false
 
     /// Fails when the device isn't booted or this Xcode lacks the Indigo entry points. A send that
     /// finds the device no longer booted calls `onDeviceGone`, on a private queue.
-    init(device: SimulatorDevice, capsLock: SimulatorGuestCapsLock = .shared, onDeviceGone: @escaping @Sendable () -> Void = {}) throws {
+    init(
+        device: any SimulatorInputDevice, functions: Functions? = nil, capsLock: SimulatorGuestCapsLock = .shared,
+        acceptTimeout: DispatchTimeInterval = SimulatorGuestService.acceptTimeout,
+        onDeviceGone: @escaping @Sendable () -> Void = {}
+    ) throws {
         self.device = device
         self.capsLock = capsLock
         self.onDeviceGone = onDeviceGone
-        isFoldable = device.screens.isFoldable
-        functions = try Functions()
-        client = try Self.makeClient(for: device)
+        isFoldable = device.isFoldable
+        guest = SimulatorGuestInput(
+            queue: queue, acceptTimeout: acceptTimeout, connect: device.connect(to:onLost:),
+            onFailure: { [capsLock] error in
+                EmulatorLog.error("simulator \(device.name): input did nothing: \(error.localizedDescription)")
+                if !device.isBooted { Self.deviceGone(device, capsLock, onDeviceGone) }
+            })
+        self.functions = try functions ?? Functions()
+        client = try device.makeIndigoClient()
     }
 
     /// `point` is 0–1 in the device's natural orientation, top-left origin. `display` is the shown
-    /// screen of a foldable, nil for any other device.
+    /// screen's `screenID`.
     func touch(_ phase: SimulatorTouchPhase, at point: CGPoint, edge: SimulatorTouchEdge = .none, display: UInt32?) {
         let asked = DispatchTime.now()
         queue.async { [self] in
             if phase != .down {
+                if dropsTouch { return }
                 let (due, now) = (touchPace.due(asked: asked), DispatchTime.now())
                 if due > now { usleep(useconds_t((due.uptimeNanoseconds - now.uptimeNanoseconds) / 1000)) }
             }
-            sendTouch(phase, at: point, edge: edge, display: display)
-            if phase == .down { touchPace.began(asked: asked, sent: .now()) }
+            let isSent = sendTouch(phase, at: point, edge: edge, display: display)
+            if phase == .down {
+                dropsTouch = !isSent
+                touchPace.began(asked: asked, sent: .now())
+            }
         }
     }
 
     func key(_ phase: SimulatorKeyPhase, usage: UInt32) {
-        queue.async { [self] in sendKey(phase, usage: usage) }
+        queue.async { [self] in
+            let held = gesturePaths.heldKeys
+            let path = gesturePaths.path(forKey: usage, phase, current: currentPath)
+            let addsShift = path == .guestDaemon && phase == .down && typesCapitals
+                && SimulatorKeyboardUsage.capsLockShifts(usage, held: held)
+            if addsShift, !sendKey(.down, usage: SimulatorKeyboardUsage.leftShift, by: path) { return }
+            sendKey(phase, usage: usage, by: path)
+            if addsShift { sendKey(.up, usage: SimulatorKeyboardUsage.leftShift, by: path) }
+        }
     }
 
     /// Types characters that have a US-keyboard key, skipping the rest, up to
-    /// `SimulatorKeyboardUsage.pasteLimit` characters.
+    /// `SimulatorKeyboardUsage.pasteLimit` characters. Ends at the first one that can't be sent.
     func type(_ text: String) {
         queue.async { [self] in
             if !text.dropFirst(SimulatorKeyboardUsage.pasteLimit).isEmpty {
                 EmulatorLog.info("simulator \(device.name): typing only the first \(SimulatorKeyboardUsage.pasteLimit) characters of a paste")
             }
+            let path = currentPath()
+            // The main actor takes this lock too, so nothing may wait for the guest inside it.
+            guard path == .indigo else { return sendKeys(typing: text, by: path) }
             capsLock.withState(udid: device.udid, boot: device.bootIdentity) { isOn in
-                for event in SimulatorKeyboardUsage.keyEvents(typing: text, capsLockOn: isOn) {
-                    sendKey(event.phase, usage: event.usage)
-                }
+                // Caps Lock would flip each letter's case.
+                let wasOn = isOn
+                if wasOn { toggleCapsLock(&isOn) }
+                guard !isOn else { return }
+                sendKeys(typing: text, by: path)
+                if wasOn { toggleCapsLock(&isOn) }
             }
         }
     }
 
-    /// Toggles the guest's Caps Lock when it differs from `on`, by `SimulatorGuestCapsLock`.
+    /// Toggles the guest's Caps Lock when it differs from `on`, by `SimulatorGuestCapsLock`. A guest
+    /// ignores Caps Lock from `dtuhidd`, so `key` types its letters with Shift instead.
     func setCapsLock(_ on: Bool) {
         queue.async { [self] in
+            typesCapitals = on
+            guard currentPath() == .indigo else { return }
             capsLock.withState(udid: device.udid, boot: device.bootIdentity) { isOn in
-                guard on != isOn else { return }
-                if sendKey(.down, usage: SimulatorKeyboardUsage.capsLock) { isOn = on }
-                sendKey(.up, usage: SimulatorKeyboardUsage.capsLock)
+                if on != isOn { toggleCapsLock(&isOn) }
             }
         }
     }
@@ -238,9 +268,10 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
     /// as on hardware.
     func press(_ button: SimulatorButton) {
         queue.async { [self] in
-            sendButton(button, .down)
+            let path = currentPath()
+            guard sendButton(button, .down, by: path) else { return }
             usleep(Self.pressDuration)
-            sendButton(button, .up)
+            sendButton(button, .up, by: path)
         }
     }
 
@@ -270,7 +301,7 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
             // App Nap stretches the sleeps in a background app, and iOS reads a slow swipe as the app switcher.
             let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "Home swipe")
             defer { ProcessInfo.processInfo.endActivity(activity) }
-            sendTouch(.down, at: point(start), edge: edge, display: display)
+            guard sendTouch(.down, at: point(start), edge: edge, display: display) else { return }
             for step in 1...steps {
                 usleep(16_000)
                 sendTouch(.move, at: point(start + (end - start) * Double(step) / Double(steps)), edge: edge, display: display)
@@ -288,53 +319,100 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
         }
     }
 
-    /// Calls already queued still run; later ones are dropped.
+    /// Calls already queued still run, except that none waits for the guest; later ones are dropped.
+    /// Lets go of everything still held.
     func close() {
+        guest.stopWaiting()
         queue.async { [self] in
+            liftIndigoInput()
             closed = true
             client = nil
-            for (_, connection) in guestServices.values {
-                // Cancelling drops messages not yet sent.
-                xpc_connection_send_barrier(connection) { xpc_connection_cancel(connection) }
-            }
-            guestServices = [:]
+            guest.close()
             completion = nil
         }
     }
 
     // MARK: - On queue
 
-    private func sendTouch(_ phase: SimulatorTouchPhase, at point: CGPoint, edge: SimulatorTouchEdge, display: UInt32?) {
-        var point = CGPoint(x: min(max(point.x, 0), 1), y: min(max(point.y, 0), 1))
-        if isFoldable {
-            // No frame has told which screen is shown yet, and Indigo reaches only the inner one.
-            guard let display = touchedDisplay.display(for: phase, shown: display) else { return }
-            send(SimulatorDigitizerMessage.make(phase, at: point, edge: edge, display: display), to: .digitizer)
-            return
+    /// The guest keeps Indigo input held after its client goes away.
+    private func liftIndigoInput() {
+        if let (point, edge) = indigoTouch { sendIndigoTouch(.up, at: point, edge: edge) }
+        for usage in indigoUsages.sorted(by: { ($0.page, $0.code) < ($1.page, $1.code) }) { sendIndigo(usage, .up) }
+    }
+
+    /// A foldable's cover takes no Indigo input, so a foldable always starts `dtuhidd`. On any other
+    /// device that would stop Simulator.app's own input, so Plume only follows it there.
+    private func currentPath() -> SimulatorInputPath { isFoldable ? .guestDaemon : device.inputPath }
+
+    /// Ends at a key that can't be sent, since the ones after it could go without their Shift.
+    private func sendKeys(typing text: String, by path: SimulatorInputPath) {
+        let events = SimulatorKeyboardUsage.keyEvents(typing: text)
+        var held: [UInt32] = []
+        for (index, event) in events.enumerated() {
+            let isSent = sendKey(
+                event.phase, usage: event.usage, by: path, waitsUntilRead: path == .guestDaemon && index == events.indices.last)
+            if event.phase == .up {
+                held.removeAll { $0 == event.usage }
+            } else if isSent {
+                held.append(event.usage)
+            } else {
+                for usage in held { sendKey(.up, usage: usage, by: path) }
+                return
+            }
         }
+    }
+
+    private func toggleCapsLock(_ isOn: inout Bool) {
+        guard sendKey(.down, usage: SimulatorKeyboardUsage.capsLock, by: .indigo) else { return }
+        isOn.toggle()
+        sendKey(.up, usage: SimulatorKeyboardUsage.capsLock, by: .indigo)
+    }
+
+    /// Whether it was sent.
+    @discardableResult
+    private func sendTouch(_ phase: SimulatorTouchPhase, at point: CGPoint, edge: SimulatorTouchEdge, display: UInt32?) -> Bool {
+        let point = CGPoint(x: min(max(point.x, 0), 1), y: min(max(point.y, 0), 1))
+        if gesturePaths.path(for: phase, current: currentPath) == .guestDaemon {
+            return !closed && guest.touch(phase, at: point, edge: edge, display: display)
+        }
+        return sendIndigoTouch(phase, at: point, edge: edge)
+    }
+
+    @discardableResult
+    private func sendIndigoTouch(_ phase: SimulatorTouchPhase, at point: CGPoint, edge: SimulatorTouchEdge) -> Bool {
+        var ratio = point
         // The builder rejects a dragged event type, so a move is another down at the new point.
         let eventType: Int32 = phase == .up ? 2 : 1
         // A 1×1 size makes the point its own ratio, as Simulator.app passes it.
-        guard let message = functions.mouse(&point, nil, Self.digitizerTarget, eventType, 1, 1, edge.rawValue) else { return }
-        send(message)
+        guard let message = functions.mouse(&ratio, nil, Self.digitizerTarget, eventType, 1, 1, edge.rawValue),
+              send(message) else { return false }
+        indigoTouch = phase == .up ? nil : (point, edge)
+        return true
+    }
+
+    @discardableResult
+    private func sendKey(_ phase: SimulatorKeyPhase, usage: UInt32, by path: SimulatorInputPath, waitsUntilRead: Bool = false) -> Bool {
+        let usage = SimulatorUsage(page: SimulatorUsage.keyboardPage, code: usage)
+        if path == .guestDaemon { return !closed && guest.press(usage, phase, waitsUntilRead: waitsUntilRead) }
+        return sendIndigo(usage, phase)
+    }
+
+    @discardableResult
+    private func sendButton(_ button: SimulatorButton, _ phase: SimulatorKeyPhase, by path: SimulatorInputPath) -> Bool {
+        if path == .guestDaemon { return !closed && guest.press(button.usage, phase) }
+        return sendIndigo(button.usage, phase)
     }
 
     /// An iOS 27 guest ignores `IndigoHIDMessageForKeyboardArbitrary` but takes the same usage on
-    /// the keyboard page sent to the digitizer, so that builder is only the fallback.
+    /// the keyboard page sent to the digitizer, so that builder is only the fallback. It ignores
+    /// `IndigoHIDMessageForButton` for power too, whose Siri source crashes the guest's backboardd.
     @discardableResult
-    private func sendKey(_ phase: SimulatorKeyPhase, usage: UInt32) -> Bool {
-        let message = functions.hidArbitrary?(Self.digitizerTarget, Self.keyboardUsagePage, usage, phase.indigoDirection)
-            ?? functions.keyboard?(usage, phase.indigoDirection)
-        guard let message else { return false }
-        return send(message)
-    }
-
-    /// An iOS 27 guest ignores `IndigoHIDMessageForButton` for power, and its Siri source crashes
-    /// the guest's backboardd, so buttons go as their consumer page usages sent to the digitizer.
-    private func sendButton(_ button: SimulatorButton, _ phase: SimulatorKeyPhase) {
-        if isFoldable { return send(SimulatorButtonMessage.make(button, phase), to: .button) }
-        let message = functions.hidArbitrary?(Self.digitizerTarget, SimulatorButton.usagePage, button.usage, phase.indigoDirection)
-        if let message { send(message) }
+    private func sendIndigo(_ usage: SimulatorUsage, _ phase: SimulatorKeyPhase) -> Bool {
+        let message = functions.hidArbitrary?(Self.digitizerTarget, usage.page, usage.code, phase.indigoDirection)
+            ?? (usage.page == SimulatorUsage.keyboardPage ? functions.keyboard?(usage.code, phase.indigoDirection) : nil)
+        guard let message, send(message) else { return false }
+        if phase == .down { indigoUsages.insert(usage) } else { indigoUsages.remove(usage) }
+        return true
     }
 
     /// Hands `message` to the client, which frees it; frees it here when there is no client.
@@ -349,47 +427,10 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
         return true
     }
 
-    /// Blocks on a new connection until the guest has read `message`, since anything sent before it
-    /// accepts the connection arrives in one burst: a swipe with no speed, or a tap with no length.
-    private func send(_ message: xpc_object_t, to service: SimulatorGuestService) {
-        guard !closed else { return }
-        if let (_, connection) = guestServices[service] { return xpc_connection_send_message(connection, message) }
-        do {
-            let connection = try connect(to: service)
-            let isTaken = Mutex(false)
-            let read = DispatchSemaphore(value: 0)
-            simulatorSend(message, on: connection) { taken in
-                isTaken.withLock { $0 = taken }
-                read.signal()
-            }
-            guard read.wait(timeout: .now() + SimulatorGuestService.acceptTimeout) == .success, isTaken.withLock({ $0 }) else {
-                guestServices[service] = nil
-                xpc_connection_cancel(connection)
-                throw SimulatorNativeError("its input service didn't answer")
-            }
-        } catch {
-            EmulatorLog.error("simulator \(device.name): input did nothing: \(error.localizedDescription)")
-            if !device.isBooted { deviceGone() }
-        }
-    }
-
-    private func connect(to service: SimulatorGuestService) throws -> xpc_connection_t {
-        let id = UUID()
-        let connection = try device.connect(to: service) { [weak self] in
-            guard let self else { return }
-            queue.async { [self] in
-                // A late loss must not drop the connection that replaced it.
-                if guestServices[service]?.id == id { guestServices[service] = nil }
-            }
-        }
-        guestServices[service] = (id, connection)
-        return connection
-    }
-
     private func currentClient() -> NSObject? {
         guard !closed else { return nil }
         if needsReconnect || client == nil {
-            client = try? Self.makeClient(for: device)
+            client = try? device.makeIndigoClient()
             needsReconnect = client == nil
             if client == nil, !device.isBooted { deviceGone() }
         }
@@ -408,30 +449,53 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
         return block as AnyObject
     }
 
-    private func deviceGone() {
+    private func deviceGone() { Self.deviceGone(device, capsLock, onDeviceGone) }
+
+    private static func deviceGone(_ device: any SimulatorInputDevice, _ capsLock: SimulatorGuestCapsLock, _ onDeviceGone: () -> Void) {
         capsLock.reset(udid: device.udid)
         onDeviceGone()
     }
+}
 
-    private static func makeClient(for device: SimulatorDevice) throws -> NSObject {
-        guard device.isBooted else {
-            throw SimulatorNativeError("\(device.name) isn't booted (state: \(device.stateString))")
+nonisolated extension SimulatorHIDClient.Functions {
+    private typealias Client = SimulatorHIDClient
+
+    init() throws {
+        func symbol<T>(_ name: String, as type: T.Type) -> T? {
+            dlsym(UnsafeMutableRawPointer(bitPattern: -2), name).map { unsafeBitCast($0, to: type) }
         }
-        guard let clientClass: AnyClass = NSClassFromString(legacyClientClassName) else {
+        guard let mouse = symbol("IndigoHIDMessageForMouseNSEvent", as: Client.MouseFunc.self) else {
+            throw SimulatorNativeError("IndigoHIDMessageForMouseNSEvent is missing from SimulatorKit")
+        }
+        self.mouse = mouse
+        hidArbitrary = symbol("IndigoHIDMessageForHIDArbitrary", as: Client.HIDArbitraryFunc.self)
+        keyboard = symbol("IndigoHIDMessageForKeyboardArbitrary", as: Client.KeyboardFunc.self)
+        digitalCrown = symbol("IndigoHIDMessageForDigitalCrownEvent", as: Client.DigitalCrownFunc.self)
+    }
+}
+
+nonisolated extension SimulatorDevice: SimulatorInputDevice {
+    var isFoldable: Bool { screens.isFoldable }
+
+    func makeIndigoClient() throws -> NSObject {
+        guard isBooted else {
+            throw SimulatorNativeError("\(name) isn't booted (state: \(stateString))")
+        }
+        guard let clientClass: AnyClass = NSClassFromString(SimulatorHIDClient.legacyClientClassName) else {
             throw SimulatorNativeError("SimDeviceLegacyHIDClient is missing from SimulatorKit")
         }
         let selector = NSSelectorFromString("initWithDevice:error:")
         guard let imp = simulatorImplementation(of: selector, in: clientClass),
-              simulatorImplementation(of: sendSelector, in: clientClass) != nil
+              simulatorImplementation(of: SimulatorHIDClient.sendSelector, in: clientClass) != nil
         else {
             throw SimulatorNativeError("SimDeviceLegacyHIDClient can't be created on this Xcode")
         }
         typealias InitFunc = @convention(c) (AnyObject, Selector, AnyObject, AutoreleasingUnsafeMutablePointer<NSError?>) -> AnyObject?
         var error: NSError?
-        let client = unsafeBitCast(imp, to: InitFunc.self)(clientClass.alloc(), selector, device.object, &error)
-        if let error { throw SimulatorNativeError("Couldn't connect to \(device.name)'s HID: \(error.localizedDescription)") }
+        let client = unsafeBitCast(imp, to: InitFunc.self)(clientClass.alloc(), selector, object, &error)
+        if let error { throw SimulatorNativeError("Couldn't connect to \(name)'s HID: \(error.localizedDescription)") }
         guard let client = client as? NSObject else {
-            throw SimulatorNativeError("Couldn't connect to \(device.name)'s HID")
+            throw SimulatorNativeError("Couldn't connect to \(name)'s HID")
         }
         return client
     }

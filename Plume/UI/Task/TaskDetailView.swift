@@ -9,6 +9,8 @@ struct TaskDetailView: View {
 
     /// Held here so the strips follow the drag along with the content.
     @State private var dividerDrag = SplitDividerDrag()
+    @State private var splitOpening = SplitOpening()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var openingOwner = UUID()
     /// The task whose tab content is mounted. A switch changes the strip
     /// first, then unmounts the old content in the next turn and mounts the
@@ -29,6 +31,7 @@ struct TaskDetailView: View {
         }
         .background(WindowProbe { window in
             PullRequestOpening.shared.setWindow(window, for: openingOwner)
+            IssueTabOpening.shared.setWindow(window, for: openingOwner)
             FileTabOpening.shared.setWindow(window, for: openingOwner)
             ContentReadiness.shared.setWindow(window.map(ObjectIdentifier.init), for: readinessOwner)
             WebTabOpening.shared.setWindow(window, for: openingOwner)
@@ -49,20 +52,26 @@ struct TaskDetailView: View {
             contentRequest.taskID = nil
             contentTask = nil
             PullRequestOpening.shared.unregister(owner: openingOwner)
+            IssueTabOpening.shared.unregister(owner: openingOwner)
             FileTabOpening.shared.unregister(owner: openingOwner)
             WebTabOpening.shared.unregister(owner: openingOwner)
         }
         .environment(\.openIssueTab) { target in
             guard AppSettings.shared.labsIssuesEnabled, !task.isReviewsSurface else { return }
-            let opened = TaskStore.openIssueTab(for: target, in: task, context: context)
-            if let owner = opened.task, owner.id != task.id { openTaskTab?(owner.id, opened.id) }
+            openIssue(target)
         }
         .onChange(of: task.id) { dividerDrag.clear() }
         .background { SnapSpringClock(spring: dividerDrag.spring) }
+        .background { SnapSpringClock(spring: splitOpening.spring) }
         .navigationTitle(TitleStore.shared.displayTitle(for: task))
         .sheet(isPresented: openPullRequestPromptShown) {
             OpenPullRequestSheet(task: task)
         }
+    }
+
+    private func openIssue(_ target: IssueTabTarget) {
+        let opened = TaskStore.openIssueTab(for: target, in: task, context: context)
+        if let owner = opened.task, owner.id != task.id { openTaskTab?(owner.id, opened.id) }
     }
 
     private func registerPullRequestOpening() {
@@ -76,6 +85,11 @@ struct TaskDetailView: View {
             WebTabOpening.shared.register(owner: openingOwner) { [task, context] url, besideTab in
                 TaskStore.openWebTab(url: url, besideTab: besideTab, in: task, context: context)
             }
+        }
+        if task.isReviewsSurface {
+            IssueTabOpening.shared.suspend(owner: openingOwner)
+        } else {
+            IssueTabOpening.shared.register(owner: openingOwner) { openIssue($0) }
         }
         guard !task.isIssuesSurface else {
             PullRequestOpening.shared.suspend(owner: openingOwner)
@@ -106,8 +120,14 @@ struct TaskDetailView: View {
             let shown = task.paneTabIDs(in: panes)
             let committed = layout(panes: panes.count, fraction: task.splitFraction, width: proxy.size.width)
             let drag = dividerDrag.taskID == task.id ? dividerDrag : nil
-            let live = (drag?.rawFraction.map { layout(panes: panes.count, fraction: $0, width: proxy.size.width) } ?? committed)
+            let shownByPane = SplitOpening.Panes(
+                taskID: task.id,
+                shown: panes.compactMap { pane in pane.first { shown.contains($0.id) }?.id }
+            )
+            let opening = splitOpening.frame(for: shownByPane, reduceMotion: reduceMotion)
+            let dragged = (drag?.rawFraction.map { layout(panes: panes.count, fraction: $0, width: proxy.size.width) } ?? committed)
                 .movingDivider(by: drag?.offset ?? 0)
+            let live = opening.map { dragged.opening(narrowingPane: $0.narrowingPane, progress: $0.progress) } ?? dragged
             VStack(spacing: 0) {
                 SwitchStripHost {
                     VStack(spacing: 0) {
@@ -130,6 +150,10 @@ struct TaskDetailView: View {
                             }
                         }
                         .fixedSize(horizontal: false, vertical: true)
+                        .offset(x: live.panes[0].x)
+                        .frame(width: proxy.size.width, alignment: .leading)
+                        // Only an opening split overflows; a tab drag may draw past the edge.
+                        .clipShape(Rectangle().inset(by: opening == nil ? -proxy.size.width : 0))
                         Divider()
                     }
                 }
@@ -145,8 +169,11 @@ struct TaskDetailView: View {
                             shown: outgoing?.shown ?? TabContentHold.shared.shown(for: task.id) ?? shown,
                             layout: outgoing?.layout ?? live,
                             committedLayout: outgoing?.layout ?? committed,
-                            dividerDrag: isOutgoing ? nil : dividerDrag
+                            dividerDrag: isOutgoing ? nil : dividerDrag,
+                            opening: isOutgoing ? nil : opening,
+                            onDividerDragBegan: splitOpening.stop
                         )
+                        .clipShape(Rectangle().inset(by: opening == nil ? -proxy.size.width : 0))
                         .environment(\.contentReadinessOwner, readinessOwner)
                     } else {
                         Color.clear
@@ -154,6 +181,9 @@ struct TaskDetailView: View {
                 }
                 .background { TabSwitchTransitionAnchor(task: task, layout: live) }
                 .overlay { MarkdownOpenPaletteHost(task: task) }
+            }
+            .onChange(of: shownByPane, initial: true) { _, panes in
+                splitOpening.update(panes, reduceMotion: reduceMotion)
             }
         }
     }

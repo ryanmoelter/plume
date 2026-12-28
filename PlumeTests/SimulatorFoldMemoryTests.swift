@@ -30,6 +30,26 @@ struct SimulatorFoldMemoryTests {
         #expect(folds.hinge(udid: udid, boot: boot) == 72)
     }
 
+    @Test func anOutsideFoldForgetsAPartialAngle() {
+        let folds = SimulatorFoldMemory()
+        folds.record(false, udid: udid, boot: boot)
+        folds.whileSwinging(udid: udid) { folds.recordHinge(120, udid: udid, boot: boot) }
+        folds.record(false, udid: udid, boot: boot)
+        #expect(folds.hinge(udid: udid, boot: boot) == 120)
+        folds.record(true, udid: udid, boot: boot)
+        #expect(folds.hinge(udid: udid, boot: boot) == nil)
+    }
+
+    @Test func plumesOwnSwingKeepsItsAngleAsTheScreensSwap() {
+        let folds = SimulatorFoldMemory()
+        folds.record(false, udid: udid, boot: boot)
+        folds.whileSwinging(udid: udid) {
+            folds.recordHinge(60, udid: udid, boot: boot)
+            folds.record(true, udid: udid, boot: boot)
+        }
+        #expect(folds.hinge(udid: udid, boot: boot) == 60)
+    }
+
     @Test func foldsOfOneSimulatorNeverOverlap() async {
         let folds = SimulatorFoldMemory()
         let running = Mutex(0)

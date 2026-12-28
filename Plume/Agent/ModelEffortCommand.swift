@@ -85,6 +85,16 @@ nonisolated struct AgentModel: Identifiable, Hashable, Sendable {
         return AgentModel.oneMillionTokenIDs.contains(bare) ? 1_000_000 : nil
     }
 
+    /// The effort levels Claude Code takes for this model, for when its
+    /// catalog doesn't say.
+    var presumedClaudeEfforts: [AgentEffort] {
+        let all = AgentProviderKind.claudeCode.efforts
+        let id = id.lowercased()
+        if id.hasPrefix("claude-haiku-4-5") { return [] }
+        if id.hasPrefix("claude-opus-4-6") || id.hasPrefix("claude-sonnet-4-6") { return all.filter { $0 != .xhigh } }
+        return all
+    }
+
     private static let oneMillionTokenIDs: Set<String> = [
         "opus", "fable", "sonnet", "haiku", "opusplan",
         "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7",
@@ -262,6 +272,15 @@ nonisolated struct AgentEffort: RawRepresentable, CaseIterable, Identifiable, Co
         }
     }
 
+    /// The highest of `levels` at or below this one, as Claude Code picks for
+    /// a level the model lacks, or else the lowest. Nil when there are none.
+    func closest(in levels: [AgentEffort]) -> AgentEffort? {
+        guard !levels.contains(self) else { return self }
+        let ranked = Self.allCases.filter(levels.contains)
+        let rank = Self.allCases.firstIndex(of: self) ?? 0
+        return ranked.last { (Self.allCases.firstIndex(of: $0) ?? 0) <= rank } ?? ranked.first
+    }
+
     /// Raw-string Codable keeps persistence compatible with a raw enum.
     init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
@@ -303,6 +322,15 @@ nonisolated enum ModelEffortCommand {
 
     static func setEffort(_ effort: AgentEffort) -> String {
         "/effort \(effort.token)"
+    }
+
+    /// The level in a message that is only `/effort <level>`. Claude Code
+    /// ignores the level's case and the spaces around it.
+    static func claudeEffort(in text: String) -> AgentEffort? {
+        let words = text.split(whereSeparator: \.isWhitespace)
+        guard words.count == 2, words[0] == "/effort" else { return nil }
+        let effort = AgentEffort(rawValue: words[1].lowercased())
+        return AgentProviderKind.claudeCode.efforts.contains(effort) ? effort : nil
     }
 
     /// Rejects a token containing whitespace or a newline, which could

@@ -38,6 +38,7 @@ final class AppSettings {
         /// Stored under its original name, from when the setting covered
         /// only row heights, so an existing preference still reads.
         static let animateChatMotion = "animateRowHeight"
+        static let animateTypedText = "animateTypedText"
         static let animateCharacterReveal = "animateCharacterReveal"
         static let collapsesFinishedTurns = "collapsesFinishedTurns"
         #if DEBUG
@@ -104,10 +105,12 @@ final class AppSettings {
         static let showsBypassPermissions = "showsBypassPermissions"
         static let showsCodexFullAccess = "showsCodexFullAccess"
         static let defaultCodexCollaborationModeRaw = "defaultCodexCollaborationModeRaw"
+        static let defaultAntigravityModeRaw = "defaultAntigravityModeRaw"
         static let antigravityAutoCompactOverride = "antigravityAutoCompactOverride"
         static let shortcutBindings = "shortcutBindings"
         static let hasPromptedForFullDiskAccess = "hasPromptedForFullDiskAccess"
         static let bundledSkillsPromptDismissed = "bundledSkillsPromptDismissed"
+        static let transcriptRetentionOfferDismissed = "transcriptRetentionOfferDismissed"
         static let automaticallyChecksForUpdates = "automaticallyChecksForUpdates"
         static let updateChannelRaw = "updateChannelRaw"
         static let pullRequestDestinationRaw = "pullRequestDestinationRaw"
@@ -218,6 +221,11 @@ final class AppSettings {
         self.defaultCodexCollaborationMode = defaults.string(forKey: Key.defaultCodexCollaborationModeRaw)
             .flatMap(CodexCollaborationMode.init(rawValue:)) ?? .default
 
+        let storedAntigravityMode = defaults.string(forKey: Key.defaultAntigravityModeRaw)
+        self.defaultAntigravityModeRaw = AgentPermissionPreset.antigravityPresets
+            .first { $0.id == storedAntigravityMode }?.id
+            ?? AgentPermissionPreset.antigravityDefault.id
+
         self.antigravityAutoCompactOverride = defaults.string(forKey: Key.antigravityAutoCompactOverride) ?? ""
 
         let storedEffort = defaults.string(forKey: Key.defaultEffortRaw)
@@ -225,9 +233,15 @@ final class AppSettings {
         self.defaultEffort = Self.resolvedEffort(storedEffort, for: initialProvider)
 
         // Unset must read as true, which `bool(forKey:)` cannot express.
-        self.animateChatMotion = defaults.object(forKey: Key.animateChatMotion) == nil
+        let animateChatMotion = defaults.object(forKey: Key.animateChatMotion) == nil
             ? true
             : defaults.bool(forKey: Key.animateChatMotion)
+        self.animateChatMotion = animateChatMotion
+        // Stored, so a later change to `animateChatMotion` leaves it alone.
+        if defaults.object(forKey: Key.animateTypedText) == nil {
+            defaults.set(animateChatMotion, forKey: Key.animateTypedText)
+        }
+        self.animateTypedText = defaults.bool(forKey: Key.animateTypedText)
         self.animateCharacterReveal = defaults.object(forKey: Key.animateCharacterReveal) == nil
             ? true
             : defaults.bool(forKey: Key.animateCharacterReveal)
@@ -406,6 +420,7 @@ final class AppSettings {
 
         self.hasPromptedForFullDiskAccess = defaults.bool(forKey: Key.hasPromptedForFullDiskAccess)
         self.bundledSkillsPromptDismissed = defaults.bool(forKey: Key.bundledSkillsPromptDismissed)
+        self.transcriptRetentionOfferDismissed = defaults.bool(forKey: Key.transcriptRetentionOfferDismissed)
 
         var projectsConfiguration = defaults.data(forKey: ProjectsConfiguration.userDefaultsKey)
             .flatMap { try? JSONDecoder().decode(ProjectsConfiguration.self, from: $0) }
@@ -670,6 +685,17 @@ final class AppSettings {
         }
     }
 
+    var defaultAntigravityModeRaw: String {
+        didSet {
+            defaults.set(defaultAntigravityModeRaw, forKey: Key.defaultAntigravityModeRaw)
+        }
+    }
+
+    var defaultAntigravityModePreset: AgentPermissionPreset {
+        AgentPermissionPreset.antigravityPresets.first { $0.id == defaultAntigravityModeRaw }
+            ?? .antigravityDefault
+    }
+
     /// Optional override for `agy`'s `AGY_CLI_AUTO_COMPACT_OVERRIDE` environment
     /// variable (e.g. `"300K"`, `"0.5M"`, `"700000"`, or `"80%"`). Empty leaves
     /// `agy`'s default untouched; takes effect on the next session start.
@@ -690,8 +716,7 @@ final class AppSettings {
             ?? .codexWorkspace
     }
 
-    /// Effort a new agent tab starts at. There is no launch flag for effort,
-    /// so this is what the composer shows and what seeds a new session.
+    /// The effort a tab runs at when its user hasn't picked one.
     var defaultEffort: AgentEffort {
         didSet {
             defaults.set(defaultEffort.rawValue, forKey: Key.defaultEffortRaw)
@@ -722,14 +747,23 @@ final class AppSettings {
     }
 
     /// Whether the chat list moves rather than jumps: a row easing between
-    /// heights as its content changes, a newly arrived one growing into
-    /// place, and the room the composer takes easing as it grows.
-    /// Separate from `animateCharacterReveal`: all three are size changes the
+    /// heights as its content changes, and a newly arrived one growing into
+    /// place.
+    /// Separate from `animateCharacterReveal`: both are size changes the
     /// list's bottom anchor reacts to, so they carry the higher risk of the
     /// two and have to be killable on their own.
     var animateChatMotion: Bool {
         didSet {
             defaults.set(animateChatMotion, forKey: Key.animateChatMotion)
+        }
+    }
+
+    /// Whether an edit animates what it moves in the composer and Markdown
+    /// tabs: lines, their marks, chips, and the composer's height. Starts as
+    /// `animateChatMotion` was, since that once covered these.
+    var animateTypedText: Bool {
+        didSet {
+            defaults.set(animateTypedText, forKey: Key.animateTypedText)
         }
     }
 
@@ -1333,6 +1367,12 @@ final class AppSettings {
     var bundledSkillsPromptDismissed: Bool {
         didSet {
             defaults.set(bundledSkillsPromptDismissed, forKey: Key.bundledSkillsPromptDismissed)
+        }
+    }
+
+    var transcriptRetentionOfferDismissed: Bool {
+        didSet {
+            defaults.set(transcriptRetentionOfferDismissed, forKey: Key.transcriptRetentionOfferDismissed)
         }
     }
 

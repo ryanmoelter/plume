@@ -34,6 +34,15 @@ struct HeadlessSessionStartFailureTests {
         #expect(failure.detail == "claude: command not found")
     }
 
+    @Test func aMissingTranscriptIsReportedBeforeTheProcessExits() throws {
+        let session = makeSession()
+        let line = #"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["No conversation found with session ID: 1111"]}"#
+        session.handle(try #require(StreamJSONDecoder.decode(line: line)))
+
+        #expect(!session.hasExited)
+        #expect(session.startFailure == .missingChat)
+    }
+
     /// A launch that asked to fork records a session id the CLI never wrote,
     /// so the retry the generic classification offers would resume a
     /// conversation that does not exist. Every failure of a fork has to reach
