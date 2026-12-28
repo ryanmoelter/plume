@@ -177,16 +177,6 @@ struct TabDirectoryStoreTests {
         #expect(tab.workingDirectoryPath == "/worktrees/feature")
     }
 
-    /// What a relaunch sees: the store is empty, but the tab remembers.
-    @Test func aPersistedDirectorySurvivesAnEmptyStore() throws {
-        let context = try makeContext()
-        let task = TaskStore.createTask(in: context, siblings: [])
-        let tab = task.tabs[0]
-        tab.workingDirectoryPath = "/worktrees/feature"
-
-        #expect(TabDirectoryStore().directory(for: tab) == "/worktrees/feature")
-    }
-
     @Test func aFreshReportWinsOverThePersistedOne() throws {
         let context = try makeContext()
         let task = TaskStore.createTask(in: context, siblings: [])

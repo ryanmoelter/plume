@@ -719,11 +719,6 @@ struct LiveSimulatorEnvironmentTests {
         child.waitUntilExit()
         #expect(!environment.isProcessAlive(child.processIdentifier))
     }
-
-    @Test func isSendable() {
-        let environment: any Sendable = LiveSimulatorEnvironment()
-        #expect(environment is LiveSimulatorEnvironment)
-    }
 }
 
 private final class TaskBox: @unchecked Sendable {

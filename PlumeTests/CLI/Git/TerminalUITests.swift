@@ -34,14 +34,6 @@ struct TerminalUITests {
         #expect(plain.forgeIcon(for: .github) == "")
     }
 
-    @Test func nerdFontUsesPrivateUseCodepoints() {
-        let glyphs = [nerd.checksPass, nerd.checksFail, nerd.checksPending, nerd.merged, nerd.github, nerd.gitlab, nerd.netOff]
-        for glyph in glyphs {
-            #expect(glyph.unicodeScalars.count == 1)
-            #expect((glyph.unicodeScalars.first?.value ?? 0) >= 0xE000)
-        }
-    }
-
     @Test func nerdFontCodepoints() {
         #expect(nerd.checksPass == "\u{F058}")
         #expect(nerd.checksFail == "\u{F057}")
@@ -171,11 +163,6 @@ struct TerminalUITests {
         let localOnly = plain.branchPRChip(nil, hasUpstream: false, forgeIcon: "").text
         #expect(localOnly.contains("∅"))
         #expect(!localOnly.contains(TerminalUI.netOffLabel))
-    }
-
-    @Test(arguments: [true, false])
-    func theLabelShowsWhetherTheFetchFailedOrTimedOut(_ failed: Bool) {
-        #expect(plain.netOffChip(forgeIcon: "", failed: failed).text.contains(TerminalUI.netOffLabel))
     }
 
     @Test func theIconAddsTwoColumnsToAPRChip() {

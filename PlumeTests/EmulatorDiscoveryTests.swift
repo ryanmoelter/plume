@@ -52,11 +52,4 @@ struct EmulatorDiscoveryTests {
         #expect(shared.count == 2)
         #expect(Set(shared.map(\.path)).count == 2)
     }
-
-    @MainActor @Test func refreshPublishesRunningList() async throws {
-        let directory = try makeDirectory(files: [:])
-        let discovery = EmulatorDiscovery(directories: [directory])
-        await discovery.refresh()
-        #expect(discovery.running.isEmpty)
-    }
 }

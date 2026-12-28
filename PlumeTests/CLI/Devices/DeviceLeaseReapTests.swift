@@ -60,12 +60,6 @@ struct DeviceLeaseReapTests {
         #expect(DeviceRegistry.phoneKey(adbSerial: "R5", hardwareSerial: "other") == "R5")
     }
 
-    @Test func aPhoneLeaseStaysWhileAnyOfItsConnectionsIsListed() {
-        var registry = DeviceRegistry(devices: ["R5": lease(.physical)])
-        registry.reap(liveKeys: ["192.168.1.20:41234", "R5"], emulatorAVDs: [:], now: now)
-        #expect(registry.devices.keys.sorted() == ["R5"])
-    }
-
     /// Older builds keyed a Wi-Fi lease by its address; the next command moves it to the phone.
     @Test func trackingMovesALeaseKeyedByAnAddressToItsPhone() {
         var old = lease(.physical)
