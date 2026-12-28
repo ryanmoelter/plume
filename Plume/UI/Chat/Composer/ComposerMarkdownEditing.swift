@@ -6,7 +6,7 @@ import Foundation
 ///
 /// | Key | Where | Result |
 /// | --- | --- | --- |
-/// | Return | non-empty list item | a new item at the same indent, the next number for an ordered list |
+/// | Return | non-empty list item | a new item at the same indent (next number if ordered), or the first child when it has child items |
 /// | Return | empty list item | one level out, or out of the list at the top level |
 /// | Return | text indented under a list item | continues at the same indent |
 /// | Return | empty line indented under a list item | moves out to that item's indent |
@@ -54,7 +54,11 @@ nonisolated enum ComposerMarkdownEditing {
                 let removed = NSRange(location: line.indent.location, length: line.contentStart - line.indent.location)
                 return edit(text, replacing: removed, with: "", caret: removed.location, renumbering: [index, index + 1])
             }
-            let continuation = "\n" + quotePrefix(of: line, in: ns) + ns.substring(with: line.indent) + nextMarker(after: line, in: ns)
+            let continuation = if caret > line.contentStart, let child = firstChildItem(of: index, in: lines, ns: ns) {
+                "\n" + quotePrefix(of: child, in: ns) + ns.substring(with: child.indent) + firstMarker(like: child, in: ns)
+            } else {
+                "\n" + quotePrefix(of: line, in: ns) + ns.substring(with: line.indent) + nextMarker(after: line, in: ns)
+            }
             let caretAfter = caret + (continuation as NSString).length
             return edit(text, replacing: NSRange(location: caret, length: 0), with: continuation, caret: caretAfter, renumbering: [index + 1])
         }
@@ -479,13 +483,56 @@ nonisolated enum ComposerMarkdownEditing {
         return ns.substring(with: NSRange(location: line.range.location, length: NSMaxRange(last) - line.range.location))
     }
 
+    /// The first child list item under the item at `index`, skipping blank
+    /// lines and indented text, quotes or code blocks that belong to it.
+    private static func firstChildItem(of index: Int, in lines: [MarkdownLine], ns: NSString) -> MarkdownLine? {
+        let item = lines[index]
+        let contentColumn = columns(of: item.indent, in: ns) + markerWidth(of: item)
+        for cursor in (index + 1)..<lines.count {
+            let candidate = lines[cursor]
+            if candidate.quoteLevel > item.quoteLevel {
+                guard leadingSpaces(in: candidate.quoteMarkers[item.quoteLevel], of: ns) >= contentColumn else {
+                    return nil
+                }
+                continue
+            }
+            guard candidate.quoteLevel == item.quoteLevel else { return nil }
+            if candidate.kind == .blank { continue }
+            if candidate.isListItem {
+                return candidate.depth > item.depth ? candidate : nil
+            }
+            if let container = candidate.listContainer {
+                guard container.depth >= item.depth else { return nil }
+                continue
+            }
+            guard candidate.kind == .plain, candidate.indent.length > 0 else { return nil }
+        }
+        return nil
+    }
+
+    private static func leadingSpaces(in range: NSRange, of ns: NSString) -> Int {
+        var count = 0
+        while count < range.length, ns.character(at: range.location + count) == 0x20 {
+            count += 1
+        }
+        return count
+    }
+
     private static func nextMarker(after line: MarkdownLine, in ns: NSString) -> String {
+        marker(for: line, in: ns, orderedOffset: 1)
+    }
+
+    private static func firstMarker(like line: MarkdownLine, in ns: NSString) -> String {
+        marker(for: line, in: ns, orderedOffset: 0)
+    }
+
+    private static func marker(for line: MarkdownLine, in ns: NSString, orderedOffset: Int) -> String {
         guard let marker = line.marker else { return "" }
         let bullet = ns.substring(with: NSRange(location: marker.location, length: 1))
         switch line.kind {
         case let .ordered(number):
             let delimiter = ns.substring(with: NSRange(location: NSMaxRange(marker) - 2, length: 1))
-            return "\(number + 1)\(delimiter) "
+            return "\(number + orderedOffset)\(delimiter) "
         case .task:
             return "\(bullet) [ ] "
         default:
