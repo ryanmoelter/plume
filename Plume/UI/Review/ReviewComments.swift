@@ -328,14 +328,14 @@ enum ReviewCommentDelivery {
         queued.firstIndex(of: batch.blocks.normalized)
     }
 
-    static func send(_ model: ReviewModel, in task: WorkTask) {
+    static func send(_ model: ReviewModel, in task: WorkTask, preflight: ClaudePreflight = .live) {
         guard case .ready(let tab, var session) = target(in: task), model.openEditorBlocker == nil else { return }
         model.commitOpenEditors()
         let written = model.writtenComments
         let text = ReviewCommentBatch.message(written)
         let blocks: [UserContentBlock] = [.text(text)]
         if session.hasExited {
-            guard let resumed = AgentLauncher.relaunchHeadless(task: task, tab: tab) else { return }
+            guard let resumed = AgentLauncher.relaunchHeadless(task: task, tab: tab, preflight: preflight) else { return }
             session = resumed
         }
         switch session.submit(blocks: blocks) {
