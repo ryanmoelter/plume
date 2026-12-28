@@ -11,7 +11,7 @@ final class AgentEventMonitor {
     static let shared = AgentEventMonitor()
 
     private let ingester = HookEventIngester()
-    private var watchers: [UUID: FileWatcher] = [:]
+    private var watchers: [UUID: (url: URL, watcher: FileWatcher)] = [:]
     private let statusEngine: StatusEngine
 
     /// Reports the session ID a tab's events carry, for `--resume`.
@@ -39,20 +39,29 @@ final class AgentEventMonitor {
         let url = AppPaths.eventsFile(taskID: taskID, tabID: tabID)
         drain(url: url, taskID: taskID, tabID: tabID, isReplay: true)
 
-        guard watchers[tabID] == nil else { return }
+        // A tab moved to another task writes to that task's file from its next launch.
+        guard watchers[tabID]?.url != url else { return }
+        stopWatching(tabID: tabID)
         let watcher = FileWatcher(url: url) { [weak self] in
             self?.drain(url: url, taskID: taskID, tabID: tabID, isReplay: false)
         }
         watcher.start()
-        watchers[tabID] = watcher
+        watchers[tabID] = (url, watcher)
+    }
+
+    /// Watches a tab nothing watches yet. Only a launch may move a watcher to
+    /// another file: a moved tab's process still writes to the old one.
+    func restoreWatching(taskID: UUID, tabID: UUID) {
+        guard watchers[tabID] == nil else { return }
+        watch(taskID: taskID, tabID: tabID)
     }
 
     func stopWatching(tabID: UUID) {
-        watchers.removeValue(forKey: tabID)?.stop()
+        watchers.removeValue(forKey: tabID)?.watcher.stop()
     }
 
     func stopAll() {
-        for watcher in watchers.values { watcher.stop() }
+        for entry in watchers.values { entry.watcher.stop() }
         watchers.removeAll()
     }
 

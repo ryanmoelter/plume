@@ -661,7 +661,8 @@ struct MainWindow: View {
                 if let source = tab.restorableTitleSource { TitleStore.shared.seedSource(source, forTab: tab.id) }
                 switch (tab.provider, tab.transport) {
                 case (.claudeCode, .terminal):
-                    AgentEventMonitor.shared.watch(taskID: task.id, tabID: tab.id)
+                    // Every new window runs this, with processes already running.
+                    AgentEventMonitor.shared.restoreWatching(taskID: task.id, tabID: tab.id)
                 case (.claudeCode, .headless), (.codex, _), (.antigravity, _):
                     // The stream carries status directly once resumed; hook
                     // events are a Claude Code TUI concern, and Codex / Antigravity
