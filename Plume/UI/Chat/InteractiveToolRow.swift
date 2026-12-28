@@ -16,8 +16,7 @@ struct InteractiveToolRow: View, ThemedView {
     @Environment(\.theme) var theme
 
     let payload: InteractiveToolPayload
-    /// Whether the agent is still waiting on this. Only the newest message
-    /// can be, so the caller decides.
+    /// Whether this row still presents an open decision.
     let isPending: Bool
     /// The tool result text once this call is settled — for a plan, the
     /// approval or denial message; nil while pending or for a question,
@@ -30,10 +29,35 @@ struct InteractiveToolRow: View, ThemedView {
     var answer: ((Answer) -> Void)?
     /// Opens the plan panel. Nil leaves the row a plain summary.
     var openPlan: (() -> Void)?
+    /// Available for a question the agent can continue without answering.
+    var dismiss: (() -> Void)?
+    var canSubmit: Bool
 
-    @State private var answerState = PermissionAnswerState()
+    @State private var answerState: PermissionAnswerState
     @State private var rejectionReason = ""
     @State private var questionIndex = 0
+
+    init(
+        payload: InteractiveToolPayload,
+        isPending: Bool,
+        resultText: String? = nil,
+        didFail: Bool = false,
+        answer: ((Answer) -> Void)? = nil,
+        openPlan: (() -> Void)? = nil,
+        dismiss: (() -> Void)? = nil,
+        keyedByID: Bool = false,
+        canSubmit: Bool = true
+    ) {
+        self.payload = payload
+        self.isPending = isPending
+        self.resultText = resultText
+        self.didFail = didFail
+        self.answer = answer
+        self.openPlan = openPlan
+        self.dismiss = dismiss
+        self.canSubmit = canSubmit
+        _answerState = State(initialValue: PermissionAnswerState(keyedByID: keyedByID))
+    }
 
     private var isAnswerable: Bool { answer != nil }
 
@@ -176,18 +200,23 @@ struct InteractiveToolRow: View, ThemedView {
                 freeTextRow(for: question)
             }
             let action = QuestionPrimaryAction.next(for: questions, in: answerState)
+            let submit = {
+                switch action {
+                case .advance(let target): questionIndex = target
+                case .send: answer(.questions(answerState.answers(for: questions)))
+                }
+            }
             HStack {
                 Spacer()
-                Button(action.label) {
-                    switch action {
-                    case .advance(let target): questionIndex = target
-                    case .send: answer(.questions(answerState.answers(for: questions)))
-                    }
+                if let dismiss {
+                    Button("Dismiss", action: dismiss)
+                        .plumeID("interactive-tool-dismiss", invoke: dismiss)
                 }
-                .buttonStyle(.borderedProminent)
-                .paneKeyboardShortcut(.defaultAction)
-                .plumeID(AccessibilityID.interactiveToolSubmit, label: action.label)
-                .disabled(!answerState.isComplete(for: [question]))
+                Button(action.label, action: submit)
+                    .buttonStyle(.borderedProminent)
+                    .paneKeyboardShortcut(dismiss == nil ? .defaultAction : nil)
+                    .plumeID(AccessibilityID.interactiveToolSubmit, label: action.label, invoke: submit)
+                    .disabled(!answerState.isComplete(for: [question]) || (action == .send && !canSubmit))
             }
             .font(typography.caption.font)
             .chatTextColumn()
@@ -273,13 +302,14 @@ struct InteractiveToolRow: View, ThemedView {
         .chatTextColumn()
 
         if isAnswerable {
-            Button {
+            let toggle = {
                 answerState.toggle(option.label, for: question)
-            } label: {
+            }
+            Button(action: toggle) {
                 content
             }
             .buttonStyle(.plain)
-            .plumeID(AccessibilityID.questionOption, label: option.label)
+            .plumeID(AccessibilityID.questionOption, label: option.label, invoke: toggle)
             .accessibilityLabel(option.label)
         } else {
             content

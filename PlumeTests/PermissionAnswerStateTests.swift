@@ -5,15 +5,31 @@ import Testing
 struct PermissionAnswerStateTests {
     private func question(
         _ text: String,
+        id: String? = nil,
         multiSelect: Bool = false,
         options: [String] = ["A", "B", "C"]
     ) -> InteractiveToolPayload.AskedQuestion {
         InteractiveToolPayload.AskedQuestion(
+            id: id,
             header: "",
             question: text,
             multiSelect: multiSelect,
             options: options.map { .init(label: $0, description: "") }
         )
+    }
+
+    @Test func questionsWithTheSameTitleKeepSeparateAnswersByID() {
+        let first = question("Pick one", id: "0")
+        let second = question("Pick one", id: "1")
+        let questions = [first, second]
+        var state = PermissionAnswerState(keyedByID: true)
+
+        state.toggle("A", for: first)
+        #expect(QuestionPrimaryAction.next(for: questions, in: state) == .advance(to: 1))
+        state.setFreeText("Another option", for: second)
+
+        #expect(QuestionPrimaryAction.next(for: questions, in: state) == .send)
+        #expect(state.answers(for: questions) == ["0": "A", "1": "Another option"])
     }
 
     @Test func singleSelectReplacesTheChoice() {

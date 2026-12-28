@@ -165,6 +165,10 @@ final class CodexSession: AgentSession, SideQuestionSession {
     }
     private(set) var planProposal: CodexItemStore.PlanProposal?
 
+    private(set) var asyncQuestions: [CodexAsyncQuestion] = []
+    @ObservationIgnored private var seenAsyncQuestionIDs: Set<String> = []
+    private var answeringAsyncQuestionIDs: Set<String> = []
+
     private(set) var sideQuestions: [SideQuestion] = []
     private var dismissedSideQuestionID: String?
     @ObservationIgnored private var sideQuestionTasks: [String: Task<Void, Never>] = [:]
@@ -348,7 +352,12 @@ final class CodexSession: AgentSession, SideQuestionSession {
     /// `turn/interrupt` is addressed to a specific turn, so the id from
     /// `turn/started` has to be kept.
     private var currentTurnID: String? {
-        didSet { if oldValue != currentTurnID { turnProgress = nil } }
+        didSet {
+            if oldValue != currentTurnID {
+                turnProgress = nil
+                if currentTurnID != nil { seenAsyncQuestionIDs.removeAll() }
+            }
+        }
     }
 
     /// A turn's final `error`. Codex still counts the turn as active until its
@@ -859,6 +868,10 @@ final class CodexSession: AgentSession, SideQuestionSession {
     }
 
     func steer(blocks: [UserContentBlock]) async -> Bool {
+        await steer(blocks: blocks, answersPlan: true)
+    }
+
+    private func steer(blocks: [UserContentBlock], answersPlan: Bool) async -> Bool {
         let normalized = blocks.normalized
         guard normalized.hasContent, canSteer else { return false }
         hasUserSubmitted = true
@@ -866,11 +879,41 @@ final class CodexSession: AgentSession, SideQuestionSession {
         // reply retires it with the turn. An exit drops it either way.
         let sent = recordingSent(normalized, turnID: currentTurnID, steersTurn: true)
         if let sent { sentMessages.append(sent) }
-        guard await steerTurn(with: normalized) else {
+        guard await steerTurn(with: normalized, answersPlan: answersPlan) else {
             if let sent { sentMessages.removeAll { $0.id == sent.id } }
             return false
         }
         return true
+    }
+
+    func canAnswerAsyncQuestion(_ request: CodexAsyncQuestion) -> Bool {
+        guard !hasExited, !isStopping, !answeringAsyncQuestionIDs.contains(request.id) else { return false }
+        return isWorking ? canSteer : isReady && sessionID != nil && pendingCompact == nil && pendingTurnStartSequence == nil
+    }
+
+    func answerAsyncQuestion(_ request: CodexAsyncQuestion, answers: [String: String]) {
+        guard asyncQuestions.contains(request), canAnswerAsyncQuestion(request),
+              let reply = request.reply(answers: answers) else { return }
+        let blocks: [UserContentBlock] = [.text(reply)]
+        if isWorking {
+            guard let turnID = currentTurnID else { return }
+            answeringAsyncQuestionIDs.insert(request.id)
+            Task {
+                defer { answeringAsyncQuestionIDs.remove(request.id) }
+                guard currentTurnID == turnID, !isStopping, asyncQuestions.contains(request),
+                      await steer(blocks: blocks, answersPlan: false) else { return }
+                dismissAsyncQuestion(request)
+            }
+        } else {
+            guard let threadID = sessionID else { return }
+            answeringAsyncQuestionIDs.insert(request.id)
+            queuePaused = false
+            send(QueuedMessage(parts: [.user(blocks)]), threadID: threadID, answering: request)
+        }
+    }
+
+    func dismissAsyncQuestion(_ request: CodexAsyncQuestion) {
+        asyncQuestions.removeAll { $0.id == request.id }
     }
 
     /// Steers with a message Plume writes on another session's behalf, which
@@ -970,7 +1013,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         }
     }
 
-    private func send(_ message: QueuedMessage, threadID: String) {
+    private func send(_ message: QueuedMessage, threadID: String, answering question: CodexAsyncQuestion? = nil) {
         let parts = message.parts
         if replacesWorkspaceRoots && !supportsWorkspaceRoots {
             queue.insert(message, at: 0)
@@ -991,7 +1034,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         activeHosts = turn.hosts
         if turn.userBlocks != nil { hasUserSubmitted = true }
         forgetTurnProgress()
-        if parts.areAskedFor { planProposal = nil }
+        if question == nil, parts.areAskedFor { planProposal = nil }
         lastError = nil
         streamingText = ""
         streamingThinking = ""
@@ -1018,8 +1061,10 @@ final class CodexSession: AgentSession, SideQuestionSession {
             params["collaborationMode"] = collaborationMode
         }
         Task {
+            defer { if let question { answeringAsyncQuestionIDs.remove(question.id) } }
             do {
                 let result = try await client.send("turn/start", .object(params))
+                if let question { dismissAsyncQuestion(question) }
                 onHostMessagesWritten?(turn.preamble + turn.hosts)
                 if requestedRoots { appliedAdditionalDirectories = requestedDirectories }
                 if TitleStore.shared.title(forTab: tabID) == nil, let title = CodexThreadTitle.preview(blocks.plainText) {
@@ -1032,7 +1077,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
             } catch {
                 // Whether or not Codex took it, the queue or the error now says so.
                 if let sent { sentMessages.removeAll { $0.id == sent.id } }
-                failTurnStart(sequence: sequence, error: error, turn: turn)
+                failTurnStart(sequence: sequence, error: error, turn: turn, answering: question)
             }
         }
     }
@@ -1128,11 +1173,12 @@ final class CodexSession: AgentSession, SideQuestionSession {
         }
     }
 
-    private func failTurnStart(sequence: Int, error: Error, turn: OutgoingTurn) {
+    private func failTurnStart(sequence: Int, error: Error, turn: OutgoingTurn, answering question: CodexAsyncQuestion?) {
         guard pendingTurnStartSequence == sequence else { return }
         pendingTurnStartSequence = nil
         if let failure = error as? CodexAppServerClient.Failure, failure == .notRunning {
             queue.insert(QueuedMessage(parts: turn.parts, opensChat: turn.opensChat), at: 0)
+            if let question { dismissAsyncQuestion(question) }
             if !turn.preamble.isEmpty { onHostMessagesReturned?(turn.preamble, .undelivered) }
         }
         // Once the request was written, a transport failure cannot tell us
@@ -1202,6 +1248,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
 
     func stop() {
         pendingCompact = nil
+        asyncQuestions.removeAll()
         cancelSideQuestions()
         cancelChildSessionTools()
         titleTask?.cancel()
@@ -1693,7 +1740,15 @@ final class CodexSession: AgentSession, SideQuestionSession {
                 if lifecycle == .completed, item["type"]?.stringValue == "plan" {
                     planProposal = itemStore.latestPendingPlan(forTab: tabID)
                 }
-                if params["turnId"]?.stringValue == currentTurnID { followTurn(item, lifecycle) }
+                if params["turnId"]?.stringValue == currentTurnID {
+                    if lifecycle == .completed, let currentTurnID,
+                       let question = CodexAsyncQuestion(item: item, turnID: currentTurnID) {
+                        if seenAsyncQuestionIDs.insert(question.id).inserted { asyncQuestions.append(question) }
+                        // Async questions can carry final_answer even after the turn's actual reply.
+                        if finalReply != nil { return }
+                    }
+                    followTurn(item, lifecycle)
+                }
             }
         case "item/commandExecution/outputDelta":
             if let itemID = params["itemId"]?.stringValue {
@@ -1834,6 +1889,9 @@ final class CodexSession: AgentSession, SideQuestionSession {
             return true
         }
         let status = turn["status"]?.stringValue
+        if status == "failed" || status == "interrupted", let completedID {
+            asyncQuestions.removeAll { $0.turnID == completedID }
+        }
         let reply = status == "failed" ? failureMessage : finalReply
         var outcome = takeChildOutcome(
             text: reply, isError: status == "failed", interrupted: status == "interrupted",
@@ -2361,6 +2419,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
 
     private func handleExit(status: Int32, message: String?) {
         pendingCompact = nil
+        asyncQuestions.removeAll()
         cancelSideQuestions()
         cancelChildSessionTools()
         captureUnsentParentBrief()
