@@ -1107,7 +1107,7 @@ enum TaskStore {
         forgetTabs(of: task, capturingHistory: false)
         for tab in task.tabs {
             ChildSessionIndex.shared.forget(tab)
-            TerminalHistoryStore.shared.deleteHistory(tabID: tab.id)
+            terminalHistory.deleteHistory(tabID: tab.id)
         }
         // The row that took these watches is going away with the task, and a
         // deleted row is not guaranteed to run its own teardown. Another
@@ -1193,6 +1193,9 @@ enum TaskStore {
         }
     }
 
+    /// A test swaps in a store that writes, since the shared one doesn't in the test host.
+    static var terminalHistory = TerminalHistoryStore.shared
+
     /// Everything a tab leaves outside SwiftData: its live sessions and every
     /// in-memory store keyed by tab id. Closing one tab, archiving its task and
     /// deleting its task all go through here, so none can drift into forgetting
@@ -1204,7 +1207,7 @@ enum TaskStore {
     static func forgetTab(_ tab: TaskTab, capturingHistory: Bool = true) {
         let tabID = tab.id
         if capturingHistory {
-            TerminalHistoryStore.shared.captureBeforeClosing(SurfaceManager.shared.existingSession(for: tabID))
+            terminalHistory.captureBeforeClosing(SurfaceManager.shared.existingSession(for: tabID))
         }
         if let taskID = tab.task?.id ?? StatusEngine.shared.taskID(forTab: tabID) {
             StatusEngine.shared.forget(tabID: tabID, taskID: taskID)
@@ -1277,7 +1280,7 @@ enum TaskStore {
         guard !tab.isPinned else { return }
         ChildSessionCoordinator.shared.childClosing(tab)
         forgetTab(tab, capturingHistory: false)
-        TerminalHistoryStore.shared.deleteHistory(tabID: tab.id)
+        terminalHistory.deleteHistory(tabID: tab.id)
         ChildSessionIndex.shared.forget(tab)
         guard let task = tab.task else {
             context.delete(tab)
