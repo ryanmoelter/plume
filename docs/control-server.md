@@ -13,7 +13,7 @@ Reach for commands in this order. Each is cheaper than the next for an agent to 
 
 ## Finding the socket
 
-Each instance binds `<Application Support>/control/<pid>.sock`, mode `0600` in a `0700` directory, and logs the path under the `control` category at launch. Sockets of instances that have exited are unlinked the next time an instance starts. `PLUME_CONTROL_SOCKET=<path>` overrides the location directly, and a preferred path longer than 103 bytes (a long `PLUME_APP_SUPPORT` override) falls back to `/tmp/plume-control-<pid>.sock`. `PLUME_CONTROL=0` disables the server. The test host has no bundle identifier and never starts one.
+Each instance binds `<Application Support>/control/<pid>.sock`, mode `0600` in a `0700` directory, and closes a connection from another user. It logs the path under the `control` category at launch. Sockets of instances that have exited are unlinked the next time an instance starts. `PLUME_CONTROL_SOCKET=<path>` overrides the location directly, and a preferred path longer than 103 bytes (a long `PLUME_APP_SUPPORT` override) falls back to `/tmp/plume-control-<pid>.sock`. `PLUME_CONTROL=0` disables the server. The test host has no bundle identifier and never starts one.
 
 **`PLUME_APP_SUPPORT=<path>` redirects the whole Application Support directory** — `Plume.store`, `hooks`, `events`, and `control` all move with it. It is `#if DEBUG` only; a Release build ignores it. `URL.applicationSupportDirectory` resolves from the process's security context, not `$HOME`, so `open --env HOME=...` does **not** isolate a scratch instance from the user's real data — it still reads `~/Library/Application Support/Plume.debug*`. `PLUME_APP_SUPPORT` is the only way to get a genuinely isolated instance.
 
