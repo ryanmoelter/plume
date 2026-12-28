@@ -56,7 +56,7 @@ struct Dimensions: Equatable {
 
     /// The floating composer panel's corner radius. Every other radius in the
     /// panel derives from this one through `ComposerPanelMetrics`.
-    let panelCornerRadius: CGFloat = 18
+    let panelCornerRadius: CGFloat = CornerRadius.panel
 
     /// The window's own corner, which the sidebar footer's last row curves to
     /// meet.

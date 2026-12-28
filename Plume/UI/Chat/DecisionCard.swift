@@ -13,11 +13,11 @@ enum DecisionCard {
     static let sectionSpacing: CGFloat = Spacing.s
     /// The gap between lines within one section.
     static let rowSpacing: CGFloat = Spacing.xs
-    static let cornerRadius: CGFloat = 10
+    static let cornerRadius: CGFloat = CornerRadius.large
     static let padding: CGFloat = Spacing.s
     /// Inset and radius for a box nested inside a card — an option row, the
     /// input-field scroller, a text field.
-    static let nestedRadius: CGFloat = 6
+    static let nestedRadius: CGFloat = CornerRadius.medium
     static let nestedPadding: CGFloat = Spacing.xs
     /// The composer editor's own inset above and below its text, when it
     /// serves as a decision field. The field's `nestedPadding` already spaces

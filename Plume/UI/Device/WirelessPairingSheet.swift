@@ -292,7 +292,7 @@ private struct PairingQRCode: View {
             }
         }
         .frame(width: 168, height: 168)
-        .clipShape(.rect(cornerRadius: 8))
+        .clipShape(.rect(cornerRadius: CornerRadius.medium))
         .plumeID(AccessibilityID.wirelessPairingQRCode, value: image == nil ? "loading" : payload)
         .task(id: payload) {
             image = nil

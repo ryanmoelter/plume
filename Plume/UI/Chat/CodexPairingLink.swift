@@ -60,7 +60,7 @@ struct CodexPairingQRCode: View {
         }
         .frame(width: 180, height: 180)
         .fixedSize()
-        .clipShape(.rect(cornerRadius: 8))
+        .clipShape(.rect(cornerRadius: CornerRadius.medium))
         .plumeID("codex-pairing-qr", value: "\(image != nil ? "ready" : failed ? "failed" : "loading"); characters=\(url.absoluteString.count)")
         .task(id: url) {
             image = CodexPairingQRRenderer.image(for: url)

@@ -154,7 +154,7 @@ struct IssuesDetailView: View, ThemedView {
                 .disabled(state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .padding(Spacing.s)
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.14)))
+        .overlay(RoundedRectangle(cornerRadius: CornerRadius.large).strokeBorder(.primary.opacity(0.14)))
         .disabled(state.saving || state.loading)
     }
 }

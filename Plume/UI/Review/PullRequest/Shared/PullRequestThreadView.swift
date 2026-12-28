@@ -50,8 +50,8 @@ struct PullRequestThreadView: View, ThemedView {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(colors.surface(.backgroundTint).opacity(0.35), in: .rect(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(colors.divider, lineWidth: 1))
+        .background(colors.surface(.backgroundTint).opacity(0.35), in: .rect(cornerRadius: CornerRadius.medium))
+        .overlay(RoundedRectangle(cornerRadius: CornerRadius.medium).strokeBorder(colors.divider, lineWidth: 1))
         .plumeID(AccessibilityID.prThread, label: thread.id, value: thread.plumeStateValue)
     }
 

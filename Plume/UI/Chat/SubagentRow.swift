@@ -126,7 +126,7 @@ struct StatusRowColumns {
     var spacing: CGFloat = Spacing.xs
     var leadingWashInset: CGFloat = StatusRowColumns.washInset
     var trailingWashInset: CGFloat = StatusRowColumns.washInset
-    var washCornerRadius: CGFloat = 6
+    var washCornerRadius: CGFloat = CornerRadius.medium
 
     /// How far the hover wash reaches past the badge and the chevron.
     static let washInset: CGFloat = Spacing.xs

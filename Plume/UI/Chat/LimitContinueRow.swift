@@ -29,7 +29,7 @@ struct LimitContinueRow: View, ThemedView {
                         .emphasis(.secondary)
                 }
                 .padding(Spacing.s)
-                .background(colors.surfaceTint, in: .rect(cornerRadius: 10))
+                .background(colors.surfaceTint, in: .rect(cornerRadius: CornerRadius.large))
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)

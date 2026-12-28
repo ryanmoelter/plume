@@ -449,7 +449,7 @@ struct OverlaidControlWash: ViewModifier, ThemedView {
         content
             .padding(Self.inset)
             .contentShape(.rect)
-            .background(isHovering ? colors.surfaceTint : Color.clear, in: .rect(cornerRadius: 4))
+            .background(isHovering ? colors.surfaceTint : Color.clear, in: .rect(cornerRadius: CornerRadius.small))
     }
 }
 

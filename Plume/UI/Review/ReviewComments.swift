@@ -530,8 +530,8 @@ struct ReviewCommentEditor: View, ThemedView {
             }
         }
         .padding(Spacing.xs)
-        .background(colors.attention.opacity(0.08), in: .rect(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(colors.attention.opacity(0.3)))
+        .background(colors.attention.opacity(0.08), in: .rect(cornerRadius: CornerRadius.medium))
+        .overlay(RoundedRectangle(cornerRadius: CornerRadius.medium).stroke(colors.attention.opacity(0.3)))
         .padding(.leading, ReviewDocumentMetrics.gutterWidth)
         .padding(.trailing, Spacing.s)
         .padding(.vertical, Spacing.xxs)
@@ -558,8 +558,8 @@ struct ReviewCommentEditor: View, ThemedView {
                 }
             }
             .padding(Spacing.xxs)
-            .background(colors.background ?? Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 4))
-            .overlay(RoundedRectangle(cornerRadius: 4).stroke(colors.divider))
+            .background(colors.background ?? Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: CornerRadius.small))
+            .overlay(RoundedRectangle(cornerRadius: CornerRadius.small).stroke(colors.divider))
             .plumeID(AccessibilityID.reviewCommentField, label: label, value: text, setValue: { model.setEditingText($0, for: id) })
             HStack(spacing: Spacing.xs) {
                 Text("⌘↩ to save, Esc to cancel")

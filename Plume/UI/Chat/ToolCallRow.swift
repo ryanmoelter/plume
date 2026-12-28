@@ -215,7 +215,7 @@ struct ToolCallRow: View, ThemedView {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: ChatPieceMetrics.maxDisclosedHeight)
-                .background(colors.surfaceTint, in: .rect(cornerRadius: 6))
+                .background(colors.surfaceTint, in: .rect(cornerRadius: CornerRadius.medium))
                 .padding(Spacing.xs)
             }
         }
@@ -244,7 +244,7 @@ struct ToolCallRow: View, ThemedView {
             }
             .frame(maxHeight: ChatPieceMetrics.maxDisclosedHeight)
             .overlay {
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: CornerRadius.medium)
                     .strokeBorder(colors.divider, lineWidth: 1)
             }
         }
@@ -273,12 +273,12 @@ struct ToolCallRow: View, ThemedView {
             .font(typography.body.font)
             .padding(.horizontal, Spacing.s)
             .padding(.vertical, Spacing.xs)
-            .background(isHoveringArtifact ? colors.surfaceTint : .clear, in: .rect(cornerRadius: 6))
+            .background(isHoveringArtifact ? colors.surfaceTint : .clear, in: .rect(cornerRadius: CornerRadius.medium))
             .overlay {
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: CornerRadius.medium)
                     .strokeBorder(colors.divider, lineWidth: 1)
             }
-            .contentShape(.rect(cornerRadius: 6))
+            .contentShape(.rect(cornerRadius: CornerRadius.medium))
         }
         .buttonStyle(.plain)
         .plumeHover { isHoveringArtifact = $0 }

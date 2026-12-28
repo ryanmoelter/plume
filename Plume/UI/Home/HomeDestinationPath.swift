@@ -157,7 +157,7 @@ private struct HomeDestinationSegment<Items: View>: View, ThemedView {
             .padding(.horizontal, Spacing.xxs)
             .padding(.vertical, Spacing.xxxs)
             .background {
-                RoundedRectangle(cornerRadius: 5)
+                RoundedRectangle(cornerRadius: CornerRadius.small)
                     .fill(isHovered ? Color.chatSurface(.backgroundTint, colorScheme: colorScheme) : .clear)
             }
             .contentShape(.rect)

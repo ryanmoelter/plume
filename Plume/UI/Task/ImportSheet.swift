@@ -120,7 +120,7 @@ struct ImportSheet: View {
             .foregroundStyle(.primary)
             .padding(Spacing.s)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
+            .background(Color.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: CornerRadius.medium))
             .plumeID(AccessibilityID.importRunningWarning, value: warning)
     }
 

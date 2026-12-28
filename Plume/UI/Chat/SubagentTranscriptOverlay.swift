@@ -29,7 +29,7 @@ struct SubagentTranscriptOverlay: View, ThemedView {
                     .id(subagent.id)
             }
         }
-        .glassEffect(glass, in: .rect(cornerRadius: 12))
+        .glassEffect(glass, in: .rect(cornerRadius: CornerRadius.overlay))
         .listItemPadding(bleed: true)
         .padding(.vertical, Spacing.xs)
     }

@@ -193,7 +193,7 @@ struct BackgroundTaskOutputOverlay: View, ThemedView {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .glassEffect(glass, in: .rect(cornerRadius: 12))
+        .glassEffect(glass, in: .rect(cornerRadius: CornerRadius.overlay))
         .listItemPadding(bleed: true)
         .padding(.vertical, Spacing.xs)
         .onAppear {

@@ -44,9 +44,9 @@ struct ChatImageView: View, ThemedView {
                 .resizable()
                 .scaledToFit()
                 .frame(maxWidth: .infinity, maxHeight: 320, alignment: .leading)
-                .clipShape(.rect(cornerRadius: 8))
+                .clipShape(.rect(cornerRadius: CornerRadius.medium))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 8)
+                    RoundedRectangle(cornerRadius: CornerRadius.medium)
                         .strokeBorder(colors.divider, lineWidth: 1)
                 }
                 .onTapGesture { Self.open(decoded) }

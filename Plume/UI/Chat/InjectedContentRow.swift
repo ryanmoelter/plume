@@ -67,7 +67,7 @@ struct InjectedContentBody: View, ThemedView {
         }
         .frame(maxHeight: ChatPieceMetrics.maxDisclosedHeight)
         .padding(Spacing.xs)
-        .background(colors.surfaceTint, in: .rect(cornerRadius: 6))
+        .background(colors.surfaceTint, in: .rect(cornerRadius: CornerRadius.medium))
         .padding(.top, Spacing.xxs)
     }
 

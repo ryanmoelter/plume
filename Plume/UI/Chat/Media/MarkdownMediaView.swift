@@ -418,7 +418,7 @@ struct MarkdownMediaView: View, ThemedView {
         return media.alt.isEmpty ? action : "\(media.alt)\n\(action)"
     }
 
-    private var radius: CGFloat { 6 }
+    private var radius: CGFloat { CornerRadius.medium }
 }
 
 private struct RevealLocalMediaMenu: ViewModifier {

@@ -548,7 +548,7 @@ struct SidebarIconPicker: View {
                 .frame(height: Self.cellHeight)
                 .background(
                     isSelected ? AnyShapeStyle(theme.colors.selection.opacity(0.25)) : AnyShapeStyle(.clear),
-                    in: .rect(cornerRadius: 6)
+                    in: .rect(cornerRadius: CornerRadius.medium)
                 )
                 .contentShape(.rect)
         }

@@ -178,8 +178,8 @@ struct PullRequestCardBackground: ViewModifier, ThemedView {
 
     func body(content: Content) -> some View {
         content
-            .background(colors.surface(.backgroundTint).opacity(0.5), in: .rect(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(colors.divider, lineWidth: 1))
+            .background(colors.surface(.backgroundTint).opacity(0.5), in: .rect(cornerRadius: CornerRadius.medium))
+            .overlay(RoundedRectangle(cornerRadius: CornerRadius.medium).strokeBorder(colors.divider, lineWidth: 1))
     }
 }
 

@@ -53,8 +53,8 @@ struct IssueActivityView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(Spacing.s)
-                    .background(.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.1)))
+                    .background(.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: CornerRadius.large))
+                    .overlay(RoundedRectangle(cornerRadius: CornerRadius.large).strokeBorder(.primary.opacity(0.1)))
                     .plumeID("issues-comment", label: comment.author, value: comment.body)
                 }
             }

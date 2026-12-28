@@ -249,8 +249,8 @@ struct PullRequestCommentComposer: View, ThemedView {
                         .allowsHitTesting(false)
                 }
             }
-            .background(colors.surface(.backgroundTint).opacity(0.4), in: .rect(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(colors.divider))
+            .background(colors.surface(.backgroundTint).opacity(0.4), in: .rect(cornerRadius: CornerRadius.medium))
+            .overlay(RoundedRectangle(cornerRadius: CornerRadius.medium).strokeBorder(colors.divider))
             HStack(spacing: Spacing.xs) {
                 if let error {
                     Text(error)

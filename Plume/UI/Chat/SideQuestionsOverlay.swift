@@ -37,7 +37,7 @@ struct SideQuestionsOverlay: View, ThemedView {
                 }
             }
         }
-        .glassEffect(glass, in: .rect(cornerRadius: 12))
+        .glassEffect(glass, in: .rect(cornerRadius: CornerRadius.overlay))
         .listItemPadding(bleed: true)
         .padding(.vertical, Spacing.xs)
     }
@@ -81,7 +81,7 @@ private struct SideQuestionRow: View, ThemedView {
                 footer(copying: exchange.question, label: "Copy prompt", at: exchange.askedAt)
             }
             .padding(Spacing.s)
-            .background(colors.surfaceTint, in: .rect(cornerRadius: 10))
+            .background(colors.surfaceTint, in: .rect(cornerRadius: CornerRadius.large))
             .frame(maxWidth: .infinity, alignment: .trailing)
             answerView
         }

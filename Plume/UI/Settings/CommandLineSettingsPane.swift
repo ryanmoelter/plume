@@ -368,7 +368,7 @@ private struct NerdFontPreview: View {
         .font(Self.font)
         .padding(Spacing.s)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(colors.background, in: RoundedRectangle(cornerRadius: 6))
+        .background(colors.background, in: RoundedRectangle(cornerRadius: CornerRadius.medium))
     }
 
     private func row(

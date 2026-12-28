@@ -937,7 +937,7 @@ final class ReviewImageCell: ReviewDocumentCell {
 
 /// One image over a checkerboard, so transparent pixels and white edges show.
 final class ReviewImageTile: NSView {
-    static let cornerRadius: CGFloat = 6
+    static let cornerRadius: CGFloat = CornerRadius.medium
 
     var image: CGImage? {
         didSet { if image !== oldValue { needsDisplay = true } }

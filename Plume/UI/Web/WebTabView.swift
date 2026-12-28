@@ -235,9 +235,9 @@ private struct WebNavigationBar: View {
             }
             .padding(.horizontal, Spacing.xs)
             .padding(.vertical, Spacing.xxs)
-            .background(.quaternary.opacity(addressFocused ? 0.9 : 0.5), in: .rect(cornerRadius: 6))
+            .background(.quaternary.opacity(addressFocused ? 0.9 : 0.5), in: .rect(cornerRadius: CornerRadius.medium))
             .overlay {
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: CornerRadius.medium)
                     .strokeBorder(.tint.opacity(addressFocused ? 0.6 : 0), lineWidth: 1)
             }
             .animation(.easeOut(duration: 0.15), value: addressFocused)
@@ -595,8 +595,8 @@ private struct WebDialogCard: View {
         }
         .padding(Spacing.base)
         .frame(maxWidth: 340)
-        .background(.regularMaterial, in: .rect(cornerRadius: 12))
-        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.separator) }
+        .background(.regularMaterial, in: .rect(cornerRadius: CornerRadius.overlay))
+        .overlay { RoundedRectangle(cornerRadius: CornerRadius.overlay).strokeBorder(.separator) }
         .shadow(color: .black.opacity(0.2), radius: 16, y: 6)
         .focusable(dialog.kind != .prompt)
         .focused($focus, equals: .card)

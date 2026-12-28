@@ -583,7 +583,7 @@ private struct TabChip: View {
         .foregroundStyle(themeForeground ?? .primary)
         .padding(.horizontal, Spacing.xs)
         .padding(.vertical, Spacing.xxs)
-        .background { TabChipWash(kind: TabChipWashKind(isSelected: isSelected, isShown: isShown), cornerRadius: 6) }
+        .background { TabChipWash(kind: TabChipWashKind(isSelected: isSelected, isShown: isShown), cornerRadius: CornerRadius.medium) }
         .contentShape(.rect)
         // A press on the close button would otherwise switch to the tab it closes.
         .onPress { if !isHoveringClose { select() } }
@@ -915,7 +915,7 @@ private struct TabChildrenToggle: View {
             .foregroundStyle(accent)
             .padding(.horizontal, Spacing.xxs)
             .frame(minWidth: 18, minHeight: 22)
-            .background(accent.opacity(isHovering ? 0.18 : 0), in: .rect(cornerRadius: 5))
+            .background(accent.opacity(isHovering ? 0.18 : 0), in: .rect(cornerRadius: CornerRadius.medium))
             .contentShape(.rect)
         }
         .buttonStyle(.plain)

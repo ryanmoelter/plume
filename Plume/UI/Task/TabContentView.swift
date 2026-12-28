@@ -192,9 +192,9 @@ struct TabContentView: View {
         let split = committedLayout.dividerX ?? (size.width / 2).rounded()
         let x = side == .left ? 0 : split
         let width = side == .left ? split : size.width - split
-        return RoundedRectangle(cornerRadius: 6)
+        return RoundedRectangle(cornerRadius: CornerRadius.medium)
             .strokeBorder(.tint, lineWidth: 2)
-            .background(.tint.opacity(0.15), in: .rect(cornerRadius: 6))
+            .background(.tint.opacity(0.15), in: .rect(cornerRadius: CornerRadius.medium))
             .padding(Spacing.xxs)
             .frame(width: width, height: size.height)
             .offset(x: x)

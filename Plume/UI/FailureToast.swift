@@ -38,7 +38,7 @@ private struct Backing: ViewModifier {
     let isOpaque: Bool
     let colors: Palette
     /// A one-line toast is a capsule at this radius.
-    private let shape = RoundedRectangle(cornerRadius: 13)
+    private let shape = RoundedRectangle(cornerRadius: CornerRadius.large)
 
     func body(content: Content) -> some View {
         if isOpaque {

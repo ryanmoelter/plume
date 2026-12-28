@@ -927,7 +927,7 @@ struct ChatTabView: View, ThemedView {
         }
         .font(.callout)
         .padding(Spacing.s)
-        .background(.regularMaterial, in: .rect(cornerRadius: 10))
+        .background(.regularMaterial, in: .rect(cornerRadius: CornerRadius.large))
         .composerPanelColumn()
     }
 
@@ -1347,9 +1347,9 @@ struct ChatTabView: View, ThemedView {
         }
         .environment(\.chatFontSize, CGFloat(settings.chatFontSize))
         .plumeTheme(bodySize: CGFloat(settings.chatFontSize))
-        .glassEffect(planGlass, in: .rect(cornerRadius: dimensions.panelCornerRadius))
+        .glassEffect(planGlass, in: .rect(cornerRadius: CornerRadius.overlay))
         .listItemPadding(bleed: true)
-        .padding(.vertical, dimensions.panelInset)
+        .padding(.vertical, Spacing.xs)
     }
 
     /// One button for leaving the plan, whose form follows what leaving it
@@ -2235,7 +2235,7 @@ private struct CommandRunChip: View, ThemedView {
             }
         }
         .padding(Spacing.s)
-        .glassEffect(Glass.regular.tint(colors.surfaceTint), in: .rect(cornerRadius: 10))
+        .glassEffect(Glass.regular.tint(colors.surfaceTint), in: .rect(cornerRadius: CornerRadius.large))
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
 

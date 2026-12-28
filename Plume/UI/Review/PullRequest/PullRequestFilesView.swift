@@ -280,7 +280,7 @@ private struct PullRequestInlineThread: View, ThemedView {
         if let thread = reviewing.detail?.thread(id: id) {
             PullRequestThreadView(thread: thread, reviewing: reviewing, compact: true)
                 .overlay {
-                    RoundedRectangle(cornerRadius: 6)
+                    RoundedRectangle(cornerRadius: CornerRadius.medium)
                         .strokeBorder(colors.attention, lineWidth: 2)
                         .opacity(session.highlightedThreadID == id ? 1 : 0)
                         .animation(.easeOut(duration: 0.3), value: session.highlightedThreadID)
@@ -361,8 +361,8 @@ private struct PullRequestReviewForm: View, ThemedView {
                 .frame(width: 360, height: 90)
                 .scrollContentBackground(.hidden)
                 .padding(Spacing.xxs)
-                .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 4))
-                .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color(nsColor: .separatorColor)))
+                .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: CornerRadius.small))
+                .overlay(RoundedRectangle(cornerRadius: CornerRadius.small).stroke(Color(nsColor: .separatorColor)))
                 .overlay(alignment: .topLeading) {
                     if summary.isEmpty {
                         Text("Leave a summary (optional)")
@@ -519,7 +519,7 @@ private struct PullRequestStaleDraftRow: View, ThemedView {
             if let snippet {
                 DiffHunkSnippet(lines: snippet)
                     .padding(.vertical, Spacing.xxxs)
-                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(colors.divider))
+                    .overlay(RoundedRectangle(cornerRadius: CornerRadius.small).stroke(colors.divider))
             } else if let first = comment.quote.first {
                 Text(first.trimmingCharacters(in: .whitespaces))
                     .font(.system(.caption, design: .monospaced))

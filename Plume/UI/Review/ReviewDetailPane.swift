@@ -161,7 +161,7 @@ private struct ReviewDetailPaneContent: View, ThemedView {
             .padding(.trailing, Spacing.xs)
             .padding(.vertical, Spacing.xxxs)
             .contentShape(.rect)
-            .background(isSelected ? colors.selection : .clear, in: .rect(cornerRadius: 4))
+            .background(isSelected ? colors.selection : .clear, in: .rect(cornerRadius: CornerRadius.small))
         }
         .buttonStyle(.plain)
         .padding(.horizontal, Spacing.xxs)

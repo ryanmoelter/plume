@@ -372,7 +372,7 @@ struct DevicePickerView: View {
             Text(title).font(.headline)
             accessory()
             VStack(spacing: 0) { rows() }
-                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: CornerRadius.medium))
         }
     }
 

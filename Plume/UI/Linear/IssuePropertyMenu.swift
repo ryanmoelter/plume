@@ -152,7 +152,7 @@ struct IssuePropertyLabel<Icon: View>: View {
         }
         .frame(minHeight: 24)
         .padding(.horizontal, Spacing.xxs)
-        .background(.primary.opacity(hovering && isEnabled ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 5))
+        .background(.primary.opacity(hovering && isEnabled ? 0.07 : 0), in: RoundedRectangle(cornerRadius: CornerRadius.medium))
         .contentShape(Rectangle())
     }
 }

@@ -29,7 +29,7 @@ struct TurnRecoveryBanner: View, ThemedView {
             .controlSize(.small)
             .padding(.horizontal, Spacing.s)
             .padding(.vertical, Spacing.xs)
-            .glassEffect(Glass.regular.tint(colors.surfaceTint), in: .rect(cornerRadius: 12))
+            .glassEffect(Glass.regular.tint(colors.surfaceTint), in: .rect(cornerRadius: CornerRadius.large))
             .frame(maxWidth: .infinity, alignment: .leading)
             .transition(.opacity)
             .plumeID(

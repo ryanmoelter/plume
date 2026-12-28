@@ -294,7 +294,7 @@ struct SidebarFooter: View, ThemedView {
 
 enum SidebarFooterMetrics {
     static let inset: CGFloat = Spacing.xxs
-    static let washCornerRadius: CGFloat = 4
+    static let washCornerRadius: CGFloat = CornerRadius.medium
 }
 
 private struct SidebarFooterRow: View {

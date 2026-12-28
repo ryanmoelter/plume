@@ -368,7 +368,7 @@ struct ChatMinimap: View, ThemedView {
         .animation(.easeOut(duration: values.crossfadeDuration), value: previewRowID)
         .padding(.horizontal, Spacing.xs)
         .padding(.vertical, Spacing.xxs)
-        .glassEffect(previewGlass, in: .rect(cornerRadius: 8))
+        .glassEffect(previewGlass, in: .rect(cornerRadius: CornerRadius.medium))
         // A fixed width rather than a cap, so the overlay's rail-wide
         // proposal cannot squeeze it. The glass hugs the text inside it, so
         // a short prompt still gets a short pane.

@@ -34,9 +34,9 @@ struct ChatNoticeRow: View, ThemedView {
         }
         .padding(.horizontal, Spacing.s)
         .padding(.vertical, Spacing.xs)
-        .background(tintFill, in: .rect(cornerRadius: 8))
+        .background(tintFill, in: .rect(cornerRadius: CornerRadius.medium))
         .overlay {
-            RoundedRectangle(cornerRadius: 8)
+            RoundedRectangle(cornerRadius: CornerRadius.medium)
                 .strokeBorder(tintBorder, lineWidth: 1)
         }
         .listItemPadding(vertical: false)

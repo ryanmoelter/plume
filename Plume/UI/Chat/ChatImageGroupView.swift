@@ -105,7 +105,7 @@ private struct ChatImageGroupTiles: View, ThemedView {
             Text("+\(count)")
                 .font(typography.caption.font)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(colors.surfaceTint, in: .rect(cornerRadius: ChatImageTile.thumbnailRadius))
+                .background(colors.surfaceTint, in: .rect(cornerRadius: ChatImageTile.cornerRadius))
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -119,8 +119,7 @@ private struct ChatImageGroupTiles: View, ThemedView {
 /// One image filling whatever frame it is given, cropped where the shapes
 /// differ.
 private struct ChatImageTile: View, ThemedView {
-    static let thumbnailRadius: CGFloat = 6
-    private static let openRadius: CGFloat = 8
+    static let cornerRadius: CGFloat = CornerRadius.medium
 
     @Environment(\.theme) var theme
 
@@ -132,7 +131,7 @@ private struct ChatImageTile: View, ThemedView {
     let openWidth: CGFloat
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Self.thumbnailRadius + (Self.openRadius - Self.thumbnailRadius) * openness)
+        let shape = RoundedRectangle(cornerRadius: Self.cornerRadius)
         if let image {
             Button { ChatImageView.open(image) } label: {
                 Color.clear

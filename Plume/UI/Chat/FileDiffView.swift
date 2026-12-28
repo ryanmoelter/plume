@@ -25,7 +25,7 @@ struct FileDiffView: View, ThemedView {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(maxHeight: 320)
-            .background(colors.surfaceTint, in: .rect(cornerRadius: 6))
+            .background(colors.surfaceTint, in: .rect(cornerRadius: CornerRadius.medium))
         }
     }
 

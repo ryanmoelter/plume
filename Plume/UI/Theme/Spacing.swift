@@ -18,8 +18,9 @@ import Foundation
 /// - `l`: the inside of a sheet or page.
 /// - `xl` and up: the parts of a page, and its top and bottom margins.
 ///
-/// Hairlines, icon and control sizes, corner radii, and offsets measured from
-/// text or AppKit aren't spacing, and keep their own numbers.
+/// Hairlines, icon and control sizes, and offsets measured from text or AppKit
+/// aren't spacing, and keep their own numbers. Corner radii come from
+/// `CornerRadius`.
 nonisolated enum Spacing {
     static let xxxs = scale.xxxs
     static let xxs = scale.xxs

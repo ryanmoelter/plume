@@ -178,7 +178,7 @@ struct ProjectsSettingsPane: View {
         .padding(.horizontal, Self.rowPadding)
         .padding(.vertical, Spacing.rowEdge)
         .background(
-            RoundedRectangle(cornerRadius: 6)
+            RoundedRectangle(cornerRadius: CornerRadius.medium)
                 .fill(isSelected ? Self.accent.opacity(0.15) : .clear)
         )
         .contentShape(Rectangle())

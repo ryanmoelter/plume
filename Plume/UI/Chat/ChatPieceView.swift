@@ -317,7 +317,7 @@ struct ChatPieceView: View, ThemedView {
     }
 
     private var washPadding: CGFloat { piece.wash == .none ? 0 : Spacing.s }
-    private var washRadius: CGFloat { 10 }
+    private var washRadius: CGFloat { CornerRadius.large }
 }
 
 /// Where a piece's height comes from: its own ease, or the container's.

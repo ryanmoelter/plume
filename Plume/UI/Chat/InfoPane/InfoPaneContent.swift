@@ -70,7 +70,7 @@ struct InfoPaneContent: View, ThemedView {
         .environment(\.infoPaneRowWash, .paneWidth)
         .overlay {
             if isFolderDropTargeted {
-                RoundedRectangle(cornerRadius: 8)
+                RoundedRectangle(cornerRadius: CornerRadius.medium)
                     .strokeBorder(colors.selection, lineWidth: 2)
                     .padding(-Spacing.xs)
             }
@@ -882,7 +882,7 @@ struct InfoPaneRowWash {
     var verticalInset = InfoPaneLayout.rowVerticalPadding
     var cornerRadius: CGFloat
 
-    static let rounded = InfoPaneRowWash(inset: SubagentRow.Columns.washInset, cornerRadius: 6)
+    static let rounded = InfoPaneRowWash(inset: SubagentRow.Columns.washInset, cornerRadius: CornerRadius.medium)
     /// Spans the pane edge to edge, across the brackets in its padding, which
     /// draw over the wash. The pane's own corners round it, so it has none.
     static let paneWidth = InfoPaneRowWash(inset: InfoPaneLayout.panePadding, cornerRadius: 0)

@@ -71,9 +71,9 @@ private struct SentFileImage: View, ThemedView {
                 Image(nsImage: image)
                     .resizable()
                     .scaledToFit()
-                    .clipShape(.rect(cornerRadius: 8))
+                    .clipShape(.rect(cornerRadius: CornerRadius.medium))
                     .overlay {
-                        RoundedRectangle(cornerRadius: 8)
+                        RoundedRectangle(cornerRadius: CornerRadius.medium)
                             .strokeBorder(colors.divider, lineWidth: 1)
                     }
                     .contentShape(.rect)
@@ -91,7 +91,7 @@ private struct SentFileImage: View, ThemedView {
             case .unreadable?:
                 SentFileCard(file: file)
             case nil:
-                RoundedRectangle(cornerRadius: 8)
+                RoundedRectangle(cornerRadius: CornerRadius.medium)
                     .fill(colors.surfaceTint)
                     .frame(maxWidth: .infinity)
                     .frame(height: min(maxHeight, 120))
@@ -171,9 +171,9 @@ private struct SentFileCard: View, ThemedView {
         .padding(.horizontal, Spacing.s)
         .padding(.vertical, Spacing.xs)
         .frame(maxWidth: 420, alignment: .leading)
-        .background(isHovering && !isMissing ? colors.surfaceTint : .clear, in: .rect(cornerRadius: 6))
+        .background(isHovering && !isMissing ? colors.surfaceTint : .clear, in: .rect(cornerRadius: CornerRadius.medium))
         .overlay {
-            RoundedRectangle(cornerRadius: 6)
+            RoundedRectangle(cornerRadius: CornerRadius.medium)
                 .strokeBorder(colors.divider, lineWidth: 1)
         }
         .plumeHover { isHovering = $0 }

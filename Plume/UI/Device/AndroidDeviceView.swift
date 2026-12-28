@@ -419,7 +419,7 @@ struct AndroidDeviceView: View, ThemedView {
         }
         .frame(maxWidth: 420, alignment: .leading)
         .padding(Spacing.l)
-        .glassEffect(statusGlass, in: .rect(cornerRadius: 10))
+        .glassEffect(statusGlass, in: .rect(cornerRadius: CornerRadius.large))
         .padding(.horizontal, Spacing.l)
     }
 

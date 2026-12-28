@@ -543,7 +543,7 @@ private struct QueuedMessageChip: View, ThemedView {
         }
         .padding(Spacing.s)
         .mask { ChipTextFade() }
-        .glassEffect(Glass.regular.tint(colors.surfaceTint), in: .rect(cornerRadius: 10))
+        .glassEffect(Glass.regular.tint(colors.surfaceTint), in: .rect(cornerRadius: CornerRadius.large))
         .plumeID(
             item.control.id, label: item.control.label, value: item.control.value,
             invoke: canToggle ? { toggle() } : nil

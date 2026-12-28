@@ -275,6 +275,8 @@ struct MarkdownOpenPalette: View {
     }
 
     private static let width: CGFloat = 600
+    private static let listInset = Spacing.xs
+    fileprivate static let rowCornerRadius = ComposerPanelMetrics.concentricRadius(outer: CornerRadius.panel, inset: listInset)
 
     var body: some View {
         VStack(spacing: 0) {
@@ -295,7 +297,7 @@ struct MarkdownOpenPalette: View {
             }
         }
         .frame(maxWidth: Self.width)
-        .glassEffect(.regular, in: .rect(cornerRadius: 18))
+        .glassEffect(.regular, in: .rect(cornerRadius: CornerRadius.panel))
         .shadow(color: .black.opacity(0.18), radius: 24, y: 10)
         .background(MarkdownOpenPaletteMonitor.Anchor(monitor: monitor))
         .plumeID(AccessibilityID.markdownOpenPalette, label: model.scope?.root, value: model.isSearching ? "searching" : "ready")
@@ -382,7 +384,7 @@ struct MarkdownOpenPalette: View {
                         .id(row.id)
                     }
                 }
-                .padding(Spacing.xxs)
+                .padding(Self.listInset)
             }
             .scrollBounceBehavior(.basedOnSize)
             .frame(maxHeight: 340)
@@ -461,10 +463,9 @@ private struct MarkdownOpenRowView: View {
     var body: some View {
         content
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, Spacing.s)
-            .padding(.vertical, Spacing.xs)
+            .padding(Spacing.xs)
             .background(
-                RoundedRectangle(cornerRadius: 8)
+                RoundedRectangle(cornerRadius: MarkdownOpenPalette.rowCornerRadius)
                     .fill(isSelected ? AnyShapeStyle(.tint.opacity(0.2)) : AnyShapeStyle(.clear))
             )
             .contentShape(.rect)

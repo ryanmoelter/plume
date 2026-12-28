@@ -16,7 +16,7 @@ enum SidebarMetrics {
     /// Below the pinned rows, so the last one's content sits as far from the
     /// bar's edge as it does from the row above it.
     static let pinnedBarBottomPadding: CGFloat = rowVerticalPadding
-    static let selectionCornerRadius: CGFloat = 10
+    static let selectionCornerRadius: CGFloat = CornerRadius.medium
     /// From the selection fill's edge to a task's color bar.
     static let tintBarInset: CGFloat = 3
     static let tintBarWidth: CGFloat = 3

@@ -35,9 +35,9 @@ struct ComposerAttachmentStrip: View, ThemedView {
                 }
             }
             .frame(width: Self.thumbnailSize, height: Self.thumbnailSize)
-            .clipShape(.rect(cornerRadius: 6))
+            .clipShape(.rect(cornerRadius: CornerRadius.medium))
             .overlay {
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: CornerRadius.medium)
                     .strokeBorder(colors.divider, lineWidth: 1)
             }
 

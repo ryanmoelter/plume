@@ -42,7 +42,7 @@ struct ThemePaletteView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             Color(hex: definition.background) ?? .clear,
-            in: .rect(cornerRadius: 8)
+            in: .rect(cornerRadius: CornerRadius.medium)
         )
     }
 

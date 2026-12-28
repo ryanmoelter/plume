@@ -274,7 +274,7 @@ private struct ReviewFileList: View, ThemedView {
             .padding(.vertical, Spacing.rowEdge)
             .contentShape(.rect)
             // The unemphasized selection keeps the colored counts readable.
-            .background(isSelected ? Color(nsColor: .unemphasizedSelectedContentBackgroundColor) : .clear, in: .rect(cornerRadius: 5))
+            .background(isSelected ? Color(nsColor: .unemphasizedSelectedContentBackgroundColor) : .clear, in: .rect(cornerRadius: CornerRadius.medium))
         }
         .buttonStyle(.plain)
         .padding(.horizontal, Spacing.xxs)
@@ -325,7 +325,7 @@ struct ReviewChangeBadge: View, ThemedView {
             .font(.system(size: 9, weight: .bold, design: .monospaced))
             .foregroundStyle(Self.color(for: kind, in: colors))
             .frame(width: 14, height: 14)
-            .background(Self.color(for: kind, in: colors).opacity(0.15), in: .rect(cornerRadius: 3))
+            .background(Self.color(for: kind, in: colors).opacity(0.15), in: .rect(cornerRadius: CornerRadius.small))
     }
 
     static func color(for kind: DiffChangeKind, in colors: Palette) -> Color {

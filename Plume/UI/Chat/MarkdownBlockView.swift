@@ -263,7 +263,7 @@ struct MarkdownBlockView: View, ThemedView {
         colors.surface(.disabled)
     }
 
-    private var tableCornerRadius: CGFloat { 6 }
+    private var tableCornerRadius: CGFloat { CornerRadius.medium }
 }
 
 /// One run of inline markdown.
@@ -596,7 +596,7 @@ struct CodeSegmentView: View, ThemedView {
     }
 
     private var padding: CGFloat { Spacing.s }
-    private var radius: CGFloat { 6 }
+    private var radius: CGFloat { CornerRadius.medium }
     private var outlineWidth: CGFloat { 3 }
 }
 
