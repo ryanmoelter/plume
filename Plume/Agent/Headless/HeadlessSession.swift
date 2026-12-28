@@ -2589,14 +2589,14 @@ final class HeadlessSession: AgentSession, SideQuestionSession, StartApprovalAsk
     /// transcript carries an `ai-title` of its own, or `TitleStore` already
     /// ranks this tab's title as `.transcript` or `.reply`.
     private var hasGeneratedTitle: Bool {
-        if let path = TranscriptStore.shared.watchedPath(forTab: tabID),
-           SessionJSONLReader.latestAITitle(atPath: path) != nil {
-            return true
-        }
         switch TitleStore.shared.source(forTab: tabID) {
         case .transcript, .reply, .custom: return true
-        case .fallback, nil: return false
+        case .fallback, nil: break
         }
+        // Reads the whole transcript on the main actor, so only for a tab
+        // with no title yet, whose transcript is short.
+        guard let path = TranscriptStore.shared.watchedPath(forTab: tabID) else { return false }
+        return SessionJSONLReader.latestAITitle(atPath: path) != nil
     }
 
     /// What a plan calls itself, for titling from the plan rather than the
