@@ -30,7 +30,7 @@ struct UnreadPersistence {
         unread.onMarkChanged = { tabID, isUnread in
             guard let tab = tab(tabID), tab.kind == .terminal, tab.terminalUnread != isUnread else { return }
             tab.terminalUnread = isUnread
-            try? tab.modelContext?.save()
+            tab.modelContext?.saveOrLog("a terminal's unread mark")
         }
         transcripts.onLatestMessageChanged = { [unread] tabID, messageID in
             guard let tab = tab(tabID), Self.persists(tab), tab.provider == .claudeCode else { return }

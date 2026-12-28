@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 
 /// How one connected workspace is doing, as Settings shows it.
 nonisolated enum LinearAccountStatus: Sendable, Equatable {
@@ -53,9 +54,12 @@ final class LinearAccounts {
         self.defaults = defaults
         self.secrets = secrets
         self.clientFactory = clientFactory
-        if let data = defaults.data(forKey: Self.defaultsKey),
-           let stored = try? JSONDecoder().decode([LinearAccount].self, from: data) {
-            accounts = stored
+        if let data = defaults.data(forKey: Self.defaultsKey) {
+            do {
+                accounts = try JSONDecoder().decode([LinearAccount].self, from: data)
+            } catch {
+                Log.app.error("Could not read the stored Linear accounts: \(error.logSummary, privacy: .public)")
+            }
         }
     }
 
@@ -78,10 +82,17 @@ final class LinearAccounts {
         return account
     }
 
-    func remove(orgID: String) {
+    /// Keeps the account when its key can't be deleted, so the user can try
+    /// again rather than leave a key behind unseen.
+    func remove(orgID: String) throws {
         guard accounts.contains(where: { $0.orgID == orgID }) else { return }
+        do {
+            try secrets.delete(account: orgID)
+        } catch {
+            Log.app.error("Could not delete a Linear API key: \(error.localizedDescription, privacy: .public)")
+            throw error
+        }
         accounts.removeAll { $0.orgID == orgID }
-        try? secrets.delete(account: orgID)
         persist()
         onChange?(.removed(orgID: orgID))
     }

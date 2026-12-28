@@ -1151,8 +1151,8 @@ enum TaskStore {
     ///
     /// `finish` runs after every worktree is removed (or when there are none),
     /// and is where the caller actually deletes or archives the task. Each
-    /// worktree removed leaves `ownedWorktrees`, so an archived task never
-    /// offers it again.
+    /// worktree removed leaves `ownedWorktrees`, even when git keeps its
+    /// branch, so the task never offers it again.
     ///
     /// Returns the removal, or nil when there was nothing to remove.
     @discardableResult
@@ -1161,7 +1161,7 @@ enum TaskStore {
         of task: WorkTask,
         deleteBranch: Bool,
         in context: ModelContext,
-        onError: @escaping (String) -> Void,
+        onError: @escaping (any Error) -> Void,
         finish: @escaping () -> Void
     ) -> Task<Void, Never>? {
         guard !worktrees.isEmpty else {
@@ -1171,6 +1171,7 @@ enum TaskStore {
         forgetTabs(of: task)
         return Task {
             for worktree in worktrees {
+                let removed = OwnedWorktree(path: worktree.path, repoPath: worktree.repository, branch: nil)
                 do {
                     try await GitService.shared.removeWorktree(
                         repository: worktree.repository,
@@ -1182,10 +1183,12 @@ enum TaskStore {
                     // The task stays, so its tabs keep the marks the teardown
                     // above cleared from memory.
                     UnreadPersistence().restoreTerminalMarks(task.tabs)
-                    onError(error.localizedDescription)
+                    if error is WorkspaceProvisioner.BranchDeletionError {
+                        task.ownedWorktrees.removeAll { removed.contains($0.path) }
+                    }
+                    onError(error)
                     return
                 }
-                let removed = OwnedWorktree(path: worktree.path, repoPath: worktree.repository, branch: nil)
                 task.ownedWorktrees.removeAll { removed.contains($0.path) }
             }
             finish()

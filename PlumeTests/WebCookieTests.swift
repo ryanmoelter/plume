@@ -126,21 +126,11 @@ struct FirefoxCookiesTests {
         #expect(secrets.read(account: "test") == nil)
     }
 
-    /// A Keychain that refuses everything while `isLocked`.
-    private final class LockableStore: SecretStore {
-        let isLocked = Mutex(false)
-        let inner = InMemorySecretStore()
-        func load(account: String) throws -> String? { try check(); return try inner.load(account: account) }
-        func write(_ secret: String, account: String) throws { try check(); try inner.write(secret, account: account) }
-        func delete(account: String) throws { try check(); try inner.delete(account: account) }
-        private func check() throws { if isLocked.withLock({ $0 }) { throw KeychainError(status: errSecInteractionNotAllowed) } }
-    }
-
     @MainActor
     @Test func aRefusedClearSaysSoAndTheNextOneDeletes() async throws {
         defer { clean() }
         try profile("a", [Row()])
-        let secrets = LockableStore()
+        let secrets = LockableSecretStore()
         let jar = WebCookieJar(secrets: secrets, account: "test")
         try await jar.importFromFirefox(folder: folder)
 
@@ -157,7 +147,7 @@ struct FirefoxCookiesTests {
     @MainActor
     @Test func aFailedReadNeverReplacesTheSavedCookies() async throws {
         defer { clean() }
-        let secrets = LockableStore()
+        let secrets = LockableSecretStore()
         let saved = [("site", "example.com"), ("sessionKeyV3", ".claude.ai")].map {
             WebCookie(
                 name: $0.0, value: "saved", domain: $0.1, path: "/", expires: .distantFuture, isSecure: true, isHTTPOnly: true

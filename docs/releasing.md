@@ -88,7 +88,7 @@ Releasing from a session hosted *inside* Plume is the case to watch, though it s
 
 **Stop after running the script and wait for the user.** The script ends the agent driving it along with every other one, so an agent that carries straight on is talking from a session the relaunched app no longer hosts — and before that was fixed, one that kept running would fork its own transcript. Run the script, say it has been run, and wait to be messaged before doing anything else. The install returns no output either way, because the process that started it is gone by the time the copy finishes.
 
-**The conversation comes back**, in the new app: it relaunches Plume, which restores the session with its context intact. Once the user messages, read `/tmp/plume-install.log` — that log is the whole record of what the install did.
+**The conversation comes back**, in the new app: it relaunches Plume, which restores the session with its context intact. Once the user messages, read `/tmp/plume-install.log` — that log is the whole record of what the install did. Its last line starts with `FAILED:` if the installed bundle didn't pass the final checks. If the signature doesn't verify, Plume stays closed and a notification says so.
 
 Do the tag and push *before* the install. The resume is reliable, but the install is the one step that replaces the app underneath the session, so land anything you would hate to redo first.
 

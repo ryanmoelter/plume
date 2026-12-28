@@ -35,7 +35,7 @@ struct MainWindow: View {
     @State private var tabPendingStartFresh: TaskTab?
     @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
     @State private var pendingWorktreeRemoval: WorktreeRemovalPrompt.PendingRemoval?
-    @State private var worktreeRemovalError: String?
+    @State private var worktreeRemovalError: WorktreeRemovalPrompt.Failure?
     @State private var pendingLiveAgentRemoval: PendingLiveAgentRemoval?
     /// Read only by the column-width modifiers, so a resize re-runs them
     /// rather than this whole view.
@@ -550,8 +550,8 @@ struct MainWindow: View {
             of: task,
             deleteBranch: deleteBranch,
             in: context,
-            onError: { message in
-                worktreeRemovalError = message
+            onError: { error in
+                worktreeRemovalError = .init(error, verb: verb)
                 pendingWorktreeRemoval = nil
             },
             finish: {

@@ -139,7 +139,7 @@ final class ChangeDirectoryCommand {
             self.pending = nil
             follow(pending.tab, to: cwd)
             pending.tab.recordMove(to: cwd, sessionID: sessionID ?? pending.tab.agentSessionID)
-            try? pending.tab.modelContext?.save()
+            pending.tab.modelContext?.saveOrLog("a tab's move")
         case .needsTrust(let directory, let trustRoot):
             trustTarget = trustRoot
             prompt = .needsTrust(directory: directory, isTrusting: false, failure: nil)
@@ -189,7 +189,7 @@ final class ChangeDirectoryCommand {
                   tab.modelContext != nil, !tab.isDeleted,
                   TabDirectoryStore.shared.directory(for: tab) == path else { return }
             tab.adopt(checkout)
-            try? tab.modelContext?.save()
+            tab.modelContext?.saveOrLog("a moved tab's checkout")
         }
     }
 

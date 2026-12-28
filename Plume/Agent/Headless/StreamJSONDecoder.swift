@@ -11,6 +11,17 @@ nonisolated enum StreamJSONDecoder {
         return decode(root: root)
     }
 
+    /// Why `decode(line:)` returned nil, for the log. Never any of the line's
+    /// text, which can hold a message or a secret.
+    static func undecodableSummary(of line: String) -> String {
+        let kind = if (try? JSONDecoder().decode(JSONValue.self, from: Data(line.utf8))) == nil {
+            "not JSON"
+        } else {
+            "JSON missing a required field"
+        }
+        return "\(kind), \(line.utf8.count) bytes"
+    }
+
     static func decode(root: [String: JSONValue]) -> StreamJSONMessage? {
         guard let type = root["type"]?.stringValue else { return nil }
         switch type {

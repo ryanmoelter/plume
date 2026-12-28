@@ -496,6 +496,102 @@ struct ConversationSearchIndexerTests {
         #expect(await index.search("haystack", tabs: tabs).isEmpty)
     }
 
+    private func execute(_ sql: String, on url: URL) {
+        var handle: OpaquePointer?
+        #expect(sqlite3_open(url.path, &handle) == SQLITE_OK)
+        #expect(sqlite3_exec(handle, sql, nil, nil, nil) == SQLITE_OK)
+        sqlite3_close(handle)
+    }
+
+    @Test func aFailedStoreIsNotCountedAndIsTriedAgain() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "index.sqlite")
+        let index = ConversationSearchIndex(url: url)
+        let path = directory.appending(path: "session.jsonl").path
+        try write(userLine("needle"), to: path)
+        let tab = tab(path: path)
+        #expect(await index.indexedTabIDs().isEmpty)
+        execute("CREATE TRIGGER refuse BEFORE INSERT ON files BEGIN SELECT RAISE(ABORT, 'refused'); END", on: url)
+
+        let failed = await ConversationSearchIndexer.refresh([tab], in: index)
+        #expect(failed.checked == 1)
+        #expect(failed.indexed == 0)
+        #expect(failed.messages == 0)
+
+        execute("DROP TRIGGER refuse", on: url)
+        #expect(await ConversationSearchIndexer.refresh([tab], in: index).indexed == 1)
+        #expect(await index.search("needle", tabs: [tab]).live.count == 1)
+    }
+
+    enum Damage: CaseIterable {
+        /// Reads past the end of the log are `SQLITE_IOERR_SHORT_READ`.
+        case truncatedLog
+        case overwrittenFiles
+    }
+
+    @Test(arguments: Damage.allCases)
+    func anIndexDamagedWhileOpenComesBackWithoutARelaunch(_ damage: Damage) async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "index.sqlite")
+        let index = ConversationSearchIndex(url: url)
+        let paths = ["a", "b"].map { directory.appending(path: "\($0).jsonl").path }
+        for path in paths { try write(userLine("needle"), to: path) }
+        let tabs = paths.map { tab(path: $0) }
+        _ = await ConversationSearchIndexer.refresh(tabs, in: index)
+        #expect(await index.search("needle", tabs: tabs).live.count == 2)
+
+        // Another connection's write makes the open one drop its cached pages.
+        execute("UPDATE files SET mtime = mtime + 1", on: url)
+        switch damage {
+        case .truncatedLog:
+            #expect(truncate(url.path + "-wal", 0) == 0)
+        case .overwrittenFiles:
+            for suffix in ["", "-wal"] {
+                let handle = try FileHandle(forWritingTo: URL(filePath: url.path + suffix))
+                let size = try handle.seekToEnd()
+                try handle.seek(toOffset: 0)
+                try handle.write(contentsOf: Data(repeating: 0x5A, count: Int(size)))
+                try handle.close()
+            }
+        }
+
+        // The first refresh can meet the damage, and the next refills the index.
+        for _ in 0..<2 { _ = await ConversationSearchIndexer.refresh(tabs, in: index) }
+
+        #expect(await index.indexedTabIDs() == Set(tabs.map(\.tabID)))
+        #expect(await index.search("needle", tabs: tabs).live.count == 2)
+    }
+
+    @MainActor @Test(.hangGuard) func aDamagedIndexRefillsItself() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "index.sqlite")
+        let index = ConversationSearchIndex(url: url)
+        let path = directory.appending(path: "a.jsonl").path
+        try write(userLine("needle"), to: path)
+        let tab = tab(path: path)
+        let service = ConversationSearchService(index: index, launchRefreshDelay: .zero, repairInterval: .seconds(1))
+        service.install { [tab] }
+        await service.refreshJob?.value
+        #expect(await index.search("needle", tabs: [tab]).live.count == 1)
+
+        // The second time falls inside the interval, so its repair waits.
+        for _ in 0..<2 {
+            execute("UPDATE files SET mtime = mtime + 1", on: url)
+            for suffix in ["", "-wal"] {
+                let handle = try FileHandle(forWritingTo: URL(filePath: url.path + suffix))
+                let size = try handle.seekToEnd()
+                try handle.seek(toOffset: 0)
+                try handle.write(contentsOf: Data(repeating: 0x5A, count: Int(size)))
+                try handle.close()
+            }
+            #expect(await index.indexedTabIDs().isEmpty)
+
+            while await index.indexedTabIDs() != [tab.tabID] { try await Task.sleep(for: .milliseconds(20)) }
+            await service.refreshJob?.value
+            #expect(await index.search("needle", tabs: [tab]).live.count == 1)
+        }
+    }
+
     @Test func dropsTabsThatAreGoneAndTabsWhoseTranscriptIsGone() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let index = ConversationSearchIndex(url: directory.appending(path: "index.sqlite"))
@@ -601,6 +697,23 @@ struct ConversationSearchModelTests {
         model.setQuery("needles")
         model.open(row)
         #expect(opened == ["needle"])
+    }
+
+    @Test func aRepairThatFindsNothingToIndexStillRunsTheSearchAgain() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let tabs = Tabs()
+        let service = try await indexedService(tabs: tabs)
+        let model = ConversationSearchModel(service: service)
+        model.install { _, _, _ in }
+        let indexed = tabs.open
+        tabs.open = []
+        try await search("needle", in: model)
+        #expect(model.results?.isEmpty == true)
+
+        tabs.open = indexed
+        service.indexWasDamaged()
+        await waitForObservedCondition { model.results?.isEmpty == false }
+        #expect(model.results?.isEmpty == false)
     }
 
     @Test func windowsKeepTheirOwnQueryFocusAndNavigation() async throws {

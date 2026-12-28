@@ -1802,7 +1802,7 @@ struct ChatTabView: View, ThemedView {
         newTab.isEffortUserChosen = tab.isEffortUserChosen
         newTab.additionalDirectories = tab.additionalDirectories
         newTab.integrationsData = tab.integrationsData
-        try? modelContext.save()
+        modelContext.saveOrLog("a forked tab")
         return newTab
     }
 

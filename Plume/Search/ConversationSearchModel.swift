@@ -33,6 +33,12 @@ final class ConversationSearchService {
     @ObservationIgnored private var watchesCodex = false
     @ObservationIgnored private var watchesAntigravity = false
     @ObservationIgnored private var isInstalled = false
+    @ObservationIgnored private var lastRepair: ContinuousClock.Instant?
+    /// A search that met the damage shows no messages, even if the rows
+    /// survived and the refresh finds nothing to do.
+    @ObservationIgnored private var searchesNeedRepair = false
+    @ObservationIgnored private var repairJob: Task<Void, Never>?
+    @ObservationIgnored private let repairInterval: Duration
     @ObservationIgnored private let codexStore: CodexItemStore
     @ObservationIgnored private let antigravityStore: AntigravityItemStore
     @ObservationIgnored private let codexHistory: @Sendable (UUID, String) async -> CodexHistoryCache.Snapshot?
@@ -53,8 +59,10 @@ final class ConversationSearchService {
         antigravityHistory: @escaping @Sendable (UUID, String) async -> AntigravityHistoryCache.Snapshot? = AntigravityRootHistory.read,
         launchRefreshDelay: Duration = ConversationSearchService.launchRefreshDelay,
         liveChangeDebounce: Duration = .milliseconds(300),
-        liveRefreshDelay: Duration = .seconds(1)
+        liveRefreshDelay: Duration = .seconds(1),
+        repairInterval: Duration = .seconds(30)
     ) {
+        self.repairInterval = repairInterval
         self.index = index
         self.codexStore = codexStore
         self.antigravityStore = antigravityStore
@@ -72,6 +80,26 @@ final class ConversationSearchService {
         isInstalled = true
         snapshot = tabs
         scheduleRefresh(after: launchRefreshDelay)
+        Task { [index] in
+            await index.setOnDamage { [weak self] in
+                Task { @MainActor in self?.indexWasDamaged() }
+            }
+        }
+    }
+
+    /// Refills the index. A disk that keeps failing gets one try per
+    /// interval, so it can't keep a refresh running forever.
+    func indexWasDamaged() {
+        guard repairJob == nil else { return }
+        let next = lastRepair.map { $0 + repairInterval }
+        repairJob = Task { [weak self] in
+            if let next { try? await Task.sleep(until: next) }
+            guard let self else { return }
+            repairJob = nil
+            lastRepair = .now
+            searchesNeedRepair = true
+            scheduleRefresh(after: Self.focusRefreshDelay)
+        }
     }
 
     func register(_ model: ConversationSearchModel) {
@@ -173,7 +201,10 @@ final class ConversationSearchService {
             let full = fullRefreshRequested
             changedLiveTabs.removeAll()
             fullRefreshRequested = false
+            let repairsSearches = searchesNeedRepair
+            searchesNeedRepair = false
             await refresh(only: full ? nil : changed)
+            if repairsSearches { searchesAreStale() }
             refreshJob = nil
             if fullRefreshRequested || !changedLiveTabs.isEmpty {
                 startRefresh(after: Self.focusRefreshDelay)

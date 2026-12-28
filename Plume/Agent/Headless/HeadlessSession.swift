@@ -96,6 +96,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// no way to add or remove one mid-session, so a changed list takes a
     /// restart.
     private(set) var launchAdditionalDirectories: [String] = []
+    /// Handed the selection the picker returned to after the CLI refused one.
+    @ObservationIgnored var onModelReverted: ((ModelRequests.Selection) -> Void)?
     /// Handed the folders `init` reports beyond the launch list, which the
     /// tab adopts as its own. The process already reaches them, so they join
     /// `launchAdditionalDirectories` too and need no restart.
@@ -295,7 +297,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// Set optimistically when the host asks for a change, then corrected
     /// from whatever the stream reports — `init` for `model`/`permissionMode`,
     /// which round-trip through a real control request, and a refused
-    /// `set_permission_mode` reply for `permissionMode`. No control request
+    /// `set_model` or `set_permission_mode` reply. No control request
     /// sets effort (`docs/headless-protocol.md`), so `effort` is never
     /// corrected; it only ever reflects what this host sent.
     private(set) var permissionMode: PermissionMode?
@@ -371,6 +373,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     private var processGeneration = 0
     private var pendingControlRequests: [String: PendingControlRequest] = [:]
     private var permissionModeRequests = PermissionModeRequests()
+    private var modelRequests = ModelRequests()
     private var nextRequestNumber = 0
 
     /// Decides when to ask the CLI to name this conversation.
@@ -590,6 +593,9 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         if let model { self.model = model }
         requestedModelID = model?.id
         followsDefaultModel = false
+        modelRequests.confirm(ModelRequests.Selection(
+            model: self.model, requestedID: model?.id, isUserChosen: model != nil && isModelExplicitlyChosen
+        ))
         if let launchEffort { effort = launchEffort }
         let arguments = HeadlessCommand.arguments(
             resumeSessionID: resumeSessionID,
@@ -608,7 +614,10 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         let handler = AgentProcess(
             label: "claude",
             onLine: { [weak self] line in
-                guard let message = StreamJSONDecoder.decode(line: line) else { return }
+                guard let message = StreamJSONDecoder.decode(line: line) else {
+                    Log.agent.error("Undecodable claude line: \(StreamJSONDecoder.undecodableSummary(of: line), privacy: .public)")
+                    return
+                }
                 Task { @MainActor in self?.handle(message) }
             },
             onExit: { [weak self] status, errorLine in
@@ -643,10 +652,14 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     private func sendInitialize() {
         let requestID = nextRequestID()
         pendingControlRequests[requestID] = .initialize
-        send(StreamJSONEncoder.initialize(
+        guard send(StreamJSONEncoder.initialize(
             requestID: requestID,
             sdkMcpServers: mcpServer.map { [$0.name] } ?? []
-        ))
+        )) else {
+            pendingControlRequests[requestID] = nil
+            Log.agent.error("Could not send initialize for tab \(self.tabID, privacy: .public)")
+            return
+        }
     }
 
     /// The running agent's pid, or nil when this session has none.
@@ -703,7 +716,10 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         clearPendingRestart()
         if markingExited && !carriesTurnRecovery { turnRecovery.clear() } else { turnRecovery.suspend() }
         mcpServer?.cancelAllCalls()
-        if detachingIntent { onRemoteControlIntentChanged = nil }
+        if detachingIntent {
+            onRemoteControlIntentChanged = nil
+            onModelReverted = nil
+        }
         let closing = process
         process = nil
         processGeneration += 1
@@ -1544,20 +1560,35 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     }
 
     func setModel(_ newModel: AgentModel) {
+        setModel(newModel, isUserChosen: true)
+    }
+
+    func setModel(_ newModel: AgentModel, isUserChosen: Bool) {
         model = newModel
         requestedModelID = newModel.id
         followsDefaultModel = false
-        send(StreamJSONEncoder.setModel(newModel.token, requestID: nextRequestID()))
+        let requestID = nextRequestID()
+        // With no process to ask, the pick stands for the next launch.
+        guard send(StreamJSONEncoder.setModel(newModel.token, requestID: requestID)) else {
+            modelRequests.didFailToRequest()
+            return
+        }
+        modelRequests.didRequest(id: requestID)
+        pendingControlRequests[requestID] = .setModel(newModel, isUserChosen: isUserChosen)
     }
 
     /// Moves to the default `token` names. `model` follows once the reply
     /// says what it resolved to.
     func setDefaultModel(token: String) {
         let requestID = nextRequestID()
-        guard send(StreamJSONEncoder.setModel(token, requestID: requestID)) else { return }
+        guard send(StreamJSONEncoder.setModel(token, requestID: requestID)) else {
+            modelRequests.didFailToRequest()
+            return
+        }
         requestedModelID = token
         followsDefaultModel = true
-        pendingControlRequests[requestID] = .setDefaultModel
+        modelRequests.didRequest(id: requestID)
+        pendingControlRequests[requestID] = .setDefaultModel(token: token)
     }
 
     /// Asks the CLI to name the conversation.
@@ -1912,6 +1943,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             if let reported = info.model, let recognized = AgentModel.recognizing(reported) {
                 // A `model` setting of "default" is reported back unresolved.
                 model = reported == "default" ? modelCatalog?.defaultModel ?? recognized : recognized
+                modelRequests.confirm(running: model)
             }
             if let reported = info.permissionMode { recordReportedMode(reported) }
 
@@ -2135,12 +2167,16 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             applyReportedCommands(in: response)
             modelCatalog = ClaudeModelCatalog(payload: response.payload)
             applyClaudeRemoteControlDefault(in: response)
-        case .setDefaultModel:
-            if followsDefaultModel, !response.isError,
-               let id = response.payload["model"]?.stringValue,
-               let reported = AgentModel.recognizing(id) {
-                model = reported
-            }
+        case .setModel(let requested, let isUserChosen):
+            applyModelReply(response, requested: ModelRequests.Selection(
+                model: requested, requestedID: requested.id, isUserChosen: isUserChosen
+            ))
+        case .setDefaultModel(let token):
+            let reported = response.payload["model"]?.stringValue.flatMap(AgentModel.recognizing)
+            if followsDefaultModel, !response.isError, let reported { model = reported }
+            applyModelReply(response, requested: ModelRequests.Selection(
+                model: reported, requestedID: token, followsDefault: true
+            ))
         case .remoteControl(let enabled, let userChosen):
             let isLatest = response.requestID == latestRemoteControlRequestID
             let chosen: RemoteControlIntent? = if !isLatest {
@@ -2175,6 +2211,19 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             }
             contextBreakdown = response.isError ? nil : ContextUsageBreakdown(payload: response.payload)
         }
+    }
+
+    private func applyModelReply(_ response: ControlResponse, requested: ModelRequests.Selection) {
+        if response.isError {
+            Log.agent.error("Model change refused: \(response.errorMessage ?? "unknown", privacy: .public)")
+        }
+        guard let accepted = modelRequests.applyReply(
+            requestID: response.requestID, selection: requested, isError: response.isError
+        ) else { return }
+        model = accepted.model
+        requestedModelID = accepted.requestedID
+        followsDefaultModel = accepted.followsDefault
+        onModelReverted?(accepted)
     }
 
     private func applyPermissionModeReply(_ response: ControlResponse, requested mode: PermissionMode) {
@@ -2664,7 +2713,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// id until it arrives. Replies to everything else are ignored.
     private enum PendingControlRequest {
         case initialize
-        case setDefaultModel
+        case setModel(AgentModel, isUserChosen: Bool)
+        case setDefaultModel(token: String)
         case remoteControl(enabled: Bool, userChosen: Bool)
         case generateSessionTitle
         case setPermissionMode(PermissionMode)

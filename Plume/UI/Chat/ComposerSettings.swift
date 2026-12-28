@@ -439,7 +439,11 @@ struct ComposerSettings {
         if defaults.followsClaudeCode, let headless = session as? HeadlessSession {
             headless.setDefaultModel(token: claudeStartingModel?.token ?? "default")
         } else if let session, let fallback = defaultModel {
-            session.setModel(fallback)
+            if let headless = session as? HeadlessSession {
+                headless.setModel(fallback, isUserChosen: false)
+            } else {
+                session.setModel(fallback)
+            }
         }
     }
 

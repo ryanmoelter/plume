@@ -42,7 +42,7 @@ final class WorktreeRemovalTests {
     private func remove(_ targets: [WorktreeRemovalTarget], deleteBranch: Bool = true) async {
         await TaskStore.removeWorktreesThenFinish(
             targets, of: task, deleteBranch: deleteBranch, in: context,
-            onError: { self.errors.append($0) }, finish: { self.finishes += 1 }
+            onError: { self.errors.append($0.localizedDescription) }, finish: { self.finishes += 1 }
         )?.value
     }
 
@@ -59,11 +59,23 @@ final class WorktreeRemovalTests {
     @Test func aTaskWithNoWorktreesFinishesAtOnce() {
         let removal = TaskStore.removeWorktreesThenFinish(
             [], of: task, deleteBranch: true, in: context,
-            onError: { self.errors.append($0) }, finish: { self.finishes += 1 }
+            onError: { self.errors.append($0.localizedDescription) }, finish: { self.finishes += 1 }
         )
         #expect(removal == nil)
         #expect(finishes == 1)
         #expect(errors.isEmpty)
+    }
+
+    @Test func aKeptBranchSaysWhatHappenedToTheTask() {
+        let error = WorkspaceProvisioner.BranchDeletionError(branch: "fix-login", reason: "git says no")
+        let failure = WorktreeRemovalPrompt.Failure(error, verb: .archive)
+        #expect(failure.title == "Could Not Remove Branch")
+        #expect(failure.message == """
+            Plume removed the worktree, but couldn’t remove its branch “fix-login”, so the task wasn’t archived. \
+            Archive the task again to finish. The branch stays until you remove it yourself.
+
+            git says no
+            """)
     }
 
     @Test func everyWorktreeGoesBeforeTheTaskFinishes() async throws {
@@ -99,6 +111,19 @@ final class WorktreeRemovalTests {
         #expect(exists(last))
         #expect(task.ownedWorktrees.map(\.path) == [locked.path, last.path])
         #expect(try branches == ["main", "three", "two"])
+    }
+
+    @Test func aBranchGitKeepsLeavesNoOwnedEntryForItsRemovedWorktree() async throws {
+        let target = try ownedWorktree("one")
+        try runGit(["worktree", "add", "-q", "--force", "\(directory)/elsewhere", "one"], in: repo)
+
+        await remove([target])
+
+        #expect(!exists(target))
+        #expect(task.ownedWorktrees.isEmpty)
+        #expect(errors.count == 1)
+        #expect(finishes == 0)
+        #expect(try branches == ["main", "one"])
     }
 
     @Test func aWorktreeNotBeingRemovedStaysOwned() async throws {
