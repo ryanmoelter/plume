@@ -302,6 +302,74 @@ struct DevicesArgumentTests {
         #expect(try run.store.loadSimulators().leases.isEmpty)
     }
 
+    // MARK: Closing the tab a claim opened
+
+    private static let ownerSocket = "/app/cli.sock"
+
+    private func claimInTab(_ run: Run, _ caller: UUID) -> (udid: String, environment: [String: String]) {
+        run.env.connect("emulator-5554", avd: "Pixel_8")
+        run.simulators.available = true
+        let udid = run.simulators.add(1)
+        let environment = ["PLUME_TAB_ID": caller.uuidString, "PLUME_SOCKET": Self.ownerSocket]
+        #expect(run(["claim", "emulator-5554"], environment: environment).code == 0)
+        #expect(run(["claim", "--kind=simulator", udid], environment: environment).code == 0)
+        return (udid, environment)
+    }
+
+    private func closeRequests(_ run: Run) -> [CLIRequest] {
+        run.app.sent.filter { $0.socket == Self.ownerSocket }.map(\.request).filter {
+            if case .closeClaimedDeviceTab = $0 { true } else { false }
+        }
+    }
+
+    private static func emulatorClose(_ caller: UUID) -> CLIRequest {
+        .closeClaimedDeviceTab(.init(tabID: caller, kind: .emulator, serial: "emulator-5554", avdID: "Pixel_8"))
+    }
+
+    private static func simulatorClose(_ caller: UUID, udid: String) -> CLIRequest {
+        .closeClaimedDeviceTab(.init(tabID: caller, kind: .simulator, udid: udid))
+    }
+
+    @Test func releasingOneDeviceClosesTheTabItsClaimOpened() throws {
+        let run = try Run()
+        let caller = UUID()
+        let (udid, environment) = claimInTab(run, caller)
+        #expect(closeRequests(run).isEmpty)
+
+        #expect(run(["release", "emulator-5554"], environment: environment).code == 0)
+        #expect(closeRequests(run) == [Self.emulatorClose(caller)])
+
+        #expect(run(["release", udid], environment: environment).code == 0)
+        #expect(closeRequests(run) == [Self.emulatorClose(caller), Self.simulatorClose(caller, udid: udid)])
+    }
+
+    @Test func releaseMineClosesEveryTabItsClaimsOpened() throws {
+        let run = try Run()
+        let caller = UUID()
+        let (udid, environment) = claimInTab(run, caller)
+        #expect(run(["release", "--mine"], environment: environment).code == 0)
+        #expect(closeRequests(run) == [Self.emulatorClose(caller), Self.simulatorClose(caller, udid: udid)])
+    }
+
+    @Test func aForcedReleaseAsksTheOwnersAppNotTheCallers() throws {
+        let run = try Run()
+        let caller = UUID()
+        let (udid, _) = claimInTab(run, caller)
+        let other = ["PLUME_TAB_ID": UUID().uuidString, "PLUME_SOCKET": "/other/cli.sock"]
+        #expect(run(["release", "emulator-5554", "--force"], environment: other).code == 0)
+        #expect(run(["release", udid, "--force"], environment: other).code == 0)
+        #expect(closeRequests(run) == [Self.emulatorClose(caller), Self.simulatorClose(caller, udid: udid)])
+        #expect(!run.app.sent.contains { $0.socket == "/other/cli.sock" })
+    }
+
+    @Test func releasingALabelsLeaseAsksNoApp() throws {
+        let run = try Run()
+        run.env.connect("R5")
+        #expect(run(["claim", "R5", "--owner=ci"]).code == 0)
+        #expect(run(["release", "R5", "--owner=ci"]).code == 0)
+        #expect(run.app.sent.isEmpty)
+    }
+
     // MARK: Owners
 
     @Test func ownerFlagWinsThenTheTabThenTheWorktree() throws {

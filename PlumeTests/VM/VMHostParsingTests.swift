@@ -93,6 +93,8 @@ struct VMHostParsingTests {
     @Test func sshOffersOnlyTheVMKey() {
         let arguments = VMHost.sshArguments(ip: "192.168.64.2", command: "true")
         #expect(arguments.contains("IdentitiesOnly=yes"))
+        let keys = arguments.indices.filter { arguments[$0] == "-i" }.map { arguments[$0 + 1] }
+        #expect(keys == [VMPaths.sshKey])
     }
 
     @Test func readinessShowsTheMACBeforeTheConsoleIsReady() {

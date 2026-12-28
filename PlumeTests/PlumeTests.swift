@@ -96,6 +96,47 @@ struct TaskStoreTests {
         #expect(!task.isDeleted)
     }
 
+    @Test func deletingAGroupAppendsItsTasksToTheUngroupedOnes() throws {
+        let context = try makeContext()
+        let group = TaskStore.createGroup(in: context, existing: [])
+        let other = TaskStore.createGroup(in: context, existing: [group])
+        func add(_ title: String, to group: TaskGroup?, at index: Int, archived: Bool = false) -> WorkTask {
+            let task = TaskStore.createTask(in: context, title: title, group: group, siblings: [])
+            task.orderIndex = index
+            task.isArchived = archived
+            return task
+        }
+        let ungrouped = [add("u0", to: nil, at: 0), add("u1", to: nil, at: 1, archived: true), add("u2", to: nil, at: 2)]
+        let grouped = [add("g2", to: group, at: 2), add("g0", to: group, at: 0), add("g1", to: group, at: 1)]
+        let elsewhere = add("o0", to: other, at: 0)
+
+        TaskStore.deleteGroup(group, in: context)
+
+        let section = (ungrouped + grouped).sorted { $0.orderIndex < $1.orderIndex }
+        #expect(section.map(\.title) == ["u0", "u1", "u2", "g0", "g1", "g2"])
+        #expect(section.map(\.orderIndex) == Array(0..<6))
+        #expect(section.allSatisfy { $0.group == nil })
+        #expect(elsewhere.group?.id == other.id)
+        #expect(elsewhere.orderIndex == 0)
+    }
+
+    @Test func aMovedTaskLandsAfterTheTasksAlreadyThere() throws {
+        let context = try makeContext()
+        let group = TaskStore.createGroup(in: context, existing: [])
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let there = (0..<2).map { index in
+            let sibling = TaskStore.createTask(in: context, group: group, siblings: [])
+            sibling.orderIndex = index
+            return sibling
+        }
+
+        TaskStore.move(task, to: group, siblings: there)
+
+        #expect(task.group?.id == group.id)
+        #expect(task.orderIndex == 2)
+        #expect(there.map(\.orderIndex) == [0, 1])
+    }
+
     @Test func closingSelectedTabSelectsAnother() throws {
         let context = try makeContext()
         let task = TaskStore.createTask(in: context, siblings: [])

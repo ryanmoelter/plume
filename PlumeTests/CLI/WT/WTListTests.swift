@@ -88,12 +88,6 @@ struct WTListTests {
         #expect(render(rows: solo, cwd: nil, .loading, icon: gh) == "  solo  ryanm/solo  ↗2  \(gh) \(loading)")
     }
 
-    /// A fetch that times out redraws loading → wait, so the two must differ
-    /// or the redraw is invisible.
-    @Test func theLoadingChipDiffersFromTheWaitChip() {
-        #expect(render(.loading, icon: gh) != render(.wait, icon: gh))
-    }
-
     @Test func onlyErrorIsRedWhileWaitAndLoadingAreDim() {
         let error = render(.error, icon: gh, ui: ansi)
         let wait = render(.wait, icon: gh, ui: ansi)

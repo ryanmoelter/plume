@@ -137,11 +137,12 @@ private struct StreamError: LocalizedError {
 }
 
 @MainActor
-private func waitUntil(_ condition: () -> Bool) async {
+private func waitUntil(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
     for _ in 0..<10_000 {
         if condition() { return }
         await Task.yield()
     }
+    Issue.record("Timed out waiting for a condition", sourceLocation: sourceLocation)
 }
 
 /// SwiftUI renders between run loop turns, which yielding alone may not reach.

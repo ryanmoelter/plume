@@ -10,9 +10,17 @@ import GhosttyTerminal
 /// again, and then count as already seen.
 @MainActor
 final class DetachedSurfaceTicker {
-    private static let interval: Duration = .milliseconds(250)
-
+    private let pause: () async -> Void
+    private let tick: () -> Void
     private var loop: Task<Void, Never>?
+
+    init(
+        pause: @escaping () async -> Void = { try? await Task.sleep(for: .milliseconds(250), tolerance: .milliseconds(100)) },
+        tick: @escaping () -> Void = { GhosttyRuntime.shared.controller?.tick() }
+    ) {
+        self.pause = pause
+        self.tick = tick
+    }
 
     /// With any view attached, the wrapper's own wakeups already tick.
     nonisolated static func needsTick(attachment: some Sequence<Bool>) -> Bool {
@@ -26,10 +34,10 @@ final class DetachedSurfaceTicker {
 
     func start(needsTick: @escaping @MainActor () -> Bool) {
         guard loop == nil else { return }
-        loop = Task {
+        loop = Task { [pause, tick] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: Self.interval, tolerance: .milliseconds(100))
-                if needsTick() { GhosttyRuntime.shared.controller?.tick() }
+                await pause()
+                if needsTick() { tick() }
             }
         }
     }

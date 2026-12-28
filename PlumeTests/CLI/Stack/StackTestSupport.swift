@@ -147,6 +147,8 @@ nonisolated final class RecordingStackForge: StackForge, @unchecked Sendable {
     var prs: PullRequestMap
     var fetchFails = false
     var notReady: CLIFailure?
+    /// Heads whose `create` fails.
+    var uncreatableHeads: Set<String> = []
     private(set) var edits: [(number: Int, base: String)] = []
     private(set) var created: [(head: String, base: String, title: String, draft: Bool)] = []
     var stacks: FakeNativeStacks?
@@ -174,6 +176,7 @@ nonisolated final class RecordingStackForge: StackForge, @unchecked Sendable {
     }
 
     func create(head: String, base: String, title: String, body: String, draft: Bool) throws -> CLIProcessResult {
+        if uncreatableHeads.contains(head) { return CLIProcessResult(status: 1, stdout: "", stderr: "no such head\n") }
         created.append((head, base, title, draft))
         return CLIProcessResult(status: 0, stdout: "https://example.com/pr/\(created.count)\n", stderr: "")
     }

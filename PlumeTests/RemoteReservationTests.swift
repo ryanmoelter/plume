@@ -104,20 +104,22 @@ private func makeLedger() -> RemoteReservationLedger {
 }
 
 @MainActor
-private func waitUntil(_ condition: () -> Bool) async {
+private func waitUntil(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
     for _ in 0..<10_000 {
         if condition() { return }
         await Task.yield()
     }
+    Issue.record("Timed out waiting for a condition", sourceLocation: sourceLocation)
 }
 
 /// For work on detached tasks, which yielding the main actor doesn't advance.
 @MainActor
-private func waitUntilSoon(_ condition: () -> Bool) async {
-    for _ in 0..<400 {
+private func waitUntilSoon(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
+    for _ in 0..<2000 {
         if condition() { return }
         try? await Task.sleep(for: .milliseconds(5))
     }
+    Issue.record("Timed out waiting for a condition", sourceLocation: sourceLocation)
 }
 
 /// Covers a reservation's lifecycle against a fake `android` tool: the ledger records an id as

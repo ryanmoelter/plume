@@ -300,6 +300,56 @@ struct WTPruneTests {
         #expect(ctx.fakeGit.branches.contains("v2"))
     }
 
+    private func promptedContext(_ replies: [String]) -> FakeWTContext {
+        let ctx = pruneContext(prs: Self.commandPRs)
+        atPRHead(ctx, ["ryanm/gone": 1, "ryanm/ahead": 2, "ryanm/done": 3, "ryanm/bare": 4])
+        ctx.buffer.replies = replies
+        return ctx
+    }
+
+    @Test(arguments: ["n", "", "no", "q", "yikes"])
+    func pruneKeepsWhatTheAnswerDoesNotApprove(answer: String) throws {
+        let ctx = promptedContext(Array(repeating: answer, count: 4))
+        let branches = ctx.fakeGit.branches
+        try WT.prune(ctx, [])
+        #expect(ctx.buffer.prompts.count == 4)
+        #expect(ctx.fakeGit.removed.isEmpty)
+        #expect(ctx.fakeGit.branches == branches)
+    }
+
+    @Test func pruneDeletesOnlyWhatIsApproved() throws {
+        let ctx = promptedContext(["n", "y", "n", "y"])
+        try WT.prune(ctx, [])
+        #expect(ctx.buffer.prompts.count == 4)
+        #expect(ctx.buffer.prompts[1].contains("delete ahead (ryanm/ahead)"))
+        #expect(ctx.fakeGit.removed == ["/repo/.wt/ahead"])
+        #expect(ctx.fakeGit.branches == ["main", "ryanm/gone", "ryanm/done"])
+    }
+
+    @Test func pruneStopsWhenInputEndsAtAPrompt() {
+        let ctx = promptedContext(["y"])
+        #expect(cliFailure { try WT.prune(ctx, []) } != nil)
+        #expect(ctx.fakeGit.removed == ["/repo/.wt/gone"])
+        #expect(ctx.fakeGit.branches == ["main", "ryanm/ahead", "ryanm/done", "ryanm/bare"])
+    }
+
+    @Test func pruneNeverRemovesUncommittedChangesEvenWithYes() throws {
+        let ctx = promptedContext([])
+        ctx.fakeGit.dirtyPaths = ["/repo/.wt/gone"]
+        try WT.prune(ctx, ["-y"])
+        #expect(ctx.fakeGit.removed == ["/repo/.wt/ahead", "/repo/.wt/done"])
+        #expect(ctx.fakeGit.branches.contains("ryanm/gone"))
+        #expect(ctx.buffer.stdout.contains("skipped (uncommitted changes): gone"))
+    }
+
+    /// Changes made between the status check and the removal are git's to catch.
+    @Test func pruneNeverForcesARemoval() throws {
+        let ctx = promptedContext([])
+        try WT.prune(ctx, ["-y"])
+        #expect(ctx.fakeGit.removed.count == 3)
+        #expect(ctx.fakeGit.forceRemoved.isEmpty)
+    }
+
     // MARK: flags
 
     @Test func pruneRejectsAnUnknownFlag() {

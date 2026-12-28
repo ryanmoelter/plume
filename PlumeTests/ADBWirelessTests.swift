@@ -700,10 +700,12 @@ struct WifiDeviceSessionTests {
 }
 
 @MainActor
-private func waitUntilTrue(_ condition: () -> Bool) async {
-    for _ in 0..<2000 where !condition() {
+private func waitUntilTrue(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
+    for _ in 0..<2000 {
+        if condition() { return }
         try? await Task.sleep(for: .milliseconds(5))
     }
+    Issue.record("Timed out waiting for a condition", sourceLocation: sourceLocation)
 }
 
 /// Holds every waiter until opened.

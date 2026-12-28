@@ -1107,7 +1107,7 @@ enum TaskStore {
         forgetTabs(of: task, capturingHistory: false)
         for tab in task.tabs {
             ChildSessionIndex.shared.forget(tab)
-            TerminalHistoryStore.shared.deleteHistory(tabID: tab.id)
+            terminalHistory.deleteHistory(tabID: tab.id)
         }
         // The row that took these watches is going away with the task, and a
         // deleted row is not guaranteed to run its own teardown. Another
@@ -1145,6 +1145,9 @@ enum TaskStore {
     /// and is where the caller actually deletes or archives the task. Each
     /// worktree removed leaves `ownedWorktrees`, so an archived task never
     /// offers it again.
+    ///
+    /// Returns the removal, or nil when there was nothing to remove.
+    @discardableResult
     static func removeWorktreesThenFinish(
         _ worktrees: [WorktreeRemovalTarget],
         of task: WorkTask,
@@ -1152,13 +1155,13 @@ enum TaskStore {
         in context: ModelContext,
         onError: @escaping (String) -> Void,
         finish: @escaping () -> Void
-    ) {
+    ) -> Task<Void, Never>? {
         guard !worktrees.isEmpty else {
             finish()
-            return
+            return nil
         }
         forgetTabs(of: task)
-        Task {
+        return Task {
             for worktree in worktrees {
                 do {
                     try await GitService.shared.removeWorktree(
@@ -1193,6 +1196,9 @@ enum TaskStore {
         }
     }
 
+    /// A test swaps in a store that writes, since the shared one doesn't in the test host.
+    static var terminalHistory = TerminalHistoryStore.shared
+
     /// Everything a tab leaves outside SwiftData: its live sessions and every
     /// in-memory store keyed by tab id. Closing one tab, archiving its task and
     /// deleting its task all go through here, so none can drift into forgetting
@@ -1204,7 +1210,7 @@ enum TaskStore {
     static func forgetTab(_ tab: TaskTab, capturingHistory: Bool = true) {
         let tabID = tab.id
         if capturingHistory {
-            TerminalHistoryStore.shared.captureBeforeClosing(SurfaceManager.shared.existingSession(for: tabID))
+            terminalHistory.captureBeforeClosing(SurfaceManager.shared.existingSession(for: tabID))
         }
         if let taskID = tab.task?.id ?? StatusEngine.shared.taskID(forTab: tabID) {
             StatusEngine.shared.forget(tabID: tabID, taskID: taskID)
@@ -1258,13 +1264,16 @@ enum TaskStore {
         FileMediaStore.shared.forget(tabID: tabID)
     }
 
-    /// Deleting a group would cascade to its tasks, so move them to Ungrouped first.
+    /// Deleting a group would cascade to its tasks, so move them to the end of Ungrouped first.
     static func deleteGroup(_ group: TaskGroup, in context: ModelContext, keepingTasks: Bool = true) {
         if keepingTasks {
-            for task in group.tasks {
+            let ungrouped = listed((try? context.fetch(FetchDescriptor<WorkTask>())) ?? []).filter { $0.group == nil }
+            let moving = group.tasks.sorted { $0.orderIndex < $1.orderIndex }
+            for task in moving {
                 task.group = nil
             }
             group.tasks = []
+            reindex(ungrouped.sorted { $0.orderIndex < $1.orderIndex } + moving)
         }
         context.delete(group)
     }
@@ -1274,7 +1283,7 @@ enum TaskStore {
         guard !tab.isPinned else { return }
         ChildSessionCoordinator.shared.childClosing(tab)
         forgetTab(tab, capturingHistory: false)
-        TerminalHistoryStore.shared.deleteHistory(tabID: tab.id)
+        terminalHistory.deleteHistory(tabID: tab.id)
         ChildSessionIndex.shared.forget(tab)
         guard let task = tab.task else {
             context.delete(tab)

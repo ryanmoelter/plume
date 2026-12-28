@@ -88,11 +88,12 @@ private nonisolated final class FoldableConnection: DeviceConnecting, @unchecked
 }
 
 @MainActor
-private func waitUntil(_ condition: () -> Bool) async {
+private func waitUntil(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
     for _ in 0..<10_000 {
         if condition() { return }
         await Task.yield()
     }
+    Issue.record("Timed out waiting for a condition", sourceLocation: sourceLocation)
 }
 
 @MainActor
@@ -421,7 +422,10 @@ struct DeviceFoldTests {
     @Test func anUnofferedPostureIsIgnored() async {
         let connection = FoldableConnection(postures: [.closed, .open], posture: .open)
         let session = await connectedSession(to: connection)
+        await waitUntil { session.posture == .open }
         session.setPosture(.halfOpen)
+        // An offered posture shows here at once.
+        #expect(session.posture == .open)
         #expect(connection.setPostures.isEmpty)
     }
 
