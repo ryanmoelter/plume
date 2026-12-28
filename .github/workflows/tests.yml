@@ -63,6 +63,10 @@ jobs:
       - name: Test ScrcpyControl
         run: swift test --package-path Packages/ScrcpyControl
 
+      # The bash integration tests skip without it, so a failed install only warns.
+      - name: Install Homebrew's bash
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install bash || echo "::warning::bash did not install; its integration tests will skip"
+
       - name: Build for testing
         run: xcodebuild build-for-testing $XCODEBUILD_FLAGS
 
