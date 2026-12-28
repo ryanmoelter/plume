@@ -165,6 +165,11 @@ struct ComposerSegmentLabel: View, ThemedView {
         case menu
     }
 
+    static let iconGap = "  "
+    static var menuIndicator: Text {
+        Text(" ") + Text(Image(systemName: "chevron.down")).font(.system(size: 9, weight: .semibold))
+    }
+
     let systemImage: String
     let text: String
     var showsText = true
@@ -191,14 +196,13 @@ struct ComposerSegmentLabel: View, ThemedView {
     private var label: Text {
         var result = Text("\(Image(systemName: systemImage))")
         if showsText {
-            result = result + Text("  ") + Text(text)
+            result = result + Text(Self.iconGap) + Text(text)
         }
         switch indicator {
         case .none:
             break
         case .menu:
-            result = result + Text(" ")
-                + Text(Image(systemName: "chevron.down")).font(.system(size: 9, weight: .semibold))
+            result = result + Self.menuIndicator
         }
         return result
     }
@@ -329,12 +333,12 @@ private struct ModelSegmentLabel: View, ThemedView {
     let height: CGFloat
 
     var body: some View {
-        HStack(spacing: Spacing.xxs) {
+        HStack(spacing: 0) {
+            // The side bearing an SF Symbol has in the other controls.
             AgentProviderIcon(provider: provider, size: 12)
-            if showsText { text }
-            Image(systemName: "chevron.down")
-                .font(.system(size: 9, weight: .semibold))
-                .accessibilityHidden(true)
+                .padding(.trailing, 1)
+            (showsText ? Text(ComposerSegmentLabel.iconGap) + text : Text(verbatim: ""))
+                + ComposerSegmentLabel.menuIndicator
         }
         .foregroundStyle(foreground)
         .lineLimit(1)
