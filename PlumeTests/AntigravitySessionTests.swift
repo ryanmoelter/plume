@@ -318,6 +318,89 @@ struct AntigravitySessionTests {
         }
     }
 
+    // MARK: - Updates the agent sends on its own
+
+    private func receive(_ update: [String: JSONValue], in session: AntigravitySession) throws {
+        let sessionID = try #require(session.sessionID)
+        let line = try #require(ACPRPC.encodeNotification(
+            method: "session/update",
+            params: .object(["sessionId": .string(sessionID), "update": .object(update)])
+        ))
+        session.client.receive(line: line)
+    }
+
+    private func receiveMode(_ id: String, in session: AntigravitySession) throws {
+        try receive(["sessionUpdate": .string("current_mode_update"), "currentModeId": .string(id)], in: session)
+    }
+
+    @Test func aModeTheAgentChangesShowsInTheComposer() async throws {
+        let (session, _) = makeSession()
+        defer { cleanup(session) }
+        session.start(workingDirectory: "/tmp/live-mode")
+        try await waitUntil { session.isReady }
+
+        try receiveMode("plan", in: session)
+        #expect(session.currentModePreset?.id == "plan")
+        #expect(session.permissionMode == .plan)
+    }
+
+    @Test func aModeTheAgentReportsDuringTheUsersOwnChangeWaits() async throws {
+        let (session, _) = makeSession()
+        defer { cleanup(session) }
+        session.start(workingDirectory: "/tmp/pending-mode")
+        try await waitUntil { session.isReady }
+
+        session.setPermissionPreset(.antigravityPlan)
+        try receiveMode("accept-edits", in: session)
+        #expect(session.currentModePreset?.id == "plan")
+    }
+
+    @Test func aRefusedModeChangeFallsBackToTheModeTheAgentReportedMeanwhile() async throws {
+        let (session, _) = makeSession(knobs: FakeACPKnobs(
+            failingMethods: ["session/set_config_option", "session/set_mode"]
+        ))
+        defer { cleanup(session) }
+        session.start(workingDirectory: "/tmp/refused-mode")
+        try await waitUntil { session.isReady }
+
+        session.setPermissionPreset(.antigravityPlan)
+        try receiveMode("accept-edits", in: session)
+        try await waitUntil { session.currentModePreset?.id != "plan" }
+        #expect(session.currentModePreset?.id == "accept-edits")
+    }
+
+    @Test func aTitleTheAgentSendsNamesTheTabAndABlankOneKeepsIt() async throws {
+        let (session, _) = makeSession()
+        defer { cleanup(session) }
+        session.start(workingDirectory: "/tmp/live-title")
+        try await waitUntil { session.isReady }
+
+        try receive(["sessionUpdate": .string("session_info_update"), "title": .string("  Fix the login  ")], in: session)
+        #expect(TitleStore.shared.title(forTab: session.tabID) == "Fix the login")
+        #expect(TitleStore.shared.source(forTab: session.tabID) == .reply)
+
+        try receive(["sessionUpdate": .string("session_info_update"), "title": .string("  \n")], in: session)
+        #expect(TitleStore.shared.title(forTab: session.tabID) == "Fix the login")
+    }
+
+    @Test func aCostInAnotherCurrencyIsNotShownAsDollars() async throws {
+        let (session, _) = makeSession()
+        defer { cleanup(session) }
+        session.start(workingDirectory: "/tmp/live-cost")
+        try await waitUntil { session.isReady }
+
+        func receiveCost(_ amount: Double, _ currency: String) throws {
+            try receive([
+                "sessionUpdate": .string("usage_update"), "used": .number(amount),
+                "cost": .object(["amount": .number(amount), "currency": .string(currency)])
+            ], in: session)
+        }
+        try receiveCost(2, "USD")
+        try receiveCost(300, "JPY")
+        #expect(session.contextUsedTokens == 300)
+        #expect(session.sessionCostUSD == 2)
+    }
+
     @Test func classifiesLaunchExitAndHandshakeFailures() async throws {
         // 1. Missing binary on PATH
         do {

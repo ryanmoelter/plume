@@ -875,6 +875,8 @@ struct AntigravityCatalogStoreTests {
         ))
         client.receive(line: notificationLine)
 
+        #expect(session.model?.id == "gemini-4-hydrogen")
+        #expect(session.currentModePreset?.id == "plan")
         #expect(liveStore.models(for: liveTabID, workingDirectory: dir) == baselineModels)
         #expect(liveStore.efforts(for: liveTabID, workingDirectory: dir) == baselineEfforts)
         #expect(liveStore.modes(for: liveTabID, workingDirectory: dir) == baselineModes)
