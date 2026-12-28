@@ -710,7 +710,7 @@ final class DaemonLidSleepOverride: LidSleepOverride {
 
     // MARK: - Connection
 
-    private func proxy(onError: (() -> Void)? = nil) -> (any SleepHelperProtocol)? {
+    private func proxy(onError: (@Sendable () -> Void)? = nil) -> (any SleepHelperProtocol)? {
         if connection == nil {
             let connection = connect()
             connection.invalidationHandler = { [weak self, weak connection] in
@@ -722,7 +722,7 @@ final class DaemonLidSleepOverride: LidSleepOverride {
             connection.resume()
             self.connection = connection
         }
-        return connection?.remoteObjectProxyWithErrorHandler { error in
+        return connection?.remoteObjectProxyWithErrorHandler { @Sendable error in
             Log.app.error("Sleep helper XPC error: \(error.localizedDescription, privacy: .public)")
             onError?()
         } as? any SleepHelperProtocol

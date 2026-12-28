@@ -140,6 +140,21 @@ struct DaemonLidSleepOverrideTests {
         #expect(scheduler.pendingCount == 0)
     }
 
+    /// XPC calls the error handler off the main thread.
+    @Test func aHelperThatCannotBeReachedIsRetried() async {
+        let unreachable = FakeHelperServer(interface: nil, exported: nil)
+        let override = DaemonLidSleepOverride(
+            isInert: false,
+            service: ApprovedService(),
+            connect: unreachable.connect,
+            scheduler: scheduler
+        )
+        override.apply(true)
+        await scheduler.waitUntilScheduled()
+        #expect(override.status == .ready)
+        withExtendedLifetime(unreachable) {}
+    }
+
     /// Every retry past the cap waits the same time, so the last two show it.
     @Test(arguments: [(sleepHelperHeldByAnotherApp, 10), ("powerd said no", 60)] as [(String, Int)])
     func aRefusalIsRetriedSoonerThanAFailure(reason: String, cap: Int) async {
