@@ -56,6 +56,8 @@ nonisolated struct FakeACPKnobs: Equatable, Hashable, Sendable {
     var failureCode = -32603
     /// The thought level a conversation from `session/new` starts at.
     var newSessionThoughtLevel = "medium"
+    /// Modes left out, as by an `agy` that predates them.
+    var omittedModeIDs: Set<String> = []
     /// Set when `PLUME_ACP_FAKE` named an unrecognized scenario so `initialize`
     /// surfaces a clear error listing valid scenario names.
     var unknownScenarioName: String?

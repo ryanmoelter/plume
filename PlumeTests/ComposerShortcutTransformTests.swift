@@ -300,6 +300,6 @@ struct ComposerShortcutTransformTests {
             lastNonPlan: nil,
             in: AgentPermissionPreset.antigravityPresets
         )
-        #expect(next == .antigravityDefault)
+        #expect(next == .antigravityAuto)
     }
 }

@@ -226,6 +226,10 @@ struct AppSettingsTests {
         let reloadedAccept = AppSettings(defaults: defaults)
         #expect(reloadedAccept.defaultAntigravityModePreset == .antigravityAcceptEdits)
 
+        reloadedAccept.defaultAntigravityModeRaw = AgentPermissionPreset.antigravityAuto.id
+        let reloadedAuto = AppSettings(defaults: defaults)
+        #expect(reloadedAuto.defaultAntigravityModePreset == .antigravityAuto)
+
         defaults.set("unknown-mode", forKey: "defaultAntigravityModeRaw")
         let reloadedUnknown = AppSettings(defaults: defaults)
         #expect(reloadedUnknown.defaultAntigravityModeRaw == AgentPermissionPreset.antigravityDefault.id)

@@ -142,6 +142,7 @@ final class AntigravitySession: AgentSession {
     private var confirmedEffort: AgentEffort?
     private var confirmedModePreset: AgentPermissionPreset?
     private var lastNonPlanModePreset: AgentPermissionPreset?
+    private var requestedNonPlanModeID: String?
 
     private var modelMutationGeneration = 0
     private var settledModelGeneration = 0
@@ -222,6 +223,9 @@ final class AntigravitySession: AgentSession {
     ) {
         guard !hasStartedHandshake else { return }
         hasStartedHandshake = true
+        if requestedNonPlanModeID == nil, let modeID, Self.permissionMode(forModeID: modeID) != .plan {
+            requestedNonPlanModeID = modeID
+        }
         self.onConversationUsed = onConversationUsed
         self.onMessagesNotSaved = onMessagesNotSaved
         self.keepsConversation = keepsConversation
@@ -386,7 +390,9 @@ final class AntigravitySession: AgentSession {
                 }
                 if let targetModeID = desiredModeID {
                     desiredModeID = nil
-                    if !targetModeID.isEmpty, targetModeID != confirmedModePreset?.id {
+                    let isOffered = availableModes.contains { $0.id == targetModeID }
+                    // An older `agy` lacks some modes and would only refuse them.
+                    if isOffered, targetModeID != confirmedModePreset?.id {
                         updateCurrentMode(targetModeID)
                         modeMutationGeneration += 1
                         await applyModeID(targetModeID, sessionID: resolvedID, generation: modeMutationGeneration)
@@ -412,6 +418,7 @@ final class AntigravitySession: AgentSession {
             }
 
             guard !hasExited, !Task.isCancelled else { return }
+            settleModeToReturnToAfterPlan()
             isReady = true
             if firePendingRestartIfIdle() { return }
             if !isWorking && (queue.isEmpty || queuePaused) {
@@ -1134,6 +1141,7 @@ final class AntigravitySession: AgentSession {
         permissionMode = resolvedMode
         if resolvedMode != .plan {
             lastNonPlanModePreset = preset
+            requestedNonPlanModeID = preset.id
         }
         modeMutationGeneration += 1
         let generation = modeMutationGeneration
@@ -1361,6 +1369,16 @@ final class AntigravitySession: AgentSession {
         confirmedModePreset = preset
         if Self.permissionMode(forModeID: modeID) != .plan {
             lastNonPlanModePreset = preset
+        }
+    }
+
+    /// The server's own mode reports during the handshake overwrite what the
+    /// launch or the user asked for.
+    private func settleModeToReturnToAfterPlan() {
+        if let requested = availableModes.first(where: { $0.id == requestedNonPlanModeID }) {
+            lastNonPlanModePreset = requested
+        } else if !availableModes.contains(where: { $0.id == lastNonPlanModePreset?.id }) {
+            lastNonPlanModePreset = nil
         }
     }
 
@@ -2080,7 +2098,7 @@ final class AntigravitySession: AgentSession {
         case .manual: return AgentPermissionPreset.antigravityDefault.id
         case .acceptEdits: return AgentPermissionPreset.antigravityAcceptEdits.id
         case .plan: return AgentPermissionPreset.antigravityPlan.id
-        case .auto: return "auto"
+        case .auto: return AgentPermissionPreset.antigravityAuto.id
         case .bypassPermissions: return "bypassPermissions"
         }
     }
