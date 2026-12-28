@@ -295,9 +295,9 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// Set optimistically when the host asks for a change, then corrected
     /// from whatever the stream reports — `init` for `model`/`permissionMode`,
     /// which round-trip through a real control request, and a refused
-    /// `set_permission_mode` reply for `permissionMode`. There is no
-    /// `set_effort` control request (`docs/headless-protocol.md`), so
-    /// `effort` is never corrected; it only ever reflects what this host sent.
+    /// `set_permission_mode` reply for `permissionMode`. No control request
+    /// sets effort (`docs/headless-protocol.md`), so `effort` is never
+    /// corrected; it only ever reflects what this host sent.
     private(set) var permissionMode: PermissionMode?
     private(set) var model: AgentModel?
     private(set) var modelCatalog: ClaudeModelCatalog?
@@ -1790,7 +1790,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         }
     }
 
-    /// No `set_effort` control request exists, so this rides `submit(text:)`
+    /// No control request sets effort, so this rides `submit(text:)`
     /// as an ordinary user turn — the same path a typed `/effort` command
     /// would take — which is why changing effort is visible as a message in
     /// the chat. The value is tracked here regardless, so the composer's

@@ -84,7 +84,7 @@ nonisolated enum ShellIntegration {
             """),
         Command(name: "wt", summary: "Manage worktrees", completion: wtCompletion),
         Command(name: "stack", summary: "Manage stacked branches", completion: stackCompletion),
-        Command(name: "devices", summary: "Lease Android devices between agents", completion: devicesCompletion),
+        Command(name: "devices", summary: "Lease devices and VMs between agents", completion: devicesCompletion),
         Command(name: "init", summary: "Print shell integration", completion: """
             if (( CURRENT == 2 )); then
               _values 'shell' zsh
