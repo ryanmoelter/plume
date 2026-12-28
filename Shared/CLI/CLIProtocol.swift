@@ -382,7 +382,7 @@ nonisolated struct CLIResponse: Codable, Equatable, Sendable {
     var tabID: UUID?
     var taskID: UUID?
     var version: String?
-    /// The account's quota reading, from `quota`.
+    /// Cached provider readings, with Claude at the top level for older tools.
     var quota: QuotaReport?
     /// Whether the request made the tab it names, as `devices.show` reports.
     var created: Bool?

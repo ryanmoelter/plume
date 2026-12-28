@@ -50,6 +50,28 @@ struct QuotaReportTests {
         #expect(QuotaReport.empty.text(now: now).hasPrefix("No Claude quota reading yet"))
     }
 
+    @Test func staleCreditWithFreshWindows() throws {
+        var snapshot = QuotaSnapshot(
+            rateLimit: RateLimitInfo(fiveHour: .init(utilization: 0, resetsAt: nil), sevenDay: nil, isUsingOverage: false),
+            receivedAt: now
+        )
+        snapshot.credit = UsageCredit(usedCents: 100, currency: "USD")
+        snapshot.creditReceivedAt = now.addingTimeInterval(-3 * 3600)
+        let report = QuotaReport(snapshot, now: now)
+        #expect(report.isStale == false)
+        #expect(report.text(now: now).hasSuffix("Usage credits: $1.00 used (heard 3h ago, stale)"))
+        let json = try #require(JSONSerialization.jsonObject(with: report.jsonData()) as? [String: Any])
+        let credit = try #require(json["credit"] as? [String: Any])
+        #expect(credit["isStale"] as? Bool == true)
+    }
+
+    @Test func olderCreditWithoutFreshnessFlag() throws {
+        let line = Data(#"{"available":true,"heardAt":0,"isUsingOverage":false,"credit":{"usedCents":100,"heardAt":0}}"#.utf8)
+        let report = try CLILineCodec.decode(QuotaReport.self, from: line)
+        let text = report.text(now: Date(timeIntervalSinceReferenceDate: 3 * 3600))
+        #expect(text.hasSuffix("Usage credits: $1.00 used (heard 3h ago)"))
+    }
+
     @Test func passedResetIsNotCountedDown() {
         var stale = report()
         stale.fiveHour = .init(percentUsed: 90, resetsAt: now.addingTimeInterval(-60))
@@ -72,6 +94,95 @@ struct QuotaReportTests {
         #expect(json.contains("\"heardAt\" : \"2027-01-15T07:57:00Z\""))
         #expect(json.contains("\"percentUsed\" : 42"))
         #expect(!json.contains("fable"))
+    }
+
+    @Test func newerToolReadsClaudeOnlyReply() throws {
+        let line = Data(#"{"ok":true,"quota":{"available":true,"heardAt":0,"fiveHour":{"percentUsed":0},"isUsingOverage":false}}"#.utf8)
+        let report = try #require(CLILineCodec.decode(CLIResponse.self, from: line).quota)
+        #expect(report.text(now: Date(timeIntervalSinceReferenceDate: 0)) == """
+            Claude quota, windows last heard under a minute ago
+            5h: 0% used
+            """)
+    }
+
+    @Test func otherProvidersSurviveTheWireWithoutClaude() throws {
+        let line = Data(#"{"ok":true,"quota":{"available":false,"isUsingOverage":false,"codex":{"available":true,"heardAt":0,"isStale":true,"windows":[{"label":"5h","percentUsed":0,"percentElapsed":50,"resetsAt":12600}]},"antigravity":{"available":false,"windows":[]}}}"#.utf8)
+        let report = try #require(CLILineCodec.decode(CLIResponse.self, from: line).quota)
+        let text = report.text(now: Date(timeIntervalSinceReferenceDate: 3600), timeZone: utc)
+        #expect(text.contains("Codex quota, last heard 1h ago (stale)"))
+        #expect(text.contains("5h: 0% used, 50% elapsed, resets in 2h 30m"))
+        #expect(text.contains("No Antigravity quota reading yet"))
+    }
+
+    private func sources() -> QuotaWatchSources {
+        .init(claude: QuotaStore(), codex: CodexQuotaStore(), antigravity: AntigravityQuotaStore())
+    }
+
+    @Test func olderToolDecodesAllClaudeFieldsFromNewReply() throws {
+        struct OldResponse: Decodable {
+            struct Report: Decodable {
+                struct Window: Decodable {
+                    let percentUsed: Int
+                    let resetsAt: Date?
+                }
+                let available: Bool
+                let heardAt, windowsHeardAt: Date?
+                let fiveHour, sevenDay, fable: Window?
+                let isUsingOverage: Bool
+                let credit: QuotaReport.Credit?
+            }
+            let quota: Report
+        }
+        let stores = sources()
+        let reset = now.addingTimeInterval(9000)
+        stores.claude.record(RateLimitInfo(
+            fiveHour: .init(utilization: 0, resetsAt: reset), sevenDay: nil, isUsingOverage: true
+        ), at: now.addingTimeInterval(-3600))
+        stores.claude.record(ClaudeUsageReading(credit: UsageCredit(usedCents: 100, limitCents: 200, currency: "USD")), at: now)
+        var response = CLIResponse.success
+        let report = QuotaReport(sources: stores, installed: nil, readsClaudeUsage: true, now: now)
+        response.quota = report
+        let old = try CLILineCodec.decode(OldResponse.self, from: CLILineCodec.encode(response).dropLast()).quota
+        #expect(old.available && old.isUsingOverage)
+        #expect(old.heardAt == now)
+        #expect(old.windowsHeardAt == now.addingTimeInterval(-3600))
+        #expect(old.fiveHour?.percentUsed == 0)
+        #expect(old.fiveHour?.resetsAt == reset)
+        #expect(old.sevenDay == nil && old.fable == nil)
+        #expect(old.credit?.remainingCents == 100)
+        let text = report.text(now: now, timeZone: utc)
+        #expect(text.contains("windows last heard 1h ago (stale)"))
+        #expect(text.contains("5h: 0% used, 50% elapsed"))
+        #expect(text.contains("No Codex quota reading yet"))
+        #expect(text.contains("No Antigravity quota reading yet"))
+        let filtered = QuotaReport(sources: stores, installed: [.claudeCode], readsClaudeUsage: false, now: now)
+        #expect(filtered.credit == nil)
+        #expect(filtered.codex == nil && filtered.antigravity == nil)
+    }
+
+    @Test func storesKeepZeroAndUnknownDurations() throws {
+        let stores = sources()
+        stores.codex.inject(windows: [
+            .init(bucketID: "codex", bucketName: nil, slot: .primary, usedPercent: 0, durationMinutes: 60,
+                  resetsAt: now.addingTimeInterval(900)),
+            .init(bucketID: "codex", bucketName: nil, slot: .secondary, usedPercent: 12, durationMinutes: nil,
+                  resetsAt: now.addingTimeInterval(3600))
+        ], at: now.addingTimeInterval(-3600))
+        stores.antigravity.record(windows: [
+            .init(id: "gemini", groupName: "Gemini", bucketName: "", description: nil, windowLabel: "5h",
+                  usedPercent: 0, remainingAmount: nil, durationMinutes: 300, resetsAt: nil)
+        ], credits: nil, at: now)
+        let report = QuotaReport(sources: stores, installed: [.codex, .antigravity], readsClaudeUsage: true, now: now)
+        let text = report.text(now: now, timeZone: utc)
+        #expect(!text.contains("Claude"))
+        #expect(text.contains("Codex quota, last heard 1h ago (stale)"))
+        #expect(text.contains("0% used, 75% elapsed, resets in 15m"))
+        #expect(text.contains("Secondary: 12% used, resets in 1h"))
+        #expect(text.hasSuffix("Gemini 5h: 0% used"))
+        let json = String(decoding: try report.jsonData(), as: UTF8.self)
+        #expect(json.contains("\"percentElapsed\" : 75"))
+        #expect(json.contains("\"codex\""))
+        #expect(json.contains("\"antigravity\""))
     }
 
     @Test func wireRoundTripKeepsTheReport() throws {

@@ -106,9 +106,11 @@ final class CLICommandHandler {
         return showing ?? windows.lazy.compactMap { $0.window() }.first
     }
 
-    var quotaSnapshot: @MainActor () -> QuotaSnapshot? = {
-        let snapshot = QuotaStore.shared.snapshot
-        return AppSettings.shared.readsClaudeUsage ? snapshot : snapshot?.withoutEndpointReadings()
+    var quotaSnapshot: @MainActor () -> QuotaReport = {
+        QuotaReport(
+            sources: QuotaWatchSources(), installed: AgentCLIAvailability.shared.providers,
+            readsClaudeUsage: AppSettings.shared.readsClaudeUsage, now: .now
+        )
     }
 
     var notify: (_ tabID: UUID, _ title: String, _ body: String) -> Bool = { tabID, title, body in
@@ -136,7 +138,7 @@ final class CLICommandHandler {
             return response
         case .quota:
             var response = CLIResponse.success
-            response.quota = QuotaReport(quotaSnapshot())
+            response.quota = quotaSnapshot()
             return response
         case .notify(let params):
             guard notify(params.tabID, params.title, params.body) else {
