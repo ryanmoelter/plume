@@ -52,14 +52,6 @@ final class PowerManagement: SleepHelperSystem {
     }
 
     func wait(_ seconds: TimeInterval) { Thread.sleep(forTimeInterval: seconds) }
-
-    private func rootDomainFlag(_ key: String) -> Bool? {
-        let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
-        guard root != IO_OBJECT_NULL else { return nil }
-        defer { IOObjectRelease(root) }
-        return IORegistryEntryCreateCFProperty(root, key as CFString, kCFAllocatorDefault, 0)?
-            .takeRetainedValue() as? Bool
-    }
 }
 
 let powerManagement = PowerManagement()

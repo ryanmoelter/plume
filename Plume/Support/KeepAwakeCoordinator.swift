@@ -157,6 +157,7 @@ final class KeepAwakeCoordinator {
     /// Removing the helper also turns the setting off, so a later reinstall
     /// is an explicit choice rather than something the next hold does.
     func uninstallLidHelper() {
+        guard lidOverride.status.change == nil else { return }
         settings.keepsAwakeWithLidClosed = false
         lidOverride.unregister()
         mirrorLidOverrideStatus()

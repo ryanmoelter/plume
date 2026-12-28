@@ -273,13 +273,11 @@ struct SidebarFooter: View, ThemedView {
     }
 
     private var keepAwakeHelp: String {
-        switch coordinator.offReason {
-        case .battery: return "Your Mac can sleep while on battery"
-        case .batteryLow(let percent): return "Your Mac can sleep while below \(percent)% battery"
-        case .refused, nil: break
-        }
-        if isLidOverrideEngaged { return "Keeping your Mac awake, even with the lid closed" }
-        return coordinator.isHolding ? "Keeping your Mac awake" : "Your Mac can sleep"
+        KeepAwakeSummary.tooltip(
+            isHolding: coordinator.isHolding,
+            override: coordinator.lidOverrideStatus,
+            offReason: coordinator.offReason
+        )
     }
 
     /// The last row's wash sits inside the window's corner, so it curves

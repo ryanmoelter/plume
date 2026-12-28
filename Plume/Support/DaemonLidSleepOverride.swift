@@ -17,6 +17,7 @@ final class DaemonLidSleepOverride: LidSleepOverride {
     @ObservationIgnored private let service: any SleepHelperService
     @ObservationIgnored private let connect: @Sendable () -> NSXPCConnection
     @ObservationIgnored private let scheduler: any TimeoutScheduler
+    @ObservationIgnored private let isSleepDisabled: @Sendable () -> Bool
     @ObservationIgnored private lazy var registrar = ServiceRegistrar(service: service)
     @ObservationIgnored private var connection: NSXPCConnection?
     @ObservationIgnored private var cancelHeartbeat: (@Sendable () -> Void)?
@@ -43,6 +44,14 @@ final class DaemonLidSleepOverride: LidSleepOverride {
     /// Set from a failed engage until its retry is scheduled, and through a
     /// reinstall, so nothing engages while launchd is being asked or changed.
     @ObservationIgnored private var isRecovering = false
+    /// The latest re-register of a helper launchd had not loaded.
+    @ObservationIgnored private var reregistration: Task<Void, Never>?
+    /// Kept until sleep is allowed again or a helper engages, so a status
+    /// read can't replace the warning.
+    @ObservationIgnored private var removalProblem: RemovalProblem?
+    @ObservationIgnored private var cancelRemovalProblemCheck: (@Sendable () -> Void)?
+    /// The install, uninstall or repair under way. The next one waits for it.
+    @ObservationIgnored private var change: SleepHelperChange?
     /// Bumped by uninstall and reinstall. Recovery work that suspended across
     /// one checks it on resuming, so it never re-registers a helper the user
     /// removed or races a reinstall.
@@ -69,13 +78,15 @@ final class DaemonLidSleepOverride: LidSleepOverride {
         && NSClassFromString("XCTestCase") == nil
 
     @ObservationIgnored private let isInert: Bool
+    @ObservationIgnored private let reregistersUnloadedHelper: Bool
 
     convenience init() {
         self.init(
             isInert: !SleepHelperRegistrationGate.allowsRegistrationInThisProcess,
             service: SMAppService.daemon(plistName: sleepHelperPlistName),
             connect: { Self.makeConnection() },
-            scheduler: DispatchTimeoutScheduler(queue: .main)
+            scheduler: DispatchTimeoutScheduler(queue: .main),
+            isSleepDisabled: { rootDomainFlag("SleepDisabled") ?? false }
         )
     }
 
@@ -83,18 +94,22 @@ final class DaemonLidSleepOverride: LidSleepOverride {
         isInert: Bool,
         service: any SleepHelperService,
         connect: @escaping @Sendable () -> NSXPCConnection,
-        scheduler: any TimeoutScheduler
+        scheduler: any TimeoutScheduler,
+        isSleepDisabled: @escaping @Sendable () -> Bool,
+        reregistersUnloadedHelper: Bool = changesRegistrationOnItsOwn
     ) {
         self.isInert = isInert
+        self.reregistersUnloadedHelper = reregistersUnloadedHelper
         self.service = service
         self.connect = connect
         self.scheduler = scheduler
+        self.isSleepDisabled = isSleepDisabled
         if isInert {
             status = .unavailable(SleepHelperRegistrationGate.disabledReason)
             return
         }
         readStatus()
-        if status == .ready, Self.changesRegistrationOnItsOwn {
+        if status == .ready, reregistersUnloadedHelper {
             let generation = generation
             Task { await reregisterIfNotLoaded(generation: generation) }
         }
@@ -150,9 +165,9 @@ final class DaemonLidSleepOverride: LidSleepOverride {
     }
 
     func ensureRegistered() {
-        guard !isInert else { return }
+        guard !isInert, change == nil else { return }
         // A re-register passes through notRegistered and owns the registration until it ends.
-        guard status == .notRegistered, !isRecovering else { return }
+        guard status.isNotInstalled, !isRecovering else { return }
         do {
             try service.register()
             versionPolicy.recordManualReinstall()
@@ -163,6 +178,10 @@ final class DaemonLidSleepOverride: LidSleepOverride {
             // failure. Anything else surfaces through the status read below.
             Log.app.notice("Sleep helper registration: \(error.localizedDescription, privacy: .public)")
         }
+        if removalProblem != nil {
+            let isRefused = service.status == .notRegistered || service.status == .notFound
+            removalProblem = .noHelper(installRefused: isRefused)
+        }
         readStatus()
         if status == .notRegistered {
             set(.unavailable("macOS refused to register the sleep helper."))
@@ -170,38 +189,65 @@ final class DaemonLidSleepOverride: LidSleepOverride {
     }
 
     func unregister() {
-        guard !isInert, status != .notRegistered else { return }
+        guard !isInert, change == nil, !status.isNotInstalled else { return }
+        change = .uninstalling
         apply(false)
         stopDeferredCheck()
         resetRecovery()
-        do {
-            try service.unregister()
-            Log.app.notice("Sleep helper unregistered")
-        } catch {
-            set(.unavailable("macOS refused to remove the sleep helper: \(error.localizedDescription)"))
-            Log.app.error("Sleep helper unregister failed: \(error.localizedDescription, privacy: .public)")
-            return
-        }
+        isRecovering = true
         readStatus()
+        Task {
+            let release = await askForRelease()
+            dropConnection()
+            var failure: (any Error)?
+            if case .stillDisabled(let heldByAnotherApp) = release {
+                removalProblem = .kept(heldByAnotherApp: heldByAnotherApp)
+                Log.app.error("Sleep helper kept: sleep is still disabled (held by another app: \(heldByAnotherApp))")
+            } else {
+                do {
+                    // Waits for the helper to exit, so nothing engages it after the check below.
+                    try await service.unregisterAndWait()
+                    Log.app.notice("Sleep helper unregistered")
+                    noteSleepLeftDisabled(.noHelper(installRefused: false))
+                } catch {
+                    failure = error
+                    Log.app.error("Sleep helper unregister failed: \(error.localizedDescription, privacy: .public)")
+                }
+            }
+            finishChange()
+            if let failure {
+                set(.unavailable("macOS refused to remove the sleep helper: \(failure.localizedDescription)"))
+            }
+        }
     }
 
     func reinstall() {
-        guard !isInert else { return }
+        guard !isInert, change == nil else { return }
+        change = .repairing
         versionPolicy.recordManualReinstall()
         stopDeferredCheck()
         resetRecovery()
         isEngaged = false
         stopHeartbeat()
         isRecovering = true
+        readStatus()
         let generation = generation
         Task {
+            // Goes ahead whatever the answer: a reinstall is the repair for a
+            // helper that hangs, and a new helper clears the override as it launches.
+            _ = await askForRelease()
+            dropConnection()
             await reregister(generation: generation)
-            guard generation == self.generation else { return }
-            isRecovering = false
-            readStatus()
+            finishChange()
             // A repair only shows as working once the new helper answers.
             if status == .ready { verifyReachable() }
         }
+    }
+
+    private func finishChange() {
+        change = nil
+        isRecovering = false
+        readStatus()
     }
 
     func apply(_ engaged: Bool) {
@@ -219,17 +265,34 @@ final class DaemonLidSleepOverride: LidSleepOverride {
     }
 
     private func readStatus() {
+        if removalProblem != nil, !isSleepDisabled() { removalProblem = nil }
+        checkRemovalProblemAgainLater()
+        if let change {
+            set(.changing(change, sleepLeftDisabled: removalProblem != nil))
+            return
+        }
         switch service.status {
         // A daemon that has never been registered reads `.notFound`; `.notRegistered`
         // only appears after an unregister. Both mean "register me".
         case .notRegistered, .notFound:
-            set(.notRegistered)
+            if case .noHelper(installRefused: true) = removalProblem {
+                set(.sleepLeftDisabled(.installRefused))
+            } else {
+                set(removalProblem == nil ? .notRegistered : .sleepLeftDisabled(.noHelper))
+            }
             stopApprovalPoll()
         case .requiresApproval:
-            set(.needsApproval)
+            set(removalProblem == nil ? .needsApproval : .sleepLeftDisabled(.needsApproval))
             startApprovalPoll()
         case .enabled:
-            if retryPolicy.isUnresponsive || reachability.isUnreachable {
+            if case .noHelper = removalProblem, !isRecovering {
+                stopApprovalPoll()
+                waitForNewHelper()
+                return
+            }
+            if let removalProblem, !isEngaged {
+                set(removalProblem.status)
+            } else if retryPolicy.isUnresponsive || reachability.isUnreachable {
                 set(.unresponsive)
             } else if isEngaged {
                 set(.engaged)
@@ -244,6 +307,135 @@ final class DaemonLidSleepOverride: LidSleepOverride {
         @unknown default:
             set(.unavailable("Unknown helper state \(service.status.rawValue)."))
         }
+    }
+
+    // MARK: - Removing
+
+    /// Outlasts the two seconds the helper can spend on an engage before it
+    /// gets to the release, and the two it can spend on the release.
+    nonisolated static let removalReleaseTimeout: Duration = .seconds(5)
+
+    private enum RemovalProblem {
+        case noHelper(installRefused: Bool)
+        case helperNotWorking
+        case heldByAnotherApp
+        case kept(heldByAnotherApp: Bool)
+
+        /// What it reads as while a helper is registered.
+        var status: LidSleepOverrideStatus {
+            switch self {
+            case .noHelper, .helperNotWorking: .sleepLeftDisabled(.helperNotWorking)
+            case .heldByAnotherApp: .sleepLeftDisabled(.heldByAnotherApp)
+            case .kept(let heldByAnotherApp): .kept(heldByAnotherApp: heldByAnotherApp)
+            }
+        }
+    }
+
+    /// The setting changes without telling anyone: another copy quits, or the
+    /// helper's own retry succeeds.
+    nonisolated static let removalProblemCheckInterval: Duration = .seconds(2)
+
+    private struct ReleaseAnswer: Sendable {
+        let error: String?
+    }
+
+    private enum RemovalRelease {
+        case sleepAllowed
+        case stillDisabled(heldByAnotherApp: Bool)
+
+        var problem: RemovalProblem? {
+            switch self {
+            case .sleepAllowed: nil
+            case .stillDisabled(let heldByAnotherApp): heldByAnotherApp ? .heldByAnotherApp : .helperNotWorking
+            }
+        }
+    }
+
+    private func checkRemovalProblemAgainLater() {
+        guard removalProblem != nil else {
+            cancelRemovalProblemCheck?()
+            cancelRemovalProblemCheck = nil
+            return
+        }
+        guard cancelRemovalProblemCheck == nil else { return }
+        cancelRemovalProblemCheck = scheduler.schedule(after: Self.removalProblemCheckInterval) { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.cancelRemovalProblemCheck = nil
+                await self.checkAnotherAppStillHolds()
+                self.readStatus()
+            }
+        }
+    }
+
+    /// The other copy can quit while macOS refuses to let sleep back on. Only
+    /// the helper knows whose hold it was, and it answers a release with that.
+    private func checkAnotherAppStillHolds() async {
+        guard case .heldByAnotherApp = removalProblem, change == nil,
+              !isEngaged, !engagePending, !isRecovering
+        else { return }
+        let generation = generation
+        // The other copy may have quit with the lid shut, and this can beat the
+        // helper's own retry, which would have put the Mac to sleep.
+        let release = await askForRelease(sleepIfLidClosed: !wantsEngaged && !ExternalDisplay.isConnected)
+        guard generation == self.generation, case .heldByAnotherApp = removalProblem else { return }
+        removalProblem = release.problem
+    }
+
+    /// Call once a removal is over.
+    private func noteSleepLeftDisabled(_ problem: RemovalProblem) {
+        removalProblem = isSleepDisabled() ? problem : nil
+        if removalProblem != nil { Log.app.error("Sleep is still disabled after removing the sleep helper") }
+    }
+
+    /// `.enabled` means approved, not running, so the new helper has to confirm
+    /// that sleep is allowed. Its answer comes after the sweep at its launch.
+    /// A hold of our own disables sleep too, and is not a problem to release.
+    private func confirmSleepAllowed(generation: Int) async {
+        guard !isEngaged, isSleepDisabled() else {
+            removalProblem = nil
+            return
+        }
+        guard !engagePending else { return }
+        let release = await askForRelease()
+        guard generation == self.generation else { return }
+        removalProblem = release.problem
+    }
+
+    /// A helper was registered or approved after the last one left sleep disabled.
+    private func waitForNewHelper() {
+        resetRecovery()
+        change = .installing
+        isRecovering = true
+        set(.changing(.installing, sleepLeftDisabled: true))
+        let generation = generation
+        Task {
+            await confirmSleepAllowed(generation: generation)
+            finishChange()
+        }
+    }
+
+    /// Unregistering kills the helper, and `SleepDisabled` outlives it and a
+    /// reboot. So this asks for a release and waits for the answer. Sleep is
+    /// allowed again when the helper says so, or when the setting reads off.
+    private func askForRelease(sleepIfLidClosed: Bool = false) async -> RemovalRelease {
+        let answer = ResumeOnce<ReleaseAnswer>()
+        let cancelTimeout = scheduler.schedule(after: Self.removalReleaseTimeout) { answer.resume(nil) }
+        defer { cancelTimeout() }
+        let released = await withCheckedContinuation { continuation in
+            answer.attach(continuation)
+            let helper = proxy { answer.resume(nil) }
+            guard let helper else {
+                answer.resume(nil)
+                return
+            }
+            helper.releaseOverride(sleepIfLidClosed: sleepIfLidClosed) { _, error in
+                answer.resume(ReleaseAnswer(error: error))
+            }
+        }
+        if let released, released.error == nil { return .sleepAllowed }
+        guard isSleepDisabled() else { return .sleepAllowed }
+        return .stillDisabled(heldByAnotherApp: released?.error == sleepHelperReleaseRefused)
     }
 
     // MARK: - Engaging
@@ -291,6 +483,7 @@ final class DaemonLidSleepOverride: LidSleepOverride {
             return
         }
         isEngaged = true
+        removalProblem = nil
         set(.engaged)
         startHeartbeat()
         if now {
@@ -391,6 +584,8 @@ final class DaemonLidSleepOverride: LidSleepOverride {
         readStatus()
         Task {
             await reregisterIfNotLoaded(generation: generation)
+            // One that started at launch can still be under way.
+            await reregistration?.value
             guard generation == self.generation else { return }
             isRecovering = false
             scheduleRetry(after: delay)
@@ -413,7 +608,7 @@ final class DaemonLidSleepOverride: LidSleepOverride {
         cancelRetry = nil
     }
 
-    /// Drops the connection, the back-off, and any recovery still suspended.
+    /// Drops the back-off and any recovery still suspended.
     private func resetRecovery() {
         generation += 1
         pendingEngage = nil
@@ -422,6 +617,9 @@ final class DaemonLidSleepOverride: LidSleepOverride {
         retryPolicy = SleepHelperRetryPolicy()
         reachability = SleepHelperReachabilityCheck()
         isRecovering = false
+    }
+
+    private func dropConnection() {
         connection?.invalidate()
         connection = nil
     }
@@ -450,8 +648,9 @@ final class DaemonLidSleepOverride: LidSleepOverride {
     /// A Homebrew upgrade's `launchctl` uninstall step leaves the helper
     /// approved but unloaded, and launchd will not load it again by itself.
     private func reregisterIfNotLoaded(generation: Int) async {
-        guard Self.changesRegistrationOnItsOwn, !retryPolicy.hasCheckedLoad else { return }
-        let loaded = await Self.isHelperLoaded()
+        guard reregistersUnloadedHelper, !retryPolicy.hasCheckedLoad else { return }
+        // Loaded when `launchctl` can't run, so nothing is re-registered on a guess.
+        let loaded = await service.isLoaded() ?? true
         guard generation == self.generation,
               service.status == .enabled,
               retryPolicy.claimReregister(helperLoaded: loaded)
@@ -459,13 +658,15 @@ final class DaemonLidSleepOverride: LidSleepOverride {
         Log.app.notice("Sleep helper is approved but not loaded; re-registering")
         let wasRecovering = isRecovering
         isRecovering = true
-        await reregister(generation: generation)
+        let reregistration = Task { await reregister(generation: generation) }
+        self.reregistration = reregistration
+        await reregistration.value
         guard generation == self.generation, !wasRecovering else { return }
         isRecovering = false
         readStatus()
     }
 
-    /// A failure leaves the panel offering Install or Reinstall, never "Installed".
+    /// A failure leaves the panel offering Install or Repair, never "Installed".
     private func reregister(generation: Int) async {
         let outcome = await SleepHelperReregistration.run(
             registrar,
@@ -475,23 +676,22 @@ final class DaemonLidSleepOverride: LidSleepOverride {
         switch outcome {
         case .loaded(let attempts):
             Log.app.notice("Re-registered the sleep helper (register attempts after unregistering: \(attempts))")
+            await confirmSleepAllowed(generation: generation)
+            guard generation == self.generation else { return }
         case .needsApproval:
             Log.app.notice("Re-registering the sleep helper needs approval in Login Items")
+            noteSleepLeftDisabled(.noHelper(installRefused: false))
         case .failed(let reason):
             Log.app.error("Sleep helper re-register failed: \(reason, privacy: .public)")
             // A notRegistered status already offers Install.
-            if service.status == .enabled { retryPolicy.markUnresponsive() }
+            let isRegistered = service.status == .enabled
+            if isRegistered { retryPolicy.markUnresponsive() }
+            noteSleepLeftDisabled(isRegistered ? .helperNotWorking : .noHelper(installRefused: false))
         case .cancelled:
             Log.app.notice("Sleep helper re-register superseded")
             return
         }
         readStatus()
-    }
-
-    /// Reports loaded when `launchctl` itself cannot run, so nothing is
-    /// re-registered on a guess.
-    private nonisolated static func isHelperLoaded() async -> Bool {
-        await printHelperJob()?.loaded ?? true
     }
 
     /// The bundle of the helper launchd is running, for a helper too old to
@@ -510,7 +710,7 @@ final class DaemonLidSleepOverride: LidSleepOverride {
     }
 
     /// `launchctl print` needs no root. Nil when it cannot run.
-    private nonisolated static func printHelperJob() async -> (loaded: Bool, output: String)? {
+    fileprivate nonisolated static func printHelperJob() async -> (loaded: Bool, output: String)? {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
                 let process = Process()
@@ -571,7 +771,7 @@ final class DaemonLidSleepOverride: LidSleepOverride {
         }
 
         func isLoaded() async -> Bool? {
-            await DaemonLidSleepOverride.printHelperJob()?.loaded
+            await service.isLoaded()
         }
 
         func wait(_ seconds: TimeInterval) async {
@@ -660,6 +860,7 @@ final class DaemonLidSleepOverride: LidSleepOverride {
     private func reinstallForVersion() {
         guard service.status == .enabled else { return }
         resetRecovery()
+        dropConnection()
         isRecovering = true
         let generation = generation
         Task {
@@ -770,15 +971,18 @@ final class DaemonLidSleepOverride: LidSleepOverride {
     }
 }
 
-/// The parts of `SMAppService` the override uses, so a test never reaches the
+/// The parts of `SMAppService` and `launchctl` the override uses, so a test never reaches the
 /// real one.
 protocol SleepHelperService: AnyObject {
     var status: SMAppService.Status { get }
     func register() throws
     func unregister() throws
     func unregisterAndWait() async throws
+    /// Nil when `launchctl` cannot run.
+    func isLoaded() async -> Bool?
 }
 
 extension SMAppService: SleepHelperService {
     func unregisterAndWait() async throws { try await unregister() }
+    func isLoaded() async -> Bool? { await DaemonLidSleepOverride.printHelperJob()?.loaded }
 }

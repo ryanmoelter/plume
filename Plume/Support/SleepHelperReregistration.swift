@@ -29,7 +29,7 @@ protocol SleepHelperRegistrar: AnyObject {
 }
 
 /// Puts an approved helper back into launchd, for the not-loaded recovery,
-/// the version reinstall, and the Reinstall button.
+/// the version reinstall, and the Repair button.
 ///
 /// A job launchd has unloaded may come back from a plain `register()`, which
 /// keeps the Background Task Management record untouched, so that goes first.

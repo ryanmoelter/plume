@@ -40,7 +40,7 @@ nonisolated struct SleepHelperRetryPolicy: Equatable, Sendable {
         return !helperLoaded
     }
 
-    /// For a re-register that failed, so the panel offers Reinstall at once.
+    /// For a re-register that failed, so the panel offers Repair at once.
     mutating func markUnresponsive() {
         consecutiveFailures = max(consecutiveFailures, Self.failuresBeforeUnresponsive)
     }

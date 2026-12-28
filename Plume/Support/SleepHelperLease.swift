@@ -107,7 +107,7 @@ nonisolated final class SleepHelperLease: @unchecked Sendable {
             // A client may only release its own lease, but the helper itself
             // (nil client) may release anything.
             guard client == nil || client == holder || holder == nil else {
-                reply?(system.readSleepDisabled() ?? false, "another client holds the override")
+                reply?(system.readSleepDisabled() ?? false, sleepHelperReleaseRefused)
                 return
             }
             clear(reason: reason, sleepIfLidClosed: sleepIfLidClosed, reply: reply)
