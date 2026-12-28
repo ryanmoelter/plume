@@ -118,7 +118,7 @@ struct UnreadPersistence {
             return Task { await codexCache.load(tabID: tabID, threadID: sessionID)?.entries.last?.stableID }
         case .antigravity:
             guard let antigravityCache else { return nil }
-            return Task { await antigravityCache.load(tabID: tabID, sessionID: sessionID)?.order.last }
+            return Task { await antigravityCache.load(tabID: tabID, sessionID: sessionID)?.latestUnreadToken }
         case .claudeCode:
             return nil
         }

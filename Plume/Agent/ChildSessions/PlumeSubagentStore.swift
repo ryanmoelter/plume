@@ -72,7 +72,7 @@ final class PlumeSubagentStore {
     func forget(_ child: TaskTab) {
         guard let index = entries.firstIndex(where: { $0.child === child }) else { return }
         let parent = entries.remove(at: index).parent
-        TaskStore.forgetTab(child)
+        TaskStore.forgetTab(child, capturingHistory: false)
         refreshActivity(of: parent)
     }
 }
