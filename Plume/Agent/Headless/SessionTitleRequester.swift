@@ -32,7 +32,8 @@ struct SessionTitleRequester {
         /// The plan's own heading, when a plan file has one yet.
         var planTitle: String?
         /// True when the transcript already carries an `ai-title` — a resumed
-        /// conversation the TUI or an earlier run already named.
+        /// conversation the TUI or an earlier run already named. A tab that
+        /// only shows its opening message as a label doesn't count.
         var hasExistingTitle: Bool
     }
 

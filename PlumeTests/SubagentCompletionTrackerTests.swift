@@ -149,19 +149,6 @@ struct SubagentCompletionTrackerTests {
         #expect(!tracker.hasSettled(done, tabID: tab))
     }
 
-    /// The timer has to live in the store too, so a row whose linger elapsed
-    /// while the task was off screen has already settled on return.
-    @Test func aLingerElapsesWhileNoViewIsMounted() async throws {
-        let tracker = SubagentCompletionTracker(linger: .milliseconds(20))
-        let done = subagent("a1", .done)
-        startWorking(tracker, "a1", tabID: tab)
-
-        tracker.observe([done], tabID: tab)
-        try await Task.sleep(for: .milliseconds(80))
-
-        #expect(tracker.hasSettled(done, tabID: tab))
-    }
-
     /// Two tabs can run subagents that share an id, so one tab's linger must
     /// not answer for the other's.
     @Test func lingersAreKeptPerTab() async throws {

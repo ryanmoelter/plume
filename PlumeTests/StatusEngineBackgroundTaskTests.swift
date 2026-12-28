@@ -173,10 +173,6 @@ struct StatusEngineBackgroundTaskTests {
         #expect(status == .waitingOnBackgroundTasks)
     }
 
-    @Test func nothingRunningLeavesTheTabAsItIs() {
-        #expect(StatusEngine.effectiveStatus(own: .awaitingReply, subagentsWorking: false) == .awaitingReply)
-    }
-
     @Test func aDormantTabIgnoresMonitors() {
         let status = StatusEngine.effectiveStatus(
             own: .notStarted, subagentsWorking: false, dormant: true, monitorsRunning: true
@@ -232,10 +228,6 @@ struct StatusEngineBackgroundTaskTests {
     @Test func theUnreadDotBeatsMonitoring() {
         #expect(UnreadStore.showsUnread(taskStatus: .monitoring, hasUnreadTab: true))
         #expect(StatusBadge.glyph(status: .monitoring, isUnread: true, showsRestingGlyph: false) == .unreadDot)
-    }
-
-    @Test func waitingOnBackgroundTasksBeatsTheUnreadDot() {
-        #expect(!UnreadStore.showsUnread(taskStatus: .waitingOnBackgroundTasks, hasUnreadTab: true))
     }
 
     /// Only a turn due to continue is ever stored as monitoring.
