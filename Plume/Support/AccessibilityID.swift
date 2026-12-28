@@ -491,6 +491,7 @@ enum AccessibilityID {
     static let deviceTimeLeft = "device-time-left"
     static let deviceExtendButton = "device-extend-button"
     static let deviceEndReservationButton = "device-end-reservation-button"
+    static let deviceEndReservationConfirmButton = "device-end-reservation-confirm-button"
     static let deviceEndReservationMenuItem = "device-end-reservation-menu-item"
     static let deviceReserveAgainButton = "device-reserve-again-button"
     static let deviceAutoRotateMenuItem = "device-auto-rotate-menu-item"

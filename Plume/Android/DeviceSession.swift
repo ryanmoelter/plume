@@ -190,7 +190,7 @@ final class DeviceSession {
         ledger: RemoteReservationLedger = .shared,
         reservationSleep: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) },
         now: @escaping () -> Date = Date.init,
-        recordReservation: @escaping @MainActor (_ modelID: String) -> Void = { AppSettings.shared.recordRemoteDeviceReservation($0) },
+        recordReservation: @escaping @MainActor (_ modelID: String) -> Void = DeviceSession.recordLiveReservation,
         simulatorCatalog: @escaping () async -> SimulatorCatalog.Listing = { await SimulatorCatalog.list() },
         simulatorBootSleep: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) },
         simulatorCapsLock: SimulatorGuestCapsLock = .shared
@@ -229,6 +229,13 @@ final class DeviceSession {
         case .simulator(let udid, let developerDirectory, let form):
             SimulatorDeviceConnection(udid: udid, developerDirectory: developerDirectory, form: form)
         }
+    }
+
+    private static func recordLiveReservation(_ modelID: String) {
+        #if DEBUG
+        guard FakeDeviceStreaming.active == nil else { return }
+        #endif
+        AppSettings.shared.recordRemoteDeviceReservation(modelID)
     }
 
     var isConnected: Bool { state == .connected }

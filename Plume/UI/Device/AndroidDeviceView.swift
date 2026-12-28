@@ -82,6 +82,10 @@ struct AndroidDeviceView: View, ThemedView {
             isPresented: $confirmingEndReservation
         ) {
             Button("End Reservation", role: .destructive) { session.endReservation() }
+                .plumeID(AccessibilityID.deviceEndReservationConfirmButton, invoke: {
+                    confirmingEndReservation = false
+                    session.endReservation()
+                })
         } message: {
             Text("The device will be disconnected and stop costing money per minute.")
         }

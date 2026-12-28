@@ -8,7 +8,14 @@ nonisolated final class RemoteReservationLedger: @unchecked Sendable {
         var projectID: String
     }
 
-    static let shared = RemoteReservationLedger(fileURL: AppPaths.applicationSupport.appending(path: "remote-reservations.json"))
+    static let shared = RemoteReservationLedger(fileURL: AppPaths.applicationSupport.appending(path: fileName))
+
+    private static var fileName: String {
+        #if DEBUG
+        if FakeDeviceStreaming.active != nil { return FakeDeviceStreaming.ledgerFileName }
+        #endif
+        return "remote-reservations.json"
+    }
 
     let fileURL: URL
     private let lock = NSLock()

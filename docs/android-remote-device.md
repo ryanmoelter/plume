@@ -73,6 +73,23 @@ At launch, `RemoteReservationLedger.sweepAtLaunch` releases every entry off the 
 - The picker's Devices list leaves out the `localhost:` serials Plume's own reservations attached, since those show in their own tabs. A remote device connected some other way, by an agent running `android device remote connect` say, still shows there.
 - With the tool missing or signed out, the section points to Settings ▸ Integrations ▸ Android Device Streaming. That section shows the tool, the account, Sign In… (which opens an ungrouped "Sign in to Device Streaming" task whose terminal runs `android auth login` from the home folder, since login may be interactive, and checks the account again when it exits or its tab closes. A sign-in that ends signed in deletes the task, and a failed one keeps it so its error stays readable. `AppSettings.remoteDeviceSignInTaskID` remembers the task, so the next Sign In… replaces it instead of adding another) and Sign Out (`auth logout`), and the project picker the device picker shares.
 
+## The fake
+
+A Debug build launched with any of the variables below never runs the `android` tool, and logs that at launch. `FakeDeviceStreaming` answers every command instead: two models, reservations that last 15 minutes, and ids `fake-1`, `fake-2` and so on. It keeps its reservations in `fake-device-streaming.json` and Plume keeps its ledger in `fake-remote-reservations.json`, both in Application Support, so a fake id never reaches the real tool and a relaunch can release what the last run left. Reserving a fake device doesn't add to the recent models. Launch with a fresh `PLUME_APP_SUPPORT` too. That does not move the device lease registry, which every build on the Mac shares; launch in a VM (`docs/vm-testing.md`) to keep off it.
+
+| Variable | Effect |
+|---|---|
+| `PLUME_FAKE_DEVICE_STREAMING` | Any value but `0` turns the fake on. Setting either variable below also does, whatever this one says |
+| `PLUME_FAKE_DEVICE_STREAMING_DELAY_MS` | How long each command takes, 500 by default. `create` takes four more delays to activate the device |
+| `PLUME_FAKE_DEVICE_STREAMING_FAIL` | Commands that fail, such as `remove:1,connect`: the first `remove` and every `connect` |
+
+No device is behind a fake reservation, so once it connects the tab shows "Lost the connection to the device". The reservation is still live there, and every reservation control works. Replies use the tool's measured text. Those for an unknown id, model or project, and for a signed-out command, are guesses.
+
+```
+open -g -n --env PLUME_FAKE_DEVICE_STREAMING=1 --env PLUME_FAKE_DEVICE_STREAMING_FAIL=remove:1 \
+  --env PLUME_APP_SUPPORT=/tmp/plume-scratch --env PLUME_SEED_TASKS=1 --env PLUME_CONTROL_SOCKET=/tmp/plume-scratch.sock "$APP"
+```
+
 ## Logging
 
 Remote sessions log through `EmulatorLog`, under the `emulator` category.
