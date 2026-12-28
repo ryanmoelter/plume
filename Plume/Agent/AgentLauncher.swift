@@ -366,6 +366,7 @@ enum AgentLauncher {
             else { return }
             _ = AgentSessionManager.shared.detachSession(for: tab.id)
             previous.onRemoteControlIntentChanged = nil
+            previous.onModelReverted = nil
             resume(task: tab.task ?? task, tab: tab, inheriting: previous, queued: previous.queue)
             ChildSessionCoordinator.shared.childRestarted(tab)
         }
@@ -542,6 +543,16 @@ enum AgentLauncher {
         }
     }
 
+    /// The composer saves a pick on the tab before the CLI answers, so a
+    /// refusal has to take it back or the next launch asks for it again.
+    static func keepRefusedModels(of session: HeadlessSession, outOf tab: TaskTab) {
+        session.onModelReverted = { [weak tab] accepted in
+            guard let tab else { return }
+            tab.modelRaw = accepted.isUserChosen ? accepted.requestedID : accepted.model?.id
+            tab.isModelUserChosen = accepted.isUserChosen
+        }
+    }
+
     /// Records a headless session's id with the transcript it writes, which
     /// the chat watches.
     static func recordSessionID(
@@ -670,6 +681,7 @@ enum AgentLauncher {
             AdditionalDirectoryStore.grant(paths, to: tab)
         }
         session.declinedDirectories = { [weak tab] in tab?.removedAdditionalDirectories ?? [] }
+        keepRefusedModels(of: session, outOf: tab)
         session.onRemoteControlIntentChanged = { [weak tab] intent, name in
             tab?.recordRemoteControlIntent(intent, name: name)
         }

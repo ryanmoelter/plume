@@ -77,6 +77,147 @@ struct HeadlessControlReplyTests {
         #expect(TitleStore.shared.title(forTab: session.tabID) == "Fix login")
     }
 
+    private var sentID: String {
+        get throws {
+            let request = try JSONDecoder().decode(JSONValue.self, from: Data(try #require(sent.last).utf8))
+            return try #require(request["request_id"]?.stringValue)
+        }
+    }
+
+    private func refuse(_ id: String) throws {
+        try receive(#"{"type":"control_response","response":{"subtype":"error","request_id":"\#(id)","error":"alias_1m_unsupported"}}"#)
+    }
+
+    @Test func aRefusedModelReturnsToTheLastOneTheCLIAccepted() throws {
+        session.setModel(.sonnet)
+        try reply("{}")
+
+        session.setModel(.haiku)
+        #expect(session.model == .haiku)
+        try refuse(sentID)
+
+        #expect(session.model == .sonnet)
+        #expect(session.requestedModelID == AgentModel.sonnet.id)
+    }
+
+    @Test func aRefusedModelReturnsToTheOneInitReported() throws {
+        try receive(#"{"type":"system","subtype":"init","session_id":"s","model":"claude-opus-5-6"}"#)
+        let reported = try #require(session.model)
+
+        session.setModel(.haiku)
+        try refuse(sentID)
+
+        #expect(session.model == reported)
+        #expect(session.requestedModelID == reported.id)
+    }
+
+    @Test func aRefusalOfAnOlderModelLeavesTheNewerChoiceAlone() throws {
+        session.setModel(.haiku)
+        let older = try sentID
+        session.setModel(.sonnet)
+        let newer = try sentID
+
+        try refuse(older)
+        #expect(session.model == .sonnet)
+
+        try refuse(newer)
+        #expect(session.model == nil)
+    }
+
+    @Test func aLateRefusalLeavesAPickMadeWithNoProcessAlone() throws {
+        session.setModel(.haiku)
+        let id = try sentID
+        session.debugLineSink = nil
+        session.setModel(.sonnet)
+
+        try refuse(id)
+        #expect(session.model == .sonnet)
+    }
+
+    @Test func aRefusedDefaultKeepsThePickedModel() throws {
+        session.setModel(.sonnet)
+        try reply("{}")
+
+        session.setDefaultModel(token: "opus")
+        try refuse(sentID)
+
+        #expect(session.model == .sonnet)
+        #expect(session.requestedModelID == AgentModel.sonnet.id)
+        #expect(!session.followsDefaultModel)
+    }
+
+    @Test func aDefaultThatNamesNoModelDoesNotAcceptANewerPick() throws {
+        session.setModel(.sonnet)
+        try reply("{}")
+        session.setDefaultModel(token: "default")
+        let defaultID = try sentID
+        session.setModel(.haiku)
+        let haikuID = try sentID
+
+        try receive(#"{"type":"control_response","response":{"subtype":"success","request_id":"\#(defaultID)","response":{}}}"#)
+        try refuse(haikuID)
+
+        #expect(session.model == .sonnet)
+        #expect(session.followsDefaultModel)
+    }
+
+    private func composer(on tab: TaskTab, followsClaudeCode: Bool = true) -> ComposerSettings {
+        AgentLauncher.keepRefusedModels(of: session, outOf: tab)
+        return ComposerSettings(
+            session: session, tab: tab,
+            defaults: .init(permissionMode: nil, effort: .medium, model: .opus, followsClaudeCode: followsClaudeCode)
+        )
+    }
+
+    @Test func aRefusedPickIsTakenBackFromTheTab() throws {
+        let tab = TaskTab(kind: .agent, orderIndex: 0)
+        let composer = composer(on: tab)
+        composer.setModel(.sonnet)
+        try reply("{}")
+
+        composer.setModel(.haiku)
+        try refuse(sentID)
+
+        #expect(tab.model == .sonnet)
+        #expect(tab.isModelUserChosen)
+    }
+
+    @Test func aPickRefusedBeforeAnyModelIsKnownLeavesTheTabUnpinned() throws {
+        let tab = TaskTab(kind: .agent, orderIndex: 0)
+        composer(on: tab).setModel(.haiku)
+        try refuse(sentID)
+
+        #expect(tab.modelRaw == nil)
+        #expect(!tab.isModelUserChosen)
+    }
+
+    @Test(arguments: [true, false]) func aRefusedDefaultKeepsTheTabPinned(followsClaudeCode: Bool) throws {
+        let tab = TaskTab(kind: .agent, orderIndex: 0)
+        let composer = composer(on: tab, followsClaudeCode: followsClaudeCode)
+        composer.setModel(.sonnet)
+        try reply("{}")
+
+        composer.clearModel()
+        #expect(tab.modelRaw == nil)
+        try refuse(sentID)
+
+        #expect(tab.model == .sonnet)
+        #expect(tab.isModelUserChosen)
+    }
+
+    @Test func aRefusalAfterADefaultLeavesTheTabUnpinned() throws {
+        let tab = TaskTab(kind: .agent, orderIndex: 0)
+        let composer = composer(on: tab, followsClaudeCode: false)
+        composer.clearModel()
+        try reply("{}")
+
+        composer.setModel(.haiku)
+        try refuse(sentID)
+
+        #expect(session.model == .opus)
+        #expect(!tab.isModelUserChosen)
+    }
+
     @Test func aWithdrawnPermissionRequestStopsAsking() throws {
         for id in ["r1", "r2"] {
             try receive(#"{"type":"control_request","request_id":"\#(id)","request":{"subtype":"can_use_tool","tool_name":"Write","input":{}}}"#)
