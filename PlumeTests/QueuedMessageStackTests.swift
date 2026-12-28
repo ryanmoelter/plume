@@ -75,11 +75,44 @@ struct QueuedMessageStackTests {
         ) {}
     }
 
-    private func settle() async throws {
-        for _ in 0..<10 {
+    /// Everything these tests read that a layout pass or an animation moves.
+    private struct Layout: Equatable {
+        /// Sorted, because a chip scrolled out of view keeps an old frame.
+        var chips: [String]
+        var frames: [CGRect]
+        var heights: [CGFloat]
+        var document: CGRect?
+        var visible: CGRect?
+        var fade: String?
+    }
+
+    private var layout: Layout {
+        let scrollView = stackScrollView
+        let fade = ControlRegistry.shared.entries(id: AccessibilityID.waitingMessagesFade).map(\.entry).first { $0.window === window }
+        return Layout(
+            chips: chips.compactMap(\.label).sorted(), frames: chips.map(\.frame), heights: model.heights,
+            document: scrollView?.documentView?.frame, visible: scrollView?.documentVisibleRect, fade: fade?.currentValue
+        )
+    }
+
+    /// Waits until the model's chips are the ones on screen and nothing has
+    /// moved for `stillPasses` layout passes.
+    private func settle(sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        let stillPasses = 6
+        var last: Layout?
+        var still = 0
+        for _ in 0..<1000 {
             window.contentView?.layoutSubtreeIfNeeded()
-            try await Task.sleep(for: .milliseconds(40))
+            let current = layout
+            still = current == last && current.chips == model.items.map(\.control.label).sorted() ? still + 1 : 0
+            if still == stillPasses { return }
+            last = current
+            // Animations and scrolls move on the run loop, which a busy main
+            // actor can keep from turning between two passes.
+            await withCheckedContinuation { continuation in AfterCommit.perform { continuation.resume() } }
+            try await Task.sleep(for: .milliseconds(16))
         }
+        Issue.record("The stack never settled", sourceLocation: sourceLocation)
     }
 
     /// The heights the stack took while `change` settled.
