@@ -86,7 +86,14 @@ struct AgentMessaging {
         }
     }
 
-    func send(_ request: CLIRequest.MessageAgent) -> Result<AgentMessageReceipt, Refusal> {
+    /// What Plume knows of who asks to send.
+    nonisolated enum Caller: Equatable {
+        /// `CLIRequest.MessageAgent.tabID` is only a claim.
+        case unverified
+        case verified
+    }
+
+    func send(_ request: CLIRequest.MessageAgent, by caller: Caller) -> Result<AgentMessageReceipt, Refusal> {
         let agents = agents().map(\.tab)
         guard let sender = agents.first(where: { $0.id == request.tabID }) else { return .failure(.noCallingAgent) }
         let recipient: TaskTab
@@ -101,7 +108,7 @@ struct AgentMessaging {
         // The policy forgets an interrupt when Plume quits; the status does not.
         let isInterrupted = StatusEngine.shared.ownStatus(forTab: recipient.id) == .interrupted
         let delivery = coordinator.deliver(
-            Self.note(request.text, from: sender, to: recipient, isQuiet: request.quiet),
+            Self.note(request.text, from: sender, to: recipient, isQuiet: request.quiet, isVerified: caller != .unverified),
             to: recipient, wakes: !request.quiet && !isInterrupted
         )
         let isHeld = delivery == .heldForUser
@@ -116,10 +123,12 @@ struct AgentMessaging {
     }
 
     static func note(
-        _ text: String, from sender: TaskTab, to recipient: TaskTab, isQuiet: Bool
+        _ text: String, from sender: TaskTab, to recipient: TaskTab, isQuiet: Bool, isVerified: Bool = true
     ) -> ChildSessionWakePolicy.Note {
-        let isChild = sender.parentTabID == recipient.id
-        let relation: ChildSessionFormats.SenderRelation = if recipient.parentTabID == sender.id {
+        let isChild = isVerified && sender.parentTabID == recipient.id
+        let relation: ChildSessionFormats.SenderRelation = if !isVerified {
+            .unverified
+        } else if recipient.parentTabID == sender.id {
             .parent
         } else {
             isChild ? .child : .unrelated
@@ -136,7 +145,7 @@ struct AgentMessaging {
             text: text
         )
         return .init(
-            childID: sender.id, text: note, kind: isChild ? .message : .fromOutside, waitingID: UUID(), isQuiet: isQuiet
+            childID: isVerified ? sender.id : nil, text: note, kind: isChild ? .message : .fromOutside, waitingID: UUID(), isQuiet: isQuiet
         )
     }
 
@@ -198,7 +207,11 @@ extension CLICommandHandler {
 
     func messageAgent(_ params: CLIRequest.MessageAgent, surface: AgentCommandSurface = .commandLine) -> CLIResponse {
         guard let messaging = agentMessaging else { return .failure(AgentMessaging.Refusal.noOpenWindow.message) }
-        switch messaging.send(params) {
+        let caller: AgentMessaging.Caller = switch surface {
+        case .codexTool: .verified
+        case .commandLine: CLITabSecret.holder(of: params.secret, for: params.tabID) == nil ? .unverified : .verified
+        }
+        switch messaging.send(params, by: caller) {
         case .success(let receipt):
             var response = CLIResponse.success
             response.agentReceipt = receipt

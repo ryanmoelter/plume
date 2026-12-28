@@ -137,7 +137,8 @@ struct CodexAgentToolsTests {
 
         let sent = tools(cody).run(.message(to: "ben", text: "Schema is final", quiet: false))
         #expect(sent == .success("Sent to \"Ben\" (\(ben.id.uuidString))."))
-        #expect(handler.messageAgent(.init(tabID: cody.id, to: "Dan", text: "Schema is final", quiet: false)).ok)
+        let secret = CLITabSecret.secret(for: cody.id, holder: .tab)
+        #expect(handler.messageAgent(.init(tabID: cody.id, to: "Dan", text: "Schema is final", quiet: false, secret: secret)).ok)
 
         func content(_ lines: Lines) throws -> JSONValue {
             let line = try #require(lines.all.first { $0.contains("Schema is final") })

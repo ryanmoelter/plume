@@ -19,7 +19,10 @@ enum AgentCommands {
             printError("plume: not inside a Plume agent tab, so there is no agent to send this from")
             return CLIExitCode.failure
         }
-        return send(.messageAgent(.init(tabID: tabID, to: recipient, text: text, quiet: quiet)), replacedBy: .messageAgent) { response in
+        let request = CLIRequest.MessageAgent(
+            tabID: tabID, to: recipient, text: text, quiet: quiet, secret: environment[CLISocket.tabSecretEnvironmentKey]
+        )
+        return send(.messageAgent(request), replacedBy: .messageAgent) { response in
             guard let receipt = response.agentReceipt else { return false }
             print(receipt.text)
             return true

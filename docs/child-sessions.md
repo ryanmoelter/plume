@@ -236,11 +236,12 @@ A session whose process has exited is resumed to take a note through `AgentLaunc
     - "Sends with your answer to the plan" while a Codex plan waits. Approving the plan or asking for changes submits a message as the user, which carries every note.
 - **A quota alert is such a note with no sender.** `ChildSessionCoordinator.deliverQuotaAlert` first tries the running turn, then follows these rules. It names its quota windows (`Note.quotaWindows`), so a newer alert or the end of the watch can withdraw it unread, even after Plume wrote it to the CLI. Its footer event is `quota_alert`, which the chat draws as one line without a sender's row. `docs/cli.md` (Quota alerts) covers when one is sent.
 
-Four things differ from a child's note:
+Five things differ from a child's note:
 
 - **The turn is not parent-driven.** Its origin is `.outsideNotes`, not `.fromParent`, so a child that another agent wakes sends its parent no turn report. This holds even when the sender is its parent: only a brief or `send_message` asks for a report.
 - **The wake footer is left off** when every note in the turn came from outside, because the footer talks about "the sessions you started". A turn that also carries a child's note keeps it.
 - **The text says whose it is** (`ChildSessionFormats.messageFromAgentNote`): it names the sender and its ID, says the text is that agent's and not the user's instruction, and gives the command that answers it. It asks for an answer only if one is needed, because every message starts a turn. A sender in a terminal tab can't receive an answer, and the text says so.
+- **A sender that didn't prove its tab is marked unverified.** The text says so, the chat names it "Fix login (unverified)" with no link, and it never counts as the recipient's parent or child. `docs/cli.md` (The tab secret) covers the proof.
 - **The footer carries `"from_unrelated":true`** when the sender is neither the recipient's parent nor its child, so the chat places the row above the message without looking the sender up.
 
 A note whose `childID` is nil has no sender. Plume can send its own text that way.
@@ -291,7 +292,7 @@ agent-message.wait from=Child to=<task 1's tab> text="All tests pass" kind=repor
 invoke target='{"id":"queued-message-remove-button","label":"Schema is final"}'
 ```
 
-For a real delivery, messages between any agents need no command of their own: run the built `plume` against the debug build's CLI socket, as one of its tabs. `PLUME_TAB_ID` picks the sender.
+For a real delivery, messages between any agents need no command of their own: run the built `plume` against the debug build's CLI socket, as one of its tabs. `PLUME_TAB_ID` picks the sender. Without that tab's `PLUME_TAB_SECRET`, the message arrives unverified.
 
 ```
 PLUME_SOCKET=<app support>/run/cli.sock PLUME_TAB_ID=<sender tab id> \

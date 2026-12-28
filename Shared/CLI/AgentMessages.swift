@@ -90,6 +90,9 @@ nonisolated extension CLIRequest {
         var text: String
         /// Holds the text for the recipient's next turn instead of waking it.
         var quiet: Bool
+        /// The calling tab's `PLUME_TAB_SECRET`. Without it the message still
+        /// goes, marked unverified.
+        var secret: String?
 
         /// What a call that names no agent or carries no text is told.
         static func missing(to: String?, text: String?) -> String? {

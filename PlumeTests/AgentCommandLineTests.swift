@@ -39,6 +39,7 @@ struct AgentCommandLineTests {
         (CLIRequest.listAgents(.init(tabID: UUID())), "agent.list"),
         (.listAgents(.init()), "agent.list"),
         (.messageAgent(.init(tabID: UUID(), to: "Ben", text: "Line one\nLine two", quiet: true)), "agent.message"),
+        (.messageAgent(.init(tabID: UUID(), to: "Ben", text: "Hi", quiet: false, secret: "c2VjcmV0")), "agent.message"),
     ])
     func requestsRoundTrip(_ request: CLIRequest, name: String) throws {
         let line = try CLILineCodec.encode(request)

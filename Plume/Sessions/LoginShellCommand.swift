@@ -63,6 +63,7 @@ nonisolated enum LoginShellCommand {
     ) -> [String: String] {
         var environment = sharedPlumeEnvironment(socketPath: socketPath, bundleID: bundleID)
         environment[CLISocket.tabIDEnvironmentKey] = tabID.uuidString
+        environment[CLISocket.tabSecretEnvironmentKey] = CLITabSecret.secret(for: tabID, holder: isSubagent ? .subagent : .tab)
         environment[CLISocket.taskIDEnvironmentKey] = taskID?.uuidString
         if isSubagent { environment[CLISocket.subagentEnvironmentKey] = "1" }
         return environment
@@ -74,6 +75,7 @@ nonisolated enum LoginShellCommand {
     static let instanceKeys = [
         CLISocket.pathEnvironmentKey,
         CLISocket.tabIDEnvironmentKey,
+        CLISocket.tabSecretEnvironmentKey,
         CLISocket.taskIDEnvironmentKey,
         CLISocket.subagentEnvironmentKey,
         UserDefaultsProjectSettingsSource.bundleIDEnvironmentKey,

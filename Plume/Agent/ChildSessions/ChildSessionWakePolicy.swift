@@ -28,7 +28,8 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
             case fromOutside
         }
 
-        /// The tab it came from, or nil for Plume's own text.
+        /// The tab it came from, or nil for Plume's own text and for a sender
+        /// Plume couldn't verify, who is told nothing about the message.
         let childID: UUID?
         let text: String
         var kind: Kind = .turnReport
