@@ -20,6 +20,7 @@ struct ClaudeTerminalLaunchTests {
         let task: WorkTask
         let tab: TaskTab
         let settings: AppSettings
+        let claudeSettings: URL
         let launches: Launches
         let preflight: ClaudePreflight
 
@@ -34,6 +35,12 @@ struct ClaudeTerminalLaunchTests {
             try #require(launches.commands.last)
                 .split(separator: " ")
                 .map { $0.replacingOccurrences(of: "'", with: "").replacingOccurrences(of: "\\", with: "") }
+        }
+
+        func followClaudeCode(defaultMode: String) throws {
+            try #"{ "permissions": { "defaultMode": "\#(defaultMode)" } }"#
+                .write(to: claudeSettings, atomically: true, encoding: .utf8)
+            settings.defaultPermissionMode = .followClaudeCode
         }
 
         func value(after flag: String) throws -> String? {
@@ -84,7 +91,8 @@ struct ClaudeTerminalLaunchTests {
             try? FileManager.default.removeItem(at: folder)
         }
         try body(Fixture(
-            task: task, tab: tab, settings: settings, launches: launches,
+            task: task, tab: tab, settings: settings,
+            claudeSettings: folder.appending(path: "settings.json"), launches: launches,
             preflight: ClaudePreflight(
                 isTrusted: { _ in true }, isCLIAvailable: { true }, settings: settings,
                 spawn: { _, arguments, _, _ in launches.headlessArguments.append(arguments) },
@@ -112,6 +120,55 @@ struct ClaudeTerminalLaunchTests {
             try #expect(fixture.value(after: "--permission-mode") == "acceptEdits")
             try #expect(fixture.value(after: "--model") == "opus[1m]")
             try #expect(fixture.value(after: "--effort") == "low")
+        }
+    }
+
+    /// A flag would outrank a stricter project setting, or loosen `dontAsk`.
+    @Test(arguments: [("dontAsk", nil), ("default", nil), ("plan", "plan")] as [(String, String?)])
+    func followingClaudeCodeLeavesDefaultAndUnofferedModesToTheCLI(configured: String, passed: String?) throws {
+        try withFixture { fixture in
+            try fixture.followClaudeCode(defaultMode: configured)
+
+            fixture.launch()
+
+            try #expect(fixture.value(after: "--permission-mode") == passed)
+            #expect(fixture.tab.permissionMode == nil)
+        }
+    }
+
+    @Test func switchingToManualFromAModeLeftToTheCLIIsKept() throws {
+        try withFixture { fixture in
+            try fixture.followClaudeCode(defaultMode: "dontAsk")
+
+            try deliver([hook("default")], to: fixture)
+
+            #expect(fixture.tab.permissionMode == .manual)
+        }
+    }
+
+    @Test func switchingFromHeadlessKeepsAModeTheTerminalWouldLeaveToTheCLI() throws {
+        try withFixture { fixture in
+            try fixture.followClaudeCode(defaultMode: "default")
+            fixture.tab.transport = .headless
+            fixture.launch()
+
+            AgentLauncher.switchTransport(task: fixture.task, tab: fixture.tab, preflight: fixture.preflight)
+
+            try #expect(fixture.value(after: "--permission-mode") == "manual")
+        }
+    }
+
+    @Test(arguments: [(AgentTransport.headless, PermissionMode.manual), (.terminal, nil)] as [(AgentTransport, PermissionMode?)])
+    func theComposerShowsTheModeTheTransportInherits(transport: AgentTransport, shown: PermissionMode?) throws {
+        try withFixture { fixture in
+            try fixture.followClaudeCode(defaultMode: "dontAsk")
+            fixture.tab.transport = transport
+
+            let composer = ComposerSettings(
+                session: nil, tab: fixture.tab, defaults: .resolved(task: fixture.task, settings: fixture.settings)
+            )
+
+            #expect(composer.permissionMode == shown)
         }
     }
 

@@ -121,7 +121,10 @@ enum AgentLauncher {
         case .headless:
             saveUnsentMessages(of: tab)
             if let claude = AgentSessionManager.shared.existingSession(for: tab.id) as? HeadlessSession {
-                persistLiveSettings(of: claude, to: tab, settings: preflight.settings)
+                persistLiveSettings(
+                    of: claude, to: tab, settings: preflight.settings,
+                    inheritedMode: preflight.settings.terminalDefaultPermissionMode
+                )
             }
             AgentSessionManager.shared.closeSession(for: tab.id)
         case .terminal:
@@ -468,11 +471,20 @@ enum AgentLauncher {
     static func persistLiveSettings(
         of session: HeadlessSession, to tab: TaskTab, settings: AppSettings = .shared
     ) {
+        persistLiveSettings(
+            of: session, to: tab, settings: settings, inheritedMode: settings.resolvedDefaultPermissionMode
+        )
+    }
+
+    /// `inheritedMode` is what the next launch passes for a tab with no mode.
+    private static func persistLiveSettings(
+        of session: HeadlessSession, to tab: TaskTab, settings: AppSettings, inheritedMode: PermissionMode?
+    ) {
         if let sessionID = session.sessionID, !sessionID.isEmpty, tab.agentSessionID == nil {
             recordSessionID(sessionID, on: tab)
         }
         if let mode = session.permissionMode {
-            recordLiveMode(mode, on: tab, appDefault: settings.resolvedDefaultPermissionMode)
+            recordLiveMode(mode, on: tab, appDefault: inheritedMode)
         }
         if tab.isModelUserChosen { persistChosenModel(of: session, to: tab) }
         persistEffort(of: session, to: tab)
@@ -493,7 +505,7 @@ enum AgentLauncher {
         guard tab.provider == .claudeCode, tab.transport == .terminal,
               let mode = PermissionMode.recognizing(reported)
         else { return }
-        recordLiveMode(mode, on: tab, appDefault: settings.resolvedDefaultPermissionMode)
+        recordLiveMode(mode, on: tab, appDefault: settings.terminalDefaultPermissionMode)
     }
 
     /// An inherited mode stays unset, so the tab keeps following the default
@@ -1016,7 +1028,7 @@ enum AgentLauncher {
             permissionMode: resolvedPermissionMode(
                 tab: tab.permissionMode,
                 task: task.permissionMode,
-                appDefault: preflight.settings.resolvedDefaultPermissionMode
+                appDefault: preflight.settings.terminalDefaultPermissionMode
             )?.token
         )
 

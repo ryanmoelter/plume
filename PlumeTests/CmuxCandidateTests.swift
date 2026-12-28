@@ -82,14 +82,21 @@ struct CmuxCandidateTests {
         #expect(first.tabs.first?.permissionMode == .auto)
     }
 
-    /// cmux records modes Plume has no case for; nil leaves the CLI's default
-    /// in charge rather than asserting one.
-    @Test func anUnrecognizedPermissionModeBecomesNil() throws {
+    /// Nil would follow the default, which may be looser than what cmux
+    /// recorded.
+    @Test func anUnrecognizedPermissionModeBecomesManual() throws {
         let built = try candidates()
         let worktree = try #require(built.first { $0.workingDirectoryPath.hasSuffix("fix-crash") })
 
         #expect(worktree.tabs.first?.agentSessionID == "66666666-6666-6666-6666-cccccccccccc")
-        #expect(worktree.tabs.first?.permissionMode == nil)
+        #expect(worktree.tabs.first?.permissionMode == .manual)
+    }
+
+    @Test(arguments: [("default", PermissionMode.manual), (nil, nil)] as [(String?, PermissionMode?)])
+    func theRecordedPermissionModeIsRead(recorded: String?, expected: PermissionMode?) {
+        let workspace = Self.agentWorkspace(directory: "/repo", permissionMode: recorded, transcriptPath: nil)
+
+        #expect(CmuxCandidateBuilder.candidate(for: workspace).tabs.first?.permissionMode == expected)
     }
 
     // MARK: - Titles
@@ -193,24 +200,17 @@ struct CmuxCandidateTests {
 
     /// An agent tab that cannot restore its conversation is a broken promise,
     /// so the workspace is refused rather than imported hollow.
-    @Test func anAgentWhoseTranscriptIsGoneIsRejectedDuringValidation() async throws {
+    @Test(arguments: [false, true])
+    func anAgentWhoseTranscriptIsGoneIsRejectedDuringValidation(cmuxRecordedAPath: Bool) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "cmux-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let sessionID = UUID().uuidString.lowercased()
-        let session = CmuxSessionRecord(
-            sessionId: sessionID, workspaceId: nil, surfaceId: "p1", cwd: directory.path,
-            startedAt: 1, updatedAt: 2, isRestorable: true, lastPermissionMode: nil,
-            transcriptPath: nil, launchCommand: nil
-        )
-        let workspace = CmuxWorkspaceView(
-            stableID: "gone-transcript",
-            workspaceID: "gone-transcript",
-            groupName: nil,
-            currentDirectory: directory.path,
-            branch: nil,
-            processTitle: "Gone",
-            panels: [CmuxPanelView(panelID: "p1", type: "terminal", title: nil, directory: directory.path, session: session)]
+        let workspace = Self.agentWorkspace(
+            directory: directory.path,
+            sessionID: sessionID,
+            permissionMode: nil,
+            transcriptPath: cmuxRecordedAPath ? directory.appending(path: "\(sessionID).jsonl").path : nil
         )
         let candidate = CmuxCandidateBuilder.candidate(for: workspace)
         try #require(candidate.rejection == nil)
@@ -219,6 +219,28 @@ struct CmuxCandidateTests {
 
         #expect(validated.rejection == .unresolvableSession(sessionID))
         #expect(!validated.isImportable)
+    }
+
+    private static func agentWorkspace(
+        directory: String,
+        sessionID: String = "session",
+        permissionMode: String?,
+        transcriptPath: String?
+    ) -> CmuxWorkspaceView {
+        let session = CmuxSessionRecord(
+            sessionId: sessionID, workspaceId: nil, surfaceId: "p1", cwd: directory,
+            startedAt: 1, updatedAt: 2, isRestorable: true, lastPermissionMode: permissionMode,
+            transcriptPath: transcriptPath, launchCommand: nil
+        )
+        return CmuxWorkspaceView(
+            stableID: "one-agent",
+            workspaceID: "one-agent",
+            groupName: nil,
+            currentDirectory: directory,
+            branch: nil,
+            processTitle: "Agent",
+            panels: [CmuxPanelView(panelID: "p1", type: "terminal", title: nil, directory: directory, session: session)]
+        )
     }
 
     // MARK: - The session join

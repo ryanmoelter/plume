@@ -74,7 +74,7 @@ nonisolated enum CmuxCandidateBuilder {
             // What cmux recorded. Validation prefers it, then falls back to
             // deriving one, since the file it names may be gone.
             sessionJSONLPath: session.transcriptPath,
-            permissionMode: panel.provider == .claudeCode ? session.lastPermissionMode.flatMap(PermissionMode.init(rawValue:)) : nil,
+            permissionMode: panel.provider == .claudeCode ? session.lastPermissionMode.map(PermissionMode.recognizingChoice) : nil,
             provider: panel.provider
         )
     }
