@@ -15,6 +15,20 @@ enum HeadlessCommand {
         resolved ?? .acceptEdits
     }
 
+    /// The `--model` a launch passes, if any. Unset leaves the CLI its own
+    /// default. A resume drops it too unless the user picked the model since:
+    /// a bare `--resume` restores the model the conversation used, so passing
+    /// an unchosen snapshot back can only override a model changed elsewhere —
+    /// see "Model on resume" in docs/headless-protocol.md.
+    static func launchModel(
+        _ model: AgentModel?,
+        isExplicitlyChosen: Bool,
+        resumeSessionID: String?
+    ) -> AgentModel? {
+        let isResuming = !(resumeSessionID ?? "").isEmpty
+        return isExplicitlyChosen || !isResuming ? model : nil
+    }
+
     /// Where a forking resume cuts the conversation, and the id the fork is
     /// given. `cutAfterMessageUUID` is the last entry to keep — to redo a
     /// message, pass that message's own parent. Nil keeps the whole
@@ -69,15 +83,7 @@ enum HeadlessCommand {
         arguments.append("--permission-mode")
         arguments.append(launchPermissionMode(permissionMode).token)
 
-        // Left off entirely when unset, so the CLI keeps its own default
-        // rather than being pinned to a guess.
-        //
-        // A resume drops it too unless the user picked the model since. A bare
-        // `--resume` restores the model the conversation already used, so
-        // passing an unchosen snapshot back can only override a model changed
-        // elsewhere — see "Model on resume" in docs/headless-protocol.md.
-        let isResuming = !(resumeSessionID ?? "").isEmpty
-        if let model, isModelExplicitlyChosen || !isResuming {
+        if let model = launchModel(model, isExplicitlyChosen: isModelExplicitlyChosen, resumeSessionID: resumeSessionID) {
             arguments.append("--model")
             arguments.append(model.token)
         }
