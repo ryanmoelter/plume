@@ -193,19 +193,20 @@ struct ComposerNSTextViewDragTests {
         #expect(textView.string.isEmpty)
     }
 
-    @Test func performDragOperationWithNoOnAttachImagesFallsThrough() {
+    @Test func performDragOperationWithNoOnAttachImagesFallsThrough() throws {
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
         pasteboard.clearContents()
+        pasteboard.setData(try makePNGData(), forType: .png)
 
         let textView = ComposerNSTextView()
         // onAttachImages left nil, matching ChatTabView's plan-rejection
         // feedback field (PLUME-141 notes this gap; out of scope to fix).
         let handled = textView.performDragOperation(FakeDraggingInfo(pasteboard: pasteboard))
 
-        // Falls through to NSTextView's own handling, which refuses an
-        // empty pasteboard.
+        // Plain text only, so NSTextView refuses an image.
         #expect(!handled)
+        #expect(textView.string.isEmpty)
     }
 
     private func makePNGData() throws -> Data {

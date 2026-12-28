@@ -62,8 +62,9 @@ struct ComposerLinkChipTests {
         ])
     }
 
-    @Test func aPendingIssuesTooltipNamesItOnce() {
-        #expect(chips("PLUME-2", titled: false, teamKeys: ["PLUME"]).first?.toolTip?.title == nil)
+    @Test func aPendingIssuesTooltipNamesItOnce() throws {
+        let toolTip = try #require(chips("PLUME-2", titled: false, teamKeys: ["PLUME"]).first?.toolTip)
+        #expect(toolTip.title == nil)
     }
 
     @Test func aLinkWhoseLookupFailedStaysText() {
@@ -554,19 +555,19 @@ struct ComposerLinkChipTests {
         #expect(view.referenceChips.map(\.title) == ["Final plan"])
     }
 
-    @Test func anIconChangingUnderTheSameTitleRedraws() async {
+    @Test func anIconChangingUnderTheSameTitleRedraws() async throws {
         let fake = Fake()
         let (coordinator, view, store) = composer(fake)
         coordinator.apply(text: "\(pullURL) now", fontSize: 13, to: view, caret: 0)
         await coordinator.linkSource.settled()
-        let open = view.referenceChips.first?.glyph
+        let open = try #require(view.referenceChips.first?.glyph)
 
         fake.pullState = .merged
         fake.now += PullRequestLinkSource.openLifetime
         store.lookUpDetail(of: .pullRequest(owner: "o", repo: "r", number: 7))
         await coordinator.linkSource.settled()
 
-        #expect(open != nil)
-        #expect(view.referenceChips.first?.glyph != open)
+        let merged = try #require(view.referenceChips.first?.glyph)
+        #expect(merged != open)
     }
 }

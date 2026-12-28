@@ -186,12 +186,16 @@ struct ComposerReferenceChipTests {
         #expect(found.map(\.title) == ["Add chips", "Fix layout", nil])
     }
 
-    @Test func anUntitledReferenceShowsItsIdentifier() {
+    @Test func anUntitledReferenceShowsItsIdentifier() throws {
         let untitled = ResolvedMention(target: "https://linear.app/p/issue/PLUME-1", title: nil, state: .linear(.started, progress: .half, colorHex: "#f2c94c"))
-        #expect(found("@PLUME-1", [issue: untitled]).first?.title == nil)
         let text = "See @PLUME-1 now"
-        let view = styledView(text, chips: found(text, [issue: untitled]))
-        #expect(view.textStorage?.attribute(.foregroundColor, at: 5, effectiveRange: nil) as? NSColor != .clear)
+        let chip = try #require(found(text, [issue: untitled]).first)
+        #expect(chip.title == nil)
+        let storage = try #require(styledView(text, chips: [chip]).textStorage)
+        let shown = (chip.range.location..<NSMaxRange(chip.range)).filter {
+            storage.attribute(.foregroundColor, at: $0, effectiveRange: nil) as? NSColor != .clear
+        }
+        #expect(shown.map { (text as NSString).substring(with: NSRange(location: $0, length: 1)) }.joined() == "PLUME-1")
     }
 
     @Test func aLongTitleIsKeptWhole() {
