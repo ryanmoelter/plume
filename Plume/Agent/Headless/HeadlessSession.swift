@@ -359,6 +359,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// some slash commands.
     @ObservationIgnored var sentSettleGrace: Duration = .seconds(2)
     @ObservationIgnored private var retiringSentIDs: Set<String> = []
+    @ObservationIgnored private var retiringFirstMessage = false
     @ObservationIgnored private(set) var sentRetirement: Task<Void, Never>?
 
     /// Claude Code proposes plans through `ExitPlanMode`.
@@ -1127,9 +1128,12 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// Retires the messages the ended turn carried once the transcript has
     /// had `sentSettleGrace` to show them. A message sent after this call
     /// belongs to a later turn and waits for that one's end.
-    private func retireSentMessagesAfterGrace() {
+    private func retireSentMessagesAfterGrace(retiringFirstMessage retireFirst: Bool) {
         retiringSentIDs.formUnion(sentMessages.map(\.id))
-        guard !retiringSentIDs.isEmpty else { return }
+        if retireFirst, PendingFirstMessageStore.shared.message(forTab: tabID) != nil {
+            retiringFirstMessage = true
+        }
+        guard !retiringSentIDs.isEmpty || retiringFirstMessage else { return }
         sentRetirement?.cancel()
         sentRetirement = Task { [weak self, grace = sentSettleGrace] in
             try? await Task.sleep(for: grace)
@@ -1140,6 +1144,12 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             self.retiringSentIDs = []
             if self.sentMessages.contains(where: { retiring.contains($0.id) }) {
                 self.sentMessages.removeAll { retiring.contains($0.id) }
+            }
+            if self.retiringFirstMessage {
+                self.retiringFirstMessage = false
+                if self.startFailure == nil {
+                    PendingFirstMessageStore.shared.forget(tabID: self.tabID)
+                }
             }
         }
     }
@@ -1152,6 +1162,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         sentRetirement?.cancel()
         sentRetirement = nil
         retiringSentIDs = []
+        retiringFirstMessage = false
         if !sentMessages.isEmpty { sentMessages = [] }
     }
 
@@ -2410,7 +2421,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     }
 
     private func finishTurn(_ result: TurnResult) {
-        retireSentMessagesAfterGrace()
+        retireSentMessagesAfterGrace(retiringFirstMessage: !result.isError && startFailure == nil)
         // Before the queue moves on, so they can ride its next message.
         reportMissedTurn(takeMessagesAwaitingToolCall())
         if wasInterrupted { returnToHost(queue.takeUnasked(), .undelivered) }

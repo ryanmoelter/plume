@@ -1910,6 +1910,9 @@ final class CodexSession: AgentSession, SideQuestionSession {
             if queuePaused { returnToHost(queue.takeUnasked(), .undelivered) }
             if pendingTurnStartSequence == nil { flushQueue() }
         default:
+            if startFailure == nil {
+                PendingFirstMessageStore.shared.forget(tabID: tabID)
+            }
             StatusEngine.shared.setStatus(.awaitingReply, taskID: taskID, tabID: tabID)
             if pendingTurnStartSequence == nil { flushQueue() }
             requestTitleIfDue()

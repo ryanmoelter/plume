@@ -500,7 +500,8 @@ final class ChildSessionCoordinator {
             notesFolder: notes.path
         )
         if request.presentation == .tab {
-            PendingFirstMessageStore.shared.set(OptimisticFirstMessage(text: brief), forTab: child.id)
+            let preview = Self.openingPreview(for: request.provider, prompt: request.prompt, brief: brief)
+            PendingFirstMessageStore.shared.set(OptimisticFirstMessage(text: preview), forTab: child.id)
         }
 
         AgentLauncher.launch(
@@ -547,6 +548,15 @@ final class ChildSessionCoordinator {
         HostMessageDelivery.submit([opening], to: session, opensChat: true)
         if request.presentation == .subagent { PlumeSubagentStore.shared.didLaunch(child) }
         return .success(child)
+    }
+
+    /// What a new child tab draws in `PendingFirstMessageStore` until its
+    /// first turn lands. Antigravity records `opening.display` (`prompt`) into
+    /// its live item store rather than echoing the full wire brief.
+    nonisolated static func openingPreview(
+        for provider: AgentProviderKind, prompt: String, brief: String
+    ) -> String {
+        provider == .antigravity ? prompt : brief
     }
 
     // MARK: - Offers

@@ -68,10 +68,15 @@ nonisolated struct OptimisticFirstMessage: Equatable {
     }
 
     /// Whether `messages` already carries this message, which is what retires
-    /// it.
+    /// it. A first turn merged with another queued message opens with this
+    /// text followed by a blank-line paragraph break.
     func isSettled(by messages: [ChatMessage]) -> Bool {
         guard !isBlank else { return true }
-        return messages.contains { OptimisticRow.carries($0, text: text) }
+        let wanted = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return messages.contains { message in
+            OptimisticRow.carries(message, text: text)
+                || (message.role == .user && !wanted.isEmpty && message.prose.hasPrefix(wanted + "\n\n"))
+        }
     }
 }
 
