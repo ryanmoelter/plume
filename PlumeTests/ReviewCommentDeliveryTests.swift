@@ -142,4 +142,98 @@ struct ReviewCommentDeliveryTests {
             #expect(ReviewCommentDelivery.state(of: batch, in: fixture.task) == .notDelivered)
         }
     }
+
+    // MARK: - Relaunches
+
+    /// A tab whose agent holds a queue and has no process behind it.
+    private func withHeldQueue(
+        _ provider: AgentProviderKind, _ body: (WorkTask, TaskTab, any AgentSession) throws -> Void
+    ) throws {
+        let (acp, codex) = (ACPClient.debugClientFactory, CodexAppServerClient.debugClientFactory)
+        defer {
+            ACPClient.debugClientFactory = acp
+            CodexAppServerClient.debugClientFactory = codex
+        }
+        ACPClient.debugClientFactory = { ACPClient { _ in true } }
+        CodexAppServerClient.debugClientFactory = { CodexAppServerClient { _ in true } }
+        try withAgent { (fixture) throws in
+            fixture.tab.provider = provider
+            AgentSessionManager.shared.closeSession(for: fixture.tab.id)
+            let session = AgentSessionManager.shared.session(
+                for: fixture.tab.id, taskID: fixture.task.id, provider: provider
+            )
+            (session as? HeadlessSession)?.failToLaunch(reason: "boom")
+            try body(fixture.task, fixture.tab, session)
+        }
+    }
+
+    private func queueBatch(on session: any AgentSession) -> ReviewModel.SentBatch {
+        let blocks: [UserContentBlock] = [.text("Rename this")]
+        #expect(session.submit(blocks: blocks) == .queued)
+        return ReviewModel.SentBatch(
+            tabID: session.tabID, queueID: session.queueWithdrawals.queueID, blocks: blocks, commentIDs: [],
+            withdrawnBefore: session.withdrawnQueuedMessages.count
+        )
+    }
+
+    private func relaunch(_ task: WorkTask, _ tab: TaskTab) throws -> any AgentSession {
+        try #require(AgentLauncher.relaunchHeadless(task: task, tab: tab, preflight: Self.missingCLI))
+    }
+
+    @Test(arguments: [AgentProviderKind.claudeCode, .codex, .antigravity])
+    func aBatchTakenOffTheQueueAfterARelaunchIsNotDelivered(provider: AgentProviderKind) throws {
+        try withHeldQueue(provider) { (task, tab, session) throws in
+            session.submit(text: "Taken back earlier")
+            session.removeQueuedMessage(at: 0)
+            let batch = queueBatch(on: session)
+
+            let relaunched = try relaunch(task, tab)
+            #expect(relaunched !== session)
+            #expect(ReviewCommentDelivery.state(of: batch, in: task) == .queued)
+            relaunched.removeQueuedMessage(at: 0)
+
+            #expect(ReviewCommentDelivery.state(of: batch, in: task) == .notDelivered)
+        }
+    }
+
+    @Test(arguments: [AgentProviderKind.claudeCode, .codex, .antigravity])
+    func aBatchTakenOffTheQueueBeforeARelaunchIsNotDelivered(provider: AgentProviderKind) throws {
+        try withHeldQueue(provider) { (task, tab, session) throws in
+            let batch = queueBatch(on: session)
+            session.removeQueuedMessage(at: 0)
+
+            _ = try relaunch(task, tab)
+
+            #expect(ReviewCommentDelivery.state(of: batch, in: task) == .notDelivered)
+        }
+    }
+
+    /// Closing a session, unlike relaunching it, hands its queue to no one, so
+    /// the chat that replaces it never held the batch.
+    @Test(arguments: [AgentProviderKind.claudeCode, .codex, .antigravity])
+    func aBatchQueuedInAClosedChatIsNotDeliveredByTheNextOne(provider: AgentProviderKind) throws {
+        try withHeldQueue(provider) { (task, tab, session) throws in
+            let batch = queueBatch(on: session)
+            AgentSessionManager.shared.closeSession(for: tab.id)
+
+            _ = AgentSessionManager.shared.session(for: tab.id, taskID: task.id, provider: provider)
+
+            #expect(ReviewCommentDelivery.state(of: batch, in: task) == .notDelivered)
+        }
+    }
+
+    @Test(arguments: [AgentProviderKind.claudeCode, .codex, .antigravity])
+    func sendNowAfterAnExitIsNoWithdrawal(provider: AgentProviderKind) throws {
+        try withHeldQueue(provider) { (task, tab, session) throws in
+            if provider != .claudeCode { session.stop() }
+            let batch = queueBatch(on: session)
+
+            AgentLauncher.sendNowAfterExit(session, appending: [], task: task, tab: tab, preflight: Self.missingCLI)
+
+            let relaunched = try #require(AgentSessionManager.shared.existingSession(for: tab.id))
+            #expect(relaunched !== session)
+            #expect(ReviewCommentDelivery.state(of: batch, in: task) == .queued)
+            #expect(relaunched.withdrawnQueuedMessages.isEmpty)
+        }
+    }
 }

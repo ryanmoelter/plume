@@ -5,6 +5,22 @@ nonisolated enum AgentDelivery {
     case queued
 }
 
+/// The messages the user took off one queue, so whoever queued one can tell it
+/// never went to the agent.
+struct QueueWithdrawals {
+    /// Outlives the session, since a relaunch carries the queue over. A session
+    /// that started with a queue of its own has another.
+    let queueID = UUID()
+    /// Oldest first.
+    private(set) var messages: [[UserContentBlock]] = []
+
+    /// A message removed for any other reason is on its way elsewhere, such as
+    /// into the turn that resumes the chat.
+    mutating func record(_ message: [UserContentBlock], _ reason: HostMessageReturn) {
+        if reason == .withdrawnByUser { messages.append(message) }
+    }
+}
+
 /// One agent conversation, however Plume happens to be talking to it.
 ///
 /// The chat UI renders against this rather than a concrete session, so a tab
@@ -55,9 +71,8 @@ protocol AgentSession: AnyObject, Observable {
     var queuedMessages: [[UserContentBlock]] { get }
     /// One per entry of `queuedMessages`, stable while the entry waits.
     var queuedMessageIDs: [UUID] { get }
-    /// Every message `removeQueuedMessage` took off the queue, oldest first,
-    /// so whoever queued one can tell it never went to the agent.
-    var withdrawnQueuedMessages: [[UserContentBlock]] { get }
+    /// Handed on with the queue when a relaunch replaces the session.
+    var queueWithdrawals: QueueWithdrawals { get set }
     /// Messages written to the CLI that its transcript does not carry yet.
     var sentMessages: [OptimisticSentMessage] { get }
     /// Releases the sent messages `transcript` now carries.
@@ -101,6 +116,8 @@ protocol AgentSession: AnyObject, Observable {
 }
 
 extension AgentSession {
+    var withdrawnQueuedMessages: [[UserContentBlock]] { queueWithdrawals.messages }
+
     /// Takes a message off the queue for the user.
     @discardableResult func removeQueuedMessage(at index: Int) -> [UserContentBlock]? {
         let queue = AgentLauncher.queue(of: self)

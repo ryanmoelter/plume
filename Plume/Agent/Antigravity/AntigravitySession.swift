@@ -64,7 +64,7 @@ final class AntigravitySession: AgentSession {
     private(set) var queue: [QueuedMessage] = []
     var queuedMessages: [[UserContentBlock]] { queue.map(\.display) }
     var queuedMessageIDs: [UUID] { queue.map(\.id) }
-    private(set) var withdrawnQueuedMessages: [[UserContentBlock]] = []
+    var queueWithdrawals = QueueWithdrawals()
 
     var mcpServer: PlumeMCPServer?
     var childSessionInstructions: String?
@@ -807,7 +807,7 @@ final class AntigravitySession: AgentSession {
             sendsQueueAsOneTurn = false
             hasPendingPlanFeedback = false
         }
-        withdrawnQueuedMessages.append(removed.display)
+        queueWithdrawals.record(removed.display, reason)
         if !isWorking, !hasPendingParentBrief { workingSince = nil }
         if !removed.parts.hosts.isEmpty { onHostMessagesReturned?(removed.parts.hosts, reason) }
         return removed.parts.userBlocks

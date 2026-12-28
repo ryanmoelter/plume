@@ -126,7 +126,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
     private(set) var queue: [QueuedMessage] = []
     var queuedMessages: [[UserContentBlock]] { queue.map(\.display) }
     var queuedMessageIDs: [UUID] { queue.map(\.id) }
-    private(set) var withdrawnQueuedMessages: [[UserContentBlock]] = []
+    var queueWithdrawals = QueueWithdrawals()
     private(set) var sentMessages: [OptimisticSentMessage] = []
     /// The sent message whose `turn/start` has not reported its turn id yet.
     @ObservationIgnored private var turnStartMessageID: String?
@@ -1206,7 +1206,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
     func removeQueuedMessage(at index: Int, _ reason: HostMessageReturn) -> [UserContentBlock]? {
         guard queue.indices.contains(index) else { return nil }
         let message = queue.remove(at: index)
-        withdrawnQueuedMessages.append(message.display)
+        queueWithdrawals.record(message.display, reason)
         if !isWorking, !hasPendingParentBrief { workingSince = nil }
         if !message.parts.hosts.isEmpty { onHostMessagesReturned?(message.parts.hosts, reason) }
         return message.parts.userBlocks
