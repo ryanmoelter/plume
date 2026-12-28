@@ -416,6 +416,7 @@ nonisolated struct FakeGitHubServerTests {
 /// The `PullRequestReviewing` side: loading, the store's write contract,
 /// and the knobs.
 @MainActor
+@Suite(.hangGuard)
 struct FakePullRequestReviewingTests {
     private func reviewing(_ name: String = "rich", knobs: FakePullRequestReviewing.Knobs = .init()) -> FakePullRequestReviewing {
         FakePullRequestReviewing(
@@ -438,13 +439,19 @@ struct FakePullRequestReviewingTests {
         #expect(failing.state == .failed("Could not resolve to a PullRequest with the number of 12."))
 
         let loading = reviewing("loading")
-        Task { await loading.refresh() }
-        for _ in 0..<500 where !loading.isRefreshing {
-            try await Task.sleep(for: .milliseconds(10))
+        let clock = ManualTimeoutScheduler()
+        loading.sleep = { try? await clock.sleep(for: $0) }
+        let refresh = Task { await loading.refresh() }
+        for _ in 1...3 {
+            try await clock.advanceOnceScheduled(by: .seconds(3600))
         }
-        #expect(loading.isRefreshing)
-        try await Task.sleep(for: .milliseconds(200))
+        await clock.waitUntilScheduled()
         #expect(loading.state == .loading && loading.isRefreshing)
+        loading.cancelRefresh()
+        await waitForObservedCondition { !loading.isRefreshing }
+        try #require(!loading.isRefreshing)
+        await refresh.value
+        #expect(clock.pendingCount == 0)
     }
 
     @Test func aWriteRefetchesAndARefusalSetsLastError() async throws {
