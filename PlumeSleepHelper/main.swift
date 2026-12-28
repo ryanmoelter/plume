@@ -51,6 +51,8 @@ final class PowerManagement: SleepHelperSystem {
         return IOPMSleepSystem(port)
     }
 
+    func wait(_ seconds: TimeInterval) { Thread.sleep(forTimeInterval: seconds) }
+
     private func rootDomainFlag(_ key: String) -> Bool? {
         let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
         guard root != IO_OBJECT_NULL else { return nil }
@@ -132,13 +134,18 @@ final class ListenerDelegate: NSObject, NSXPCListenerDelegate, @unchecked Sendab
     }
 
     /// launchd relaunches the helper on the next connection, so exiting once
-    /// idle is what lets an upgraded bundle's binary take over. The delay
-    /// leaves room for the release's deferred sleep request.
+    /// idle is what lets an upgraded bundle's binary take over.
     private func exitWhenStillIdle() {
         DispatchQueue.global().asyncAfter(deadline: .now() + 5) { [self] in
             guard lock.withLock({ liveConnections == 0 }) else { return }
-            log.notice("no clients; exiting")
-            exit(0)
+            lease.checkMustKeepRunning { [self] mustKeepRunning in
+                if mustKeepRunning {
+                    exitWhenStillIdle()
+                } else {
+                    log.notice("no clients; exiting")
+                    exit(0)
+                }
+            }
         }
     }
 }

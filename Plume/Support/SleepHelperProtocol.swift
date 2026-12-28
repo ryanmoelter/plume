@@ -22,9 +22,12 @@ nonisolated let sleepHelperLeaseTimeout: TimeInterval = 90
 /// What the root helper does on Plume's behalf: flip `SleepDisabled` on
 /// `IOPMrootDomain`, the one setting powerd consults on a lid close.
 ///
-/// Every reply carries the value actually in the registry afterwards, so the
-/// app never has to trust its own bookkeeping about root-owned state.
+/// An app and a helper from different releases talk to each other after an
+/// in-place update, so a reply keeps its meaning for the older side.
 @objc nonisolated protocol SleepHelperProtocol {
+    /// Engaging replies `(true, nil)` once the override is in effect, or false
+    /// and the reason. Helpers through 0.23.0-beta.3 read the setting back before
+    /// powerd had applied it, so `(false, nil)` from one means it took the lease.
     func setSleepDisabled(_ disabled: Bool, reply: @escaping @Sendable (Bool, String?) -> Void)
     /// Clears the override and, when `sleepIfLidClosed` is set and the lid is
     /// shut, sleeps the Mac: powerd does not revisit a lid that closed while
