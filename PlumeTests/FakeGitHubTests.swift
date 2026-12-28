@@ -480,11 +480,16 @@ struct FakePullRequestReviewingTests {
     }
 
     @Test func aSecondReviewWhileOneSendsIsRefused() async throws {
-        let fake = reviewing(knobs: .init(environment: ["PLUME_PR_FAKE_DELAY_MS": "200"]))
+        let fake = reviewing()
         await fake.refresh()
+        fake.knobs.delay = .milliseconds(200)
+        let clock = ManualTimeoutScheduler()
+        fake.sleep = { try? await clock.sleep(for: $0) }
         async let first: Void = fake.addComment("one")
-        try await Task.sleep(for: .milliseconds(20))
+        await clock.waitUntilScheduled()
+        fake.knobs.delay = .zero
         await #expect(throws: GitHubGraphQLError(message: "The last one is still sending.")) { try await fake.addComment("two") }
+        clock.advance(by: .milliseconds(200))
         try await first
     }
 
