@@ -5,7 +5,9 @@ import Testing
 /// The test host uses a shell without startup files and a PATH that resolves
 /// no executables. The probe can still find shell builtins and absolute paths.
 ///
-/// Serialized because every test here drives the one process-wide cache.
+/// Every test here drives the one process-wide cache. On the main actor, no
+/// other suite can clear it partway through a test.
+@MainActor
 @Suite(.serialized)
 struct ClaudeCLILocatorTests {
     @Test func aNameNoShellCanResolveReadsUnavailable() {
