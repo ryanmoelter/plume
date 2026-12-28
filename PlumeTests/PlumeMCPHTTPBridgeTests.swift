@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 @testable import Plume
@@ -193,5 +194,208 @@ struct PlumeMCPHTTPBridgeTests {
         #expect(PlumeMCPHTTPBridge.constantTimeEquals(token, token))
         #expect(!PlumeMCPHTTPBridge.constantTimeEquals(token, String(token.dropLast()) + "x"))
         #expect(!PlumeMCPHTTPBridge.constantTimeEquals(token, token + "0"))
+    }
+
+    // MARK: - Limits
+
+    /// A blocking TCP client that can stop partway through a request, which
+    /// `URLSession` can't.
+    private nonisolated final class RawClient: Sendable {
+        private let fd: Int32
+
+        init(port: Int) throws {
+            fd = socket(AF_INET, SOCK_STREAM, 0)
+            var address = sockaddr_in()
+            address.sin_family = sa_family_t(AF_INET)
+            address.sin_port = in_port_t(port).bigEndian
+            address.sin_addr.s_addr = inet_addr("127.0.0.1")
+            let connected = withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+            guard connected == 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+            // Only a failing test waits this out.
+            var timeout = timeval(tv_sec: 20, tv_usec: 0)
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+            var noSigpipe: Int32 = 1
+            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigpipe, socklen_t(MemoryLayout<Int32>.size))
+        }
+
+        deinit { close(fd) }
+
+        func send(_ text: String) {
+            let bytes = Array(text.utf8)
+            _ = write(fd, bytes, bytes.count)
+        }
+
+        /// Everything until the server closes the connection, or nil when it
+        /// leaves it open.
+        func readToEnd() async -> String? {
+            await Task.detached { [self] in
+                var received = Data()
+                var chunk = [UInt8](repeating: 0, count: 4096)
+                while true {
+                    let count = read(fd, &chunk, chunk.count)
+                    if count < 0 { return errno == ECONNRESET ? String(decoding: received, as: UTF8.self) : nil }
+                    if count == 0 { return String(decoding: received, as: UTF8.self) }
+                    received.append(chunk, count: count)
+                }
+            }.value
+        }
+    }
+
+    private func limitedBridge(
+        maxConnections: Int = 64,
+        readDeadline: @escaping @Sendable () async throws -> Void,
+        callTool: @escaping (PlumeMCPServer.ToolCall) async -> PlumeMCPServer.ToolResult = { _ in .success("ok") }
+    ) async throws -> (bridge: PlumeMCPHTTPBridge, port: Int, authorization: String) {
+        let server = PlumeMCPServer(role: { .parent }, parentProvider: .antigravity, callTool: callTool)
+        let bridge = PlumeMCPHTTPBridge(
+            mcpServer: server, limits: .init(maxConnections: maxConnections, readDeadline: readDeadline)
+        )
+        let port = try #require(try await bridge.start().port)
+        let header = bridge.acpServerConfig()?["headers"]?.arrayValue?.first?["value"]?.stringValue
+        return (bridge, port, try #require(header))
+    }
+
+    private nonisolated static let never: @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(86_400)) }
+
+    @Test(.hangGuard, arguments: ["", "Authorization: Bearer wrong\r\n"])
+    func anUnauthorizedRequestIsRefusedBeforeItsBodyArrives(header: String) async throws {
+        let (bridge, port, _) = try await limitedBridge(readDeadline: Self.never)
+        defer { bridge.stop() }
+        let client = try RawClient(port: port)
+
+        client.send("POST /mcp HTTP/1.1\r\n\(header)Content-Length: 1000\r\n\r\n")
+
+        #expect(try #require(await client.readToEnd()).hasPrefix("HTTP/1.1 401 "))
+    }
+
+    @Test(.hangGuard) func aRequestThatStopsArrivingIsCutOff() async throws {
+        let (bridge, port, authorization) = try await limitedBridge(readDeadline: {})
+        defer { bridge.stop() }
+        let client = try RawClient(port: port)
+
+        client.send("POST /mcp HTTP/1.1\r\nAuthorization: \(authorization)\r\nContent-Length: 1000\r\n\r\n")
+
+        #expect(await client.readToEnd() == "")
+    }
+
+    @Test(.hangGuard) func aToolThatWaitsOutlivesTheDeadline() async throws {
+        let deadline = AsyncStream<Void>.makeStream()
+        let started = AsyncStream<Void>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+        let (bridge, port, authorization) = try await limitedBridge(
+            readDeadline: { for await _ in deadline.stream { return } },
+            callTool: { _ in
+                started.continuation.yield()
+                for await _ in release.stream { break }
+                return .success("answered")
+            }
+        )
+        defer { bridge.stop() }
+        let client = try RawClient(port: port)
+        let body = #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"send_message","arguments":{"to":"a","message":"b"}}}"#
+        client.send("POST /mcp HTTP/1.1\r\nAuthorization: \(authorization)\r\nContent-Length: \(body.utf8.count)\r\n\r\n\(body)")
+        for await _ in started.stream { break }
+
+        deadline.continuation.yield()
+        for _ in 0..<50 { await Task.yield() }
+        release.continuation.yield()
+
+        let reply = try #require(await client.readToEnd())
+        #expect(reply.hasPrefix("HTTP/1.1 200 "))
+        #expect(reply.contains("answered"))
+    }
+
+    private static let sendMessageBody =
+        #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"send_message","arguments":{"to":"a","message":"b"}}}"#
+
+    private static func post(_ body: String, authorization: String) -> String {
+        "POST /mcp HTTP/1.1\r\nAuthorization: \(authorization)\r\nContent-Length: \(body.utf8.count)\r\n\r\n\(body)"
+    }
+
+    private static func delete(authorization: String) -> String {
+        "DELETE /mcp HTTP/1.1\r\nAuthorization: \(authorization)\r\n\r\n"
+    }
+
+    @Test(.hangGuard) func callsPastTheCapAreClosedUntilOneEnds() async throws {
+        let started = AsyncStream<Void>.makeStream()
+        let (bridge, port, authorization) = try await limitedBridge(
+            maxConnections: 1, readDeadline: Self.never,
+            callTool: { _ in
+                started.continuation.yield()
+                try? await Self.never()
+                return .success("ok")
+            }
+        )
+        defer { bridge.stop() }
+        var waiting: RawClient? = try RawClient(port: port)
+        waiting?.send(Self.post(Self.sendMessageBody, authorization: authorization))
+        for await _ in started.stream { break }
+
+        let refused = try RawClient(port: port)
+        refused.send(Self.delete(authorization: authorization))
+        #expect(await refused.readToEnd() == "")
+
+        waiting = nil
+        var reply = ""
+        while reply.isEmpty {
+            let next = try RawClient(port: port)
+            next.send(Self.delete(authorization: authorization))
+            reply = try #require(await next.readToEnd())
+        }
+        #expect(reply.hasPrefix("HTTP/1.1 200 "))
+    }
+
+    @Test(.hangGuard) func connectionsWithoutTheTokenCannotLockOutACall() async throws {
+        let accepted = AsyncStream<Void>.makeStream()
+        let (bridge, port, authorization) = try await limitedBridge(readDeadline: {
+            accepted.continuation.yield()
+            try await Self.never()
+        })
+        defer { bridge.stop() }
+        let strangers = try (0..<64).map { _ in try RawClient(port: port) }
+        var count = 0
+        for await _ in accepted.stream {
+            count += 1
+            if count == strangers.count { break }
+        }
+
+        let client = try RawClient(port: port)
+        client.send(Self.delete(authorization: authorization))
+
+        #expect(try #require(await client.readToEnd()).hasPrefix("HTTP/1.1 200 "))
+        withExtendedLifetime(strangers) {}
+    }
+
+    /// An agent that gives up on a call would otherwise leave its approval up,
+    /// and a retry would add a second one.
+    @Test func aClientThatDisconnectsCancelsItsCall() async throws {
+        let started = AsyncStream<Void>.makeStream()
+        let ended = AsyncStream<Bool>.makeStream()
+        let giveUp = Task { try await Task.sleep(for: .seconds(20)); ended.continuation.yield(false) }
+        defer { giveUp.cancel() }
+        let (bridge, port, authorization) = try await limitedBridge(
+            readDeadline: Self.never,
+            callTool: { _ in
+                started.continuation.yield()
+                try? await Self.never()
+                ended.continuation.yield(true)
+                return .success("too late")
+            }
+        )
+        defer { bridge.stop() }
+        var client: RawClient? = try RawClient(port: port)
+        client?.send(Self.post(Self.sendMessageBody, authorization: authorization))
+        for await _ in started.stream { break }
+
+        client = nil
+
+        for await wasCancelled in ended.stream {
+            #expect(wasCancelled)
+            break
+        }
     }
 }

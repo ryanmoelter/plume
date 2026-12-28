@@ -238,7 +238,7 @@ final class PlumeMCPServer {
             let running = Task { await callTool(call) }
             let key = Self.key(id)
             inFlight[key] = running
-            result = await running.value
+            result = await withTaskCancellationHandler { await running.value } onCancel: { running.cancel() }
             inFlight[key] = nil
         } else {
             result = .failure("\(tool.rawValue) is not available here. A subagent can only message its parent.")

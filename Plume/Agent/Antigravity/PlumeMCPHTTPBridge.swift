@@ -29,19 +29,36 @@ final class PlumeMCPHTTPBridge {
     nonisolated static let maxHeaderBytes = 64 * 1024
     nonisolated static let endpointPath = "/mcp"
 
+    /// What any local process can hold open, token or not.
+    struct Limits {
+        /// Room for calls that wait on the user, as an offer does.
+        var maxConnections = 64
+        /// Connections that haven't sent the token yet. A new one past this
+        /// closes the oldest, since refusing it would let a process that opens
+        /// idle connections lock out the agent's calls.
+        var maxUnauthorizedConnections = 16
+        /// Returns once a connection has had long enough to send its request.
+        /// The answer may take as long as the tool does.
+        var readDeadline: @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(10)) }
+    }
+
     let mcpServer: PlumeMCPServer
     private let token: String
+    private let limits: Limits
     private let queue = DispatchQueue(label: "com.ryanmoelter.plume.mcp-http-bridge")
 
     private var listener: NWListener?
     private var boundURL: URL?
     private var startContinuation: CheckedContinuation<URL, Error>?
     private var activeConnections: [ObjectIdentifier: NWConnection] = [:]
+    /// Those that haven't sent the token yet, oldest first.
+    private var unauthorizedConnections: [ObjectIdentifier] = []
 
     var url: URL? { boundURL }
 
-    init(mcpServer: PlumeMCPServer) {
+    init(mcpServer: PlumeMCPServer, limits: Limits = Limits()) {
         self.mcpServer = mcpServer
+        self.limits = limits
         self.token = Self.generateBearerToken()
     }
 
@@ -101,6 +118,7 @@ final class PlumeMCPHTTPBridge {
         boundURL = nil
         let connections = activeConnections.values
         activeConnections.removeAll()
+        unauthorizedConnections.removeAll()
         for connection in connections {
             connection.cancel()
         }
@@ -172,8 +190,12 @@ final class PlumeMCPHTTPBridge {
     }
 
     private func accept(_ connection: NWConnection) {
+        if unauthorizedConnections.count >= limits.maxUnauthorizedConnections {
+            activeConnections.removeValue(forKey: unauthorizedConnections.removeFirst())?.cancel()
+        }
         let key = ObjectIdentifier(connection)
         activeConnections[key] = connection
+        unauthorizedConnections.append(key)
         connection.start(queue: queue)
         Task { @MainActor [weak self] in
             guard let self else {
@@ -184,11 +206,28 @@ final class PlumeMCPHTTPBridge {
         }
     }
 
+    /// Counts a connection as the agent's once its token arrives. False when
+    /// the agent already has as many as it may, or the bridge closed this one.
+    private func authorize(_ key: ObjectIdentifier) -> Bool {
+        guard activeConnections[key] != nil else { return false }
+        guard let index = unauthorizedConnections.firstIndex(of: key) else { return true }
+        guard activeConnections.count - unauthorizedConnections.count < limits.maxConnections else { return false }
+        unauthorizedConnections.remove(at: index)
+        return true
+    }
+
     private func handleConnection(_ connection: NWConnection, key: ObjectIdentifier) async {
         defer {
             activeConnections.removeValue(forKey: key)
+            unauthorizedConnections.removeAll { $0 == key }
             connection.cancel()
         }
+
+        let deadline = Task { [limits] in
+            try? await limits.readDeadline()
+            if !Task.isCancelled { connection.cancel() }
+        }
+        defer { deadline.cancel() }
 
         var buffer = Data()
         var parsedRequest: HTTPRequest?
@@ -197,17 +236,32 @@ final class PlumeMCPHTTPBridge {
             if let chunk, !chunk.isEmpty {
                 buffer.append(chunk)
             }
-            switch Self.parseRequest(from: buffer) {
+            var hasToken = false
+            let parsed = Self.parseRequest(from: buffer) { [token] headers in
+                hasToken = Self.isAuthorized(headers: headers, expectedToken: token)
+                return hasToken
+            }
+            if hasToken, !authorize(key) {
+                Log.agent.error("PlumeMCPHTTPBridge refused a connection past its limit")
+                return
+            }
+            switch parsed {
             case .complete(let request):
                 parsedRequest = request
+            case .unauthorized:
+                await Self.refuse(
+                    Self.errorResponse(status: 401, reason: "Unauthorized", message: "Missing or invalid bearer token."),
+                    on: connection
+                )
+                return
             case .payloadTooLarge:
-                await Self.sendResponse(
+                await Self.refuse(
                     Self.errorResponse(status: 413, reason: "Payload Too Large", message: "Request body exceeds limit."),
                     on: connection
                 )
                 return
             case .badRequest(let message):
-                await Self.sendResponse(
+                await Self.refuse(
                     Self.errorResponse(status: 400, reason: "Bad Request", message: message),
                     on: connection
                 )
@@ -225,16 +279,19 @@ final class PlumeMCPHTTPBridge {
             }
         }
 
+        deadline.cancel()
         guard let request = parsedRequest else { return }
-        let response = await route(request)
+        let answer = Task { await route(request) }
+        let disconnect = Task {
+            await Self.waitForDisconnect(of: connection)
+            answer.cancel()
+        }
+        let response = await answer.value
+        disconnect.cancel()
         await Self.sendResponse(response, on: connection)
     }
 
     private func route(_ request: HTTPRequest) async -> Data {
-        guard Self.isAuthorized(headers: request.headers, expectedToken: token) else {
-            return Self.errorResponse(status: 401, reason: "Unauthorized", message: "Missing or invalid bearer token.")
-        }
-
         let path = Self.normalizedPath(of: request.target)
         guard path == Self.endpointPath else {
             return Self.errorResponse(status: 404, reason: "Not Found", message: "Not found.")
@@ -287,12 +344,34 @@ final class PlumeMCPHTTPBridge {
         }
     }
 
+    /// Returns once the client closes its side, discarding anything it sends
+    /// before that. Cancelling the connection ends the wait too.
+    private nonisolated static func waitForDisconnect(of connection: NWConnection) async {
+        while true {
+            let (_, isComplete, error) = await receiveChunk(from: connection)
+            if isComplete || error != nil { return }
+        }
+    }
+
     private nonisolated static func sendResponse(_ data: Data, on connection: NWConnection) async {
         await withCheckedContinuation { continuation in
             connection.send(content: data, completion: .contentProcessed { _ in
                 continuation.resume()
             })
         }
+    }
+
+    /// Answers a request that hasn't fully arrived, then discards the rest of
+    /// it: closing with bytes unread resets the connection, and the client can
+    /// lose the answer.
+    private nonisolated static func refuse(_ response: Data, on connection: NWConnection) async {
+        await withCheckedContinuation { continuation in
+            connection.send(
+                content: response, contentContext: .finalMessage, isComplete: true,
+                completion: .contentProcessed { _ in continuation.resume() }
+            )
+        }
+        await waitForDisconnect(of: connection)
     }
 
     // MARK: - Auth & Security
@@ -340,6 +419,7 @@ final class PlumeMCPHTTPBridge {
     nonisolated enum ParseResult: Equatable {
         case incomplete
         case complete(HTTPRequest)
+        case unauthorized
         case payloadTooLarge
         case badRequest(String)
     }
@@ -349,7 +429,10 @@ final class PlumeMCPHTTPBridge {
         return String(target[..<queryIndex])
     }
 
-    nonisolated static func parseRequest(from buffer: Data) -> ParseResult {
+    /// `isAuthorized` reads the headers before anything looks at the body.
+    nonisolated static func parseRequest(
+        from buffer: Data, isAuthorized: ([String: String]) -> Bool = { _ in true }
+    ) -> ParseResult {
         let separator = Data("\r\n\r\n".utf8)
         guard let headerEnd = buffer.range(of: separator) else {
             if buffer.count > maxHeaderBytes {
@@ -389,6 +472,8 @@ final class PlumeMCPHTTPBridge {
                 headers[name] = value
             }
         }
+
+        guard isAuthorized(headers) else { return .unauthorized }
 
         let bodyStart = headerEnd.upperBound
         let remaining = buffer[bodyStart...]
