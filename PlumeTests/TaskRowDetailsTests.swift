@@ -221,17 +221,12 @@ struct TaskRowAgentTabFilterTests {
         let terminal = TaskTab(kind: .terminal, orderIndex: 1, task: task)
         task.tabs = [agent, terminal]
 
-        let store = TabDirectoryStore()
+        let store = TabDirectoryStore.shared
         store.setDirectory("/Users/me/Plume", forTab: agent.id)
         store.setDirectory("/tmp/wandered", forTab: terminal.id)
+        defer { [agent, terminal].forEach { store.forget(tabID: $0.id) } }
 
-        let directories = TaskRowDetails.distinctDirectories(
-            agentTabDirectories: task.orderedTabs
-                .filter { $0.kind == .agent }
-                .map { store.directory(for: $0) },
-            fallbackDirectory: nil
-        )
-        #expect(directories == ["/Users/me/Plume"])
+        #expect(task.agentTabDirectories(of: task.orderedTabs) == ["/Users/me/Plume"])
     }
 }
 
@@ -307,9 +302,10 @@ struct DirectoryWatchRefcountTests {
         perform(["/a"])
         perform(["/a", "/b"])
         perform(["/b"])
-        #expect(store.state(for: "/a") == nil)
+        #expect(store.watchedDirectories == ["/b"])
         perform([])
         #expect(watched == DirectoryWatchSet())
+        #expect(store.watchedDirectories.isEmpty)
         store.reset()
     }
 

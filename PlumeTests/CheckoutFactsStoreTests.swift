@@ -21,10 +21,10 @@ struct CheckoutFactsStoreTests {
         #expect(await calls.count == 0)
     }
 
-    @Test func aLoadedDirectoryAnswersFromCache() async throws {
+    @Test(.hangGuard) func aLoadedDirectoryAnswersFromCache() async throws {
         let store = store { CheckoutFacts(projectRoot: "/repo", checkoutRoot: $0) }
         store.load("/wt/a")
-        try await Task.sleep(for: .milliseconds(50))
+        await waitForObservedCondition { store.facts(for: "/wt/a") != nil }
         let facts = try #require(store.facts(for: "/wt/a"))
         #expect(facts.projectRoot == "/repo")
         #expect(facts.isWorktree)
