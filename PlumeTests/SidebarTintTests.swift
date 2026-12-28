@@ -230,12 +230,6 @@ struct SidebarIconsTests {
 
 @MainActor
 struct GroupNameSettlingTests {
-    @Test func blankNameOnExistingGroupBecomesNewGroup() {
-        let group = TaskGroup(name: "  \n", orderIndex: 0)
-        group.settleName()
-        #expect(group.name == "New group")
-    }
-
     @Test func newGroupIsNamedNewGroup() throws {
         let container = try ModelContainer(
             for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),

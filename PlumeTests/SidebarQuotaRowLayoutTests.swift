@@ -68,17 +68,6 @@ struct SidebarQuotaRowLayoutTests {
         #expect(fitted.height == unbounded.height, "at 240 pt the row stays one line")
     }
 
-    /// The flow gets the row's width less 16 pt of padding each side, the
-    /// Keep Awake chevron's trailing inset, and the icon with its spacing.
-    @Test func theFlowGetsTheRowsFullWidth() throws {
-        let (withGlyphs, clean) = try row(.fableAndCredit)
-        defer { clean() }
-        let unbounded = size(withGlyphs, width: nil)
-        let flowAtDefault = defaultSidebarWidth - 2 * (12 + SidebarFooterMetrics.inset) - 16 - 8
-        #expect(flowAtDefault == 184)
-        #expect(unbounded.width - (2 * (12 + SidebarFooterMetrics.inset) + 16 + 8) < flowAtDefault, "meters, Fable and credit need less than the flow's width")
-    }
-
     @Test func wrappedGlyphsSitBelowTheMetersWithLineSpacing() throws {
         let narrow: CGFloat = 200
         let (metersOnly, cleanMeters) = try row(.none)

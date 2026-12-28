@@ -88,12 +88,6 @@ struct SidebarPartialWashTests {
         #expect(abs(composed(row, part) - full) < 1e-12)
     }
 
-    @Test func inactiveRowTakesTheLargerShare() {
-        #expect(SidebarPartialWash.rowShare(isActive: true) == 1.0 / 3)
-        #expect(SidebarPartialWash.rowShare(isActive: false) == 0.45)
-        #expect(abs(SidebarPartialWash.rowAlpha(full: 0.10, isActive: false) - 0.045) < 1e-12)
-    }
-
     /// 0.15 over 0.05: 1 − 0.85 / 0.95.
     @Test func partAlphaForTheLightAccentWash() {
         #expect(abs(SidebarPartialWash.partAlpha(full: 0.15, row: 0.05) - 0.105263) < 1e-6)

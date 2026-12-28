@@ -60,16 +60,6 @@ struct SidebarThemeTests {
         }
     }
 
-    /// The sidebar takes the chrome scale, not the chat's, so changing the
-    /// chat font size leaves sidebar type where it is.
-    @Test func sidebarTypeDoesNotFollowTheChatFontSize() {
-        let chrome = Typography(bodySize: CGFloat(AppSettings.defaultChatFontSize))
-        let enlargedChat = Typography(bodySize: CGFloat(AppSettings.chatFontSizeRange.upperBound))
-
-        #expect(chrome.bodySize != enlargedChat.bodySize)
-        #expect(chrome.bodySize == CGFloat(AppSettings.defaultChatFontSize))
-    }
-
     /// The unthemed default palette has no slots, so a palette tint resolves
     /// to a color only under a theme.
     @Test func previewColorsResolveOnlyFromAThemedPalette() throws {

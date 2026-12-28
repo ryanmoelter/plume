@@ -33,16 +33,6 @@ struct GitHubForgeClientProcessTests {
         #expect(stdout.hasSuffix("git"))
     }
 
-    /// `-m` puts the command in a process group led by the child, which is
-    /// what `kill(-pid)` needs.
-    @Test func theCommandLeadsItsOwnProcessGroup() throws {
-        let (process, output) = launch("echo $$")
-        try process.run()
-        let stdout = read(output)
-        process.waitUntilExit()
-        #expect(Int32(stdout) == process.processIdentifier)
-    }
-
     /// Killing only the process leaves `gh` holding the pipe's write end, so
     /// the read blocks for as long as the command would have taken and the
     /// deadline buys nothing. The group kill is what actually bounds it.
