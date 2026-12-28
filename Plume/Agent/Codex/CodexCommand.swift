@@ -6,7 +6,13 @@ import Foundation
 /// `codex` on PATH for a GUI-launched app.
 nonisolated enum CodexCommand {
     static func arguments() -> [String] {
-        capturingShellEnvironment(["codex", "app-server"])
+        #if DEBUG
+        if let fixture = ProcessInfo.processInfo.environment["PLUME_CODEX_ASYNC_QUESTION_FIXTURE"],
+           fixture.hasPrefix("/") {
+            return capturingShellEnvironment(["/usr/bin/env", "python3", fixture])
+        }
+        #endif
+        return capturingShellEnvironment(["codex", "app-server"])
     }
 
     static func capturingShellEnvironment(_ arguments: [String]) -> [String] {

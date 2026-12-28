@@ -12,6 +12,7 @@ struct PendingPermissionDock: View, ThemedView {
                 ForEach(session.pendingPermissions) { permission in
                     row(for: permission, in: session)
                 }
+                asyncQuestionRows(in: session)
             }
             ForEach(PlumeSubagentStore.shared.children(of: tabID), id: \.id) { child in
                 if let session = AgentSessionManager.shared.existingSession(for: child.id) {
@@ -24,6 +25,34 @@ struct PendingPermissionDock: View, ThemedView {
                             row(for: permission, in: session)
                         }
                     }
+                    asyncQuestionRows(in: session, childLabel: "\(child.displayTitle) · \(child.provider.displayName)")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func asyncQuestionRows(in session: any AgentSession, childLabel: String? = nil) -> some View {
+        if let codex = session as? CodexSession {
+            ForEach(codex.asyncQuestions) { request in
+                VStack(alignment: .leading, spacing: DecisionCard.rowSpacing) {
+                    if let childLabel {
+                        Label(childLabel, systemImage: StatusSymbol.subagents.name)
+                            .font(typography.caption.semibold)
+                            .chatTextColumn()
+                    }
+                    InteractiveToolRow(
+                        payload: .questions(request.questions),
+                        isPending: true,
+                        answer: { answer in
+                            if case .questions(let answers) = answer {
+                                codex.answerAsyncQuestion(request, answers: answers)
+                            }
+                        },
+                        dismiss: { codex.dismissAsyncQuestion(request) },
+                        keyedByID: true,
+                        canSubmit: codex.canAnswerAsyncQuestion(request)
+                    )
                 }
             }
         }
