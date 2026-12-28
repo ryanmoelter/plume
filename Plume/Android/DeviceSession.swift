@@ -39,6 +39,10 @@ enum DeviceSessionState: Equatable {
     case reservationEnded
     /// A Device Streaming command failed, before or after the reservation existed.
     case reservationFailed(String)
+    /// The user ended the reservation, and Device Streaming hasn't confirmed it yet.
+    case endingReservation
+    /// The reservation couldn't be ended, so it may still be billed.
+    case releaseFailed(String)
 }
 
 extension ScrcpyVideoLimits {
@@ -71,6 +75,7 @@ final class DeviceSession {
     private(set) var state: DeviceSessionState {
         didSet {
             guard state != oldValue else { return }
+            endedReservationName = nil
             EmulatorLog.info("\(logPrefix) state \(oldValue) -> \(state)")
         }
     }
@@ -89,6 +94,15 @@ final class DeviceSession {
     private(set) var turnFailure: TurnFailure?
     /// Kept until the user dismisses it or the device reaches that posture, since it says how to recover.
     private(set) var foldFailure: FoldFailure?
+    /// Reservations this tab left behind that couldn't be ended. Each stays until a retry ends
+    /// it, it expires, or the user dismisses it.
+    private(set) var releaseFailures: [ReleaseFailure] = []
+    /// The device whose reservation a retry just ended, until the tab leaves the picker.
+    private(set) var endedReservationName: String?
+    /// What VoiceOver should say about a release once the tab is on screen.
+    var releaseAnnouncement: ReleaseAnnouncement?
+    /// Finishes once the session has acted on the latest release's outcome.
+    @ObservationIgnored private(set) var releaseFollowUp: Task<Void, Never>?
     /// The posture a slow fold is still moving to.
     private(set) var slowFold: DevicePosture?
     private(set) var isStreaming = false
@@ -150,6 +164,7 @@ final class DeviceSession {
     @ObservationIgnored private var workTask: Task<Void, Never>?
     @ObservationIgnored private var adjustments: [Adjustment: Task<Void, Never>] = [:]
     @ObservationIgnored private var started = false
+    @ObservationIgnored private var isClosed = false
     @ObservationIgnored private let remoteCLI: AndroidCLIRunning
     @ObservationIgnored private let ledger: RemoteReservationLedger
     @ObservationIgnored private let reservationSleep: (Duration) async -> Void
@@ -237,9 +252,12 @@ final class DeviceSession {
     var canPauseStreaming: Bool { isPhysical && (isConnected || state == .suspended || state == .connecting) }
     var canShutDownEmulator: Bool { isConnected && target?.isEmulator == true }
     /// Whether the reservation is still billed and can be extended or ended.
-    var hasLiveReservation: Bool { reservation.map { !$0.isReleased && $0.reservationID != nil } ?? false }
+    var hasLiveReservation: Bool {
+        state != .reservationEnded && reservation.map { !$0.isReleased && $0.reservationID != nil } ?? false
+    }
     /// Also true while `create` runs, which ending cancels.
     var canEndReservation: Bool { hasLiveReservation || state == .reserving }
+    var isEndingReservation: Bool { state == .endingReservation }
     /// The adb serial a live reservation attached, which the picker leaves out of its device list.
     var remoteSerial: String? { reservation?.serial }
 
@@ -324,11 +342,12 @@ final class DeviceSession {
                 }
             case .remote:
                 guard let reservation, !reservation.isReleased else { return }
-                switch await reservation.status() {
+                let status = await reservation.status()
+                guard self.reservation === reservation, !Task.isCancelled, !reservation.isReleased else { return }
+                switch status {
                 case .ended:
                     reservationDidEnd(reservation)
                 case .unknown(let message):
-                    guard self.reservation === reservation else { return }
                     state = .reservationFailed(message)
                     startReservationMonitor(reservation)
                 case .active:
@@ -493,11 +512,12 @@ final class DeviceSession {
             do {
                 try await reservation.create()
             } catch {
-                guard let self, self.reservation === reservation, !(error is CancellationError) else { return }
+                guard let self, self.reservation === reservation, !reservation.isReleased, !(error is CancellationError) else { return }
                 EmulatorLog.error("\(logPrefix) reserving failed: \(error.localizedDescription)")
                 // A create that printed an id before failing still holds a billed reservation.
-                reservation.release()
+                release(reservation)
                 state = .reservationFailed(error.localizedDescription)
+                reservation.hasReportedEnd = true
                 onReservationEvent?(.failed(error.localizedDescription))
                 return
             }
@@ -588,19 +608,28 @@ final class DeviceSession {
         state = .reservationFailed(reason)
     }
 
-    /// Ends the reservation now and returns to the picker.
+    /// Ends the reservation and returns to the picker once Device Streaming confirms it.
     func endReservation() {
-        guard reservation != nil else { return }
+        guard reservation != nil, state != .endingReservation else { return }
         EmulatorLog.info("\(logPrefix) ending the reservation")
-        changeDevice()
+        guard canEndReservation else {
+            changeDevice()
+            return
+        }
+        cancelWork()
+        stopReservationMonitor()
+        disconnect()
+        state = .endingReservation
+        releaseReservation()
     }
 
     private func reservationDidEnd(_ ended: RemoteReservation) {
         guard reservation === ended else { return }
         stopReservationMonitor()
         disconnect()
-        releaseReservation()
         state = .reservationEnded
+        releaseAnnouncement = nil
+        releaseReservation()
     }
 
     private func updateRemoteDetails(from reservation: RemoteReservation) {
@@ -785,22 +814,102 @@ final class DeviceSession {
 
     func close() {
         EmulatorLog.info("\(logPrefix) closing the session")
+        isClosed = true
         cancelWork()
         sinks.removeAll()
         stopReservationMonitor()
         disconnect()
         releaseReservation()
+        for failure in releaseFailures { failure.reservation.release() }
     }
 
     /// Termination skips this: the lease registry drops every remote lease at quit.
     private func releaseReservation() {
         guard let reservation, !reservation.isReleased else { return }
-        reservation.release()
+        release(reservation)
+        guard !reservation.hasReportedEnd else { return }
+        reservation.hasReportedEnd = true
         onReservationEvent?(.ended(reservationID: reservation.reservationID ?? reservation.knownReservationID))
+    }
+
+    private func release(_ reservation: RemoteReservation) {
+        release(reservation, name: displayName ?? "a remote device")
+    }
+
+    private func release(_ reservation: RemoteReservation, name: String) {
+        // Device Streaming already said it ended, so a failure costs nothing.
+        let hadEnded = self.reservation === reservation && state == .reservationEnded
+        let isRetry = reservation.releaseFailure != nil
+        let task = reservation.release()
+        releaseFollowUp = Task { [weak self] in
+            await task.value
+            guard let self, !isClosed, !hadEnded else { return }
+            if reservation.releaseFailure == nil {
+                releaseDidSucceed(reservation, name: name, isRetry: isRetry)
+            } else {
+                releaseDidFail(reservation, name: name)
+            }
+        }
+    }
+
+    private func isEnding(_ reservation: RemoteReservation) -> Bool {
+        self.reservation === reservation && state == .endingReservation
+    }
+
+    private func releaseDidSucceed(_ reservation: RemoteReservation, name: String, isRetry: Bool) {
+        releaseFailures.removeAll { $0.reservation === reservation }
+        if isEnding(reservation) { changeDevice() }
+        guard isRetry else { return }
+        if state == .needsDevice { endedReservationName = name }
+        releaseAnnouncement = ReleaseAnnouncement(text: ReleaseCopy.ended(name))
+    }
+
+    /// Only a user still waiting on the release gets the tab's failure card. Anyone else has
+    /// moved on, so the failure joins the notices and the tab stays as it is.
+    private func releaseDidFail(_ reservation: RemoteReservation, name: String) {
+        let failure = ReleaseFailure(reservation: reservation, name: name)
+        if isEnding(reservation) {
+            state = .releaseFailed(reservation.releaseFailure ?? "")
+            startReservationMonitor(reservation)
+        } else {
+            if self.reservation === reservation { self.reservation = nil }
+            guard !failure.hasExpired(at: now()) else {
+                releaseFailures.removeAll { $0.id == failure.id }
+                return
+            }
+            if !releaseFailures.contains(where: { $0.id == failure.id }) {
+                releaseFailures.append(failure)
+                expire(failure)
+            }
+        }
+        releaseAnnouncement = ReleaseAnnouncement(text: failure.message)
+    }
+
+    private func expire(_ failure: ReleaseFailure) {
+        guard failure.reservation.expiresAt != nil else { return }
+        Task { [weak self, reservationSleep, now] in
+            // An extension still running when the release failed can move the expiry.
+            while let left = failure.reservation.expiresAt?.timeIntervalSince(now()), left > 0 {
+                await reservationSleep(.seconds(left))
+            }
+            guard let self, releaseFailures.contains(where: { $0.id == failure.id }) else { return }
+            releaseFailures.removeAll { $0.id == failure.id }
+            releaseAnnouncement = nil
+        }
+    }
+
+    func retryRelease(_ failure: ReleaseFailure) {
+        guard !failure.isEnding else { return }
+        release(failure.reservation, name: failure.name)
+    }
+
+    func dismissReleaseFailure(_ failure: ReleaseFailure) {
+        releaseFailures.removeAll { $0.id == failure.id }
     }
 
     /// Like `close()`, but never waits on the connection, for app termination.
     func terminate() {
+        isClosed = true
         cancelWork()
         sinks.removeAll()
         stopReservationMonitor()
@@ -1257,6 +1366,44 @@ struct FoldFailure {
     let id = UUID()
     let posture: DevicePosture
     let message: String
+}
+
+/// A reservation that couldn't be ended after the tab moved on from it.
+@MainActor
+struct ReleaseFailure: Identifiable {
+    let reservation: RemoteReservation
+    let name: String
+
+    nonisolated var id: ObjectIdentifier { ObjectIdentifier(reservation) }
+    var isEnding: Bool { reservation.isReleased }
+    var message: String { ReleaseCopy.failed(name) + ". " + ReleaseCopy.charges(untilTime: reservation.expiresAt) }
+
+    func hasExpired(at now: Date) -> Bool {
+        reservation.expiresAt.map { $0 <= now } ?? false
+    }
+}
+
+struct ReleaseAnnouncement: Equatable {
+    let id = UUID()
+    let text: String
+}
+
+enum ReleaseCopy {
+    static func ending(_ name: String) -> String { "Ending the reservation for \(name)…" }
+    static func ended(_ name: String) -> String { "Reservation for \(name) ended." }
+    static func failed(_ name: String) -> String { "Couldn't end the reservation for \(name)" }
+
+    static func charges(untilTime expiresAt: Date?) -> String {
+        charges(expiresAt.map { "ends by itself at \($0.formatted(date: .omitted, time: .shortened))" })
+    }
+
+    static func charges(minutesLeft: Int?) -> String {
+        charges(minutesLeft.flatMap { $0 > 0 ? "ends by itself in \($0) min" : nil })
+    }
+
+    private static func charges(_ end: String?) -> String {
+        "You may still be charged until it \(end ?? "expires")."
+    }
 }
 
 /// Why the latest turn didn't happen, until it fades or the user dismisses it.

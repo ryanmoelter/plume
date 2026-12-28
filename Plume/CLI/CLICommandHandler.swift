@@ -331,11 +331,12 @@ final class CLICommandHandler {
         return .success
     }
 
-    /// A device tab with no device and no reservation starting, else a new one in the pane
+    /// A device tab with no device and no reservation starting or ending, else a new one in the pane
     /// opposite the caller, behind the selection.
     private func emptyDeviceTab(in task: WorkTask, besideTab callerTabID: UUID, context: ModelContext) -> (tab: TaskTab, created: Bool) {
         let empty = task.orderedTabs.first { tab in
             tab.kind == .device && tab.deviceTarget == nil && !deviceSessions.canEndReservation(for: tab.id)
+                && !deviceSessions.isEndingReservation(for: tab.id)
                 && !deviceLeases.isClaiming(deviceTab: tab.id)
         }
         if let empty { return (empty, false) }

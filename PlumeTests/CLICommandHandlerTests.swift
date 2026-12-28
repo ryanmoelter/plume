@@ -319,6 +319,37 @@ struct CLICommandHandlerTests {
         #expect(empty.title == "Pixel 8")
     }
 
+    /// A finished release clears its tab, which would take the shown device with it.
+    @Test func aDeviceTabStillEndingAReservationIsNotUsed() async throws {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let caller = try #require(task.tabs.first)
+        let ending = TaskStore.addTab(to: task, kind: .device, in: context)
+        let ledger = RemoteReservationLedger(
+            fileURL: FileManager.default.temporaryDirectory.appending(path: "ledger-\(UUID().uuidString).json")
+        )
+        let cli = FakeAndroidCLI()
+        cli.answer("create", AndroidCLIResult(status: 0, stdout: "New reservation created with id r1.\n", stderr: ""))
+        cli.hold("create")
+        cli.hold("remove")
+        let session = DeviceSession(tabID: ending.id, target: nil, displayName: nil, remoteCLI: cli, ledger: ledger)
+        let handler = makeHandler(task: task)
+        handler.deviceSessions = DeviceSessionManager()
+        handler.deviceSessions.register(session)
+        session.reserve(RemoteDeviceModel(manufacturer: "Google", name: "Pixel 6", codename: "oriole", api: 31), projectID: "p")
+        while ledger.entries.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        session.endReservation()
+
+        let response = await show(handler, caller: caller)
+
+        #expect(session.state == .endingReservation)
+        #expect(response.created == true)
+        #expect(response.tabID != ending.id)
+        #expect(session.target == nil)
+        cli.resume("remove")
+        await session.releaseFollowUp?.value
+        #expect(session.state == .needsDevice)
+    }
+
     @Test func aWifiSerialFindsTheTabShowingThatPhone() async throws {
         let task = TaskStore.createTask(in: context, siblings: [])
         let caller = try #require(task.tabs.first)
