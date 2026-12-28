@@ -608,7 +608,10 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         let handler = AgentProcess(
             label: "claude",
             onLine: { [weak self] line in
-                guard let message = StreamJSONDecoder.decode(line: line) else { return }
+                guard let message = StreamJSONDecoder.decode(line: line) else {
+                    Log.agent.error("Undecodable claude line: \(StreamJSONDecoder.undecodableSummary(of: line), privacy: .public)")
+                    return
+                }
                 Task { @MainActor in self?.handle(message) }
             },
             onExit: { [weak self] status, errorLine in
@@ -643,10 +646,14 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     private func sendInitialize() {
         let requestID = nextRequestID()
         pendingControlRequests[requestID] = .initialize
-        send(StreamJSONEncoder.initialize(
+        guard send(StreamJSONEncoder.initialize(
             requestID: requestID,
             sdkMcpServers: mcpServer.map { [$0.name] } ?? []
-        ))
+        )) else {
+            pendingControlRequests[requestID] = nil
+            Log.agent.error("Could not send initialize for tab \(self.tabID, privacy: .public)")
+            return
+        }
     }
 
     /// The running agent's pid, or nil when this session has none.

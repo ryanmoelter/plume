@@ -84,7 +84,7 @@ final class StatusPersistence {
                 }
             }
         }
-        try? context.save()
+        context.saveOrLog("task statuses")
     }
 
     private func updateDockBadge() {

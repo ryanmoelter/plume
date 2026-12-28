@@ -966,7 +966,7 @@ enum AgentLauncher {
                 tab.unusedAgentSessionID = nil
                 // A crash before the next autosave would leave a used
                 // conversation open to replacement.
-                try? tab.modelContext?.save()
+                tab.modelContext?.saveOrLog("a conversation's first use")
             },
             onMessagesNotSaved: { [weak tab] written in
                 guard let tab, tab.isSessionOpen else { return }

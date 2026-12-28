@@ -127,8 +127,12 @@ nonisolated final class AgentProcess: @unchecked Sendable {
             let text = String(decoding: data, as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty, let self else { return }
-            Log.agent.error("\(self.label, privacy: .public) stderr: \(text, privacy: .public)")
             let reported = Self.reportedError(in: text)
+            // Most of stderr is login-shell chatter, which would bury real errors.
+            Log.agent.log(
+                level: reported == nil ? .default : .error,
+                "\(self.label, privacy: .public) stderr: \(text, privacy: .public)"
+            )
             queue.async {
                 self.lastErrorLine = text
                 if let reported { self.lastReportedError = reported }
@@ -344,7 +348,11 @@ nonisolated final class AgentProcess: @unchecked Sendable {
         // A run that never produced a line failed to launch, so its stderr
         // explains why. Once the stream has started, only the CLI's own
         // `Error:` line does; the rest is login-shell chatter.
-        onExit(status, lastReportedError ?? (didReceiveLine ? nil : lastErrorLine))
+        let reason = lastReportedError ?? (didReceiveLine ? nil : lastErrorLine)
+        if status != 0 {
+            Log.agent.error("\(self.label, privacy: .public) exited with status \(status): \(reason ?? "no reason given", privacy: .public)")
+        }
+        onExit(status, reason)
     }
 
     nonisolated static func reportedError(in stderr: String) -> String? {
