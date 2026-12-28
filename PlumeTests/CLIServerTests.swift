@@ -127,6 +127,28 @@ struct CLIServerTests {
         #expect(request == .messageAgent(.init(tabID: tabID, to: "Ben", text: "Hi", quiet: false, secret: "the secret")))
     }
 
+    /// JSON has no NaN, so a response holding one can't be encoded.
+    @Test func aResponseThatCannotBeEncodedStillAnswers() async throws {
+        let server = CLIServer(handler: { _ in
+            var quota = QuotaReport(available: true, isUsingOverage: false)
+            quota.heardAt = Date(timeIntervalSinceReferenceDate: .nan)
+            var response = CLIResponse.success
+            response.quota = quota
+            return response
+        })
+        let path = temporarySocketPath()
+        try server.start(path: path)
+        defer {
+            server.stop()
+            removeDirectory(of: path)
+        }
+
+        let response = try await send(.quota, to: path)
+
+        #expect(!response.ok)
+        #expect(response.error != nil)
+    }
+
     @Test func dispatchesARequestToTheHandler() async throws {
         var received: [CLIRequest] = []
         let tabID = UUID()

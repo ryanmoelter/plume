@@ -479,8 +479,19 @@ private final class CLIConnection {
     // MARK: Output
 
     private func send(_ response: CLIResponse) {
-        guard !isClosed, let data = try? CLILineCodec.encode(response) else { return }
-        output.append(data)
+        guard !isClosed else { return }
+        do {
+            output.append(try CLILineCodec.encode(response))
+        } catch {
+            Log.app.error("Could not encode a reply to the plume tool: \(error.logSummary, privacy: .public)")
+            // Without a line the tool waits out its timeout. A reply that is
+            // only a message always encodes.
+            guard let data = try? CLILineCodec.encode(CLIResponse.failure("Plume could not encode its reply")) else {
+                close()
+                return
+            }
+            output.append(data)
+        }
         // A client that keeps sending but never reads.
         guard output.count <= limits.maxBufferedBytes else {
             close()
