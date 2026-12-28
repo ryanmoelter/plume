@@ -152,7 +152,9 @@ enum ControlDispatcher {
                     try ControlChildSessionCommands.offers(params, in: try ControlTabCommands.frontmostContext())
                 )
             case .answerChildSessionOffer(let params):
-                result = .childSession(try ControlChildSessionCommands.answerOffer(params))
+                result = .childSession(
+                    try ControlChildSessionCommands.answerOffer(params, in: try ControlTabCommands.frontmostContext())
+                )
             case .closeChildSession(let params):
                 result = .childSession(
                     try await ControlChildSessionCommands.close(params, in: try ControlTabCommands.frontmostContext())

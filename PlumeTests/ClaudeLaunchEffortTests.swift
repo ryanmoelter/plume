@@ -440,7 +440,7 @@ struct ClaudeLaunchEffortTests {
 
         let coordinator = ChildSessionCoordinator(scheduleCheck: { _, _ in {} }, preflight: preflight)
         let result = await coordinator.startSession(
-            try StartSessionRequest.parse(arguments).get(), from: parent, approvedByUser: true
+            try StartSessionRequest.parse(arguments).get(), from: parent
         )
 
         _ = try result.get()

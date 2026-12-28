@@ -89,6 +89,24 @@ private struct DecisionFieldModifier: ViewModifier, ThemedView {
     }
 }
 
+/// What to weigh before answering a card.
+struct DecisionCardCaution: View, ThemedView {
+    @Environment(\.theme) var theme
+
+    let text: String
+
+    var body: some View {
+        Label {
+            Text(text)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle").foregroundStyle(colors.warning)
+        }
+        .font(typography.caption.font)
+        .fixedSize(horizontal: false, vertical: true)
+        .chatTextColumn()
+    }
+}
+
 /// A card's title line: what is being decided, in the subject's hue.
 struct DecisionCardHeader: View, ThemedView {
     @Environment(\.theme) var theme

@@ -119,7 +119,7 @@ struct PlumeMCPServerTests {
         #expect(server.decision(toolName: start, input: offer, permissionMode: .plan) == .deny(message: ChildSessionError.parentInPlanMode.message))
         #expect(server.decision(toolName: start, input: byID, permissionMode: .plan) == .deny(message: ChildSessionError.parentInPlanMode.message))
         #expect(server.decision(toolName: start, input: asked, permissionMode: .plan) == .deny(message: ChildSessionError.parentInPlanMode.message))
-        #expect(PlumeMCPServer.decision(toolName: start, input: asked, permissionMode: .plan, showsBypassPermissions: true)
+        #expect(PlumeMCPServer.decision(toolName: start, input: asked, permissionMode: .plan)
             == .deny(message: ChildSessionError.parentInPlanMode.message))
         let dismiss = PlumeMCPTool.dismissTask.qualifiedName
         #expect(server.decision(toolName: dismiss, input: [:], permissionMode: .plan) == .allow(updatedInput: [:]))
@@ -188,110 +188,68 @@ struct PlumeMCPServerTests {
         #expect(!PlumeMCPServer.isPlumeTool("mcp__other__start_session"))
         #expect(!PlumeMCPServer.isPlumeTool("Bash"))
         for mode in [PermissionMode.auto, .bypassPermissions] {
-            #expect(PlumeMCPServer.decision(toolName: "Bash", input: [:], permissionMode: mode, showsBypassPermissions: true) == nil)
-            #expect(PlumeMCPServer.decision(toolName: "mcp__other__start_session", input: [:], permissionMode: mode, showsBypassPermissions: true) == nil)
+            #expect(PlumeMCPServer.decision(toolName: "Bash", input: [:], permissionMode: mode) == nil)
+            #expect(PlumeMCPServer.decision(toolName: "mcp__other__start_session", input: [:], permissionMode: mode) == nil)
         }
     }
 
     @Test func aStartWithoutARecognizedInitiationAsksInManualMode() {
         for input: [String: JSONValue] in [[:], ["initiation": .string("whenever")], ["title": .string("Fix")]] {
-            #expect(PlumeMCPServer.decision(toolName: "mcp__plume__start_session", input: input, permissionMode: .manual, showsBypassPermissions: true) == nil)
+            #expect(PlumeMCPServer.decision(toolName: "mcp__plume__start_session", input: input, permissionMode: .manual) == nil)
         }
     }
 
     @Test(arguments: [PermissionMode.manual, nil])
     func aStartAsksInManualMode(mode: PermissionMode?) {
         let input: [String: JSONValue] = ["title": .string("Fix"), "prompt": .string("Go"), "initiation": .string("user_asked")]
-        #expect(PlumeMCPServer.decision(toolName: "mcp__plume__start_session", input: input, permissionMode: mode, showsBypassPermissions: true) == nil)
+        #expect(PlumeMCPServer.decision(toolName: "mcp__plume__start_session", input: input, permissionMode: mode) == nil)
     }
 
     @Test(arguments: [PermissionMode.auto, .acceptEdits, .bypassPermissions])
     func aStartIsAllowedInMorePermissiveModes(mode: PermissionMode) {
         let input: [String: JSONValue] = ["initiation": .string("user_asked")]
-        #expect(PlumeMCPServer.decision(toolName: "mcp__plume__start_session", input: input, permissionMode: mode, showsBypassPermissions: true)
+        #expect(PlumeMCPServer.decision(toolName: "mcp__plume__start_session", input: input, permissionMode: mode)
             == .allow(updatedInput: input))
     }
 
     @Test func aCallThatStartsNothingIsAllowedInManualMode() {
         for initiation in ["own_initiative", "offer"] {
             let input: [String: JSONValue] = ["initiation": .string(initiation)]
-            #expect(PlumeMCPServer.decision(toolName: "mcp__plume__start_session", input: input, permissionMode: .manual, showsBypassPermissions: true)
+            #expect(PlumeMCPServer.decision(toolName: "mcp__plume__start_session", input: input, permissionMode: .manual)
                 == .allow(updatedInput: input))
         }
         let message: [String: JSONValue] = ["to": .string("parent"), "message": .string("hi")]
-        #expect(PlumeMCPServer.decision(toolName: "mcp__plume__send_message", input: message, permissionMode: .manual, showsBypassPermissions: true)
+        #expect(PlumeMCPServer.decision(toolName: "mcp__plume__send_message", input: message, permissionMode: .manual)
             == .allow(updatedInput: message))
     }
 
-    private static func startDecision(
-        _ input: [String: JSONValue], parent: PermissionMode, proposed: PermissionMode? = nil, bypass: Bool = true
-    ) -> PermissionDecision? {
-        PlumeMCPServer.decision(
-            toolName: PlumeMCPTool.startSession.qualifiedName, input: input, permissionMode: parent,
-            proposedMode: proposed, showsBypassPermissions: bypass
-        )
-    }
-
-    private static let bypassStart: [String: JSONValue] = [
-        "title": .string("Fix"), "prompt": .string("Go"), "initiation": .string("user_asked"),
-        "permission_mode": .string("bypassPermissions")
-    ]
-
-    @Test(arguments: [PermissionMode.auto, .acceptEdits])
-    func aStartAskingForBypassTheParentLacksAsks(parent: PermissionMode) {
-        #expect(Self.startDecision(Self.bypassStart, parent: parent) == nil)
-    }
-
-    @Test func aBypassParentStartsABypassChildWithoutAsking() {
-        #expect(Self.startDecision(Self.bypassStart, parent: .bypassPermissions) == .allow(updatedInput: Self.bypassStart))
-        let inherits: [String: JSONValue] = ["initiation": .string("user_asked")]
-        #expect(Self.startDecision(inherits, parent: .bypassPermissions) == .allow(updatedInput: inherits))
-    }
-
-    @Test func aStartAskingForNoModeOrALesserOneIsAllowed() {
-        let inherits: [String: JSONValue] = ["initiation": .string("user_asked")]
-        #expect(Self.startDecision(inherits, parent: .auto) == .allow(updatedInput: inherits))
-        let raises: [String: JSONValue] = ["initiation": .string("user_asked"), "permission_mode": .string("auto")]
-        #expect(Self.startDecision(raises, parent: .acceptEdits) == .allow(updatedInput: raises))
-    }
-
-    @Test func withoutTheBypassSettingABypassStartIsAllowed() {
-        #expect(Self.startDecision(Self.bypassStart, parent: .auto, bypass: false) == .allow(updatedInput: Self.bypassStart))
-    }
-
-    @Test func startingABypassProposalTheParentLacksAsks() {
-        let byID: [String: JSONValue] = ["proposal_id": .string("task_0000abcd")]
-        #expect(Self.startDecision(byID, parent: .auto, proposed: .bypassPermissions) == nil)
-        #expect(Self.startDecision(byID, parent: .auto, proposed: .acceptEdits) == .allow(updatedInput: byID))
-        #expect(Self.startDecision(byID, parent: .bypassPermissions, proposed: .bypassPermissions) == .allow(updatedInput: byID))
-    }
-
-    @Test func aBypassProposalOrOfferIsAllowedSinceItStartsNothing() {
-        for initiation in ["own_initiative", "offer"] {
-            var input = Self.bypassStart
-            input["initiation"] = .string(initiation)
-            #expect(Self.startDecision(input, parent: .auto) == .allow(updatedInput: input))
-        }
-    }
-
-    @Test func theServerReadsAProposalsModeFromItsStore() {
-        var asked: [String] = []
+    @Test(arguments: [PermissionMode.auto, .acceptEdits, .bypassPermissions])
+    func aStartWithAReasonToAskAsksInEveryMode(mode: PermissionMode) {
+        var asked: [[String: JSONValue]] = []
         let server = PlumeMCPServer(
             role: { .parent },
-            proposalPermissionMode: { id in
-                asked.append(id)
-                return .bypassPermissions
+            startTerms: { arguments in
+                asked.append(arguments)
+                return .init(child: .init(.auto), parent: .init(.manual))
             },
             callTool: { _ in .success("ok") }
         )
-        let byID: [String: JSONValue] = ["proposal_id": .string(" task_0000abcd ")]
-        _ = server.decision(toolName: PlumeMCPTool.startSession.qualifiedName, input: byID, permissionMode: .auto)
-        #expect(asked == ["task_0000abcd"])
+        let start = PlumeMCPTool.startSession.qualifiedName
+        let user: [String: JSONValue] = ["initiation": .string("user_asked")]
+        let byID: [String: JSONValue] = ["proposal_id": .string("task_0000abcd")]
+        #expect(server.decision(toolName: start, input: user, permissionMode: mode) == nil)
+        #expect(server.decision(toolName: start, input: byID, permissionMode: mode) == nil)
+        #expect(asked == [user, byID])
+        for initiation in ["own_initiative", "offer"] {
+            let card: [String: JSONValue] = ["initiation": .string(initiation)]
+            #expect(server.decision(toolName: start, input: card, permissionMode: mode) == .allow(updatedInput: card))
+        }
+        #expect(server.decision(toolName: PlumeMCPTool.sendMessage.qualifiedName, input: user, permissionMode: mode) == .allow(updatedInput: user))
     }
 
     @Test func startingAProposalAsksInManualMode() {
         let input: [String: JSONValue] = ["proposal_id": .string("task_0000abcd")]
-        #expect(PlumeMCPServer.decision(toolName: "mcp__plume__start_session", input: input, permissionMode: .manual, showsBypassPermissions: true) == nil)
+        #expect(PlumeMCPServer.decision(toolName: "mcp__plume__start_session", input: input, permissionMode: .manual) == nil)
     }
 
     /// The CLI cancels a pending call this way when the user interrupts.

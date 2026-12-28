@@ -25,8 +25,24 @@ nonisolated enum ChildSessionFormats {
     }
 
     static let forkWorktreeIgnored = "use_worktree was ignored: a forked session shares this session's folder."
-    static let bypassDroppedFromCard = "Its permission_mode is auto, not bypassPermissions: a card does not show the mode, so only a session in bypass can propose or offer bypass."
-    static let bypassNotApproved = "It runs in auto mode, not bypassPermissions: the user did not approve bypass for it."
+    static let cardOutdated = "Nothing started, because the permissions changed. Check them and try again."
+
+    static let startApprovalTitle = "Start child session"
+    static let startDeclined = "The user declined to start this session."
+    /// Returned when the turn ends before the user answers, so no model reads it.
+    static let startWithdrawn = "The request was withdrawn before the user answered, so nothing was started."
+    static let startCannotAsk = "This start needs the user's approval, because the session would have more permissions than this one, and Plume can't ask for it here. Nothing was started."
+
+    static let startApprovalOutdated = "The permissions changed before the session could start, so nothing was started. Call the tool again to start it under the current ones."
+
+    /// What the agent reads when the user denies a Plume tool call, with the
+    /// reason they typed.
+    static func declined(_ text: String, denial: String) -> String {
+        let reason = PlanResolution.isRejection(denial)
+            ? PlanResolution.rejectionReason(from: denial)
+            : denial.trimmedNonEmpty
+        return reason.map { "\(text) The user's reason: \($0)" } ?? text
+    }
 
     static func started(
         title: String, sessionID: String, name: String, notesFolder: String,

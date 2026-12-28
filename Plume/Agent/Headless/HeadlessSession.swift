@@ -23,6 +23,8 @@ struct PendingPermission: Identifiable, Equatable {
     var codexElicitation: CodexElicitationRequest? = nil
     /// The raw configured name of the MCP server `toolName` belongs to.
     var mcpServerName: String? = nil
+    /// What the prompt for a child session's start shows, which allowing it approves.
+    var startTerms: ChildSessionPermissions.Terms? = nil
 
     static func == (lhs: PendingPermission, rhs: PendingPermission) -> Bool { lhs.id == rhs.id }
 }
@@ -72,7 +74,7 @@ protocol SideQuestionSession {
 /// streaming text, and quota pushed as events.
 @MainActor
 @Observable
-final class HeadlessSession: AgentSession, SideQuestionSession {
+final class HeadlessSession: AgentSession, SideQuestionSession, StartApprovalAsking {
     let tabID: UUID
     var taskID: UUID
 
@@ -408,9 +410,10 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// Plume's own MCP tools, served over the control plane. Set before
     /// `start`, because the `initialize` request names the server.
     @ObservationIgnored var mcpServer: PlumeMCPServer?
-    /// Tool use ids of `start_session` calls the user allowed from the
-    /// permission prompt, until the coordinator takes them.
-    @ObservationIgnored private var userApprovedStarts: Set<String> = []
+    /// What the user allowed from the permission prompt, by the tool use id of
+    /// the `start_session` call, until the coordinator takes it.
+    @ObservationIgnored private var userApprovedStarts: [String: ChildSessionPermissions.Terms] = [:]
+    @ObservationIgnored private let startApprovals = StartApprovals()
     /// Told at the end of every turn, once the session has moved on to
     /// whatever comes next.
     @ObservationIgnored var onTurnFinished: ((AgentTurnOutcome) -> Void)?
@@ -716,6 +719,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         clearPendingRestart()
         if markingExited && !carriesTurnRecovery { turnRecovery.clear() } else { turnRecovery.suspend() }
         mcpServer?.cancelAllCalls()
+        startApprovals.withdrawAll()
         if detachingIntent {
             onRemoteControlIntentChanged = nil
             onModelReverted = nil
@@ -1341,6 +1345,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// Between turns it stops background subagents instead. The CLI answers
     /// that with no `result`, since no turn was running to end.
     func interrupt() {
+        startApprovals.withdrawAll()
         if isWorking {
             wasInterrupted = true
             stopDeliveringHostMessages()
@@ -1852,9 +1857,14 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
 
     func resolve(_ permission: PendingPermission, with decision: PermissionDecision) {
         pendingPermissions.removeAll { $0.id == permission.id }
+        if StartApprovals.raised(permission) {
+            startApprovals.settle(permission.id, decision)
+            reportPendingPermissions()
+            return
+        }
         if case .allow = decision, permission.toolName == PlumeMCPTool.startSession.qualifiedName,
            let toolUseID = permission.toolUseID {
-            userApprovedStarts.insert(toolUseID)
+            userApprovedStarts[toolUseID] = permission.startTerms
         }
         send(StreamJSONEncoder.permissionResponse(requestID: permission.id, decision: decision))
         reportPendingPermissions()
@@ -1878,9 +1888,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
 
     /// Whether the user allowed this `start_session` call from the
     /// permission prompt. Each approval answers once.
-    func takeUserApproval(ofStart toolUseID: String?) -> Bool {
-        guard let toolUseID else { return false }
-        return userApprovedStarts.remove(toolUseID) != nil
+    func takeUserApproval(ofStart toolUseID: String?) -> ChildSessionPermissions.Terms? {
+        toolUseID.flatMap { userApprovedStarts.removeValue(forKey: $0) }
     }
 
     /// Approves an `ExitPlanMode` call. Allowing the call only answers the
@@ -2081,18 +2090,20 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             return
         }
         let name = request.toolName ?? "Tool"
+        let startTerms = mcpServer?.startTerms(toolName: name, input: request.input)
         pendingPermissions.append(PendingPermission(
             id: request.requestID,
             toolName: name,
             displayName: MCPToolLabel(toolName: name, serverName: request.mcpServerName)?.title ?? request.displayName ?? name,
             input: request.input,
             description: request.description,
-            decisionReason: request.decisionReason,
+            decisionReason: startTerms?.reason ?? request.decisionReason,
             toolUseID: request.toolUseID,
             agentID: request.agentID,
             interactive: InteractiveToolPayload.decoding(name: name, input: request.input),
             suggestions: request.permissionSuggestions,
-            mcpServerName: request.mcpServerName
+            mcpServerName: request.mcpServerName,
+            startTerms: startTerms
         ))
         reportPendingPermissions()
     }
@@ -2132,14 +2143,33 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             if pendingOffers.insert(toolUseID).inserted { reportPendingPermissions() }
             return
         }
-        guard pendingOffers.remove(toolUseID) != nil, !hasExited else { return }
+        guard pendingOffers.remove(toolUseID) != nil else { return }
+        reportWithdrawn(.questionAsked)
+    }
+
+    func askToStart(_ permission: PendingPermission) async -> StartApproval {
+        let answer = await startApprovals.answer(to: permission.id) {
+            pendingPermissions.append(permission)
+            reportPendingPermissions()
+        }
+        if answer == .withdrawn, pendingPermissions.contains(permission) {
+            pendingPermissions.removeAll { $0.id == permission.id }
+            reportWithdrawn(.permissionNeeded)
+        }
+        return answer
+    }
+
+    /// Reports the status after something of Plume's own that kept the tab at
+    /// `status` stopped waiting for the user.
+    private func reportWithdrawn(_ status: TaskStatus) {
+        guard !hasExited else { return }
         if Self.attentionStatus(for: pendingPermissions, hasPendingOffer: !pendingOffers.isEmpty) != nil || isWorking {
             reportPendingPermissions()
             return
         }
-        // A turn that ended while the offer waited reported its own status
-        // over the offer's, as an interrupt does, and that status stands.
-        guard statusEngine.ownStatus(forTab: tabID) == .questionAsked else { return }
+        // A turn that ended meanwhile reported its own status over this one,
+        // as an interrupt does, and that status stands.
+        guard statusEngine.ownStatus(forTab: tabID) == status else { return }
         reportStatus(statusUnlessContinuing(.awaitingReply), notifiable: false)
     }
 
@@ -2314,7 +2344,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         lastError = nil
         turnRecovery.turnBegan()
         wasInterrupted = false
-        reportStatus(.working)
+        // A background subagent's request may still wait for the user.
+        reportStatus(Self.attentionStatus(for: pendingPermissions) ?? .working)
         endSubagentWakeHold()
         endBackgroundTaskWakeHold()
     }
@@ -2517,7 +2548,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             if let id = lastAssistantMessageID {
                 TranscriptStore.shared.streamReportedLatestMessage(tabID: tabID, messageID: id)
             }
-            reportStatus(statusUnlessContinuing(.awaitingReply))
+            // A background subagent's request may still wait for the user.
+            reportStatus(Self.attentionStatus(for: pendingPermissions) ?? statusUnlessContinuing(.awaitingReply))
         }
         lastAssistantMessageID = nil
         wasInterrupted = false
@@ -2557,14 +2589,14 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// transcript carries an `ai-title` of its own, or `TitleStore` already
     /// ranks this tab's title as `.transcript` or `.reply`.
     private var hasGeneratedTitle: Bool {
-        if let path = TranscriptStore.shared.watchedPath(forTab: tabID),
-           SessionJSONLReader.latestAITitle(atPath: path) != nil {
-            return true
-        }
         switch TitleStore.shared.source(forTab: tabID) {
         case .transcript, .reply, .custom: return true
-        case .fallback, nil: return false
+        case .fallback, nil: break
         }
+        // Reads the whole transcript on the main actor, so only for a tab
+        // with no title yet, whose transcript is short.
+        guard let path = TranscriptStore.shared.watchedPath(forTab: tabID) else { return false }
+        return SessionJSONLReader.latestAITitle(atPath: path) != nil
     }
 
     /// What a plan calls itself, for titling from the plan rather than the
@@ -2612,6 +2644,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             && ChatStartFailure.refusesCut(error: errorLine)
         // Anything still pending will never be answered now.
         mcpServer?.cancelAllCalls()
+        startApprovals.withdrawAll()
         pendingPermissions.removeAll()
         failUnansweredSideQuestions()
         for case .withdraw(_, let completion) in pendingControlRequests.values { completion(nil) }

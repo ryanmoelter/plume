@@ -81,17 +81,16 @@ final class ChildSessionCoordinator {
                 guard let tab else { return .parent }
                 return .init(tab: tab, isSubagent: tab.isPlumeSubagent)
             },
-            proposalPermissionMode: { [weak tab] id in
-                guard let tab else { return nil }
-                let proposal = ChildSessionProposalStore(json: tab.childProposalsJSON).proposal(id: id)
-                return proposal?.permissionMode.flatMap(PermissionMode.recognizing)
+            startTerms: { [weak self, weak tab] arguments in
+                guard let self, let tab else { return nil }
+                return self.terms(startingWith: arguments, from: tab)
             },
             callTool: { [weak self, weak session] call in
-                let approvedByUser = call.tool == .startSession && session?.takeUserApproval(ofStart: call.toolUseID) == true
+                let approved = call.tool == .startSession ? session?.takeUserApproval(ofStart: call.toolUseID) : nil
                 guard let self, tab.isSessionOpen else {
                     return .failure("This session's tab is closed.")
                 }
-                return await self.handle(call, from: tab, forkCut: session?.latestForkCut, approvedByUser: approvedByUser)
+                return await self.handle(call, from: tab, forkCut: session?.latestForkCut, approved: approved)
             }
         )
         session.onTurnFinished = { [weak self, weak tab] outcome in
@@ -130,10 +129,17 @@ final class ChildSessionCoordinator {
     func attach(to session: CodexSession, tab: TaskTab) {
         let tabID = tab.id
         let role = PlumeMCPServer.Role(tab: tab, isSubagent: tab.isPlumeSubagent)
-        session.childSessionTools = CodexChildSessionTools(role: role) { [weak self] call, approvedByUser in
-            guard let self, tab.isSessionOpen else { return .failure("This session's tab is closed.") }
-            return await self.handle(call, from: tab, forkCut: nil, approvedByUser: approvedByUser)
-        }
+        session.childSessionTools = CodexChildSessionTools(
+            role: role,
+            run: { [weak self] call, approved in
+                guard let self, tab.isSessionOpen else { return .failure("This session's tab is closed.") }
+                return await self.handle(call, from: tab, forkCut: nil, approved: approved)
+            },
+            startTerms: { [weak self, weak tab] arguments in
+                guard let self, let tab else { return nil }
+                return self.terms(startingWith: arguments, from: tab)
+            }
+        )
         session.agentTools = CodexAgentTools(tab: tab)
         session.userMessagePreamble = { [weak self] in self?.takePreamble(forParent: tabID) }
         session.onAnsweredWithoutTyping = { [weak self] in self?.policies[tabID]?.parentPutToWork() }
@@ -168,14 +174,9 @@ final class ChildSessionCoordinator {
             },
             parentProvider: .antigravity,
             eagerForAntigravity: true,
-            proposalPermissionMode: { [weak tab] id in
-                guard let tab else { return nil }
-                let proposal = ChildSessionProposalStore(json: tab.childProposalsJSON).proposal(id: id)
-                return proposal?.permissionMode.flatMap(PermissionMode.recognizing)
-            },
             callTool: { [weak self] call in
                 guard let self, tab.isSessionOpen else { return .failure("This session's tab is closed.") }
-                return await self.handle(call, from: tab, forkCut: nil, approvedByUser: false)
+                return await self.handle(call, from: tab, forkCut: nil, approved: nil)
             }
         )
         session.childSessionInstructions = ChildSessionFormats.antigravityInstructions(for: role)
@@ -293,22 +294,19 @@ final class ChildSessionCoordinator {
         return .invalid("A \(parent.provider.displayName) parent can start only fresh sessions. Use context: fresh.")
     }
 
-    /// `approvedByUser` is true when the user allowed this call from the
-    /// permission prompt.
+    /// `approved` is what the permission prompt showed when the user allowed
+    /// this call from it.
     private func handle(
-        _ call: PlumeMCPServer.ToolCall, from tab: TaskTab, forkCut: String?, approvedByUser: Bool
+        _ call: PlumeMCPServer.ToolCall, from tab: TaskTab, forkCut: String?, approved: ChildSessionPermissions.Terms?
     ) async -> PlumeMCPServer.ToolResult {
         let result: Result<String, ChildSessionError>
         switch call.tool {
         case .startSession:
             switch StartSessionCall.parse(call.arguments) {
-            case .success(.start(let request)): result = await startSession(request, from: tab, approvedByUser: approvedByUser)
+            case .success(.start(let request)): result = await startSession(request, from: tab, approved: approved)
             case .success(.propose(let request)):
                 result = propose(request, from: tab, forkCut: forkCut).map { proposal in
-                    let proposed = ChildSessionFormats.proposed(title: proposal.title, taskID: proposal.id)
-                    let dropped = request.permissionMode == .bypassPermissions
-                        && proposal.permissionMode != PermissionMode.bypassPermissions.token
-                    return dropped ? proposed + " " + ChildSessionFormats.bypassDroppedFromCard : proposed
+                    ChildSessionFormats.proposed(title: proposal.title, taskID: proposal.id)
                 }
             case .success(.offer(let request)):
                 if let toolUseID = call.toolUseID {
@@ -318,7 +316,7 @@ final class ChildSessionCoordinator {
                 }
             case .success(.startProposal(let id, let wakeWhenDone, let settings)):
                 result = await startProposal(
-                    id, from: tab, wakeWhenDone: wakeWhenDone, settings: settings, byUser: false, approvedByUser: approvedByUser
+                    id, from: tab, wakeWhenDone: wakeWhenDone, settings: settings, byUser: false, approved: approved
                 )
             case .failure(let error): result = .failure(error)
             }
@@ -348,9 +346,9 @@ final class ChildSessionCoordinator {
 
     /// Opens the child's tab and launches it with its brief.
     func startSession(
-        _ request: StartSessionRequest, from parent: TaskTab, approvedByUser: Bool
+        _ request: StartSessionRequest, from parent: TaskTab, approved: ChildSessionPermissions.Terms? = nil
     ) async -> Result<String, ChildSessionError> {
-        switch await launchChild(request, from: parent, approvedByUser: approvedByUser) {
+        switch await launchChild(request, from: parent, approval: approved.map { .permissionPrompt($0) } ?? .none) {
         case .success(let child): .success(startedText(for: child, request: request, parent: parent))
         case .failure(let error): .failure(error)
         }
@@ -366,10 +364,6 @@ final class ChildSessionCoordinator {
         )
         var notes = [started]
         if request.ignoresWorktreeRequest { notes.append(ChildSessionFormats.forkWorktreeIgnored) }
-        if request.permissionMode == .bypassPermissions, child.permissionMode != .bypassPermissions,
-           AppSettings.shared.showsBypassPermissions {
-            notes.append(ChildSessionFormats.bypassNotApproved)
-        }
         return notes.joined(separator: " ")
     }
 
@@ -377,12 +371,13 @@ final class ChildSessionCoordinator {
     /// started in the same step that opens the child's tab, so no later
     /// failure or crash can let it start twice. A fork cuts the parent's
     /// conversation at `forkCut`, or relaunches without it if the CLI
-    /// refuses it. `approvedByUser` says the user approved this start, which
-    /// bypass needs when the parent lacks it (`ChildSessionPermissions`).
+    /// refuses it. Without an `approval` that covers it, the user is asked
+    /// before a child that may do more than its parent starts
+    /// (`ChildSessionPermissions`).
     private func launchChild(
         _ request: StartSessionRequest,
         from parent: TaskTab,
-        approvedByUser: Bool,
+        approval: ChildSessionPermissions.Approval,
         proposalID: String? = nil,
         forkCut: String? = nil,
         continuesAfterCancellation: Bool = false
@@ -398,16 +393,7 @@ final class ChildSessionCoordinator {
             return .failure(.failed("This session's task is gone."))
         }
         let live = LiveSettings(of: parent)
-        let mode: PermissionMode
-        switch ChildSessionPermissions.mode(
-            requested: request.permissionMode,
-            parent: live.permissionMode,
-            showsBypassPermissions: AppSettings.shared.showsBypassPermissions,
-            approvedByUser: approvedByUser
-        ) {
-        case .success(let resolved): mode = resolved
-        case .failure(let error): return .failure(error)
-        }
+        guard live.permissionMode != .plan else { return .failure(.parentInPlanMode) }
         let parentSessionID = parent.agentSessionID ?? ""
         if request.context == .fork, parentSessionID.isEmpty {
             return .failure(.failed("This conversation has no session id yet, so it cannot be forked."))
@@ -416,6 +402,24 @@ final class ChildSessionCoordinator {
         let parentIsOpen = { parent.isLive && parent.task?.isArchived == false }
         let isCancelled = { Task.isCancelled && !continuesAfterCancellation }
         let cancelled = ChildSessionError.failed("The request to start the session was cancelled.")
+        /// What the user approved, or what needs no approval.
+        var terms = terms(for: request, from: parent)
+        switch approval {
+        case .permissionPrompt(let shown) where shown.covers(terms): break
+        case .card(let shown):
+            guard shown.covers(terms) else { return .failure(.failed(ChildSessionFormats.cardOutdated)) }
+        case .none, .permissionPrompt:
+            if case .permissionPrompt = approval, terms.reason != nil, !canAskToStart(from: parent) {
+                return .failure(.failed(ChildSessionFormats.startApprovalOutdated))
+            }
+            while let reason = terms.reason {
+                if let refusal = await askToStart(request, from: parent, because: reason) { return .failure(refusal) }
+                guard LiveSettings(of: parent).permissionMode != .plan else { return .failure(.parentInPlanMode) }
+                let current = self.terms(for: request, from: parent)
+                if terms.covers(current) { break }
+                terms = current
+            }
+        }
         guard parentIsOpen() else { return .failure(.parentClosed) }
         guard !isCancelled() else { return .failure(cancelled) }
         let worktree: ChildSessionWorkspace.Worktree?
@@ -429,6 +433,14 @@ final class ChildSessionCoordinator {
             if let worktree { await ChildSessionWorkspace.remove(worktree) }
             return .failure(isCancelled() ? cancelled : .parentClosed)
         }
+        let isPlanning = LiveSettings(of: parent).permissionMode == .plan
+        guard !isPlanning, terms.covers(self.terms(for: request, from: parent)) else {
+            if let worktree { await ChildSessionWorkspace.remove(worktree) }
+            if isPlanning { return .failure(.parentInPlanMode) }
+            if case .card = approval { return .failure(.failed(ChildSessionFormats.cardOutdated)) }
+            return .failure(.failed(ChildSessionFormats.startApprovalOutdated))
+        }
+        let mode = Self.launchMode(of: request, from: parent)
 
         let name = request.name ?? WorkspaceProvisioner.slugify(request.title)
         let child = switch request.presentation {
@@ -555,6 +567,70 @@ final class ChildSessionCoordinator {
         return .success(child)
     }
 
+    // MARK: - Approval
+
+    private static func launchMode(of request: StartSessionRequest, from parent: TaskTab) -> PermissionMode {
+        ChildSessionPermissions.mode(
+            requested: request.permissionMode,
+            parent: LiveSettings(of: parent).permissionMode,
+            showsBypassPermissions: AppSettings.shared.showsBypassPermissions
+        )
+    }
+
+    /// What a card for `request` tells the user now, and what a launch now would do.
+    func terms(for request: StartSessionRequest, from parent: TaskTab) -> ChildSessionPermissions.Terms {
+        let kind = request.presentation == .subagent ? "subagent" : "session"
+        return .init(
+            child: ChildSessionPermissions.grant(for: request.provider, mode: Self.launchMode(of: request, from: parent)),
+            parent: LiveSettings(of: parent).grant,
+            childKind: request.provider == parent.provider ? kind : "\(request.provider.displayName) \(kind)"
+        )
+    }
+
+    /// The terms of a `start_session` call that starts a session now, or nil
+    /// when its arguments name none.
+    private func terms(
+        startingWith arguments: [String: JSONValue], from parent: TaskTab
+    ) -> ChildSessionPermissions.Terms? {
+        let request = if let id = StartSessionCall.proposalID(arguments) {
+            ChildSessionProposalStore(json: parent.childProposalsJSON).proposal(id: id)?.request()
+        } else {
+            StartSessionRequest.parse(arguments)
+        }
+        guard case .success(let request)? = request else { return nil }
+        return terms(for: request, from: parent)
+    }
+
+    private func canAskToStart(from parent: TaskTab) -> Bool {
+        AgentSessionManager.shared.existingSession(for: parent.id) is any StartApprovalAsking
+    }
+
+    /// Asks in the parent's chat, and waits as long as the call does. Nil
+    /// when the user allows the start.
+    private func askToStart(
+        _ request: StartSessionRequest, from parent: TaskTab, because reason: String
+    ) async -> ChildSessionError? {
+        guard let session = AgentSessionManager.shared.existingSession(for: parent.id) as? any StartApprovalAsking,
+              !session.hasExited
+        else { return .failed(ChildSessionFormats.startCannotAsk) }
+        let answer = await session.askToStart(PendingPermission(
+            id: StartApprovals.mintID(),
+            toolName: PlumeMCPTool.startSession.qualifiedName,
+            displayName: ChildSessionFormats.startApprovalTitle,
+            input: request.arguments,
+            description: nil,
+            decisionReason: reason,
+            toolUseID: nil,
+            agentID: nil,
+            interactive: nil
+        ))
+        return switch answer {
+        case .allowed: nil
+        case .denied(let denial): .failed(ChildSessionFormats.declined(ChildSessionFormats.startDeclined, denial: denial))
+        case .withdrawn: .failed(ChildSessionFormats.startWithdrawn)
+        }
+    }
+
     /// What a new child tab draws in `PendingFirstMessageStore` until its
     /// first turn lands. Antigravity records `opening.display` (`prompt`) into
     /// its live item store rather than echoing the full wire brief.
@@ -573,31 +649,15 @@ final class ChildSessionCoordinator {
 
     /// Shows a card asking the user whether to start the session or have the
     /// agent do the work itself, and answers the call only once they choose.
-    /// The card's click is the user's approval, so a start asks nothing more.
+    /// The card's click approves the terms it shows, so a start asks nothing more.
     /// A start that fails leaves the card pending with the reason. The task
     /// cancelling, which the CLI's `notifications/cancelled` and the
     /// session's exit cause, withdraws the offer.
     func offer(
         _ request: StartSessionRequest, from parent: TaskTab, toolUseID: String
     ) async -> Result<String, ChildSessionError> {
-        let (request, dropped) = cardRequest(request, from: parent)
         if let refusal = raiseOffer(request, from: parent, toolUseID: toolUseID) { return .failure(refusal) }
-        let answered = await awaitOffer(request, from: parent, toolUseID: toolUseID)
-        return dropped ? answered.map { $0 + " " + ChildSessionFormats.bypassDroppedFromCard } : answered
-    }
-
-    /// A card shows no permission mode, so a click on it must never start a
-    /// bypass session the user could not see. Only a parent already in
-    /// bypass may record one; any other gets auto in its place.
-    func cardRequest(
-        _ request: StartSessionRequest, from parent: TaskTab
-    ) -> (request: StartSessionRequest, droppedBypass: Bool) {
-        guard request.permissionMode == .bypassPermissions,
-              LiveSettings(of: parent).permissionMode != .bypassPermissions
-        else { return (request, false) }
-        var lowered = request
-        lowered.permissionMode = .auto
-        return (lowered, true)
+        return await awaitOffer(request, from: parent, toolUseID: toolUseID)
     }
 
     /// Puts the card up, or says why it can't go up.
@@ -652,7 +712,10 @@ final class ChildSessionCoordinator {
                 let launched = if let launch {
                     await launch(request, parent)
                 } else {
-                    await launchChild(request, from: parent, approvedByUser: true, continuesAfterCancellation: true)
+                    await launchChild(
+                        request, from: parent, approval: board.offer(toolUseID)?.approved.map { .card($0) } ?? .none,
+                        continuesAfterCancellation: true
+                    )
                 }
                 switch launched {
                 case .success(let child):
@@ -686,7 +749,6 @@ final class ChildSessionCoordinator {
         guard ChildSessionProposalStore(json: parent.childProposalsJSON).isWritable else {
             return .failure(.failed("This session's stored proposals could not be read, so no new one can be recorded."))
         }
-        let request = cardRequest(request, from: parent).request
         return .success(withProposals(of: parent, now: now) { store in
             var id = ChildSessionProposalStore.makeID()
             while store.proposal(id: id) != nil { id = ChildSessionProposalStore.makeID() }
@@ -700,16 +762,17 @@ final class ChildSessionCoordinator {
     /// with, refusing repeated `settings` that differ from them. A start the
     /// user made from the card also tells the parent, as a note that wakes it
     /// unless the proposal asked not to be woken, and a refusal shows on the
-    /// card. `byUser` is a start from the card, whose click approves it;
-    /// `approvedByUser` is a start by `proposal_id` the user allowed from the
-    /// permission prompt.
+    /// card. `byUser` is a start from the card, whose click approves the terms
+    /// it was `showing`; `approved` is what the permission prompt showed when the
+    /// user allowed a start by `proposal_id` from it.
     func startProposal(
         _ id: String,
         from parent: TaskTab,
         wakeWhenDone: Bool? = nil,
         settings: [String: JSONValue] = [:],
         byUser: Bool,
-        approvedByUser: Bool = false,
+        showing: ChildSessionPermissions.Terms? = nil,
+        approved: ChildSessionPermissions.Terms? = nil,
         now: Date = .now
     ) async -> Result<String, ChildSessionError> {
         let activity = ChildSessionProposalActivity.shared
@@ -737,7 +800,7 @@ final class ChildSessionCoordinator {
         activity.begin(id, in: parent.id)
         let child: TaskTab
         switch await launchChild(
-            request, from: parent, approvedByUser: byUser || approvedByUser,
+            request, from: parent, approval: showing.map { .card($0) } ?? approved.map { .permissionPrompt($0) } ?? .none,
             proposalID: id, forkCut: proposal.forkCut, continuesAfterCancellation: byUser
         ) {
         case .success(let launched):
@@ -1322,7 +1385,11 @@ final class ChildSessionCoordinator {
     /// permission gate reads it, and a mode Plume does not recognize counts
     /// as manual.
     private struct LiveSettings {
+        /// A Codex parent has none of its own, so this is the one its Claude
+        /// Code children inherit.
         let permissionMode: PermissionMode
+        /// What the session itself does without asking.
+        let grant: ChildSessionPermissions.Grant
         let model: AgentModel?
         let effort: AgentEffort?
 
@@ -1332,6 +1399,7 @@ final class ChildSessionCoordinator {
                 let session = AgentSessionManager.shared.existingSession(for: tab.id) as? HeadlessSession
                 let running = session.flatMap { $0.hasExited ? nil : $0 }
                 permissionMode = running.map { $0.confirmedPermissionMode.known ?? .manual } ?? AgentLauncher.launchPermissionMode(of: tab)
+                grant = .init(permissionMode)
                 model = running?.model ?? tab.model
                 effort = running?.effort ?? (tab.isEffortUserChosen ? tab.effort : nil)
             case .codex:
@@ -1339,23 +1407,34 @@ final class ChildSessionCoordinator {
                 let collaboration = session.flatMap { $0.hasExited ? nil : $0.childSessionCollaborationMode }
                     ?? tab.codexCollaborationMode
                 permissionMode = collaboration == .plan ? .plan : .manual
+                grant = collaboration == .plan ? .init(.plan) : .init(strictestOf: Self.codexSettings(of: session, tab))
                 model = nil
                 effort = nil
             case .antigravity:
                 let session = AgentSessionManager.shared.existingSession(for: tab.id) as? AntigravitySession
                 let running = session.flatMap { $0.hasExited ? nil : $0 }
-                let resolvedModeID = AgentLauncher.resolvedAntigravityModeID(
+                let recordedModeID = AgentLauncher.resolvedAntigravityModeID(
                     tabModeRaw: tab.permissionModeRaw,
                     resumeSessionID: tab.agentSessionID,
                     isChildSession: tab.isChildSession,
                     appDefault: AppSettings.shared.defaultAntigravityModePreset
                 )
-                permissionMode = running?.permissionMode
-                    ?? resolvedModeID.flatMap(AntigravitySession.permissionMode(forModeID:))
-                    ?? .manual
+                permissionMode = if let running {
+                    // The stricter of the two, since the agent may still work in either.
+                    [running.permissionMode, running.confirmedPermissionMode].map { $0 ?? .manual }
+                        .min { AgentAccess($0) < AgentAccess($1) } ?? .manual
+                } else {
+                    recordedModeID.flatMap(AntigravitySession.permissionMode(forModeID:)) ?? .manual
+                }
+                grant = .init(antigravity: permissionMode)
                 model = running?.model ?? tab.model
                 effort = running?.effort ?? tab.effort
             }
+        }
+
+        private static func codexSettings(of session: CodexSession?, _ tab: TaskTab) -> [CodexAgentTools.CallerSettings?] {
+            if let session, !session.hasExited { return session.settingsInUse }
+            return [.init(profile: tab.permissionModeRaw ?? AgentLauncher.defaultCodexProfile(of: tab).id)]
         }
     }
 

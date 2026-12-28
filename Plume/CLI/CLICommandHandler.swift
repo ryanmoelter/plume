@@ -28,6 +28,8 @@ final class CLICommandHandler {
     nonisolated struct Checkout: Sendable {
         var facts: CheckoutFacts
         var branch: String?
+        /// Nil unless `wt` created it.
+        var origin: WorktreeOrigin?
     }
 
     /// Most recently registered last.
@@ -120,7 +122,8 @@ final class CLICommandHandler {
     var inspectCheckout: @Sendable (String) async -> Checkout? = { path in
         guard let facts = await GitService.shared.checkoutFacts(containing: path) else { return nil }
         let branch = await GitService.shared.currentBranch(in: path)
-        return Checkout(facts: facts, branch: branch == "HEAD" ? nil : branch)
+        let origin = await Task.detached { WorktreeOrigin.read(at: facts.checkoutRoot) }.value
+        return Checkout(facts: facts, branch: branch == "HEAD" ? nil : branch, origin: origin)
     }
 
     /// Lets an issue on a team the catalog hasn't seen resolve, as linking from the info pane does.
@@ -811,16 +814,17 @@ final class CLICommandHandler {
     }
 
     /// `wt` made the worktree at `path`, the root of `checkout`, for a tab of
-    /// `task`, so the task owns it. An older `wt` sends neither flag, and the
-    /// main checkout is never owned.
+    /// `task`, so the task owns it. The request's flags claim that, and the
+    /// worktree's own `WorktreeOrigin` has to confirm it. An older `wt` sends
+    /// neither flag, and the main checkout is never owned.
     static func recordCreatedWorktree(
         at path: String, checkout: Checkout, in task: WorkTask, worktree: Bool?, branch: Bool?
     ) {
-        guard checkout.facts.isWorktree, worktree == true else { return }
+        guard checkout.facts.isWorktree, worktree == true, let origin = checkout.origin else { return }
         task.recordOwnedWorktree(OwnedWorktree(
             path: path,
             repoPath: checkout.facts.repositoryDirectory,
-            branch: branch == true ? checkout.branch : nil
+            branch: branch == true && checkout.branch == origin.createdBranch ? checkout.branch : nil
         ))
     }
 

@@ -14,6 +14,8 @@ struct HeadlessChildSessionTests {
         var outcomes: [AgentTurnOutcome] = []
     }
 
+    private static let terms = ChildSessionPermissions.Terms(child: .init(.manual), parent: .init(.manual))
+
     private func makeSession(server: Bool = true) -> (HeadlessSession, Recorder) {
         let engine = StatusEngine(backgroundTasks: BackgroundTaskTracker())
         let session = HeadlessSession(tabID: UUID(), taskID: UUID(), statusEngine: engine)
@@ -23,7 +25,7 @@ struct HeadlessChildSessionTests {
         session.debugLineSink = { recorder.lines.append($0) }
         session.onTurnFinished = { recorder.outcomes.append($0) }
         if server {
-            session.mcpServer = PlumeMCPServer(role: { .parent }) { _ in .success("ok") }
+            session.mcpServer = PlumeMCPServer(role: { .parent }, startTerms: { _ in Self.terms }) { _ in .success("ok") }
         }
         return (session, recorder)
     }
@@ -149,10 +151,10 @@ struct HeadlessChildSessionTests {
         session.resolve(allowed, with: .allow(updatedInput: allowed.input))
         session.resolve(denied, with: .deny(message: "no"))
 
-        #expect(!session.takeUserApproval(ofStart: nil))
-        #expect(!session.takeUserApproval(ofStart: "toolu_a2"))
-        #expect(session.takeUserApproval(ofStart: "toolu_a1"))
-        #expect(!session.takeUserApproval(ofStart: "toolu_a1"))
+        #expect(session.takeUserApproval(ofStart: nil) == nil)
+        #expect(session.takeUserApproval(ofStart: "toolu_a2") == nil)
+        #expect(session.takeUserApproval(ofStart: "toolu_a1") == Self.terms)
+        #expect(session.takeUserApproval(ofStart: "toolu_a1") == nil)
     }
 
     @Test func otherToolsStillAsk() throws {

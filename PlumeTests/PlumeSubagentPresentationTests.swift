@@ -56,7 +56,7 @@ struct PlumeSubagentPresentationTests {
         let name = PlumeMCPTool.startSession.qualifiedName
         func card(_ input: String) -> ChildSessionOfferCard? {
             let call = ToolCall(id: "call", name: name, summary: ToolCallSummary(name: name), input: .json(input))
-            return ChildSessionOfferCard.card(for: call, chatTabID: UUID())
+            return ChildSessionOfferCard.card(for: call, chatTabID: UUID(), terms: { _ in nil })
         }
         #expect(card(#"{"initiation":"offer","presentation":"subagent"}"#)?.isSubagent == true)
         #expect(card(#"{"initiation":"offer"}"#)?.isSubagent == false)

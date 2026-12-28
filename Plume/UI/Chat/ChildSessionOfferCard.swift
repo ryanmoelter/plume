@@ -11,13 +11,17 @@ struct ChildSessionOfferCard: View, ThemedView {
     let text: (title: String, prompt: String)
     let failure: String?
     let isSubagent: Bool
+    /// What the session could do now, while the card can start it.
+    let terms: ChildSessionPermissions.Terms?
 
     /// The card for `call`, or nil when the call failed for another reason
     /// and should render as a plain tool row. `chatTabID` is the tab whose
     /// chat shows the row: a copy of the row in another tab's transcript,
     /// as a fork's, reads only from the call's result.
     @MainActor
-    static func card(for call: ToolCall, chatTabID: UUID) -> ChildSessionOfferCard? {
+    static func card(
+        for call: ToolCall, chatTabID: UUID, terms: (StartSessionRequest) -> ChildSessionPermissions.Terms?
+    ) -> ChildSessionOfferCard? {
         guard let arguments = ChildSessionFormats.offerArguments(of: call) else { return nil }
         let live = ChildSessionOfferBoard.shared.offer(call.id).flatMap { $0.parentTabID == chatTabID ? $0 : nil }
         let session = AgentSessionManager.shared.existingSession(for: chatTabID)
@@ -28,7 +32,8 @@ struct ChildSessionOfferCard: View, ThemedView {
         let text = live.map { (title: $0.request.title, prompt: $0.request.prompt) } ?? arguments
         return ChildSessionOfferCard(
             call: call, state: state, text: text, failure: live?.failure,
-            isSubagent: live.map { $0.request.presentation == .subagent } ?? call.proposesSubagent
+            isSubagent: live.map { $0.request.presentation == .subagent } ?? call.proposesSubagent,
+            terms: live.flatMap { $0.state.isLive ? terms($0.request) : nil }
         )
     }
 
@@ -49,6 +54,7 @@ struct ChildSessionOfferCard: View, ThemedView {
                 .chatTextColumn()
             DecisionCardBrief(text: text.prompt, isExpanded: isBriefExpanded, isTruncated: $isBriefTruncated)
                 .chatTextColumn()
+            if let reason = terms?.reason { DecisionCardCaution(text: reason) }
             footer
             if !state.isLive {
                 briefToggle.chatTextColumn()
@@ -82,6 +88,7 @@ struct ChildSessionOfferCard: View, ThemedView {
                     .disabled(isStarting)
                 Button(isSubagent ? "Start subagent" : "New session", action: newSession)
                     .buttonStyle(.borderedProminent)
+                    .accessibilityHint(terms?.reason ?? "")
                     .plumeID(AccessibilityID.offerNewSessionButton, label: call.id, invoke: newSession)
                     .disabled(isStarting)
             }
@@ -119,6 +126,6 @@ struct ChildSessionOfferCard: View, ThemedView {
             .chatTextColumn()
     }
 
-    private func newSession() { ChildSessionOfferBoard.shared.answer(call.id, .newSession) }
+    private func newSession() { ChildSessionOfferBoard.shared.answer(call.id, .newSession, showing: terms) }
     private func doItHere() { ChildSessionOfferBoard.shared.answer(call.id, .doItHere) }
 }

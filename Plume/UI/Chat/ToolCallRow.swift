@@ -36,7 +36,7 @@ struct ToolCallRow: View, ThemedView {
         } else if let sent = call.sentFiles, !call.didFail {
             SentFilesView(sent: sent)
         } else if let proposalBoard,
-                  let offer = ChildSessionOfferCard.card(for: call, chatTabID: proposalBoard.tabID) {
+                  let offer = ChildSessionOfferCard.card(for: call, chatTabID: proposalBoard.tabID, terms: proposalBoard.terms) {
             offer
         } else if let proposalBoard, let proposalID = ChildSessionFormats.proposalID(of: call) {
             ChildSessionProposalCard(

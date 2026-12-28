@@ -23,7 +23,7 @@ struct CLITaskAndSettingsRequestTests {
         scratch = FileManager.default.temporaryDirectory.appending(path: "plume-task-new-\(UUID().uuidString)").path
     }
 
-    /// A repository at `<scratch>/repo` with a worktree on `ryanm/feature` at
+    /// A repository at `<scratch>/repo` with a worktree `wt` created on `ryanm/feature` at
     /// `<scratch>/feature`.
     nonisolated private static func makeRepositoryWithWorktree(in scratch: String) throws -> (repository: String, worktree: String) {
         let repository = "\(scratch)/repo"
@@ -36,7 +36,9 @@ struct CLITaskAndSettingsRequestTests {
         try "hello\n".write(toFile: "\(repository)/README.md", atomically: true, encoding: .utf8)
         try GitRunner.run(["add", "."], in: repository)
         try GitRunner.run(["commit", "-m", "init"], in: repository)
-        try GitRunner.run(["worktree", "add", "-b", "ryanm/feature", worktree], in: repository)
+        _ = try ProcessWorktreeGit(workingDirectory: repository).worktreeAdd(
+            path: worktree, branch: "ryanm/feature", new: true, baseRef: nil, fatal: true
+        )
         return (repository, worktree)
     }
 
@@ -184,6 +186,46 @@ struct CLITaskAndSettingsRequestTests {
 
         let tab = try #require(task.tabs.first { $0.id == response.tabID })
         #expect(tab.workspace == .directory(scratch))
+    }
+
+    /// Any process of the user's can send the flags, so they own nothing on
+    /// their own.
+    @Test func aWorktreePlumeDidNotCreateIsNotOwned() async throws {
+        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        let (repository, _) = try await makeRepositoryWithWorktree()
+        let foreign = "\(scratch)/foreign"
+        try await Task.detached {
+            try GitRunner.run(["worktree", "add", "-b", "mine", foreign], in: repository)
+        }.value
+        let caller = TaskStore.createTask(in: context, siblings: [])
+        let handler = makeHandler(tasks: [caller])
+
+        _ = await handler.handle(.newTab(.init(
+            taskID: caller.id, directory: foreign, select: false, createdWorktree: true, createdBranch: true
+        )))
+        let response = await handler.handle(.newTask(.init(
+            worktreePath: foreign, select: false, createdWorktree: true, createdBranch: true
+        )))
+
+        let task = try #require(try allTasks().first { $0.id == response.taskID })
+        #expect(task.orderedTabs[0].branchName == "mine")
+        #expect(task.ownedWorktrees.isEmpty)
+        #expect(caller.ownedWorktrees.isEmpty)
+    }
+
+    /// Only a branch `wt` created with the worktree may be deleted with it.
+    @Test func aWorktreesOtherBranchIsNotOwned() async throws {
+        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        let (_, worktree) = try await makeRepositoryWithWorktree()
+        try await Task.detached { try GitRunner.run(["switch", "-c", "mine"], in: worktree) }.value
+        let handler = makeHandler(tasks: [])
+
+        let response = await handler.handle(.newTask(.init(
+            worktreePath: worktree, select: false, createdWorktree: true, createdBranch: true
+        )))
+
+        let task = try #require(try allTasks().first { $0.id == response.taskID })
+        #expect(task.ownedWorktrees.map(\.branch) == [nil])
     }
 
     @Test func aWorktreeWtOnlyOpenedIsNotOwned() async throws {

@@ -104,7 +104,7 @@ nonisolated struct ChildSessionProposal: Codable, Equatable, Identifiable {
         return .invalid("proposal_id starts the proposal with its own brief and settings, and \(differing.joined(separator: ", ")) differs from them. \(advice)")
     }
 
-    private func arguments(wakeWhenDone override: Bool? = nil) -> [String: JSONValue] {
+    fileprivate func arguments(wakeWhenDone override: Bool? = nil) -> [String: JSONValue] {
         var arguments: [String: JSONValue] = [
             "title": .string(title),
             "prompt": .string(prompt),
@@ -120,6 +120,13 @@ nonisolated struct ChildSessionProposal: Codable, Equatable, Identifiable {
         if let useWorktree { arguments["use_worktree"] = .bool(useWorktree) }
         if let wake = override ?? wakeWhenDone { arguments["wake_when_done"] = .bool(wake) }
         return arguments
+    }
+}
+
+extension StartSessionRequest {
+    /// The `start_session` arguments that make this request.
+    var arguments: [String: JSONValue] {
+        ChildSessionProposal(id: "", request: self, createdAt: .distantPast).arguments()
     }
 }
 

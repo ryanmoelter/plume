@@ -615,6 +615,47 @@ struct CodexAgentToolsTests {
         }
     }
 
+    /// The line a start's card shows, for a child in `mode`.
+    @Test(arguments: [
+        ("on-request", AgentPermissionPreset.codexDangerFullAccess, PermissionMode.bypassPermissions, false),
+        ("untrusted", .codexDangerFullAccess, .acceptEdits, true), ("someone_new", .codexDangerFullAccess, .acceptEdits, true),
+        ("untrusted", .codexWorkspace, .acceptEdits, true), ("someone_new", .codexWorkspace, .acceptEdits, true), ("on-request", .codexWorkspace, .acceptEdits, false)
+    ])
+    func aCodexParentThatStillAsksCountsAsAsking(
+        policy: String, profile: AgentPermissionPreset, child mode: PermissionMode, asks: Bool
+    ) async throws {
+        try await withCody(policy: policy, profile: profile) { session, _ in
+            AgentSessionManager.shared.debugHold(session)
+            let cody = try #require(TaskStore.openTab(session.tabID, in: context))
+            ChildSessionCoordinator.shared.attach(to: session, tab: cody)
+            let reason = session.childSessionTools?.startTerms([
+                "title": .string("t"), "prompt": .string("p"), "initiation": .string("user_asked"),
+                "permission_mode": .string(mode.token)
+            ])?.reason
+            #expect((reason != nil) == asks)
+        }
+    }
+
+    /// Codex shows its card before the call runs, so a call whose card no
+    /// longer holds is refused, and the agent told to ask again.
+    @Test func allowingAStartWhoseCardIsOutOfDateStartsNothing() async throws {
+        try await withCody(policy: "on-request", profile: .codexWorkspace) { session, server in
+            AgentSessionManager.shared.debugHold(session)
+            let cody = try #require(TaskStore.openTab(session.tabID, in: context))
+            ChildSessionCoordinator.shared.attach(to: session, tab: cody)
+            server.call(1, "plume_start_session", #"{"title":"t","prompt":"p","initiation":"user_asked","permission_mode":"acceptEdits"}"#)
+            let permission = try #require(session.pendingPermissions.first)
+            #expect(permission.decisionReason == nil)
+            server.client.receive(#"{"method":"thread/settings/updated","params":{"threadId":"thread","threadSettings":{"approvalPolicy":"untrusted"}}}"#)
+
+            session.resolve(permission, with: .allow(updatedInput: [:]))
+            await waitFor { server.reply(1) != nil }
+
+            #expect(server.reply(1)?["result"] == CodexPresenceTool.result(ChildSessionFormats.startApprovalOutdated, success: false))
+            #expect(cody.task?.liveTabs.count == 1)
+        }
+    }
+
     @Test(arguments: [CodexCollaborationMode.default, .plan])
     func aWorkspaceAgentsMessageWaitsForTheUser(mode: CodexCollaborationMode) async throws {
         let lines = Lines()

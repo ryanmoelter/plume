@@ -34,6 +34,19 @@ struct ControlServerTests {
         #expect(backend.calls == ["list"])
     }
 
+    @Test func aPeerFromAnotherUserIsRefused() async throws {
+        let backend = FakeControlBackend()
+        let server = ControlServer(backend: backend, allowedUID: getuid() + 1)
+        let path = temporarySocketPath()
+        try server.start(path: path)
+        defer { server.stop() }
+
+        await #expect(throws: ControlError.self) {
+            try await roundTrip(path: path, line: #"{"id":"1","command":"list"}"# + "\n")
+        }
+        #expect(backend.calls.isEmpty)
+    }
+
     @Test func stopUnlinksTheSocket() throws {
         let server = ControlServer(backend: FakeControlBackend())
         let path = temporarySocketPath()
@@ -78,6 +91,8 @@ struct ControlServerTests {
             }
             guard connected == 0 else { throw ControlError.io("connect: \(String(cString: strerror(errno)))") }
             let payload = Array(line.utf8)
+            var noSigpipe: Int32 = 1
+            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigpipe, socklen_t(MemoryLayout<Int32>.size))
             guard write(fd, payload, payload.count) == payload.count else { throw ControlError.io("short write") }
             var received = Data()
             var chunk = [UInt8](repeating: 0, count: 4096)

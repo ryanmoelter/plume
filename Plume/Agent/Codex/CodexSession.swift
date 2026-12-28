@@ -326,10 +326,12 @@ final class CodexSession: AgentSession, SideQuestionSession {
         return turnSettings.settings
     }
 
-    /// The selected profile and the running turn's. Nil stands for one Plume doesn't know.
-    var permissionProfilesInUse: [String?] {
-        [selectedPermissionProfile] + (isWorking ? [runningSettings(forTurn: currentTurnID)?.profile] : [])
+    /// The selected settings and the running turn's. Nil stands for ones Plume doesn't know.
+    var settingsInUse: [CodexAgentTools.CallerSettings?] {
+        [selectedSettings] + (isWorking ? [runningSettings(forTurn: currentTurnID)] : [])
     }
+
+    var permissionProfilesInUse: [String?] { settingsInUse.map { $0?.profile } }
 
     /// Whether the running and the selected settings both let this agent
     /// message one with any access, without a card.
@@ -346,10 +348,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
 
         /// What the agent reads when the user denies the call.
         func declinedText(denial: String) -> String {
-            let reason = PlanResolution.isRejection(denial)
-                ? PlanResolution.rejectionReason(from: denial)
-                : denial.trimmedNonEmpty
-            return reason.map { "\(declinedText) The user's reason: \($0)" } ?? declinedText
+            ChildSessionFormats.declined(declinedText, denial: denial)
         }
     }
 
@@ -2220,12 +2219,12 @@ final class CodexSession: AgentSession, SideQuestionSession {
         }
         let key = permissionKey(id)
         guard runningChildTools[key] == nil, childToolApprovals[key] == nil else { return }
-        let approvable = PlumeToolRun(declinedText: "The user declined to start this session.") { await tools.run(call, $0) }
+        let terms = tools.startTerms(call.arguments)
+        let approvable = PlumeToolRun(declinedText: ChildSessionFormats.startDeclined) { await tools.run(call, $0 ? terms : nil) }
         switch PlumeMCPServer.decision(
             toolName: call.tool.qualifiedName,
             input: call.arguments,
-            permissionMode: childSessionCollaborationMode == .plan ? .plan : .manual,
-            showsBypassPermissions: AppSettings.shared.showsBypassPermissions
+            permissionMode: childSessionCollaborationMode == .plan ? .plan : .manual
         ) {
         case .deny(let message):
             client.respond(to: id, result: CodexPresenceTool.result(message, success: false))
@@ -2234,8 +2233,8 @@ final class CodexSession: AgentSession, SideQuestionSession {
         case nil:
             childToolApprovals[key] = approvable
             enqueue(permission: PendingPermission(
-                id: key, toolName: call.tool.codexName, displayName: "Start child session",
-                input: call.arguments, description: nil, decisionReason: nil,
+                id: key, toolName: call.tool.codexName, displayName: ChildSessionFormats.startApprovalTitle,
+                input: call.arguments, description: nil, decisionReason: terms?.reason,
                 toolUseID: call.toolUseID, agentID: nil, interactive: nil
             ), id: id)
         }

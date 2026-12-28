@@ -25,6 +25,18 @@ struct CodexAgentTools {
         var approvalPolicy: JSONValue?
         var approvalsReviewer: String?
         var isPlanning = false
+
+        /// Codex in Full Access asks for nothing only under these policies.
+        var isFullAccessUnasked: Bool {
+            profile == AgentPermissionPreset.codexDangerFullAccess.id
+                && approvalPolicy != nil && !hasUnfamiliarPolicy
+        }
+
+        /// Whether Codex may ask before commands the profile allows, as it does under `untrusted`.
+        var hasUnfamiliarPolicy: Bool {
+            guard let approvalPolicy else { return false }
+            return !["on-request", "never"].contains(approvalPolicy.stringValue) && approvalPolicy["granular"] == nil
+        }
     }
 
     /// In order of strictness.
@@ -235,7 +247,7 @@ struct CodexAgentTools {
         let policy = settings.approvalPolicy
         let granular = policy?["granular"]
         if settings.profile == AgentPermissionPreset.codexDangerFullAccess.id {
-            return ["on-request", "never"].contains(policy?.stringValue) || granular != nil ? .allow : .ask
+            return settings.isFullAccessUnasked ? .allow : .ask
         }
         if policy?.stringValue == "never" || granular?["sandbox_approval"] == .bool(false) { return .refuse }
         let mayAsk = policy?.stringValue == "on-request" || granular?["sandbox_approval"] == .bool(true)

@@ -57,6 +57,32 @@ struct WTGitIntegrationTests {
         #expect(rows[1].overlaps.first?.files == ["README"])
     }
 
+    /// The app reads the origin to decide what a task owns.
+    @Test(arguments: [false, true])
+    func aCreatedWorktreeRecordsItsOriginAndKeepsItThroughAMove(relativePaths: Bool) throws {
+        let tmp = try makeScratchDirectory()
+        defer { try? FileManager.default.removeItem(atPath: tmp) }
+        let repo = try makeScratchRepository(in: tmp)
+        try runGit(["config", "worktree.useRelativePaths", "\(relativePaths)"], in: repo)
+        try runGit(["branch", "existing"], in: repo)
+        let git = ProcessWorktreeGit(workingDirectory: repo)
+
+        #expect(try git.worktreeAdd(path: "\(tmp)/new", branch: "new", new: true, baseRef: nil, fatal: true))
+        #expect(try git.worktreeAdd(path: "\(tmp)/old", branch: "existing", new: false, baseRef: nil, fatal: false))
+        try runGit(["worktree", "add", "-q", "-b", "other", "\(tmp)/other"], in: repo)
+
+        #expect(WorktreeOrigin.read(at: "\(tmp)/new") == WorktreeOrigin(createdBranch: "new"))
+        #expect(WorktreeOrigin.read(at: "\(tmp)/old") == WorktreeOrigin(createdBranch: nil))
+        #expect(WorktreeOrigin.read(at: "\(tmp)/other") == nil)
+        #expect(WorktreeOrigin.read(at: repo) == nil)
+        #expect(try git.isClean("\(tmp)/new"))
+
+        try git.worktreeMove(from: "\(tmp)/new", to: "\(tmp)/moved")
+        #expect(WorktreeOrigin.read(at: "\(tmp)/moved") == WorktreeOrigin(createdBranch: "new"))
+        try git.worktreeRemove(path: "\(tmp)/moved", force: false)
+        #expect(!FileManager.default.fileExists(atPath: "\(repo)/.git/worktrees/new"))
+    }
+
     @Test func detectFindsTheBareLayout() throws {
         let tmp = try makeScratchDirectory()
         defer { try? FileManager.default.removeItem(atPath: tmp) }
