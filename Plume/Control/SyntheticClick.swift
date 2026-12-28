@@ -91,35 +91,29 @@ enum SyntheticClick {
     ) async -> Bool {
         let watch = MouseUpWatch(eventNumber: mouseUp)
         defer { watch.stop() }
-        let total = followUps.reduce(Duration.zero) { $0 + $1.delay }
         if let view = viewRefusingFirstMouse(at: point, in: window, for: down) {
-            // The view's tracking loop runs the run loop in event-tracking
-            // mode until the mouse-up, so the follow-ups ride timers in the
-            // common modes; a sleeping task would never resume to post them.
             installWindowHook()
-            let runner = FollowUpRunner(followUps)
             directDeliveries[down.eventNumber] = DirectDelivery(view: view)
-            runner.schedule()
-            let start = ContinuousClock.now
-            NSApp.postEvent(down, atStart: false)
-            let remaining = total - (ContinuousClock.now - start)
-            if remaining > .zero { try? await Task.sleep(for: remaining) }
-            // A busy run loop can dequeue the mouse-down late; returning first
-            // would let it land after the caller's next step. Past the deadline
-            // the delivery stays pending, or a later mouse-down would be spent
-            // on making the window key.
-            let deadline = ContinuousClock.now + .seconds(2)
-            while directDeliveries[down.eventNumber] != nil, ContinuousClock.now < deadline {
-                try? await Task.sleep(for: .milliseconds(10))
-            }
-            runner.flush()
-        } else {
-            NSApp.postEvent(down, atStart: false)
-            for followUp in followUps {
-                try? await Task.sleep(for: followUp.delay)
-                followUp.action()
+        }
+        let runner = FollowUpRunner(followUps)
+        runner.schedule()
+        NSApp.postEvent(down, atStart: false)
+        try? await Task.sleep(for: followUps.reduce(.zero) { $0 + $1.delay })
+        // A busy run loop can dequeue the mouse-down late; returning first
+        // would let it land after the caller's next step. Past the deadline
+        // the delivery stays pending, or a later mouse-down would be spent
+        // on making the window key.
+        var deadline = ContinuousClock.now + .seconds(2)
+        var remaining = runner.remaining
+        while runner.remaining > 0 || directDeliveries[down.eventNumber] != nil, ContinuousClock.now < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(10))
+            // A view that handles each drag event slowly still gets them spaced.
+            if runner.remaining < remaining {
+                remaining = runner.remaining
+                deadline = ContinuousClock.now + .seconds(2)
             }
         }
+        runner.flush()
         return await watch.wait()
     }
 
@@ -277,35 +271,39 @@ private final class MouseUpWatch {
     }
 }
 
-/// Runs follow-ups from timers in the common run-loop modes, in order.
+/// Runs follow-ups in order, from timers in the common run-loop modes. A view's
+/// tracking loop runs the run loop in event-tracking mode until the mouse-up,
+/// and other main-actor work can hold back a sleeping task for as long as that
+/// loop runs, so a task can't be what posts the mouse-up.
 @MainActor
 private final class FollowUpRunner: NSObject {
     private var pending: [SyntheticClick.FollowUp]
-    private var timers: [Timer] = []
+    private var timer: Timer?
+
+    var remaining: Int { pending.count }
 
     init(_ followUps: [SyntheticClick.FollowUp]) {
         pending = followUps
     }
 
+    /// Each timer starts once the one before it has fired, so a stall delays
+    /// the remaining drag steps instead of bunching them together.
     func schedule() {
-        var elapsed = Duration.zero
-        for followUp in pending {
-            elapsed += followUp.delay
-            let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
-            let timer = Timer(timeInterval: seconds, target: self, selector: #selector(fire), userInfo: nil, repeats: false)
-            RunLoop.main.add(timer, forMode: .common)
-            timers.append(timer)
-        }
+        guard let next = pending.first else { return }
+        let timer = Timer(timeInterval: next.delay / .seconds(1), target: self, selector: #selector(fire), userInfo: nil, repeats: false)
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
     }
 
     @objc private func fire() {
         guard !pending.isEmpty else { return }
         pending.removeFirst().action()
+        schedule()
     }
 
     /// Runs whatever has not fired yet, so the mouse-up is never lost.
     func flush() {
-        timers.forEach { $0.invalidate() }
+        timer?.invalidate()
         while !pending.isEmpty { pending.removeFirst().action() }
     }
 }
