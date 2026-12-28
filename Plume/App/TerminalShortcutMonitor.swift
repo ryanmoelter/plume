@@ -41,17 +41,21 @@ final class TerminalShortcutMonitor {
     /// Returns whether the event was consumed. Anything not consumed is
     /// returned to AppKit untouched, so every key Plume does not bind reaches
     /// the terminal exactly as before.
-    private func handle(_ event: NSEvent) -> Bool {
+    func handle(
+        _ event: NSEvent,
+        shortcuts: [MenuShortcut] = PlumeShortcuts.all,
+        menu: NSMenu? = NSApp.mainMenu
+    ) -> Bool {
         let yielding = event.window?.firstResponder as? MenuShortcutYielding
         if yielding?.keepsChordFromMenu(event) == true { return false }
-        guard Self.isClaimed(characters: event.charactersIgnoringModifiers, flags: event.modifierFlags)
+        guard Self.isClaimed(shortcuts: shortcuts, characters: event.charactersIgnoringModifiers, flags: event.modifierFlags)
         else { return false }
         yielding?.menuWillPerformShortcut()
 
         // `performKeyEquivalent` respects each item's `disabled` state, so a
         // command with no selected task declines here and the chord falls
         // through to the terminal rather than vanishing.
-        let handled = NSApp.mainMenu?.performKeyEquivalent(with: event) ?? false
+        let handled = menu?.performKeyEquivalent(with: event) ?? false
         Log.app.debug(
             "shortcut monitor claimed \(event.charactersIgnoringModifiers ?? "?", privacy: .public); menu handled it: \(handled, privacy: .public)"
         )
