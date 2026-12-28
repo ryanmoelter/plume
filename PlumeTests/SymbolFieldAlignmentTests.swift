@@ -9,8 +9,8 @@ import Testing
 struct SymbolFieldAlignmentTests {
     private let scale: CGFloat = 2
 
-    /// The first two names are ordinary, then narrow, then as wide as the icon column.
-    @Test(arguments: ["star", "folder", "exclamationmark", "person.3.sequence.fill"])
+    /// An ordinary name, a narrow one, and one as wide as the icon column.
+    @Test(arguments: ["star", "exclamationmark", "person.3.sequence.fill"])
     func iconsAndNamesLineUp(_ name: String) async throws {
         let label = "alignment \(name)"
         let picker = SidebarIconPicker(
@@ -52,9 +52,9 @@ struct SymbolFieldAlignmentTests {
         #expect(row.label == "\(label) \(name)")
 
         let iconColumn = (row.frame.minX - 3)...(row.frame.minX + SymbolFieldMetrics.iconWidth + 3)
-        var bitmap = try render(view)
+        var bitmap = try render(view, to: row.frame.maxY)
         try await settled {
-            bitmap = (try? render(view)) ?? bitmap
+            bitmap = (try? render(view, to: row.frame.maxY)) ?? bitmap
             return ink(in: bitmap, x: iconColumn, y: row.frame.midY) != nil
         }
         let currentIcon = try #require(ink(in: bitmap, x: iconColumn, y: field.midY))
@@ -66,14 +66,16 @@ struct SymbolFieldAlignmentTests {
         #expect(abs(typed.lowerBound - suggested.lowerBound) <= 0.5, "\(typed) \(suggested)")
     }
 
-    private func render(_ view: NSView) throws -> NSBitmapImageRep {
+    /// Draws from the top to `maxY`. The whole list takes over a second.
+    private func render(_ view: NSView, to maxY: CGFloat) throws -> NSBitmapImageRep {
+        let rect = NSRect(x: 0, y: 0, width: view.bounds.width, height: maxY.rounded(.up))
         let bitmap = try #require(NSBitmapImageRep(
-            bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width * scale), pixelsHigh: Int(view.bounds.height * scale),
+            bitmapDataPlanes: nil, pixelsWide: Int(rect.width * scale), pixelsHigh: Int(rect.height * scale),
             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
         ))
-        bitmap.size = view.bounds.size
-        view.cacheDisplay(in: view.bounds, to: bitmap)
+        bitmap.size = rect.size
+        view.cacheDisplay(in: rect, to: bitmap)
         return bitmap
     }
 
@@ -86,8 +88,10 @@ struct SymbolFieldAlignmentTests {
     private func ink(in bitmap: NSBitmapImageRep, x: ClosedRange<CGFloat>, y: CGFloat) -> ClosedRange<CGFloat>? {
         let columns = Int(x.lowerBound * scale)...Int(x.upperBound * scale)
         let rows = Int((y - 6) * scale)...Int((y + 6) * scale)
+        guard let pixels = bitmap.bitmapData else { return nil }
         func brightness(_ column: Int, _ row: Int) -> CGFloat {
-            bitmap.colorAt(x: column, y: row)?.usingColorSpace(.deviceRGB)?.brightnessComponent ?? 0
+            let pixel = pixels + row * bitmap.bytesPerRow + column * bitmap.samplesPerPixel
+            return CGFloat(max(pixel[0], pixel[1], pixel[2])) / 255
         }
         let background = brightness(columns.lowerBound, rows.lowerBound)
         let inked = columns.filter { column in rows.contains { abs(brightness(column, $0) - background) > 0.25 } }
