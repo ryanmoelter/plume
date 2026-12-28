@@ -137,10 +137,11 @@ nonisolated enum AppPaths {
 
     static func controlSocketPath(
         pid: Int32,
+        preferred: String? = nil,
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> String {
         if let override = environment["PLUME_CONTROL_SOCKET"], !override.isEmpty { return override }
-        let preferred = controlSocket(pid: pid).path(percentEncoded: false)
+        let preferred = preferred ?? controlSocket(pid: pid).path(percentEncoded: false)
         if preferred.utf8.count <= maxSocketPathLength { return preferred }
         return "/tmp/plume-control-\(pid).sock"
     }

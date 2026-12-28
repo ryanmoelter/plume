@@ -1399,7 +1399,7 @@ final class ChatListController: NSObject {
         interruptedFollow = nil
         lastPlacedOffset = offset
         let distance = max(0, model.maxOffset - offset)
-        isFollowing = distance <= ChatScrollAnchor.bottomTolerance
+        isFollowing = ChatScrollAnchor.shouldAutoScroll(distanceFromBottom: distance)
         followDistance = isFollowing ? distance : 0
         readerAnchor = isFollowing ? nil : model.readerAnchor(offset: offset)
         setDetached(ChatScrollAnchor.isDetached(distanceFromBottom: distance, wasDetached: isDetached))

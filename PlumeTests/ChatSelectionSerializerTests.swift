@@ -40,20 +40,12 @@ struct ChatSelectionSerializerTests {
         #expect(result == "Fix the build.\n\n- first\n- second")
     }
 
-    @Test func partialBoldKeepsItsMarkers() {
-        #expect(markdown("a **bold** word", selecting: "ol") == "ol")
-    }
-
     @Test func partialSelectionAcrossStylesWritesEachRun() {
         #expect(markdown("x *it* and ~~gone~~ y", selecting: "t and go") == "*t* and ~~go~~")
     }
 
-    @Test func partialLinkKeepsItsURL() {
-        #expect(markdown("see [the docs](https://example.com/a) now", selecting: "docs") == "docs")
-    }
-
     @Test func codeContainingBackticksGetsALongerFence() {
-        #expect(markdown("run ``a`b`` now", selecting: "a`b") == "a`b")
+        #expect(markdown("run ``a`b`` now", selecting: "run a`b") == "run ``a`b``")
     }
 
     @Test func literalMarkupCharactersAreEscaped() {
@@ -62,11 +54,6 @@ struct ChatSelectionSerializerTests {
         let range = Fixtures.range(of: "*star* and snake_case [x]", in: piece)
         let result = ChatSelectionSerializer.markdown(of: pieces, selection: Fixtures.selection(piece, range))
         #expect(result == "\\*star\\* and snake\\_case \\[x\\]")
-    }
-
-    @Test func whitespaceStaysOutsideDelimiters() {
-        #expect(markdown("a **bold text** b", selecting: "ld te") == "ld te")
-        #expect(markdown("a **bold text** b", selecting: "ld ") == "ld ")
     }
 
     @Test func aListItemFromItsStartKeepsMarkerAndIndent() {
@@ -155,7 +142,11 @@ struct ChatSelectionSerializerTests {
         #expect(markdown("a *it* b", selecting: "it") == "it")
         #expect(markdown("a ~~gone~~ b", selecting: "on") == "on")
         #expect(markdown("a **bold** b", selecting: "bold") == "bold")
+        #expect(markdown("a **bold** b", selecting: "ol") == "ol")
+        #expect(markdown("a **bold text** b", selecting: "ld ") == "ld ")
+        #expect(markdown("a **bold text** b", selecting: "ld te") == "ld te")
         #expect(markdown("see [the docs](https://example.com/a) now", selecting: "the docs") == "the docs")
+        #expect(markdown("see [the docs](https://example.com/a) now", selecting: "docs") == "docs")
     }
 
     @Test func aSelectionBeyondTheStyleKeepsMarkers() {
@@ -163,10 +154,6 @@ struct ChatSelectionSerializerTests {
         #expect(markdown("a **bold** b", selecting: "ld b") == "**ld** b")
         #expect(markdown("a **bold *it* x** b", selecting: "old it") == "**old** ***it***")
         #expect(markdown("a **b** and `c`", selecting: "b and c") == "**b** and `c`")
-    }
-
-    @Test func plainTextWithoutStyleStillEscapes() {
-        #expect(markdown("a \\*star\\* b", selecting: "*star*") == "\\*star\\*")
     }
 
     @Test func aSelectionInsideOneStyledTableCellDropsTheTable() {

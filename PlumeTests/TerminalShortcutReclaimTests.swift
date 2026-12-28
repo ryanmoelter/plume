@@ -158,21 +158,26 @@ import Testing
         let terminal = FocusedTerminal(config: Self.optionJBound)
         defer { terminal.close() }
 
-        _ = try await terminal.waitForFocus()
+        #expect(try await terminal.waitForFocus() != nil)
 
         let shortcuts = PlumeShortcuts.all(
             with: ShortcutBindings(overrides: [.nextTab: MenuShortcut("j", modifiers: [.option])])
         )
 
-        let event = keyDown("j", flags: [.option], in: terminal.window)
+        let item = CountingMenuItem(chord: "j", modifiers: [.option])
+        let menu = NSMenu()
+        menu.addItem(item)
         #expect(
-            TerminalShortcutMonitor.isClaimed(
-                shortcuts: shortcuts,
-                characters: event.charactersIgnoringModifiers,
-                flags: event.modifierFlags
+            TerminalShortcutMonitor.shared.handle(
+                keyDown("j", flags: [.option], in: terminal.window), shortcuts: shortcuts, menu: menu
             ),
             "the monitor declined a bound ⌥J while a terminal held focus"
         )
+        #expect(item.performed == 1)
+        #expect(!TerminalShortcutMonitor.shared.handle(
+            keyDown("h", flags: [.option], in: terminal.window), shortcuts: shortcuts, menu: menu
+        ))
+        #expect(item.performed == 1)
     }
 
     /// Records what the surface does with an Option chord offered directly.
@@ -216,4 +221,18 @@ import Testing
             "surface claimed ⌥H, which its config does not bind"
         )
     }
+}
+
+private final class CountingMenuItem: NSMenuItem {
+    private(set) var performed = 0
+
+    init(chord: String, modifiers: NSEvent.ModifierFlags) {
+        super.init(title: "Chord", action: #selector(choose), keyEquivalent: chord)
+        keyEquivalentModifierMask = modifiers
+        target = self
+    }
+
+    required init(coder: NSCoder) { fatalError("not decoded") }
+
+    @objc private func choose() { performed += 1 }
 }

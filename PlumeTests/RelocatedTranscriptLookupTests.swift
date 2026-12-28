@@ -64,42 +64,31 @@ struct RelocatedTranscriptLookupTests {
     }
 
     @Test func resolutionPrefersTheDerivedPathWhenItHasContent() throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appending(path: "work-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-
+        let root = try makeProjectsDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
         let session = UUID().uuidString
         let derived = SessionJSONLReader.transcriptPath(
-            workingDirectory: directory.path, sessionID: session
+            workingDirectory: "/work", sessionID: session, inProjectsDirectory: root
         )
-        try FileManager.default.createDirectory(
-            at: URL(fileURLWithPath: derived).deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try "{}\n".write(toFile: derived, atomically: true, encoding: .utf8)
-        defer {
-            try? FileManager.default.removeItem(
-                at: URL(fileURLWithPath: derived).deletingLastPathComponent()
-            )
-        }
+        try write("{}\n", session: session, project: URL(fileURLWithPath: derived).deletingLastPathComponent().lastPathComponent, in: root)
+        // On either side of the derived folder in any listing order.
+        for project in ["-A", "-zzz"] { try write("{}\n", session: session, project: project, in: root) }
 
         #expect(SessionJSONLReader.resolvedTranscriptPath(
-            workingDirectory: directory.path, sessionID: session
+            workingDirectory: "/work", sessionID: session, inProjectsDirectory: root
         ) == derived)
     }
 
     /// Nothing is written anywhere yet, so the tab must keep waiting on the
     /// path Claude Code is about to create rather than be sent elsewhere.
-    @Test func resolutionFallsBackToTheDerivedPathWhenNothingIsWritten() {
+    @Test func resolutionFallsBackToTheDerivedPathWhenNothingIsWritten() throws {
+        let root = try makeProjectsDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
         let session = UUID().uuidString
-        let derived = SessionJSONLReader.transcriptPath(
-            workingDirectory: "/tmp/plume-nonexistent-\(session)", sessionID: session
-        )
 
         #expect(SessionJSONLReader.resolvedTranscriptPath(
-            workingDirectory: "/tmp/plume-nonexistent-\(session)", sessionID: session
-        ) == derived)
+            workingDirectory: "/work", sessionID: session, inProjectsDirectory: root
+        ) == root.appending(path: "-work/\(session).jsonl").path)
     }
 
     @Test func anEmptyFileDoesNotCountAsContent() throws {

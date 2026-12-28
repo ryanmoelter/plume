@@ -125,24 +125,14 @@ struct ComposerBodyFontTests {
 /// per block — so resolving it has to stay cheap.
 @MainActor
 struct ProseFontCostTests {
-    /// Guards against reintroducing a system-wide font enumeration behind
-    /// `chatProse`. `availableFontFamilies` measured ~0.045ms a call against
-    /// ~0.001ms for a font lookup, which is what made scrolling stutter.
-    @Test func resolvingProseRepeatedlyStaysCheap() {
-        BundledFonts.registerIfNeeded()
-        // Warm the cache and the font cache so this times steady state.
+    /// `availableFontFamilies` lists every font on the system, at ~0.045ms a
+    /// call against ~0.001ms for a font lookup, and made scrolling stutter.
+    @Test func resolvingProseRepeatedlyListsNoFonts() {
         _ = Font.chatProse(size: 15, relativeTo: .body)
 
-        let iterations = 2000
-        let start = Date()
-        for _ in 0..<iterations {
-            _ = Font.chatProse(size: 15, relativeTo: .body)
-        }
-        let msEach = Date().timeIntervalSince(start) * 1000 / Double(iterations)
-
-        // An enumeration-backed check lands around 0.045ms per call, so this
-        // threshold is loose enough for a busy machine and still far below a
-        // regression.
-        #expect(msEach < 0.02, "prose font resolution cost \(msEach) ms per call")
+        let listed = BundledFonts.familyEnumerations
+        #expect(listed > 0)
+        for _ in 0..<20 { _ = Font.chatProse(size: 15, relativeTo: .body) }
+        #expect(BundledFonts.familyEnumerations == listed)
     }
 }

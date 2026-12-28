@@ -93,11 +93,8 @@ struct AppPathsTests {
     /// A Unix socket path is capped at 103 bytes, and the preferred path is
     /// under Application Support, so a long enough HOME must fall back to /tmp.
     @Test func controlSocketFallsBackToTmpWhenThePathWouldNotFit() {
-        let preferred = AppPaths.controlSocket(pid: 42).path(percentEncoded: false)
-        guard preferred.utf8.count > AppPaths.maxSocketPathLength else {
-            #expect(AppPaths.controlSocketPath(pid: 42, environment: [:]) == preferred)
-            return
-        }
-        #expect(AppPaths.controlSocketPath(pid: 42, environment: [:]) == "/tmp/plume-control-42.sock")
+        let fits = "/" + String(repeating: "a", count: AppPaths.maxSocketPathLength - 1)
+        #expect(AppPaths.controlSocketPath(pid: 42, preferred: fits, environment: [:]) == fits)
+        #expect(AppPaths.controlSocketPath(pid: 42, preferred: fits + "a", environment: [:]) == "/tmp/plume-control-42.sock")
     }
 }

@@ -60,29 +60,29 @@ struct CommandModeRunsTests {
         #expect(runs.runs(forTab: tabID).isEmpty)
     }
 
-    @Test func aCancelledRunSendsNothing() async throws {
-        let runs = CommandModeRuns()
-        let tabID = UUID()
-        var delivered = false
-        runs.start("sleep 60", in: nil, tabID: tabID) { _, _ in delivered = true }
-        let run = try #require(runs.runs(forTab: tabID).first)
-
-        runs.cancel(run.id, tabID: tabID)
-        #expect(runs.runs(forTab: tabID).isEmpty)
-        // Long enough for the killed command's result to come back.
-        try await Task.sleep(for: .seconds(1))
-        #expect(!delivered)
+    @Test(.hangGuard) func aCancelledRunSendsNothing() async throws {
+        try await expectCancellation(byForgettingTheTab: false)
     }
 
-    @Test func forgettingATabCancelsItsRuns() async throws {
+    @Test(.hangGuard) func forgettingATabCancelsItsRuns() async throws {
+        try await expectCancellation(byForgettingTheTab: true)
+    }
+
+    private func expectCancellation(byForgettingTheTab: Bool) async throws {
         let runs = CommandModeRuns()
         let tabID = UUID()
         var delivered = false
-        runs.start("sleep 60", in: nil, tabID: tabID) { _, _ in delivered = true }
+        let runID = runs.start("echo $$; exec sleep 600", in: nil, tabID: tabID) { _, _ in delivered = true }
+        await waitForObservedCondition { Int32(runs.runs(forTab: tabID).first?.latestOutput ?? "") != nil }
+        let pid = try #require(Int32(runs.runs(forTab: tabID).first?.latestOutput ?? ""))
 
-        runs.forget(tabID: tabID)
+        if byForgettingTheTab { runs.forget(tabID: tabID) } else { runs.cancel(runID, tabID: tabID) }
         #expect(runs.runs(forTab: tabID).isEmpty)
-        try await Task.sleep(for: .seconds(1))
+        #expect(await isGone(pid))
+        // A run started after the command ended reports after it would have.
+        await withCheckedContinuation { continuation in
+            runs.start("true", in: nil, tabID: UUID()) { _, _ in continuation.resume() }
+        }
         #expect(!delivered)
     }
 }

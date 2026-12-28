@@ -601,7 +601,7 @@ struct ChatMessageCloseTests {
         list.show(earlier + userMessage(open: false, images: images) + reply)
         for open in [true, false] {
             var heights: Set<CGFloat> = []
-            try await list.play(earlier + userMessage(open: open, images: images) + reply, frames: 20, every: 16) {
+            try await list.step(earlier + userMessage(open: open, images: images) + reply) {
                 heights.insert(try #require(list.controller.containerHeight(of: "u/1")))
             }
             // Reduced, only the heights it leaves and lands on.
@@ -836,6 +836,22 @@ struct ChatMessageCloseTests {
             for _ in 0..<(motion == .off ? 0 : frames) {
                 try await Task.sleep(for: .milliseconds(milliseconds))
                 controller.runAnimationFrame(at: CACurrentMediaTime())
+                layOut()
+                try each()
+            }
+        }
+
+        /// Shows a change's first layout, then 20 frames, 1/60 s apart by the
+        /// clock they are drawn at rather than in real time.
+        func step(_ pieces: [ChatPiece], each: () throws -> Void) async throws {
+            controller.update(inputs(pieces))
+            layOut()
+            try each()
+            let start = CACurrentMediaTime()
+            for frame in 1...20 {
+                // The list lays out only so often in one run-loop turn.
+                await withCheckedContinuation { turn in DispatchQueue.main.async { turn.resume() } }
+                controller.runAnimationFrame(at: start + Double(frame) / 60)
                 layOut()
                 try each()
             }

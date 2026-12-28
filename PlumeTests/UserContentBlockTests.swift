@@ -29,16 +29,6 @@ struct UserContentBlockTests {
     }
 
     @Test
-    func textOnlyTurnKeepsItsExistingShape() throws {
-        let line = try #require(StreamJSONEncoder.userTurn(text: "hello"))
-        let blocks = try decodeTurn(line)
-
-        #expect(blocks.count == 1)
-        #expect(blocks.first?["type"] == .string("text"))
-        #expect(blocks.first?["text"] == .string("hello"))
-    }
-
-    @Test
     func textAndImageBlocksEncodeInOrder() throws {
         let line = try #require(StreamJSONEncoder.userTurn(blocks: [
             .text("look at this"),

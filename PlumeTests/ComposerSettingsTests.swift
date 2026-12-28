@@ -27,20 +27,6 @@ struct ComposerSettingsTests {
         ComposerSettings(session: session, tab: tab, defaults: defaults)
     }
 
-    @Test func readsTheTabBeforeASessionExists() {
-        let tab = makeTab()
-        tab.model = .opus
-        tab.effort = .high
-        tab.isEffortUserChosen = true
-        tab.permissionMode = .plan
-        let state = makeSettings(session: nil, tab: tab)
-
-        #expect(state.isPreLaunch)
-        #expect(state.model == .opus)
-        #expect(state.effort == .high)
-        #expect(state.permissionMode == .plan)
-    }
-
     /// Pre-launch writes have to land on the tab: they are the only thing the
     /// launch reads, so a write that stayed in the view would be dropped.
     @Test func writesReachTheTabBeforeLaunch() {
@@ -117,6 +103,7 @@ struct ComposerSettingsTests {
         tab.permissionMode = .plan
         let state = makeSettings(session: nil, tab: tab)
 
+        #expect(state.isPreLaunch)
         #expect(state.model == .sonnet)
         #expect(state.effort == .max)
         #expect(state.permissionMode == .plan)

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import GhosttyTheme
 import SwiftUI
@@ -62,6 +63,8 @@ struct HomeGreetingTests {
     }
 
     @Test func symbolsAreFilled() {
+        // The system draws nothing, silently, for a name it doesn't have.
+        #expect(HomeGreeting.allCases.allSatisfy { NSImage(systemSymbolName: $0.symbolName, accessibilityDescription: nil) != nil })
         #expect([HomeGreeting.morning, .afternoon, .evening, .night].map(\.symbolName)
             == ["sun.horizon.fill", "sun.max.fill", "sun.horizon.fill", "moon.stars.fill"])
     }

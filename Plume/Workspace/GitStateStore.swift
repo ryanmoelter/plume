@@ -46,6 +46,8 @@ final class GitStateStore {
     /// Seeded states, for directories that have no repository on disk — a
     /// real `git` call there fails and would clear the fixture's branch.
     @ObservationIgnored private var fixtureStates: [String: GitState] = [:]
+
+    var watchedDirectories: Set<String> { Set(watches.keys) }
 #endif
     /// Cancels each directory's debounced refresh.
     @ObservationIgnored private var pending: [String: Task<Void, Error>] = [:]

@@ -145,10 +145,14 @@ struct StreamJSONDecoderTests {
     }
 
     @Test func largestContextWindowHandlesEmptyAndSingleEntryMaps() {
-        #expect(StreamJSONDecoder.decode(root: [
+        guard case .result(let empty)? = StreamJSONDecoder.decode(root: [
             "type": .string("result"),
             "modelUsage": .object([:])
-        ]) != nil)
+        ]) else {
+            Issue.record("expected a result message")
+            return
+        }
+        #expect(empty.contextWindow == nil)
 
         let singleRoot: [String: JSONValue] = [
             "type": .string("result"),

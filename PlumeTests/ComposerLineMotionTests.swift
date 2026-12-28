@@ -519,7 +519,9 @@ struct ComposerLineMotionTests {
 
         #expect(harness.view.string == "- one\n- three")
         let backdrop = try #require(harness.backdrops.first)
-        #expect(Harness.offsets(of: backdrop).allSatisfy { abs($0) < 1 }, "it moves only up")
+        let offsets = Harness.offsets(of: backdrop)
+        #expect(!offsets.isEmpty)
+        #expect(offsets.allSatisfy { abs($0) < 1 }, "it moves only up")
     }
 
     @Test func aSelectedChipSlidesWithItsLine() throws {
@@ -551,6 +553,7 @@ struct ComposerLineMotionTests {
         harness.handle { harness.view.apply(.init(text: pasted + Self.list, selection: NSRange(location: 0, length: 0))) }
 
         let view = harness.view
+        #expect(harness.motion.isRunning)
         let old = harness.decorationViews.filter { $0.alphaValue == 0 }
         #expect(view.string.hasPrefix(pasted))
         #expect(old.isEmpty, "no bullet left the text")

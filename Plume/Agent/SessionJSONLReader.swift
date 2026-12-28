@@ -46,7 +46,11 @@ nonisolated enum SessionJSONLReader {
         return "/" + components.joined(separator: "/")
     }
 
-    static func transcriptPath(workingDirectory: String, sessionID: String) -> String {
+    static func transcriptPath(
+        workingDirectory: String,
+        sessionID: String,
+        inProjectsDirectory projectsDirectory: URL = SessionJSONLReader.projectsDirectory
+    ) -> String {
         projectsDirectory
             .appending(path: encodedProjectDirectory(for: workingDirectory))
             .appending(path: "\(sessionID).jsonl")
@@ -230,10 +234,16 @@ nonisolated enum SessionJSONLReader {
     /// Falls back to the derived path when neither has content, so a session
     /// whose first line is still unwritten keeps waiting on the path Claude
     /// Code is about to create.
-    static func resolvedTranscriptPath(workingDirectory: String, sessionID: String) -> String {
-        let derived = transcriptPath(workingDirectory: workingDirectory, sessionID: sessionID)
+    static func resolvedTranscriptPath(
+        workingDirectory: String,
+        sessionID: String,
+        inProjectsDirectory projectsDirectory: URL = SessionJSONLReader.projectsDirectory
+    ) -> String {
+        let derived = transcriptPath(
+            workingDirectory: workingDirectory, sessionID: sessionID, inProjectsDirectory: projectsDirectory
+        )
         if hasContent(atPath: derived) { return derived }
-        return locateTranscript(sessionID: sessionID) ?? derived
+        return locateTranscript(sessionID: sessionID, inProjectsDirectory: projectsDirectory) ?? derived
     }
 
     static func hasContent(atPath path: String) -> Bool {

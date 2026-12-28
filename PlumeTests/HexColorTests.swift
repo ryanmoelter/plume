@@ -12,12 +12,19 @@ struct HexColorTests {
         #expect(Color(hex: "#ccc2ba") != nil)
     }
 
-    @Test func parsesThreeDigitHex() {
-        #expect(Color(hex: "abc") != nil)
+    @Test func parsesThreeDigitHex() throws {
+        try expectExpandedRGB("abc")
     }
 
-    @Test func parsesThreeDigitHexWithHashPrefix() {
-        #expect(Color(hex: "#abc") != nil)
+    @Test func parsesThreeDigitHexWithHashPrefix() throws {
+        try expectExpandedRGB("#abc")
+    }
+
+    private func expectExpandedRGB(_ hex: String) throws {
+        let color = try #require(Color(hex: hex)).resolve(in: EnvironmentValues())
+        #expect(abs(color.red - 0xaa / 255) < 0.001)
+        #expect(abs(color.green - 0xbb / 255) < 0.001)
+        #expect(abs(color.blue - 0xcc / 255) < 0.001)
     }
 
     @Test func rejectsWrongLength() {

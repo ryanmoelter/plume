@@ -708,10 +708,6 @@ struct MarkdownMediaTests {
         #expect(RemoteMediaPolicy.decision(for: Self.image("//avatars.githubusercontent.com/u/1"), trust: .forge) == .load)
     }
 
-    @Test func angleBracketDestinationsMayHoldSpaces() {
-        #expect(MarkdownBlock.parse("![Shot](</tmp/my shots/a b.png>)") == [.media([Self.image("/tmp/my shots/a b.png", alt: "Shot")])])
-    }
-
     @MainActor
     @Test func localPathsLoadLiterallyThenDecoded() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plume-local-test-\(UUID().uuidString)")

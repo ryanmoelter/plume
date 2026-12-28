@@ -109,10 +109,8 @@ struct TerminalShortcutMonitorTests {
         #expect(TerminalShortcutMonitor.isClaimed(shortcuts: defaults, characters: "A", flags: [.command, .shift]))
     }
 
-    /// Reads the live bindings on purpose: a chord the user can record must
-    /// also be one the monitor can take back from a terminal.
     @Test func everyClaimedShortcutCarriesCommandOrOption() {
-        #expect(PlumeShortcuts.all.allSatisfy { $0.isClaimable })
+        #expect(PlumeShortcuts.all(with: ShortcutBindings()).allSatisfy { $0.isClaimable })
     }
 
     @Test func tabSelectionCoversOneThroughNine() {

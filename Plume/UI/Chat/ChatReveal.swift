@@ -253,7 +253,10 @@ final class ChatRevealModel: NSObject {
     private var screensAreAsleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
     static let stallInterval: CFTimeInterval = 1
 
-    override init() {
+    private let animatesReveal: () -> Bool
+
+    init(animatesReveal: @escaping () -> Bool = { AppSettings.shared.animateCharacterReveal }) {
+        self.animatesReveal = animatesReveal
         super.init()
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(self, selector: #selector(handleScreensDidSleep), name: NSWorkspace.screensDidSleepNotification, object: nil)
@@ -322,7 +325,7 @@ final class ChatRevealModel: NSObject {
         jumping: Set<String> = [],
         rebasing: [String: Double] = [:]
     ) {
-        let animates = isPrimed && !screensAreAsleep && AppSettings.shared.animateCharacterReveal
+        let animates = isPrimed && !screensAreAsleep && animatesReveal()
         // A stream that never named its message, taken over by the
         // transcript's copy under a real id.
         var unclaimed = reveals[ChatStreamHandoff.unidentifiedLiveID]
@@ -363,7 +366,7 @@ final class ChatRevealModel: NSObject {
 
     func advance(by interval: Double, now: CFTimeInterval = CACurrentMediaTime()) {
         let tuning = RevealTuning.shared.values
-        let animates = AppSettings.shared.animateCharacterReveal
+        let animates = animatesReveal()
         var isMoving = false
         for reveal in reveals.values where !reveal.isSettled || reveal.isFading {
             if animates {

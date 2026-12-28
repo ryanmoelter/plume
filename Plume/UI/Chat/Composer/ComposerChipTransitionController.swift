@@ -72,7 +72,7 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
     #endif
 
     #if DEBUG
-    /// Stands in for the system's Reduce Motion setting in a test.
+    /// Replaces the system's Reduce Motion setting and Plume's own.
     var reducesMotionOverride: Bool?
     #endif
 
@@ -80,13 +80,13 @@ final class ComposerChipTransitionController: ComposerChipTransitioning {
         #if DEBUG
         if let reducesMotionOverride { return reducesMotionOverride }
         #endif
-        return NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        return NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || !AppSettings.shared.animateTypedText
     }
 
     var isEnabled: Bool {
         guard let textView else { return false }
         return textView.markdownMetrics != nil && textView.window != nil
-            && !reducesMotion && AppSettings.shared.animateTypedText
+            && !reducesMotion
     }
 
     var isRunning: Bool { running != nil }
