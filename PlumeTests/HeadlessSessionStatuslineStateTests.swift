@@ -83,6 +83,7 @@ struct HeadlessSessionStatuslineStateTests {
         #expect(session.permissionMode == .manual)
     }
 
+    /// "dontAsk" is a real CLI mode PermissionMode has no case for.
     @Test func initializedKeepsTheLastModeWhenTheStreamReportsAnUnknownOne() {
         let session = makeSession()
         session.setPermissionMode(.plan)
@@ -102,17 +103,6 @@ struct HeadlessSessionStatuslineStateTests {
         session.handle(.initialized(sessionInit(model: "some-future-model")))
 
         #expect(try #require(session.model).id == "some-future-model")
-    }
-
-    @Test func initializedLeavesPermissionModeUnchangedWhenUnrecognized() {
-        let session = makeSession()
-        session.setPermissionMode(.auto)
-
-        // "dontAsk" is a real CLI mode PermissionMode has no case for (see
-        // PermissionMode's doc comment).
-        session.handle(.initialized(sessionInit(permissionMode: "dontAsk")))
-
-        #expect(session.permissionMode == .auto)
     }
 
     @Test func initializedSeedsPermissionModeWhenNoneWasSetYet() {

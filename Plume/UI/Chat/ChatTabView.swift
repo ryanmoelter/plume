@@ -1766,29 +1766,9 @@ struct ChatTabView: View, ThemedView {
               let cutAfter = transcript.parentByMessageID[target]
         else { return }
         let newSessionID = UUID().uuidString.lowercased()
-        let newTab = TaskStore.addTab(to: task, kind: .agent, pane: tab.paneIndex, in: modelContext)
-        newTab.workspace = TabDirectoryStore.shared.currentWorkspace(of: tab)
-        newTab.transport = .headless
-        newTab.agentSessionID = newSessionID
-        newTab.inheritMove(from: tab, parentSessionID: resumeSessionID, forkSessionID: newSessionID)
-        try? modelContext.save()
-        // Derived here, because `persistHeadlessSessionID` only derives it for
-        // an id it has not already seen — and the fork's id is recorded above,
-        // before the CLI reports it. Without the path the tab watches nothing,
-        // so its transcript is never read and the composer stays disabled.
-        if let workingDirectory = TabDirectoryStore.shared.directory(for: newTab) {
-            newTab.sessionJSONLPath = SessionJSONLReader.resolvedTranscriptPath(
-                workingDirectory: workingDirectory,
-                sessionID: newSessionID
-            )
-        }
-        newTab.model = tab.model
-        newTab.isModelUserChosen = tab.isModelUserChosen
-        newTab.permissionMode = tab.permissionMode
-        newTab.effort = tab.effort
-        newTab.isEffortUserChosen = tab.isEffortUserChosen
-        newTab.additionalDirectories = tab.additionalDirectories
-        newTab.integrationsData = tab.integrationsData
+        let newTab = Self.prepareFork(
+            from: tab, in: task, resumeSessionID: resumeSessionID, newSessionID: newSessionID, context: modelContext
+        )
         // The fork writes no transcript until its first turn, so it opens on
         // the conversation it was cut from rather than on an empty tab.
         InheritedForkHistory.shared.adopt(from: transcript, cutBefore: target, tabID: newTab.id)
@@ -1802,6 +1782,26 @@ struct ChatTabView: View, ThemedView {
                 cutAfterMessageUUID: cutAfter
             )
         )
+    }
+
+    static func prepareFork(
+        from tab: TaskTab, in task: WorkTask, resumeSessionID: String, newSessionID: String, context modelContext: ModelContext
+    ) -> TaskTab {
+        let newTab = TaskStore.addTab(to: task, kind: .agent, provider: tab.provider, pane: tab.paneIndex, in: modelContext)
+        newTab.workspace = TabDirectoryStore.shared.currentWorkspace(of: tab)
+        newTab.transport = .headless
+        newTab.inheritMove(from: tab, parentSessionID: resumeSessionID, forkSessionID: newSessionID)
+        // A freshly minted id has no transcript to search for yet.
+        AgentLauncher.recordSessionID(newSessionID, on: newTab, transcriptPath: SessionJSONLReader.transcriptPath)
+        newTab.model = tab.model
+        newTab.isModelUserChosen = tab.isModelUserChosen
+        newTab.permissionMode = tab.permissionMode
+        newTab.effort = tab.effort
+        newTab.isEffortUserChosen = tab.isEffortUserChosen
+        newTab.additionalDirectories = tab.additionalDirectories
+        newTab.integrationsData = tab.integrationsData
+        try? modelContext.save()
+        return newTab
     }
 
     /// The composer stays mounted once a session exists, disabled rather than

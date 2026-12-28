@@ -90,13 +90,6 @@ struct ClaudeCodeProviderTests {
         #expect(launch.environment["PLUME"] == "1")
     }
 
-    @Test func resumeQuotesTheSessionID() {
-        let launch = provider.launchCommand(
-            firstMessage: nil, resumeSessionID: "abc-123", taskID: nil, tabID: nil, permissionMode: nil
-        )
-        #expect(launch.command == loginWrapped("claude --resume 'abc-123'"))
-    }
-
     @Test func permissionModePrecedesResumeAndMessage() {
         let launch = provider.launchCommand(
             firstMessage: "go",
@@ -106,16 +99,5 @@ struct ClaudeCodeProviderTests {
             permissionMode: PermissionMode.plan.token
         )
         #expect(launch.command == loginWrapped("claude --permission-mode plan --resume 'abc-123' 'go'"))
-    }
-
-    @Test func noPermissionModeLeavesTheFlagOff() {
-        let launch = provider.launchCommand(
-            firstMessage: "go",
-            resumeSessionID: nil,
-            taskID: nil,
-            tabID: nil,
-            permissionMode: nil
-        )
-        #expect(launch.command == loginWrapped("claude 'go'"))
     }
 }

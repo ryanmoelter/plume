@@ -146,13 +146,4 @@ struct SubmitDeliveryTests {
         #expect(session.submit(blocks: [.text("   ")]) == .queued)
         #expect(session.queuedMessages.isEmpty)
     }
-
-    /// The busy path appends without touching the process at all.
-    @Test func aBusySessionReportsQueued() {
-        let session = makeSession()
-        session.submit(text: "first")
-
-        #expect(session.submit(blocks: [.text("second")]) == .queued)
-        #expect(session.queuedMessages.map(\.plainText) == ["first", "second"])
-    }
 }

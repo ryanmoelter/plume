@@ -22,8 +22,24 @@ final class CodexAppServerClient {
     var usesSharedServer: Bool { sharedServer != nil }
     var sharedRemoteControl: CodexRemoteControl? { sharedServer?.remoteControl }
 
+    #if DEBUG
+    /// Replaces the real app-server for every session and probe created while it is set.
+    static var debugClientFactory: (@MainActor () -> CodexAppServerClient)?
+    #endif
+
     static func sharedSessionClient() -> CodexAppServerClient {
-        CodexAppServerClient(sharedServer: .shared)
+        #if DEBUG
+        if let debugClientFactory { return debugClientFactory() }
+        #endif
+        return CodexAppServerClient(sharedServer: .shared)
+    }
+
+    /// Nil in a test host that set no client of its own.
+    static func makeProbeClient() -> CodexAppServerClient? {
+        #if DEBUG
+        if let debugClientFactory { return debugClientFactory() }
+        #endif
+        return TestHost.isRunning ? nil : sharedSessionClient()
     }
 
     init(sharedServer: CodexSharedAppServer) {

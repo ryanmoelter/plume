@@ -160,11 +160,6 @@ struct AntigravityChildSessionTests {
 
     // MARK: - Provider Capabilities & Request Validation
 
-    @Test func providerSupportsChildSessionsButNotFork() {
-        #expect(AgentProviderKind.antigravity.supportsChildSessions)
-        #expect(!AgentProviderKind.antigravity.supportsFork)
-    }
-
     @Test func startSessionRequestAcceptsAntigravityAndRejectsForkAndPermissionMode() throws {
         let base: [String: JSONValue] = [
             "title": .string("Review UI"),

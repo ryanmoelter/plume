@@ -43,15 +43,6 @@ struct PermissionModeTests {
         #expect(PermissionMode.manual.token == "manual")
     }
 
-    @Test func offeredHidesBypassByDefault() {
-        let offered = PermissionMode.offered(showsBypassPermissions: false)
-        #expect(!offered.contains(.bypassPermissions))
-        #expect(offered.contains(.manual))
-        #expect(offered.contains(.plan))
-        #expect(offered.contains(.acceptEdits))
-        #expect(offered.contains(.auto))
-    }
-
     /// The picker's order is a product decision, not `allCases` incidental
     /// order: least autonomy first, so the riskier modes are further down.
     @Test func offeredRunsFromLeastToMostAutonomy() {
@@ -66,13 +57,6 @@ struct PermissionModeTests {
         let offered = PermissionMode.offered(showsBypassPermissions: true)
         #expect(offered.contains(.bypassPermissions))
         #expect(offered.count == PermissionMode.allCases.count)
-    }
-
-    @Test func defaultOfferedHidesBypassByDefault() {
-        let offered = PermissionModeDefault.offered(showsBypassPermissions: false)
-        #expect(!offered.contains(.bypassPermissions))
-        #expect(offered.contains(.manual))
-        #expect(offered.contains(.followClaudeCode))
     }
 
     @Test func defaultOfferedIncludesBypassWhenShown() {

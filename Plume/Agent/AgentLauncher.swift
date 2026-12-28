@@ -143,13 +143,15 @@ enum AgentLauncher {
     /// resuming the same conversation, so the CLI rereads its settings,
     /// skills and MCP servers. A running session that couldn't start again
     /// keeps running, and says why.
-    static func refresh(task: WorkTask, tab: TaskTab) {
+    static func refresh(task: WorkTask, tab: TaskTab, preflight: ClaudePreflight = .live) {
         switch (tab.provider, tab.transport) {
         case (.claudeCode, .headless):
             let running = AgentSessionManager.shared.existingSession(for: tab.id) as? HeadlessSession
-            switch restartHeadless(task: task, tab: tab) {
+            switch restartHeadless(
+                task: task, tab: tab, isTrusted: preflight.isTrusted, isCLIAvailable: preflight.isCLIAvailable
+            ) {
             case .restarting: break
-            case .nothingToResume: relaunchHeadless(task: task, tab: tab)
+            case .nothingToResume: relaunchHeadless(task: task, tab: tab, preflight: preflight)
             case .refused(let refusal): running?.refuseRestart(refusal)
             }
         case (.antigravity, .headless):
@@ -503,15 +505,15 @@ enum AgentLauncher {
 
     /// Records a headless session's id with the transcript it writes, which
     /// the chat watches.
-    static func recordSessionID(_ sessionID: String, on tab: TaskTab) {
+    static func recordSessionID(
+        _ sessionID: String, on tab: TaskTab,
+        transcriptPath: (String, String) -> String = SessionJSONLReader.resolvedTranscriptPath
+    ) {
         tab.agentSessionID = sessionID
         // Only Claude Code keeps a transcript on disk; Codex serves its
         // history over the protocol, so a Codex tab has no path to derive.
         guard tab.provider == .claudeCode, let workingDirectory = TabDirectoryStore.shared.directory(for: tab) else { return }
-        tab.sessionJSONLPath = SessionJSONLReader.resolvedTranscriptPath(
-            workingDirectory: workingDirectory,
-            sessionID: sessionID
-        )
+        tab.sessionJSONLPath = transcriptPath(workingDirectory, sessionID)
     }
 
     private static func launchClaudeHeadless(
@@ -541,7 +543,8 @@ enum AgentLauncher {
         ).claudeLaunchEffort
         let refuse = { (fail: (HeadlessSession) -> Void) in
             refuseClaudeLaunch(
-                launch, effort: effort, holding: blocks, task: task, tab: tab, isResuming: isResuming, fail: fail
+                launch, effort: effort, holding: blocks, task: task, tab: tab, isResuming: isResuming,
+                preflight: preflight, fail: fail
             )
         }
 
@@ -651,7 +654,7 @@ enum AgentLauncher {
                 break
             }
         }
-        attachTurnRecovery(to: session, tab: tab, isResuming: isResuming)
+        attachTurnRecovery(to: session, tab: tab, isResuming: isResuming, preflight: preflight)
         if blocks.hasContent {
             session.submit(QueuedMessage(parts: [.user(blocks)], opensChat: true))
         }
@@ -666,6 +669,7 @@ enum AgentLauncher {
         task: WorkTask,
         tab: TaskTab,
         isResuming: Bool,
+        preflight: ClaudePreflight,
         fail: (HeadlessSession) -> Void
     ) {
         guard let session = AgentSessionManager.shared.session(
@@ -677,7 +681,7 @@ enum AgentLauncher {
         ChildSessionCoordinator.shared.attach(to: session, task: task, tab: tab)
         session.launch = launch
         fail(session)
-        attachTurnRecovery(to: session, tab: tab, isResuming: isResuming)
+        attachTurnRecovery(to: session, tab: tab, isResuming: isResuming, preflight: preflight)
         if blocks.hasContent { session.requeue([QueuedMessage(parts: [.user(blocks)], opensChat: true)]) }
     }
 
@@ -700,11 +704,16 @@ enum AgentLauncher {
 
     /// A session that failed to launch needs this too: it can inherit a
     /// banner whose Continue has to relaunch the tab.
-    private static func attachTurnRecovery(to session: HeadlessSession, tab: TaskTab, isResuming: Bool) {
+    private static func attachTurnRecovery(
+        to session: HeadlessSession, tab: TaskTab, isResuming: Bool, preflight: ClaudePreflight
+    ) {
         if tab.isPlumeSubagent {
             session.turnRecovery.isEnabled = false
         } else {
-            TurnCutOff.attach(to: session, tab: tab, isResuming: isResuming)
+            TurnCutOff.attach(to: session, tab: tab, isResuming: isResuming) { tab in
+                guard let task = tab.task else { return }
+                relaunchHeadless(task: task, tab: tab, preflight: preflight)
+            }
         }
     }
 

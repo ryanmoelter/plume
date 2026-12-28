@@ -10,6 +10,7 @@ import Testing
 struct ClaudeResumeDirectoryTests {
     private let checkout = "/Users/me/Notability"
     private let worktree = "/Users/me/Notability/.worktrees/babysit"
+    private let refusingPreflight = ClaudePreflight(isTrusted: { _ in false }, isCLIAvailable: { false })
 
     private func makeTab() -> TaskTab {
         let task = WorkTask(title: "T", orderIndex: 0)
@@ -152,7 +153,7 @@ struct ClaudeResumeDirectoryTests {
         tab.sessionJSONLPath = url.path
         tab.workingDirectoryPath = current.path
 
-        AgentLauncher.launch(message: nil, task: task, tab: tab, resumeSessionID: "abc")
+        AgentLauncher.launch(blocks: [], task: task, tab: tab, resumeSessionID: "abc", preflight: refusingPreflight)
 
         #expect(try session(of: tab).startFailure == .untrustedDirectory(path: current.path))
     }
@@ -163,7 +164,7 @@ struct ClaudeResumeDirectoryTests {
         let folder = try makeFolder()
         defer { forget(tab) }
         tab.workingDirectoryPath = folder.path
-        AgentLauncher.launch(message: "Hello", task: task, tab: tab)
+        AgentLauncher.launch(blocks: [.text("Hello")], task: task, tab: tab, preflight: refusingPreflight)
         #expect(try session(of: tab).startFailure == .untrustedDirectory(path: folder.path))
         try FileManager.default.removeItem(at: folder)
 
@@ -178,7 +179,7 @@ struct ClaudeResumeDirectoryTests {
         let folder = try makeFolder()
         defer { forget(tab) }
         tab.workingDirectoryPath = folder.path
-        AgentLauncher.launch(message: "Hello", task: task, tab: tab)
+        AgentLauncher.launch(blocks: [.text("Hello")], task: task, tab: tab, preflight: refusingPreflight)
         try FileManager.default.removeItem(at: folder)
 
         AgentLauncher.relaunchHeadless(task: task, tab: tab)
@@ -202,7 +203,7 @@ struct ClaudeResumeDirectoryTests {
         #expect(try session(of: tab).startFailure == .missingDirectory(path: folder.path))
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
-        AgentLauncher.relaunchHeadless(task: task, tab: tab)
+        AgentLauncher.relaunchHeadless(task: task, tab: tab, preflight: refusingPreflight)
 
         #expect(try session(of: tab).startFailure == .untrustedDirectory(path: folder.path))
         #expect(try session(of: tab).queuedMessages.map(\.plainText) == ["Hello"])
@@ -272,7 +273,7 @@ struct ClaudeResumeDirectoryTests {
             try? FileManager.default.removeItem(at: folder)
         }
 
-        AgentLauncher.refresh(task: task, tab: tab)
+        AgentLauncher.refresh(task: task, tab: tab, preflight: refusingPreflight)
 
         #expect(try session(of: tab) === running)
         #expect(!running.hasExited)
@@ -392,21 +393,16 @@ struct ClaudeResumeDirectoryTests {
         #expect(StatusEngine.shared.ownStatus(forTab: tab.id) == .error)
     }
 
-    /// The empty home and bare PATH keep the login shell from finding `claude`.
     @Test func aProcessThatStartsClearsAFailedLaunchsError() throws {
-        let home = try makeFolder()
         let engine = StatusEngine(backgroundTasks: BackgroundTaskTracker())
         let session = HeadlessSession(tabID: UUID(), taskID: UUID(), statusEngine: engine)
-        defer {
-            session.stop()
-            try? FileManager.default.removeItem(at: home)
-        }
+        defer { session.stop() }
         session.failToLaunch(failure: .missingDirectory(path: worktree))
         #expect(engine.ownStatus(forTab: session.tabID) == .error)
 
         #expect(session.start(
-            workingDirectory: home.path, permissionMode: nil, resumeSessionID: nil, settingsPath: nil,
-            environment: ["HOME": home.path, "ZDOTDIR": home.path, "PATH": "/usr/bin:/bin"]
+            workingDirectory: NSTemporaryDirectory(), permissionMode: nil, resumeSessionID: nil, settingsPath: nil,
+            spawn: { _, _, _, _ in }
         ))
 
         #expect(engine.ownStatus(forTab: session.tabID) == .awaitingReply)
@@ -458,7 +454,7 @@ struct ClaudeResumeDirectoryTests {
         AgentLauncher.launch(message: nil, task: task, tab: tab, resumeSessionID: tab.agentSessionID)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
-        AgentLauncher.relaunchHeadless(task: task, tab: tab)
+        AgentLauncher.relaunchHeadless(task: task, tab: tab, preflight: refusingPreflight)
 
         #expect(try session(of: tab).startFailure == .untrustedDirectory(path: folder.path))
         #expect(await TurnInFlightMarkers.shared.start(tabID: tab.id) == since)
@@ -484,7 +480,7 @@ struct ClaudeResumeDirectoryTests {
         cutOff.failToLaunch(reason: "boom")
         cutOff.turnRecovery.autoContinuesStoppedReplies = { false }
         cutOff.turnRecovery.show(.stoppedEarly(.exitedMidTurn), error: "boom")
-        AgentLauncher.relaunchHeadless(task: task, tab: tab)
+        AgentLauncher.relaunchHeadless(task: task, tab: tab, preflight: refusingPreflight)
         let failed = try session(of: tab)
         #expect(failed.startFailure == .missingDirectory(path: folder.path))
         #expect(failed.turnRecovery.reason == .stoppedEarly(.exitedMidTurn))

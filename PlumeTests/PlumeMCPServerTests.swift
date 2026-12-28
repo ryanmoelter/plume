@@ -119,6 +119,8 @@ struct PlumeMCPServerTests {
         #expect(server.decision(toolName: start, input: offer, permissionMode: .plan) == .deny(message: ChildSessionError.parentInPlanMode.message))
         #expect(server.decision(toolName: start, input: byID, permissionMode: .plan) == .deny(message: ChildSessionError.parentInPlanMode.message))
         #expect(server.decision(toolName: start, input: asked, permissionMode: .plan) == .deny(message: ChildSessionError.parentInPlanMode.message))
+        #expect(PlumeMCPServer.decision(toolName: start, input: asked, permissionMode: .plan, showsBypassPermissions: true)
+            == .deny(message: ChildSessionError.parentInPlanMode.message))
         let dismiss = PlumeMCPTool.dismissTask.qualifiedName
         #expect(server.decision(toolName: dismiss, input: [:], permissionMode: .plan) == .allow(updatedInput: [:]))
     }
@@ -317,12 +319,6 @@ struct PlumeMCPServerTests {
         let result = try #require(await reply.value?["result"])
         #expect(result["isError"] == .bool(true))
         #expect(result["content"]?.arrayValue?.first?["text"]?.stringValue == "cancelled")
-    }
-
-    @Test func planModeRefusesAStart() {
-        let input: [String: JSONValue] = ["initiation": .string("user_asked")]
-        #expect(PlumeMCPServer.decision(toolName: "mcp__plume__start_session", input: input, permissionMode: .plan, showsBypassPermissions: true)
-            == .deny(message: ChildSessionError.parentInPlanMode.message))
     }
 
     @Test func anUnknownServerAnswersRequestsOnly() {

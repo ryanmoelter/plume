@@ -629,6 +629,13 @@ struct HeldMessageTests {
 
     @Test(arguments: [AgentProviderKind.claudeCode, .codex, .antigravity])
     func sendNowKeepsAHeldFirstMessageTheFirst(provider: AgentProviderKind) throws {
+        let (acp, codex) = (ACPClient.debugClientFactory, CodexAppServerClient.debugClientFactory)
+        defer {
+            ACPClient.debugClientFactory = acp
+            CodexAppServerClient.debugClientFactory = codex
+        }
+        ACPClient.debugClientFactory = { ACPClient { _ in true } }
+        CodexAppServerClient.debugClientFactory = { CodexAppServerClient { _ in true } }
         try withTab { (task, tab) throws in
             tab.provider = provider
             let held = AgentSessionManager.shared.session(for: tab.id, taskID: task.id, provider: provider)

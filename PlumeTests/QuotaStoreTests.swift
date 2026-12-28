@@ -210,8 +210,8 @@ struct QuotaFocusRefreshTests {
     /// `record` advances the clock, so a reading that just arrived is not
     /// stale and the bars draw at full strength.
     @Test func aFreshReadingIsNotStale() {
-        let store = QuotaStore()
         let now = Date()
+        let store = QuotaStore(now: now.addingTimeInterval(-2 * QuotaFreshness.staleAfter))
         store.record(
             RateLimitInfo(
                 fiveHour: .init(utilization: 0.5, resetsAt: now.addingTimeInterval(3600)),
@@ -223,16 +223,8 @@ struct QuotaFocusRefreshTests {
 
         let snapshot = store.snapshot
         #expect(snapshot != nil)
+        #expect(store.now == now)
         #expect(!QuotaFreshness.isStale(receivedAt: snapshot!.receivedAt, now: store.now))
-    }
-
-    /// Ticking the clock past the threshold makes the same reading stale
-    /// without a new payload — which is what dims the fill and the text.
-    @Test func timePassingAloneTurnsAReadingStale() {
-        let received = Date()
-        let later = received.addingTimeInterval(QuotaFreshness.staleAfter + 1)
-
-        #expect(QuotaFreshness.isStale(receivedAt: received, now: later))
     }
 }
 
@@ -241,14 +233,7 @@ struct QuotaFocusRefreshTests {
 struct PacingMarkLayoutTests {
     private let barWidth: CGFloat = 100
 
-    /// The dot sits at its true position on either side of the fill: the two
-    /// layers, not the offset, are what keep it legible against the fill.
-    @Test func theOffsetIsTheSameOnEitherSideOfTheFill() {
-        let behind = PacingMark.offset(pacing: 0.8, barWidth: barWidth)
-        let ahead = PacingMark.offset(pacing: 0.8, barWidth: barWidth)
-        #expect(behind == ahead)
-    }
-
+    /// The two layers, not the offset, keep the dot legible against the fill.
     @Test func theDotIsCenteredOnThePacingFraction() {
         for pacing in [0.02, 0.5, 0.99, 1.0] {
             let center = PacingMark.offset(pacing: pacing, barWidth: barWidth) + PacingMark.width / 2

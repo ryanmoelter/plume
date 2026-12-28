@@ -241,12 +241,12 @@ struct ChildSessionTabTests {
 
         let (entered, signal) = AsyncStream<Void>.makeStream()
         let (finished, release) = AsyncStream<Void>.makeStream()
-        let coordinator = ChildSessionCoordinator { _, _ in
+        let coordinator = ChildSessionCoordinator(prepareWorktree: { _, _ in
             signal.yield()
             // A git operation already in progress can complete after cancellation.
             for await _ in finished { break }
             return .success(.init(path: prepared, repository: repository, branch: "prepared"))
-        }
+        })
         let start = Task { await coordinator.startSession(request, from: parent, approvedByUser: true) }
         var iterator = entered.makeAsyncIterator()
         await iterator.next()
@@ -298,11 +298,11 @@ struct ChildSessionTabTests {
         #expect(parentSession.userMessagePreamble?() == nil)
     }
 
-    /// A temporary folder is one Claude Code has never been told to trust,
-    /// so the launch fails its pre-flight without spawning `claude`.
     @Test func aChildThatCannotLaunchLeavesNoTabAndNoWorktree() async throws {
         let repository = try makeRepository()
         defer { try? FileManager.default.removeItem(atPath: repository) }
+        let scratch = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: scratch) }
         let (task, parent) = try makeTask()
         parent.workspace = .directory(repository)
         parent.permissionMode = .manual
@@ -310,8 +310,13 @@ struct ChildSessionTabTests {
             "title": .string("Child"), "prompt": .string("p"), "initiation": .string("user_asked"),
             "name": .string("kid"), "use_worktree": .bool(true)
         ]).get()
+        let coordinator = ChildSessionCoordinator(
+            preflight: ClaudePreflight(isTrusted: { _ in false }, isCLIAvailable: { true }),
+            notesDirectory: { scratch.appending(path: $0.uuidString) },
+            resolveTranscriptPath: { _, sessionID in scratch.appending(path: "\(sessionID).jsonl").path }
+        )
 
-        let result = await ChildSessionCoordinator.shared.startSession(request, from: parent, approvedByUser: false)
+        let result = await coordinator.startSession(request, from: parent, approvedByUser: false)
 
         guard case .failure(let error) = result else {
             Issue.record("expected the start to fail")

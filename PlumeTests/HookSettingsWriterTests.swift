@@ -61,8 +61,9 @@ struct HookSettingsWriterTests {
     }
 
     @Test func producesValidJSONOnDisk() throws {
-        let url = try HookSettingsWriter.write()
+        let url = FileManager.default.temporaryDirectory.appending(path: "hooks-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: url) }
+        #expect(try HookSettingsWriter.write(to: url) == url)
 
         let data = try Data(contentsOf: url)
         let parsed = try JSONSerialization.jsonObject(with: data) as? [String: Any]

@@ -217,20 +217,28 @@ final class ClaudeModelCatalogStore {
     private var catalogs: [String: ClaudeModelCatalog]
     @ObservationIgnored private var refreshedAt: [String: ContinuousClock.Instant] = [:]
     @ObservationIgnored private var pending: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private let discover: Discover?
+
+    typealias Discover = (_ directory: String, _ requiresTrust: Bool) async -> ClaudeModelCatalog?
+
+    /// Nil in a test host, where asking `claude` would read the developer's settings.
+    static var liveDiscover: Discover? {
+        TestHost.isRunning ? nil : { await ClaudeModelCatalog.discover(in: $0, requiresTrust: $1) }
+    }
 
     /// Plume's own folder, where no project's settings apply.
     static let userLevelDirectory = AppPaths.applicationSupport.appending(path: "usage")
 
-    init(catalogs: [String: ClaudeModelCatalog] = [:]) {
+    init(catalogs: [String: ClaudeModelCatalog] = [:], discover: Discover? = ClaudeModelCatalogStore.liveDiscover) {
         self.catalogs = catalogs
+        self.discover = discover
     }
 
     /// Carries the user's own default, apart from any project's.
     var userLevelCatalog: ClaudeModelCatalog? { catalogs[Self.userLevelDirectory.path] }
 
-    /// Does nothing in a test host, where it would read the developer's settings.
     func refreshUserLevel(maximumAge: Duration = .zero) async {
-        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        guard discover != nil else { return }
         try? FileManager.default.createDirectory(at: Self.userLevelDirectory, withIntermediateDirectories: true)
         await refresh(in: Self.userLevelDirectory.path, requiresTrust: false, maximumAge: maximumAge)
     }
@@ -246,13 +254,14 @@ final class ClaudeModelCatalogStore {
 
     /// Skips a catalog refreshed within `maximumAge`.
     func refresh(in directory: String, requiresTrust: Bool = true, maximumAge: Duration = .zero) async {
+        guard let discover else { return }
         if let task = pending[directory] {
             await task.value
             return
         }
         if let last = refreshedAt[directory], last.duration(to: .now) < maximumAge { return }
         let task = Task {
-            if let catalog = await ClaudeModelCatalog.discover(in: directory, requiresTrust: requiresTrust) {
+            if let catalog = await discover(directory, requiresTrust) {
                 catalogs[directory] = catalog
             }
             refreshedAt[directory] = .now
