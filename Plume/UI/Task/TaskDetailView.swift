@@ -118,22 +118,24 @@ struct TaskDetailView: View {
         GeometryReader { proxy in
             let panes = task.panes
             let shown = task.paneTabIDs(in: panes)
+            let maximized = TaskStore.maximizedPane(in: task)
             let committed = layout(panes: panes.count, fraction: task.splitFraction, width: proxy.size.width)
             let drag = dividerDrag.taskID == task.id ? dividerDrag : nil
             let shownByPane = SplitOpening.Panes(
                 taskID: task.id,
                 shown: panes.compactMap { pane in pane.first { shown.contains($0.id) }?.id }
             )
-            let opening = splitOpening.frame(for: shownByPane, reduceMotion: reduceMotion)
+            let opening = maximized == nil ? splitOpening.frame(for: shownByPane, reduceMotion: reduceMotion) : nil
             let dragged = (drag?.rawFraction.map { layout(panes: panes.count, fraction: $0, width: proxy.size.width) } ?? committed)
                 .movingDivider(by: drag?.offset ?? 0)
-            let live = opening.map { dragged.opening(narrowingPane: $0.narrowingPane, progress: $0.progress) } ?? dragged
+            let live = opening.map { dragged.opening(narrowingPane: $0.narrowingPane, progress: $0.progress) }
+                ?? dragged.maximizing(maximized)
             VStack(spacing: 0) {
                 SwitchStripHost {
                     VStack(spacing: 0) {
                         HStack(spacing: 0) {
-                            ForEach(live.panes.indices, id: \.self) { pane in
-                                if pane > 0 {
+                            ForEach(live.visiblePanes, id: \.self) { pane in
+                                if live.isSplit && pane > 0 {
                                     Rectangle()
                                         .fill(.separator)
                                         .frame(width: SplitLayout.dividerWidth)
@@ -166,7 +168,9 @@ struct TaskDetailView: View {
                         TabContentView(
                             task: contentTask,
                             panes: outgoing?.panes ?? panes,
-                            shown: outgoing?.shown ?? TabContentHold.shared.shown(for: task.id) ?? shown,
+                            shown: outgoing?.shown ?? TabVisibility.onScreen(
+                                TabContentHold.shared.shown(for: task.id) ?? shown, maximizedPane: maximized
+                            ),
                             layout: outgoing?.layout ?? live,
                             committedLayout: outgoing?.layout ?? committed,
                             dividerDrag: isOutgoing ? nil : dividerDrag,
@@ -191,7 +195,10 @@ struct TaskDetailView: View {
     /// The task being left, as it was, for the turn that changes the strip.
     private func outgoingLayout(of outgoing: WorkTask, width: CGFloat) -> (panes: [[TaskTab]], shown: [UUID], layout: SplitLayout) {
         let panes = outgoing.panes
-        return (panes, outgoing.paneTabIDs(in: panes), layout(panes: panes.count, fraction: outgoing.splitFraction, width: width))
+        let maximized = TaskStore.maximizedPane(in: outgoing)
+        let shown = TabVisibility.onScreen(outgoing.paneTabIDs(in: panes), maximizedPane: maximized)
+        let committed = layout(panes: panes.count, fraction: outgoing.splitFraction, width: width)
+        return (panes, shown, committed.maximizing(maximized))
     }
 
     private func mountContent(of incoming: WorkTask) {

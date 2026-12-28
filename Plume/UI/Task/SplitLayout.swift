@@ -45,7 +45,23 @@ struct SplitLayout: Equatable {
         ]
     }
 
-    var isSplit: Bool { panes.count > 1 }
+    private(set) var maximizedPane: Int?
+
+    var visiblePanes: [Int] {
+        maximizedPane.map { [$0] } ?? Array(panes.indices)
+    }
+
+    /// Keep both indices so tab switch snapshots still address the original pane.
+    func maximizing(_ index: Int?) -> SplitLayout {
+        guard let index, isSplit, panes.indices.contains(index) else { return self }
+        var frames = panes
+        frames[index] = Pane(x: 0, width: width)
+        var result = SplitLayout(panes: frames, width: width, minimumPaneWidth: minimumPaneWidth)
+        result.maximizedPane = index
+        return result
+    }
+
+    var isSplit: Bool { panes.count > 1 && maximizedPane == nil }
 
     var dividerX: CGFloat? {
         isSplit ? panes[0].x + panes[0].width : nil
@@ -91,10 +107,10 @@ struct SplitLayout: Equatable {
         return SplitLayout(panes: frames, width: width, minimumPaneWidth: minimumPaneWidth)
     }
 
-    /// The side a drop at `x` lands on: the pane under it while split,
-    /// otherwise the half, where a new pane would open.
+    var dropBoundary: CGFloat { dividerX ?? (width / 2).rounded() }
+
     func side(forX x: CGFloat) -> TaskStore.SplitSide {
-        x < (dividerX ?? width / 2) ? .left : .right
+        x < dropBoundary ? .left : .right
     }
 
     private static func leadingWidth(fraction: Double, width: CGFloat, minimumPaneWidth: CGFloat) -> CGFloat {

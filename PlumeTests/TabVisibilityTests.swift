@@ -4,6 +4,20 @@ import Testing
 
 @MainActor
 struct TabVisibilityTests {
+    @Test(arguments: [0, 1])
+    func maximizingKeepsTheOriginalPaneIndexAndFillsTheDetail(_ pane: Int) {
+        let tabs = [UUID(), UUID()]
+        let split = SplitLayout(paneCount: 2, fraction: 0.35, width: 900, minimumPaneWidth: 200)
+        let layout = split.maximizing(pane)
+
+        #expect(layout.visiblePanes == [pane])
+        #expect(layout.pane(pane) == SplitLayout.Pane(x: 0, width: 900))
+        #expect(layout.pane(1 - pane) == split.pane(1 - pane))
+        #expect(layout.dividerX == nil)
+        #expect(TabVisibility.onScreen(tabs, maximizedPane: pane) == [tabs[pane]])
+        #expect(TabVisibility.onScreen(tabs, maximizedPane: nil) == tabs)
+    }
+
     @Test func onlyTheSelectedTabIsOnScreenWithoutASplit() {
         let (selected, other) = (UUID(), UUID())
 

@@ -42,6 +42,48 @@ struct SplitTabsTests {
         return (task, tabs)
     }
 
+    @Test func maximizingFocusesThePaneAndRestoringKeepsBothSelectionsAndWidths() throws {
+        let context = try makeContext()
+        let (task, tabs) = try makeSplitTask(in: context)
+        let (other, _) = try makeSplitTask(in: context)
+        task.splitFraction = 0.42
+
+        TaskStore.toggleMaximizePane(0, in: task)
+        #expect(task.selectedTabID == tabs[0].id)
+        #expect(TaskStore.maximizedPane(in: other) == nil)
+        TaskStore.selectTab(tabs[1], in: task)
+        #expect(TaskStore.maximizedPane(in: task) == 0)
+        TaskStore.toggleMaximizePane(0, in: task)
+
+        #expect(TaskStore.maximizedPane(in: task) == nil)
+        #expect(task.paneTabIDs == [tabs[1].id, tabs[2].id])
+        #expect(task.splitFraction == 0.42)
+        #expect(ids(task) == ids([tabs[0], tabs[1]], [tabs[2], tabs[3]]))
+    }
+
+    @Test func focusingOrMovingToTheHiddenPaneRestoresTheSplit() throws {
+        let context = try makeContext()
+        let (task, tabs) = try makeSplitTask(in: context)
+        TaskStore.toggleMaximizePane(1, in: task)
+        TaskStore.focusOtherPane(in: task)
+        #expect(TaskStore.maximizedPane(in: task) == nil)
+        TaskStore.toggleMaximizePane(0, in: task)
+        TaskStore.moveTab(tabs[0], toPane: 1, in: task)
+        #expect(TaskStore.maximizedPane(in: task) == nil)
+        #expect(task.selectedTabID == tabs[0].id)
+    }
+
+    @Test func closingTheLastTabInTheMaximizedPaneClearsMaximization() throws {
+        let context = try makeContext()
+        let (task, tabs) = try makeSplitTask(in: context)
+        TaskStore.toggleMaximizePane(1, in: task)
+        TaskStore.closeTab(tabs[2], in: context)
+        #expect(TaskStore.maximizedPane(in: task) == 1)
+        TaskStore.closeTab(tabs[3], in: context)
+        #expect(TaskStore.maximizedPane(in: task) == nil)
+        #expect(!task.isSplit)
+    }
+
     @Test func aTaskStartsUnsplit() throws {
         let context = try makeContext()
         let (task, tabs) = try makeTask(in: context)
@@ -429,6 +471,18 @@ struct SplitLayoutTests {
         let layout = SplitLayout(paneCount: 2, fraction: 0.8, width: 601, minimumPaneWidth: 360)
 
         #expect(try #require(layout.pane(0)).width == 300)
+    }
+
+    @Test(arguments: [0, 1])
+    func maximizingKeepsDropsAlignedWithTheSavedDivider(_ pane: Int) {
+        let split = SplitLayout(paneCount: 2, fraction: 0.7, width: 1001, minimumPaneWidth: 250)
+        let content = TabContentView(
+            task: WorkTask(title: "", orderIndex: 0), panes: [], shown: [],
+            layout: split.maximizing(pane), committedLayout: split, dividerDrag: nil
+        )
+
+        #expect(content.dropSide(at: 600) == .left)
+        #expect(content.dropSide(at: 700) == .right)
     }
 
     @Test func aDropLandsOnTheSideUnderIt() {

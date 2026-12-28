@@ -268,11 +268,11 @@ final class SwitchTransitionController {
         return controller
     }
 
-    /// The tabs a switch to `task` reveals: every pane's shown tab.
+    /// Only wait for tabs that will mount their content.
     static func readinessTargets(of task: WorkTask?) -> [ContentReadiness.Target] {
         guard let task else { return [] }
         let panes = task.panes
-        let shown = Set(task.paneTabIDs(in: panes))
+        let shown = Set(TabVisibility.onScreen(task.paneTabIDs(in: panes), maximizedPane: TaskStore.maximizedPane(in: task)))
         return panes.joined().filter { shown.contains($0.id) }.compactMap(ContentReadiness.Target.init)
     }
 

@@ -126,7 +126,23 @@ struct TabStripView: View {
                 newTabMenu(paneLabel: paneLabel)
             }
 
-            Spacer()
+            Spacer(minLength: 0)
+
+            if let paneLabel {
+                let maximized = TaskStore.maximizedPane(in: task) == pane
+                let title = maximized ? "Restore Split" : "Maximize Pane"
+                let toggle = { TaskStore.toggleMaximizePane(pane, in: task) }
+                Button(action: toggle) {
+                    Image(systemName: maximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help(title)
+                .accessibilityLabel(title)
+                .plumeID(AccessibilityID.maximizePaneButton, label: paneLabel, value: title, invoke: toggle)
+            }
         }
         .padding(.horizontal, Spacing.xs)
         .padding(.vertical, Spacing.xs)

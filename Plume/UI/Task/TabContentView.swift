@@ -83,10 +83,15 @@ struct TabContentView: View {
         return task.tabs.first { $0.id == id }
     }
 
+    /// The live divider can be hidden or still moving into place.
+    func dropSide(at x: CGFloat) -> TaskStore.SplitSide {
+        committedLayout.side(forX: x)
+    }
+
     /// Previews where the tab would show: a new pane beside this one, or the
     /// end of the strip of the pane under it.
     private func previewSplit(_ item: SidebarDragItem, at location: CGPoint) -> Bool {
-        let side = layout.side(forX: location.x)
+        let side = dropSide(at: location.x)
         guard let draggedTab, TaskStore.canOpenInSplit(draggedTab, side: side, in: task) else {
             clearSplitPreview()
             return false
@@ -118,7 +123,7 @@ struct TabContentView: View {
     }
 
     private func dropInSplit(_ item: SidebarDragItem, at location: CGPoint, imageCenter: CGPoint?) -> Bool {
-        let side = layout.side(forX: location.x)
+        let side = dropSide(at: location.x)
         guard case .tab(let id) = item, let tab = task.tabs.first(where: { $0.id == id }),
               TaskStore.canOpenInSplit(tab, side: side, in: task)
         else { return false }
@@ -188,8 +193,7 @@ struct TabContentView: View {
     }
 
     private func dropHighlight(side: TaskStore.SplitSide, size: CGSize) -> some View {
-        // Where the divider settles: an opening's starts at the pane's edge.
-        let split = committedLayout.dividerX ?? (size.width / 2).rounded()
+        let split = committedLayout.dropBoundary
         let x = side == .left ? 0 : split
         let width = side == .left ? split : size.width - split
         return RoundedRectangle(cornerRadius: CornerRadius.medium)

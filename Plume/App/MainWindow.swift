@@ -162,7 +162,9 @@ struct MainWindow: View {
             NotificationAudience(
                 isAppActive: NSApp.isActive,
                 selectedTaskID: selection?.taskID,
-                onScreenTabIDs: Set(selectedTask?.paneTabIDs ?? []),
+                onScreenTabIDs: Set(selectedTask.map {
+                    TabVisibility.onScreen($0.paneTabIDs, maximizedPane: TaskStore.maximizedPane(in: $0))
+                } ?? []),
                 focusedTabID: selectedTask?.selectedTabID
             )
         }
