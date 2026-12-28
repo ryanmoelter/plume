@@ -10,6 +10,9 @@ struct CodexForeignThreadTests {
         var parents: [String: String] = [:]
         var delayedReads = false
         var pendingReads: [JSONValue] = []
+        var statuses: [String: String] = [:]
+        var readErrors: [String: String] = [:]
+        var childHistories: [String: [JSONValue]] = [:]
         init(rootID: String = "root", history: [JSONValue] = []) {
             client = CodexAppServerClient { [weak self] line in
                 guard let self, let message = try? JSONDecoder().decode(JSONValue.self, from: Data(line.utf8)) else { return true }
@@ -20,10 +23,15 @@ struct CodexForeignThreadTests {
                     return true
                 }
                 let threadID = message["params"]?["threadId"]?.stringValue ?? rootID
+                if method == "thread/read", let error = readErrors[threadID] {
+                    receive(["id": id, "error": .object(["code": .number(-32600), "message": .string(error)])])
+                    return true
+                }
                 let result: JSONValue
                 switch method {
                 case "thread/start": result = .object(["thread": .object(["id": .string(rootID)])])
                 case "thread/items/list" where threadID == rootID: result = .object(["data": .array(history)])
+                case "thread/items/list": result = .object(["data": .array(childHistories[threadID] ?? [])])
                 case "thread/read": result = metadata(threadID)
                 default: result = .object(["data": .array([])])
                 }
@@ -36,11 +44,15 @@ struct CodexForeignThreadTests {
             if let parent = parents[id] {
                 thread["source"] = .object(["subAgent": .object(["thread_spawn": .object(["parent_thread_id": .string(parent)])])])
             }
+            if let status = statuses[id] { thread["status"] = .object(["type": .string(status)]) }
             return .object(["thread": .object(thread)])
         }
-        func reply(id: JSONValue, result: JSONValue) {
-            let data = try! JSONEncoder().encode(JSONValue.object(["id": id, "result": result]))
+        func receive(_ message: [String: JSONValue]) {
+            let data = try! JSONEncoder().encode(JSONValue.object(message))
             client.receive(String(decoding: data, as: UTF8.self))
+        }
+        func reply(id: JSONValue, result: JSONValue) {
+            receive(["id": id, "result": result])
         }
         func notification(_ method: String, threadID: String, fields: [String: JSONValue] = [:]) {
             var params = fields
@@ -183,5 +195,152 @@ struct CodexForeignThreadTests {
         if let id = h.pendingReads.first?["id"] { h.reply(id: id, result: h.metadata("child")) }
         for _ in 0..<20 { await Task.yield() }
         #expect(CodexSubagentStore.shared.subagents(forTab: session.tabID).isEmpty)
+    }
+
+    /// Unbounded, so a loaded run only makes it slower. `.hangGuard` ends it.
+    private func waitForEvent(_ condition: () -> Bool) async throws {
+        while !condition() { try await Task.sleep(for: .milliseconds(2)) }
+    }
+
+    /// A session whose root is at rest and whose child's `turn/completed`
+    /// never arrives, with the child's history already loaded.
+    private func sessionWithAWorkingChild(_ h: Harness, scheduler: ManualTimeoutScheduler) async throws -> CodexSession {
+        h.parents = ["child": "root"]
+        h.statuses = ["child": "active"]
+        h.childHistories = ["child": [.object(["turnId": .string("old"), "item": .object([
+            "id": .string("loaded"), "type": .string("agentMessage"), "text": .string("Loaded")
+        ])])]]
+        let session = CodexSession(tabID: UUID(), taskID: UUID(), client: h.client)
+        session.childStatusScheduler = scheduler
+        session.start(workingDirectory: nil, resumeThreadID: nil, model: nil, environment: [:])
+        try await waitForEvent { session.sessionID == "root" }
+        h.notification("item/completed", threadID: "root", fields: ["item": .object([
+            "id": .string("spawn"), "type": .string("subAgentActivity"),
+            "agentThreadId": .string("child"), "kind": .string("started")
+        ])])
+        h.notification("turn/started", threadID: "child")
+        h.notification("turn/completed", threadID: "root", fields: ["turn": .object(["status": .string("completed")])])
+        try await waitForEvent {
+            CodexSubagentStore.shared.subagents(forTab: session.tabID).first?.transcript.messages.isEmpty == false
+        }
+        #expect(StatusEngine.shared.status(forTab: session.tabID) == .waitingOnSubagents)
+        return session
+    }
+
+    private func close(_ session: CodexSession) {
+        session.stop()
+        CodexSubagentStore.shared.forget(tabID: session.tabID)
+        session.itemStore.forget(tabID: session.tabID)
+        StatusEngine.shared.forget(tabID: session.tabID, taskID: session.taskID)
+    }
+
+    @Test(.hangGuard) func lostChildCompletionClearsFromTheThreadsOwnStatus() async throws {
+        let h = Harness()
+        let scheduler = ManualTimeoutScheduler()
+        let session = try await sessionWithAWorkingChild(h, scheduler: scheduler)
+        defer { close(session) }
+
+        try await scheduler.advanceOnceScheduled(by: CodexSession.childStatusCheckInterval)
+        await scheduler.waitUntilScheduled()
+        #expect(StatusEngine.shared.status(forTab: session.tabID) == .waitingOnSubagents)
+
+        h.statuses["child"] = "idle"
+        scheduler.advance(by: CodexSession.childStatusCheckInterval)
+        try await waitForEvent { StatusEngine.shared.status(forTab: session.tabID) == .awaitingReply }
+        #expect(CodexSubagentStore.shared.subagents(forTab: session.tabID).map(\.status) == [.done])
+        #expect(scheduler.pendingCount == 0)
+    }
+
+    @Test(.hangGuard) func childTheServerUnloadedStopsCountingAsWork() async throws {
+        let h = Harness()
+        let scheduler = ManualTimeoutScheduler()
+        let session = try await sessionWithAWorkingChild(h, scheduler: scheduler)
+        defer { close(session) }
+
+        h.readErrors["child"] = "internal error"
+        try await scheduler.advanceOnceScheduled(by: CodexSession.childStatusCheckInterval)
+        await scheduler.waitUntilScheduled()
+        #expect(StatusEngine.shared.status(forTab: session.tabID) == .waitingOnSubagents)
+
+        h.readErrors["child"] = "thread not loaded: child"
+        scheduler.advance(by: CodexSession.childStatusCheckInterval)
+        try await waitForEvent { StatusEngine.shared.status(forTab: session.tabID) == .awaitingReply }
+    }
+
+    @Test(.hangGuard) func turnStartedDuringAStatusReadWins() async throws {
+        let h = Harness()
+        let scheduler = ManualTimeoutScheduler()
+        let session = try await sessionWithAWorkingChild(h, scheduler: scheduler)
+        defer { close(session) }
+
+        h.delayedReads = true
+        try await scheduler.advanceOnceScheduled(by: CodexSession.childStatusCheckInterval)
+        try await waitForEvent { !h.pendingReads.isEmpty }
+        h.statuses["child"] = "idle"
+        let stale = h.metadata("child")
+        h.notification("turn/started", threadID: "child")
+        h.reply(id: try #require(h.pendingReads.first?["id"]), result: stale)
+        await scheduler.waitUntilScheduled()
+        #expect(StatusEngine.shared.status(forTab: session.tabID) == .waitingOnSubagents)
+    }
+
+    /// A follow-up whose `turn/started` was lost, or a message to a child
+    /// that kept running across a reconnect.
+    @Test(.hangGuard) func messageToAChildTheServerReportsActiveCountsAsWork() async throws {
+        let h = Harness()
+        let scheduler = ManualTimeoutScheduler()
+        let session = try await sessionWithAWorkingChild(h, scheduler: scheduler)
+        defer { close(session) }
+        h.notification("turn/completed", threadID: "child", fields: ["turn": .object(["status": .string("completed")])])
+        #expect(StatusEngine.shared.status(forTab: session.tabID) == .awaitingReply)
+
+        h.notification("item/completed", threadID: "root", fields: ["item": .object([
+            "id": .string("follow-up"), "type": .string("subAgentActivity"),
+            "agentThreadId": .string("child"), "kind": .string("interacted")
+        ])])
+        try await waitForEvent { StatusEngine.shared.status(forTab: session.tabID) == .waitingOnSubagents }
+    }
+
+    @Test(.hangGuard) func outputDuringAStatusReadKeepsTheReadsAnswer() async throws {
+        let h = Harness()
+        let scheduler = ManualTimeoutScheduler()
+        let session = try await sessionWithAWorkingChild(h, scheduler: scheduler)
+        defer { close(session) }
+        h.notification("turn/completed", threadID: "child", fields: ["turn": .object(["status": .string("completed")])])
+
+        h.delayedReads = true
+        h.notification("item/completed", threadID: "root", fields: ["item": .object([
+            "id": .string("follow-up"), "type": .string("subAgentActivity"),
+            "agentThreadId": .string("child"), "kind": .string("interacted")
+        ])])
+        try await waitForEvent { !h.pendingReads.isEmpty }
+        h.notification("item/agentMessage/delta", threadID: "child", fields: [
+            "itemId": .string("reply"), "turnId": .string("follow-up-turn"), "delta": .string("Working")
+        ])
+        h.reply(id: try #require(h.pendingReads.first?["id"]), result: h.metadata("child"))
+        try await waitForEvent { StatusEngine.shared.status(forTab: session.tabID) == .waitingOnSubagents }
+    }
+
+    @Test(.hangGuard) func messageToAFinishedChildDoesNotReviveTheChat() async throws {
+        let h = Harness()
+        let scheduler = ManualTimeoutScheduler()
+        let session = try await sessionWithAWorkingChild(h, scheduler: scheduler)
+        defer { close(session) }
+
+        h.statuses["child"] = "idle"
+        h.notification("turn/completed", threadID: "child", fields: ["turn": .object(["status": .string("completed")])])
+        h.delayedReads = true
+        for (method, kind) in [("item/started", "completed"), ("item/completed", "completed"),
+                               ("item/started", "interacted"), ("item/completed", "interacted")] {
+            h.notification(method, threadID: "root", fields: ["item": .object([
+                "id": .string(kind), "type": .string("subAgentActivity"),
+                "agentThreadId": .string("child"), "kind": .string(kind)
+            ])])
+        }
+        #expect(StatusEngine.shared.status(forTab: session.tabID) == .awaitingReply)
+        try await waitForEvent { h.pendingReads.count == 2 }
+        for read in h.pendingReads { h.reply(id: try #require(read["id"]), result: h.metadata("child")) }
+        for _ in 0..<20 { await Task.yield() }
+        #expect(StatusEngine.shared.status(forTab: session.tabID) == .awaitingReply)
     }
 }

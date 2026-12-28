@@ -12,6 +12,14 @@ final class CodexAppServerClient {
         case notRunning
         case exited(status: Int32, message: String?)
         case server(code: Int, message: String)
+
+        /// The server no longer has the thread in memory, so nothing in it
+        /// is running.
+        var isThreadNotLoaded: Bool {
+            guard case .server(_, let message) = self else { return false }
+            return message.localizedCaseInsensitiveContains("thread") &&
+                (message.localizedCaseInsensitiveContains("not found") || message.localizedCaseInsensitiveContains("not loaded"))
+        }
     }
 
     private enum ModelCatalogFailure: Error { case malformedPage, repeatedCursor }

@@ -329,9 +329,7 @@ final class CodexTerminalMonitor {
                 do {
                     let response = try await client.send("thread/read", .object(["threadId": .string(id), "includeTurns": .bool(false)]))
                     if let thread = response["thread"] { threads.append(thread) }
-                } catch CodexAppServerClient.Failure.server(_, let message)
-                    where message.localizedCaseInsensitiveContains("thread") &&
-                        (message.localizedCaseInsensitiveContains("not found") || message.localizedCaseInsensitiveContains("not loaded")) {
+                } catch let failure as CodexAppServerClient.Failure where failure.isThreadNotLoaded {
                     // The TUI can unload a thread between listing and reading
                     // it. Other RPC/transport failures still fail the observer.
                     continue

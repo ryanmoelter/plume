@@ -421,6 +421,10 @@ final class CodexSession: AgentSession, SideQuestionSession {
     private var childHydrations: [String: Task<Void, Never>] = [:]
     private var attemptedChildHydrations: Set<String> = []
     private var failedChildHydrations: Set<String> = []
+    static let childStatusCheckInterval: Duration = .seconds(15)
+    @ObservationIgnored var childStatusScheduler: any TimeoutScheduler = DispatchTimeoutScheduler()
+    @ObservationIgnored private var pendingChildStatusCheck: (@Sendable () -> Void)?
+    @ObservationIgnored private var childStatusCheck: Task<Void, Never>?
 
     let itemStore: CodexItemStore
 
@@ -761,7 +765,65 @@ final class CodexSession: AgentSession, SideQuestionSession {
         for threadID in discovered {
             acceptChild(threadID)
             hydrateChild(threadID: threadID)
+            if !historical, item["kind"]?.stringValue == "interacted" {
+                Task { [weak self] in
+                    await self?.reconcileChild(threadID: threadID)
+                    self?.watchWorkingChildren()
+                }
+            }
         }
+        watchWorkingChildren()
+    }
+
+    private func reconcileChild(threadID: String) async {
+        guard !hasExited else { return }
+        let store = CodexSubagentStore.shared
+        let revision = store.lifecycleRevision(tabID: tabID, threadID: threadID)
+        let status: JSONValue?
+        do {
+            let result = try await client.send("thread/read", .object([
+                "threadId": .string(threadID), "includeTurns": .bool(false)
+            ]))
+            status = result["thread"]?["status"]
+        } catch let failure as CodexAppServerClient.Failure where failure.isThreadNotLoaded {
+            status = .string("notLoaded")
+        } catch {
+            return
+        }
+        guard !hasExited else { return }
+        store.reconcileActivity(tabID: tabID, threadID: threadID, threadStatus: status, since: revision)
+    }
+
+    /// Children report their own turns, but one lost event would leave the
+    /// tab waiting forever. While any child counts as working, this asks the
+    /// server for each one's status.
+    private func watchWorkingChildren() {
+        guard pendingChildStatusCheck == nil, childStatusCheck == nil, !hasExited,
+              !CodexSubagentStore.shared.workingThreadIDs(tabID: tabID).isEmpty else { return }
+        pendingChildStatusCheck = childStatusScheduler.schedule(after: Self.childStatusCheckInterval) { [weak self] in
+            Task { @MainActor [weak self] in self?.checkWorkingChildren() }
+        }
+    }
+
+    private func checkWorkingChildren() {
+        guard pendingChildStatusCheck != nil else { return }
+        pendingChildStatusCheck = nil
+        childStatusCheck = Task { [weak self] in
+            guard let self else { return }
+            for threadID in CodexSubagentStore.shared.workingThreadIDs(tabID: tabID) {
+                await reconcileChild(threadID: threadID)
+            }
+            guard !Task.isCancelled else { return }
+            childStatusCheck = nil
+            watchWorkingChildren()
+        }
+    }
+
+    private func stopWatchingChildren() {
+        pendingChildStatusCheck?()
+        pendingChildStatusCheck = nil
+        childStatusCheck?.cancel()
+        childStatusCheck = nil
     }
 
     private func hydrateChild(threadID: String, retry: Bool = false) {
@@ -781,6 +843,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
                 ]))
                 try Task.checkCancellation()
                 CodexSubagentStore.shared.receiveThreadMetadata(tabID: tabID, threadID: threadID, thread: metadata["thread"] ?? .null, since: lifecycleRevision)
+                watchWorkingChildren()
                 var cursor: String?
                 var entries: [JSONValue] = []
                 repeat {
@@ -1290,6 +1353,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         permissionKinds.removeAll()
         childFileChanges.removeAll()
         clearForeignRouting()
+        stopWatchingChildren()
         for task in childHydrations.values { task.cancel() }
         childHydrations.removeAll()
         attemptedChildHydrations.removeAll()
@@ -1610,6 +1674,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
     }
 
     private func routeChild(notification method: String, params: JSONValue, threadID: String) {
+        defer { watchWorkingChildren() }
         switch method {
         case "thread/status/changed":
             hydrateChild(threadID: threadID, retry: params["status"]?["type"]?.stringValue == "active")
@@ -2448,6 +2513,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         titleTask?.cancel()
         titleTask = nil
         clearForeignRouting()
+        stopWatchingChildren()
         if !client.usesSharedServer { remoteControl.stop() }
         backgroundTasks.stop()
         detachedProcesses?.stop()

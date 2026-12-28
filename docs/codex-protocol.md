@@ -296,6 +296,21 @@ CLI runs can also expose `collabAgentToolCall`; its `receiverThreadIds`,
 A reference can target the root thread, such as when a child messages its
 parent. The item stays in the source thread's transcript, and discovery
 excludes the root thread ID.
+
+A child's own turn and status events say whether it is working. An
+`interacted` activity doesn't: `send_message` queues text for the child without
+starting a turn, so on a finished child it is the last event Codex sends.
+`followup_task` reports the same `interacted`, and the child's `turn/started`
+follows it. Measured with codex-cli 0.180.0.
+
+While any child counts as working, `CodexSession` also reads each one's
+`thread/read` status every 15 seconds. A lost completion therefore clears
+from the server's answer: `idle`, or a "thread not loaded" error once the server
+has unloaded the child. A live `interacted` prompts one such read too, which
+finds a follow-up whose `turn/started` was lost, if its turn has begun by then.
+A turn or status event that arrives during a read wins over it. Child output
+alone doesn't.
+
 Recovery scans the parent's paginated item history for both forms, reads child
 metadata with `thread/read` and `includeTurns: false`, then loads the child via
 paginated `thread/items/list`. It must never use `thread/resume`, which would

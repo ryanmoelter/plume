@@ -92,6 +92,37 @@ struct CodexSubagentStoreTests {
         #expect(child.status == .done)
     }
 
+    /// `send_message` queues text without starting a turn, so its
+    /// `interacted` item can be the last thing Codex says about a child.
+    @Test func messageToAFinishedChildLeavesItFinished() throws {
+        let engine = StatusEngine()
+        let store = CodexSubagentStore(statusEngine: engine)
+        let tabID = UUID()
+        let taskID = UUID()
+        engine.setStatus(.awaitingReply, taskID: taskID, tabID: tabID)
+        func receive(_ kind: String) {
+            store.receiveParentItem(tabID: tabID, taskID: taskID, parentThreadID: "parent", item: .object([
+                "id": .string(kind), "type": .string("subAgentActivity"),
+                "agentThreadId": .string("child"), "agentPath": .string("reviewer"), "kind": .string(kind)
+            ]))
+        }
+
+        receive("started")
+        store.receiveTurnLifecycle(tabID: tabID, threadID: "child", working: true)
+        receive("interacted")
+        #expect(engine.status(forTab: tabID) == .waitingOnSubagents)
+
+        store.receiveTurnLifecycle(tabID: tabID, threadID: "child", working: false, status: "completed")
+        receive("completed")
+        receive("interacted")
+        #expect(try #require(store.subagents(forTab: tabID).first).status == .done)
+        #expect(engine.status(forTab: tabID) == .awaitingReply)
+        #expect(engine.activeTabs.isEmpty)
+
+        store.receiveTurnLifecycle(tabID: tabID, threadID: "child", working: true)
+        #expect(engine.status(forTab: tabID) == .waitingOnSubagents)
+    }
+
     @Test func legacyCollaborationItemSuppliesPromptModelAndStatus() throws {
         let store = CodexSubagentStore()
         let tabID = UUID()
@@ -176,6 +207,23 @@ struct CodexSubagentStoreTests {
         ]), historical: true)
 
         #expect(try #require(store.subagents(forTab: tabID).first).status == .done)
+    }
+
+    @Test func messageDuringAMetadataReadKeepsTheReadsAnswer() throws {
+        let store = CodexSubagentStore()
+        let tabID = UUID()
+        store.receiveTurnLifecycle(tabID: tabID, threadID: "child", working: true)
+        store.connectionClosed(tabID: tabID)
+        let revision = store.lifecycleRevision(tabID: tabID, threadID: "child")
+        store.receiveParentItem(tabID: tabID, taskID: UUID(), parentThreadID: "parent", item: .object([
+            "type": .string("subAgentActivity"), "id": .string("message"),
+            "agentThreadId": .string("child"), "kind": .string("interacted")
+        ]))
+        store.receiveThreadMetadata(tabID: tabID, threadID: "child", thread: .object([
+            "status": .object(["type": .string("active")])
+        ]), since: revision)
+
+        #expect(try #require(store.subagents(forTab: tabID).first).status == .working)
     }
 
     @Test func cachedChildIsReturnedAgainForReconnectHydration() {

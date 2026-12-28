@@ -18,7 +18,9 @@ final class CodexSubagentStore {
         var status: TaskStatus
         var modifiedAt: Date?
         var hydrationError: String?
-        var revision: Int
+        /// Advances when an event says whether the child is working, never on
+        /// output alone, so an older status read knows it lost.
+        var lifecycleRevision: Int
         var hasLiveLifecycle: Bool
         var linearRevision = 0
         var readHistory: (@Sendable () -> CodexHistoryCache.Snapshot)?
@@ -245,7 +247,7 @@ final class CodexSubagentStore {
         let storeID = ensure(tabID: tabID, threadID: threadID).storeID
         items.mergeHistory(tabID: storeID, entries: entries, since: revision)
         items.historyHydrated(tabID: storeID)
-        update(tabID: tabID, threadID: threadID) { $0.hydrationError = nil }
+        update(tabID: tabID, threadID: threadID, advanceRevision: false) { $0.hydrationError = nil }
         publish(tabID: tabID)
     }
 
@@ -254,7 +256,7 @@ final class CodexSubagentStore {
     }
 
     func lifecycleRevision(tabID: UUID, threadID: String) -> Int {
-        ensure(tabID: tabID, threadID: threadID).revision
+        ensure(tabID: tabID, threadID: threadID).lifecycleRevision
     }
 
     func receiveThreadMetadata(tabID: UUID, threadID: String, thread: JSONValue, since revision: Int? = nil) {
@@ -267,7 +269,7 @@ final class CodexSubagentStore {
                 descriptor.model = descriptor.model ?? thread["model"]?.stringValue
                 child.descriptor = descriptor.isEmpty ? nil : descriptor
             }
-            if revision == nil || child.revision <= revision! {
+            if revision == nil || child.lifecycleRevision <= revision! {
                 child.status = Self.threadStatus(thread["status"], fallback: child.status)
             }
             if revision == nil || child.status == .working { child.hasLiveLifecycle = true }
@@ -275,8 +277,26 @@ final class CodexSubagentStore {
         publish(tabID: tabID)
     }
 
+    func workingThreadIDs(tabID: UUID) -> [String] {
+        orderedChildren(tabID: tabID).filter { $0.1.status == .working }.map(\.0)
+    }
+
+    /// Corrects a child whose turn event never arrived. Any event since
+    /// `revision` is newer than this read and wins. A resting child keeps how
+    /// its turn ended, which a thread's status doesn't say.
+    func reconcileActivity(tabID: UUID, threadID: String, threadStatus: JSONValue?, since revision: Int) {
+        guard let child = children[tabID]?[threadID], child.lifecycleRevision == revision else { return }
+        let status = Self.threadStatus(threadStatus, fallback: child.status)
+        guard (status == .working) != (child.status == .working) else { return }
+        update(tabID: tabID, threadID: threadID) {
+            $0.status = status
+            $0.hasLiveLifecycle = true
+        }
+        publish(tabID: tabID)
+    }
+
     func hydrationFailed(tabID: UUID, threadID: String, error: Error) {
-        update(tabID: tabID, threadID: threadID) { $0.hydrationError = error.localizedDescription }
+        update(tabID: tabID, threadID: threadID, advanceRevision: false) { $0.hydrationError = error.localizedDescription }
         publish(tabID: tabID)
     }
 
@@ -325,21 +345,24 @@ final class CodexSubagentStore {
     }
 
     private func receiveActivity(tabID: UUID, threadID: String, item: JSONValue, historical: Bool) {
-        update(tabID: tabID, threadID: threadID) { child in
+        // A message to a child doesn't start a turn. When a follow-up does,
+        // the child's own `turn/started` reports it.
+        let isLifecycle = item["kind"]?.stringValue != "interacted"
+        update(tabID: tabID, threadID: threadID, advanceRevision: isLifecycle) { child in
             child.path = item["agentPath"]?.stringValue ?? child.path
             if child.descriptor == nil, let path = child.path {
                 child.descriptor = SubagentDescriptor(agentType: path)
             }
             if !historical || !child.hasLiveLifecycle {
                 switch item["kind"]?.stringValue {
-                case "started", "interacted":
+                case "started":
                     if !historical { child.status = .working }
                 case "interrupted": child.status = .interrupted
                 case "completed": child.status = .done
                 default: break
                 }
             }
-            if !historical { child.hasLiveLifecycle = true }
+            if !historical, isLifecycle { child.hasLiveLifecycle = true }
         }
     }
 
@@ -392,7 +415,7 @@ final class CodexSubagentStore {
     @discardableResult private func ensure(tabID: UUID, threadID: String, authoritative: Bool = true) -> Child {
         if authoritative { verifiedChildren[tabID, default: []].insert(threadID) }
         if let child = children[tabID]?[threadID] { return child }
-        let child = Child(storeID: UUID(), path: nil, descriptor: nil, status: .notStarted, modifiedAt: nil, hydrationError: nil, revision: 0, hasLiveLifecycle: false)
+        let child = Child(storeID: UUID(), path: nil, descriptor: nil, status: .notStarted, modifiedAt: nil, hydrationError: nil, lifecycleRevision: 0, hasLiveLifecycle: false)
         children[tabID, default: [:]][threadID] = child
         discoveryOrder[tabID, default: []].append(threadID)
         return child
@@ -401,7 +424,7 @@ final class CodexSubagentStore {
     private func update(tabID: UUID, threadID: String, advanceRevision: Bool = true, authoritative: Bool = true, body: (inout Child) -> Void) {
         var child = ensure(tabID: tabID, threadID: threadID, authoritative: authoritative)
         body(&child)
-        if advanceRevision { child.revision += 1 }
+        if advanceRevision { child.lifecycleRevision += 1 }
         child.modifiedAt = .now
         store(child, tabID: tabID, threadID: threadID)
     }
@@ -416,10 +439,11 @@ final class CodexSubagentStore {
 
     private func touch(tabID: UUID, threadID: String) {
         var needsPublication = false
-        update(tabID: tabID, threadID: threadID) { child in
+        update(tabID: tabID, threadID: threadID, advanceRevision: false) { child in
             needsPublication = child.linearRevision != items.linearRevision(forTab: child.storeID)
             if child.status == .notStarted || !child.hasLiveLifecycle {
                 child.status = .working
+                child.lifecycleRevision += 1
                 needsPublication = true
             }
             child.hasLiveLifecycle = true
