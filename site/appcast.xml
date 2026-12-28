@@ -3,13 +3,13 @@
   <channel>
     <title>Plume</title>
     <item>
-      <title>Plume 0.23.0-beta.2</title>
-      <pubDate>Sun, 27 Dec 2026 00:51:01 +0000</pubDate>
+      <title>Plume 0.23.0-beta.3</title>
+      <pubDate>Mon, 28 Dec 2026 02:58:54 +0000</pubDate>
       <sparkle:channel>beta</sparkle:channel>
-      <sparkle:version>56</sparkle:version>
-      <sparkle:shortVersionString>0.23.0-beta.2</sparkle:shortVersionString>
+      <sparkle:version>57</sparkle:version>
+      <sparkle:shortVersionString>0.23.0-beta.3</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.2</sparkle:minimumSystemVersion>
-      <sparkle:fullReleaseNotesLink>https://github.com/ryanmoelter/plume/releases/tag/v0.23.0-beta.2</sparkle:fullReleaseNotesLink>
+      <sparkle:fullReleaseNotesLink>https://github.com/ryanmoelter/plume/releases/tag/v0.23.0-beta.3</sparkle:fullReleaseNotesLink>
       <description><![CDATA[
 <meta charset="utf-8">
 <style>
@@ -19,6 +19,51 @@ code, pre { font: 12px ui-monospace, Menlo, monospace; }
 a { color: #2a7de1; }
 .sparkle-installed-version, .sparkle-installed-version ~ div { display: none; }
 </style>
+<div data-sparkle-version="57" class="beta">
+<h2>0.23.0-beta.3</h2>
+<ul>
+<li>Improve drag and drop experience<ul>
+<li>Preview where a dragged tab or task will drop</li>
+<li>Hold a task over a closed group to open it</li>
+</ul>
+</li>
+<li>Pick task, group and accent colors from a color wheel</li>
+<li>Animate edits in the composer and Markdown tabs</li>
+<li>Open splits with a smooth slide</li>
+<li>Always show an agent that needs you in the sidebar, even when others are folded</li>
+<li>Keep old chats longer<ul>
+<li>Claude Code deletes chats after 30 days, and Plume can now raise that to 10 years, in Settings &gt; Agents</li>
+<li>Say when a chat has already been deleted, and offer a new one</li>
+</ul>
+</li>
+<li>Labs: Open Linear issue links in Plume<ul>
+<li>Choose Plume or Linear for each project, in Settings &gt; Projects</li>
+</ul>
+</li>
+<li>Better Antigravity support (beta)<ul>
+<li>Find Antigravity chats in search, and resume old ones</li>
+<li>Read a saved chat when Antigravity can't connect</li>
+<li>Show plan progress in the info pane and sidebar</li>
+<li>Link extra folders to a chat</li>
+<li>Keep your Mac awake during background work</li>
+<li>Choose the mode new chats start in, in Settings &gt; Agents</li>
+<li>Ask before a new chat deletes the old one's saved history</li>
+<li>Tell a lost chat from a sign-in problem</li>
+<li>Fix the context meter jumping when a turn uses several tools</li>
+</ul>
+</li>
+<li>Misc fixes<ul>
+<li>Fix failed messages being lost when starting a chat</li>
+<li>Fix Claude agents not running at the effort shown in the composer</li>
+<li>Fix taps and typing in simulator tabs while Apple's Device Hub is open</li>
+<li>Fix undo and redo not updating a draft</li>
+<li>Fix missing bullets after outdenting a list item with items under it</li>
+<li>Fix image sizes on non-Retina displays</li>
+<li>Stop pasting an internal ID when you drop a tab, task or group on the composer</li>
+</ul>
+</li>
+</ul>
+</div>
 <div data-sparkle-version="56" class="beta">
 <h2>0.23.0-beta.2</h2>
 <ul>
@@ -433,33 +478,9 @@ a { color: #2a7de1; }
 </li>
 </ul>
 </div>
-<div data-sparkle-version="47" class="beta">
-<h2>0.21.0-beta.4</h2>
-<ul>
-<li>Labs: Reviews in the sidebar<ul>
-<li>Turn on the Reviews lab in Settings &gt; Labs</li>
-<li>See open GitHub pull requests from your projects that need your attention</li>
-<li>Drag a review into any task to keep it with your work</li>
-</ul>
-</li>
-<li>⌘N now opens Home, ready to start a new task in the project you're on<ul>
-<li>New Terminal Task is on ⌘⌥N, and in the sidebar's + menu</li>
-<li>New Task is now New Agent Task</li>
-<li>You can rebind both shortcuts in Settings &gt; Shortcuts</li>
-</ul>
-</li>
-<li>Home and Reviews stay visible at the top of the sidebar even when scrolling</li>
-<li>Misc fixes<ul>
-<li>Name the MCP tool in a permission prompt, not just "an MCP tool" (thanks Martin!)</li>
-<li>Tag a child's reply when it reached the parent</li>
-<li>Show a child session's title more clearly on Home rows</li>
-</ul>
-</li>
-</ul>
-</div>
 
 ]]></description>
-      <enclosure url="https://github.com/ryanmoelter/plume/releases/download/v0.23.0-beta.2/Plume-0.23.0-beta.2.dmg" sparkle:edSignature="q8VOd9Y1TxaXn7py+qZ/UXnkb1QnQs54IAjNPy8FDWInxdatJedZ0xdbjzJi2WczXn/fYf1a7DRV2cFI2XQfBg==" length="51491809" type="application/octet-stream" />
+      <enclosure url="https://github.com/ryanmoelter/plume/releases/download/v0.23.0-beta.3/Plume-0.23.0-beta.3.dmg" sparkle:edSignature="tn8udCLM+Odb3hJaVvC19AoA++Y6pNUq9R/BYtfMPYBR07AgLjSU/7SlhyIrVFdi6/TYxeNAbCmmWybYMMG6Bg==" length="52497159" type="application/octet-stream" />
     </item>
     <item>
       <title>Plume 0.22.0</title>
