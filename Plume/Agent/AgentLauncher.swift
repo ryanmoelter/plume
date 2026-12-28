@@ -857,13 +857,18 @@ enum AgentLauncher {
         tab: TaskTab,
         resumeSessionID: String?
     ) {
-        let resolvedEffort: AgentEffort? = if tab.isEffortUserChosen {
-            tab.effort
-        } else if resumeSessionID == nil {
-            AppSettings.shared.resolvedDefaultEffort(for: .antigravity)
-        } else {
-            nil
-        }
+        let newConversation = AntigravitySession.ConversationSettings(
+            model: tab.model,
+            modeID: Self.resolvedAntigravityModeID(
+                tabModeRaw: tab.permissionModeRaw,
+                resumeSessionID: nil,
+                isChildSession: tab.isChildSession,
+                appDefault: AppSettings.shared.defaultAntigravityModePreset
+            ),
+            effort: tab.isEffortUserChosen
+                ? tab.effort : AppSettings.shared.resolvedDefaultEffort(for: .antigravity)
+        )
+        let resolvedEffort = resumeSessionID == nil || tab.isEffortUserChosen ? newConversation.effort : nil
 
         let workingDirectory = TabDirectoryStore.shared.directory(for: tab)
             ?? TabDirectoryStore.shared.startingDirectory(for: tab, in: task)
@@ -904,6 +909,7 @@ enum AgentLauncher {
             ),
             cliTabID: tab.cliTabID,
             keepsConversation: resumeSessionID != nil && resumeSessionID != tab.unusedAgentSessionID,
+            replacementSettings: resumeSessionID == nil ? nil : newConversation,
             onSessionID: { [weak tab, weak session] id in
                 guard let tab, tab.isSessionOpen else { return }
                 recordSessionID(id, on: tab)
@@ -915,6 +921,10 @@ enum AgentLauncher {
                 // A crash before the next autosave would leave a used
                 // conversation open to replacement.
                 try? tab.modelContext?.save()
+            },
+            onMessagesNotSaved: { [weak tab] written in
+                guard let tab, tab.isSessionOpen else { return }
+                TaskStore.returnToComposer(written, of: tab)
             }
         )
     }

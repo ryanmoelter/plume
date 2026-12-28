@@ -226,11 +226,16 @@ struct WorkspacePickerView: View, ThemedView {
                 }
                 .buttonStyle(.plain)
                 .padding(.top, dimensions.inlineClauseSpacing)
-                .help("Continue a past Claude conversation in this folder")
+                .help(resumeHelp)
+                .plumeID(AccessibilityID.workspaceResumeConversation, value: resumeHelp, invoke: resumeAction)
             }
         }
         .font(proseTypography.headline.font)
         .multilineTextAlignment(.leading)
+    }
+
+    private var resumeHelp: String {
+        "Continue a past \(tab.provider.displayName) conversation in this folder"
     }
 
     @ViewBuilder

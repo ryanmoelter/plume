@@ -242,7 +242,7 @@ nonisolated struct FakeACPServer: Sendable {
         }
 
         if knobs.failingMethods.contains(method) {
-            return [encodeError(id: id, code: -32000, message: "Simulated ACP failure for \(method)")]
+            return [encodeError(id: id, code: knobs.failureCode, message: "Simulated ACP failure for \(method)")]
         }
 
         switch method {
@@ -276,7 +276,7 @@ nonisolated struct FakeACPServer: Sendable {
             )]
         }
         if knobs.failingMethods.contains("initialize") {
-            return [encodeError(id: id, code: -32000, message: "Simulated ACP failure for initialize")]
+            return [encodeError(id: id, code: knobs.failureCode, message: "Simulated ACP failure for initialize")]
         }
 
         isInitialized = true
@@ -321,7 +321,7 @@ nonisolated struct FakeACPServer: Sendable {
             additionalDirectories: additionalDirectories,
             currentModel: "gemini-4-neon",
             currentMode: "default",
-            currentThoughtLevel: "medium",
+            currentThoughtLevel: knobs.newSessionThoughtLevel,
             turnCount: 0,
             contextUsedTokens: 0,
             totalCostUSD: 0,
@@ -537,7 +537,7 @@ nonisolated struct FakeACPServer: Sendable {
         }
 
         if knobs.scenario == .error && knobs.failingMethods.isEmpty {
-            return [encodeError(id: id, code: -32000, message: "Simulated ACP prompt failure")]
+            return [encodeError(id: id, code: knobs.failureCode, message: "Simulated ACP prompt failure")]
         }
 
         let userText = Self.extractPromptText(from: params["prompt"])
@@ -1444,7 +1444,7 @@ nonisolated struct FakeACPServer: Sendable {
     }
 
     private mutating func nextSessionID() -> String {
-        sessionCounter += 1
+        repeat { sessionCounter += 1 } while sessions["sess_fake_\(sessionCounter)"] != nil
         return "sess_fake_\(sessionCounter)"
     }
 

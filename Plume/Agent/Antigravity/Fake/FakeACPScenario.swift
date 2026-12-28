@@ -43,14 +43,19 @@ nonisolated struct FakeACPKnobs: Equatable, Hashable, Sendable {
     static let delayKey = "PLUME_ACP_FAKE_DELAY_MS"
     static let connectDelayKey = "PLUME_ACP_FAKE_CONNECT_DELAY_MS"
     static let failKey = "PLUME_ACP_FAKE_FAIL"
+    static let failCodeKey = "PLUME_ACP_FAKE_FAIL_CODE"
 
     var scenario: FakeACPScenario
     var delayMS: Int
     /// How long `initialize` waits for its reply.
     var connectDelayMS = 0
-    /// ACP JSON-RPC method names that should fail with `-32000`
+    /// ACP JSON-RPC method names that should fail with `failureCode`
     /// (e.g. `"initialize"`, `"session/new"`, `"session/prompt"`, `"session/set_config_option"`).
     var failingMethods: Set<String>
+    /// Internal error, unless a test needs one the protocol gives a meaning.
+    var failureCode = -32603
+    /// The thought level a conversation from `session/new` starts at.
+    var newSessionThoughtLevel = "medium"
     /// Set when `PLUME_ACP_FAKE` named an unrecognized scenario so `initialize`
     /// surfaces a clear error listing valid scenario names.
     var unknownScenarioName: String?
@@ -98,6 +103,7 @@ nonisolated struct FakeACPKnobs: Equatable, Hashable, Sendable {
             unknownScenarioName: unknownName
         )
         knobs.connectDelayMS = max(0, environment[connectDelayKey].flatMap(Int.init) ?? 0)
+        if let code = environment[failCodeKey].flatMap(Int.init) { knobs.failureCode = code }
         return knobs
     }
 }

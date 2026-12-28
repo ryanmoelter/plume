@@ -35,6 +35,7 @@ struct ChatTabView: View, ThemedView {
     @State private var planFile = MarkdownFileStore()
     @State private var planFeedbackFocused = false
     @State private var resumeSheetShown = false
+    @State private var isConfirmingNewChat = false
     /// The subagent whose transcript is open over the chat, by id — held as an
     /// id rather than the value so the overlay follows the subagent's live
     /// re-reads instead of freezing at the moment it was opened.
@@ -676,6 +677,7 @@ struct ChatTabView: View, ThemedView {
             // The tracking rides on `content` rather than on the chain below,
             // which is already at the type-checker's limit.
             content(linearLinks: linearLinks)
+                .modifier(StartNewChatConfirmation(tab: tab, isPresented: $isConfirmingNewChat))
                 .onChange(of: Set(linearLinks.filter { $0.role == .mentioned }.map(\.identifier)), initial: true) { _, mentioned in
                     LinearMentionTracker.shared.observe(mentioned: mentioned, tabID: tab.id)
                 }
@@ -889,7 +891,8 @@ struct ChatTabView: View, ThemedView {
         let failure = headlessSession?.startFailure
         let missing = failure?.remedy == .startNewChat
         let shown = failure?.bannerText(for: error) ?? error
-        return HStack(alignment: .top) {
+        let isTrustQuestion = if case .trustDirectory = failure?.remedy { true } else { false }
+        return ChatErrorBannerLayout(stacksWhenNarrow: !isTrustQuestion) {
             Label {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(shown)
@@ -903,6 +906,7 @@ struct ChatTabView: View, ThemedView {
             } icon: {
                 Image(systemName: "exclamationmark.triangle")
             }
+        } actions: {
             if missing {
                 Button("Start New Chat", action: startNewChat)
                     .plumeID(AccessibilityID.chatStartNewChatButton, invoke: startNewChat)
@@ -2018,22 +2022,28 @@ struct ChatTabView: View, ThemedView {
                         onRetry: relaunchAfterTrust
                     )
                 } else {
-                    Button("Try Again", action: retryAfterStartFailure)
-                        .buttonStyle(.borderedProminent)
-                        .plumeID(AccessibilityID.chatStartFailureRetry, invoke: retryAfterStartFailure)
-                    if failure.offersNewChat {
-                        Button("Start New Chat", action: startNewChat)
-                            .plumeID(AccessibilityID.chatStartNewChatButton, invoke: startNewChat)
-                    }
-                    Button("Open Terminal Tab") {
-                        TaskStore.addTab(to: task, kind: .terminal, pane: tab.paneIndex, in: modelContext)
-                    }
-                    .plumeID(AccessibilityID.chatTrustOpenTerminal)
+                    FailedStartButtonLayout { startFailureRetryButtons(failure) }
                 }
             }
             Spacer()
         }
+        .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private func startFailureRetryButtons(_ failure: ChatStartFailure) -> some View {
+        Button("Try Again", action: retryAfterStartFailure)
+            .buttonStyle(.borderedProminent)
+            .plumeID(AccessibilityID.chatStartFailureRetry, invoke: retryAfterStartFailure)
+        if failure.offersNewChat {
+            Button("Start New Chat", action: startNewChat)
+                .plumeID(AccessibilityID.chatStartNewChatButton, invoke: startNewChat)
+        }
+        Button("Open Terminal Tab") {
+            TaskStore.addTab(to: task, kind: .terminal, pane: tab.paneIndex, in: modelContext)
+        }
+        .plumeID(AccessibilityID.chatTrustOpenTerminal)
     }
 
     @ViewBuilder
@@ -2054,7 +2064,11 @@ struct ChatTabView: View, ThemedView {
     }
 
     private func startNewChat() {
-        TaskStore.startNewChat(tab)
+        if TaskStore.newChatDeletesHistory(of: tab) {
+            isConfirmingNewChat = true
+        } else {
+            TaskStore.startNewChat(tab)
+        }
     }
 
     /// Relaunches the way Reconnect does, which sends what the refused launch
@@ -2086,7 +2100,10 @@ struct ChatTabView: View, ThemedView {
 
     private var heldNotice: String? {
         guard let headlessSession, headlessSession.hasExited else { return nil }
-        return ChatStartFailure.heldNotice(for: AgentLauncher.queue(of: headlessSession))
+        return ChatStartFailure.heldNotice(
+            for: AgentLauncher.queue(of: headlessSession),
+            offersNewChat: headlessSession.startFailure?.offersNewChat == true
+        )
     }
 
     @ViewBuilder

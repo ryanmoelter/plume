@@ -981,6 +981,7 @@ enum TaskStore {
             .onRemoteControlIntentChanged = nil
         guard AgentSessionManager.shared.existingSession(for: tab.id) == nil else {
             tab.agentSessionID = nil
+            if tab.provider == .antigravity { AntigravityItemStore.shared.stopSaving(tabID: tab.id) }
             return
         }
         tab.agentSessionID = nil
@@ -994,13 +995,14 @@ enum TaskStore {
         TitleStore.shared.beginNewConversation(forTab: tab.id)
     }
 
-    /// What the user wrote into `tab` that Claude never answered, in the
+    /// What the user wrote into `tab` that the agent never answered, in the
     /// order written, the composer's own draft last.
     static func unsentContent(
         of tab: TaskTab, drafts: DraftStore = .shared
     ) -> (text: String, images: [ChatImage], isCommand: Bool) {
         let session = AgentSessionManager.shared.existingSession(for: tab.id)
-        let written = ((session as? HeadlessSession)?.unansweredMessages ?? [])
+        let written = ((session as? HeadlessSession)?.unansweredMessages
+            ?? AntigravityItemStore.shared.unansweredMessages(forTab: tab.id))
             + ((session as? HeadlessSession)?.queuedUserMessages
                 ?? AgentLauncher.queue(of: session).compactMap(\.parts.userBlocks))
         let first = PendingFirstMessageStore.shared.message(forTab: tab.id)?.text ?? ""
@@ -1043,8 +1045,15 @@ enum TaskStore {
         return String(match.1)
     }
 
-    /// Starts over a chat whose transcript is gone. The dead session is closed
-    /// first, and what never reached Claude goes back into the composer.
+    /// Whether `startNewChat` would delete the only copy Plume has of an
+    /// Antigravity chat's history.
+    static func newChatDeletesHistory(of tab: TaskTab) -> Bool {
+        tab.provider == .antigravity
+            && AntigravityItemStore.shared.holdsHistoryBeyondUnansweredMessages(forTab: tab.id)
+    }
+
+    /// Starts over a chat that can't be reopened. The dead session is closed
+    /// first, and what the agent never answered goes back into the composer.
     static func startNewChat(
         _ tab: TaskTab, drafts: DraftStore = .shared,
         startingOver: (TaskTab) -> Void = { ChildSessionCoordinator.shared.chatStartingOver($0) }

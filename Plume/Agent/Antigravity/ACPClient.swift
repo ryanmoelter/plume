@@ -13,6 +13,11 @@ final class ACPClient {
         case exited(status: Int32, message: String?)
         case server(code: Int, message: String, data: JSONValue? = nil)
 
+        var serverCode: Int? {
+            guard case .server(let code, _, _) = self else { return nil }
+            return code
+        }
+
         var errorDescription: String? {
             switch self {
             case .notRunning:

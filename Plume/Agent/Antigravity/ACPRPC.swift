@@ -55,6 +55,13 @@ nonisolated enum ACPRPC {
         }
     }
 
+    /// The error codes the ACP v1 specification gives a meaning of its own.
+    enum ErrorCode {
+        static let authenticationRequired = -32000
+        /// What `session/load` answers for a conversation that doesn't exist.
+        static let resourceNotFound = -32002
+    }
+
     struct ErrorBody: Decodable, Equatable, Sendable {
         let code: Int
         let message: String
