@@ -84,8 +84,15 @@ final class KeepAwakeCoordinator {
         self.settings = settings
         self.assertion = assertion ?? IOKitSleepAssertion()
         self.powerSnapshotReader = powerSnapshot
-        self.lidOverride = lidOverride ?? DaemonLidSleepOverride()
+        self.lidOverride = lidOverride ?? Self.makeLidOverride()
         self.thermal = thermal ?? ThermalStateMonitor()
+    }
+
+    private static func makeLidOverride() -> any LidSleepOverride {
+        #if DEBUG
+        if let fake = FakeSleepHelper.overrideFromEnvironment() { return fake }
+        #endif
+        return DaemonLidSleepOverride()
     }
 
     // MARK: - Lifecycle

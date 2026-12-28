@@ -209,6 +209,8 @@ The tests cover the coordinator, the app's side of the helper connection and the
 8. Uninstall while another copy of Plume holds the override: the helper row names the other copy and offers only Uninstall. Quit the other copy, and within a few seconds the row reads "Installed" again. Then uninstall.
 9. Two copies of Plume, on battery, with the lid toggle on and an agent working in each: close the lid, and let the copy that holds the override finish first. The other copy's transcript keeps growing, and its log shows an engage within 10 seconds. Once it finishes too, the Mac sleeps.
 
+`PLUME_FAKE_SLEEP_HELPER=<scenario>` runs a debug build against a fake helper, launchd and sleep setting, to see each state of the helper row without touching the real ones. `FakeSleepHelper` lists the scenarios.
+
 ## The store survives releases
 
 Plume's SwiftData store lives at `~/Library/Application Support/Plume/Plume.store`, beside the `hooks` and `events` directories. It is deliberately *not* at SwiftData's default path, so it belongs to Plume alone.
