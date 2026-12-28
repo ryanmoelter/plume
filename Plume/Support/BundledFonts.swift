@@ -48,16 +48,22 @@ enum BundledFonts {
     /// `availableFontFamilies` enumerates every family on the system, which
     /// measured 40x the cost of a font lookup and made scrolling stutter when
     /// it ran per markdown block.
-    static let isProseAvailable: Bool = {
-        registerIfNeeded()
-        return NSFontManager.shared.availableFontFamilies.contains(prose)
-    }()
+    static let isProseAvailable = isFamilyAvailable(prose)
 
     /// Same reasoning as `isProseAvailable`, for the bundled code face.
-    static let isCodeAvailable: Bool = {
+    static let isCodeAvailable = isFamilyAvailable(code)
+
+    #if DEBUG
+    private(set) static var familyEnumerations = 0
+    #endif
+
+    private static func isFamilyAvailable(_ family: String) -> Bool {
         registerIfNeeded()
-        return NSFontManager.shared.availableFontFamilies.contains(code)
-    }()
+        #if DEBUG
+        familyEnumerations += 1
+        #endif
+        return NSFontManager.shared.availableFontFamilies.contains(family)
+    }
 }
 
 import SwiftUI
