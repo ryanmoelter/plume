@@ -18,8 +18,11 @@ struct ReviewDraftTests {
         let before = host.sizeThatFits(in: bounds).height
 
         model.updateComment(id, body: Array(repeating: "A long saved body.", count: 20).joined(separator: "\n"))
-        try await Task.sleep(for: .milliseconds(50))
-        let after = host.sizeThatFits(in: bounds).height
+        var after = before
+        for _ in 0..<500 where after <= before {
+            try await Task.sleep(for: .milliseconds(5))
+            after = host.sizeThatFits(in: bounds).height
+        }
         #expect(after > before, "\(before) → \(after)")
     }
 
@@ -30,14 +33,14 @@ struct ReviewDraftTests {
         let model = ReviewModel(source: .workingTree("/tmp"), key: key, draftStore: store)
         let unsaved = try #require(model.addComment(path: "a.txt", lines: [line]))
         model.setEditingText("typed, not saved", for: unsaved)
-        try await Task.sleep(for: .milliseconds(100))
+        // Landing the drafts schedules the last save, which the flush waits for.
+        await model.drafts.loaded()
         await store.flush()
         #expect(await store.load(key: key).isEmpty)
 
         let saved = try #require(model.addComment(path: "a.txt", lines: [line]))
         model.setEditingText("saved", for: saved)
         model.saveEditing(saved)
-        try await Task.sleep(for: .milliseconds(100))
         await store.flush()
         #expect(await store.load(key: key).map(\.body) == ["saved"])
     }

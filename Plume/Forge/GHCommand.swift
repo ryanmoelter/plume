@@ -5,6 +5,8 @@ import Synchronization
 /// blocks the calling thread, so callers reach it from an actor or a
 /// `BlockingWork` thread; the async form kills `gh` when its task is cancelled.
 nonisolated enum GHCommand {
+    private static let deadlines = DispatchTimeoutScheduler(queue: BlockingWork.timers)
+
     static func run(arguments: [String], in directory: String, timeout: Duration) throws -> Data {
         try run(command: ["gh"] + arguments, in: directory, timeout: timeout, cancellation: nil)
     }
@@ -15,11 +17,20 @@ nonisolated enum GHCommand {
 
     /// `command` is the whole argument vector, so tests can run something
     /// other than `gh`.
-    static func run(command: [String], in directory: String, timeout: Duration, acceptingExitCodes: Set<Int32> = [0]) async throws -> Data {
+    static func run(
+        command: [String],
+        in directory: String,
+        timeout: Duration,
+        acceptingExitCodes: Set<Int32> = [0],
+        scheduler: any TimeoutScheduler = deadlines
+    ) async throws -> Data {
         let cancellation = Cancellation()
         return try await withTaskCancellationHandler {
             try await BlockingWork.run {
-                try run(command: command, in: directory, timeout: timeout, cancellation: cancellation, acceptingExitCodes: acceptingExitCodes)
+                try run(
+                    command: command, in: directory, timeout: timeout, cancellation: cancellation,
+                    acceptingExitCodes: acceptingExitCodes, scheduler: scheduler
+                )
             }
         } onCancel: {
             cancellation.cancel()
@@ -65,7 +76,8 @@ nonisolated enum GHCommand {
         in directory: String,
         timeout: Duration,
         cancellation: Cancellation?,
-        acceptingExitCodes: Set<Int32> = [0]
+        acceptingExitCodes: Set<Int32> = [0],
+        scheduler: any TimeoutScheduler = deadlines
     ) throws -> Data {
         let executable = arguments.first ?? "command"
         let command = arguments.map(shellQuoted).joined(separator: " ")
@@ -99,12 +111,11 @@ nonisolated enum GHCommand {
         defer { cancellation?.finished() }
 
         let timedOut = Mutex(false)
-        let deadline = DispatchWorkItem { [processIdentifier = process.processIdentifier] in
+        let cancelDeadline = scheduler.schedule(after: timeout) { [processIdentifier = process.processIdentifier] in
             timedOut.withLock { $0 = true }
             kill(-processIdentifier, SIGKILL)
         }
-        BlockingWork.timers.asyncAfter(deadline: .now() + timeout.seconds, execute: deadline)
-        defer { deadline.cancel() }
+        defer { cancelDeadline() }
 
         // Read both pipes before waiting: a full pipe deadlocks the child,
         // and a rollup for a busy repo is far bigger than a pipe buffer.
@@ -125,11 +136,5 @@ nonisolated enum GHCommand {
             )
         }
         return outputData
-    }
-}
-
-nonisolated private extension Duration {
-    var seconds: Double {
-        Double(components.seconds) + Double(components.attoseconds) / 1e18
     }
 }

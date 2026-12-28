@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Plume
 
-/// The `pr-detail-*.json` fixtures are real `gh api graphql` responses to
+/// The `pr-detail-*.json` fixtures are anonymized `gh api graphql` responses to
 /// `GitHubPullRequestDetailQuery.detailQuery`, saved by
 /// `GitHubPullRequestLiveTests`:
 /// - `plume-3`: merged, one review by the author with five outdated threads.
@@ -12,9 +12,9 @@ import Testing
 ///   single-line, one over lines 5–7), a reply, labels added and removed, an
 ///   assignee added and removed.
 enum PullRequestDetailFixtures {
-    static let plume3 = PullRequestReference(owner: "ryanmoelter", repo: "plume", number: 3)
-    static let plume13 = PullRequestReference(owner: "ryanmoelter", repo: "plume", number: 13)
-    static let sandbox = PullRequestReference(owner: "ryanmoelter", repo: "stack-script-test", number: 11)
+    static let plume3 = PullRequestReference(owner: "sampleowner", repo: "plume", number: 3)
+    static let plume13 = PullRequestReference(owner: "sampleowner", repo: "plume", number: 13)
+    static let sandbox = PullRequestReference(owner: "sampleowner", repo: "stack-script-test", number: 11)
 
     static func data(_ name: String) throws -> Data {
         let url = URL(fileURLWithPath: #filePath)
@@ -48,13 +48,13 @@ struct GitHubPullRequestDetailDecodingTests {
         #expect(detail.id == "PR_kwDOUTJT9s8AAAABGKZ0aA")
         #expect(detail.title == "Prepare docs for outside contributors")
         #expect(detail.state == .merged)
-        #expect(detail.author?.login == "ryanmoelter")
-        #expect(detail.author?.name == "Ryan Moelter")
-        #expect(detail.assignees.map(\.login) == ["ryanmoelter"])
+        #expect(detail.author?.login == "sampleowner")
+        #expect(detail.author?.name == "Sample Owner")
+        #expect(detail.assignees.map(\.login) == ["sampleowner"])
         #expect(detail.checks.isEmpty)
         #expect(detail.mergeability == .unknown)
         #expect(detail.allowedMergeMethods == [.merge, .squash, .rebase])
-        #expect(detail.viewer.login == "ryanmoelter")
+        #expect(detail.viewer.login == "sampleowner")
         #expect(!detail.viewer.canMerge)
 
         #expect(detail.threads.map(\.originalLine) == [71, 112, 128, 3, 130])
@@ -96,7 +96,7 @@ struct GitHubPullRequestDetailDecodingTests {
         let first = try #require(groups.first?.first)
         #expect(first.abbreviatedOid == "8604482")
         #expect(first.messageHeadline == "Run PlumeTests on macOS in CI")
-        #expect(first.author?.login == "claude")
+        #expect(first.author?.login == "samplebot")
         #expect(first.checkRollup == nil)
 
         let comments = detail.timeline.prefix(6).compactMap { item -> PullRequestDetail.Comment? in
@@ -141,7 +141,7 @@ struct GitHubPullRequestDetailDecodingTests {
             default: nil
             }
         }
-        #expect(labelEvents == ["+bug", "+needs-design", "+area:review", "-needs-design", "assigned ryanmoelter", "unassigned ryanmoelter"])
+        #expect(labelEvents == ["+bug", "+needs-design", "+area:review", "-needs-design", "assigned sampleowner", "unassigned sampleowner"])
     }
 
     @Test func aRequestedTeamCarriesItsIDForLaterWrites() throws {
@@ -289,7 +289,7 @@ struct GitHubGraphQLTests {
         let request = GitHubPullRequestDetailQuery.detailRequest(PullRequestDetailFixtures.sandbox)
         let body = try JSONDecoder().decode(JSONValue.self, from: request.body())
         #expect(body["variables"] == .object([
-            "owner": .string("ryanmoelter"), "name": .string("stack-script-test"), "number": .number(11),
+            "owner": .string("sampleowner"), "name": .string("stack-script-test"), "number": .number(11),
             "timelineBefore": .null, "threadsBefore": .null,
         ]))
         #expect(String(decoding: try request.body(), as: UTF8.self).contains(#""number":11"#))

@@ -26,8 +26,10 @@ final class PullRequestDetailStore: PullRequestReviewing {
     @ObservationIgnored private let run: GitHubGraphQL.Runner
     @ObservationIgnored private let directory: OSAllocatedUnfairLock<String?>
     @ObservationIgnored private let pollInterval: Duration
+    @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private var teamIDs: [String: String] = [:]
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored var didJoinRefresh: (() -> Void)?
     @ObservationIgnored private var writeGeneration = 0
     @ObservationIgnored private var activeCount = 0
     @ObservationIgnored private var pollTask: Task<Void, Never>?
@@ -38,10 +40,12 @@ final class PullRequestDetailStore: PullRequestReviewing {
         reference: PullRequestReference,
         directory: String?,
         pollInterval: Duration = PullRequestDetailStore.pollInterval,
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         run: GitHubGraphQL.Runner? = nil
     ) {
         self.reference = reference
         self.pollInterval = pollInterval
+        self.sleep = sleep
         let box = OSAllocatedUnfairLock(initialState: directory)
         self.directory = box
         self.run = run ?? GitHubGraphQL.ghRunner(directory: { box.withLock { $0 } })
@@ -61,10 +65,10 @@ final class PullRequestDetailStore: PullRequestReviewing {
         activeCount = max(0, activeCount + (active ? 1 : -1))
         if activeCount > 0, pollTask == nil {
             let interval = pollInterval
-            pollTask = Task { [weak self] in
+            pollTask = Task { [weak self, sleep] in
                 while !Task.isCancelled {
                     let isOpen = (self?.detail?.state ?? .open) == .open
-                    try? await Task.sleep(for: isOpen ? interval : interval * Self.settledPollFactor)
+                    try? await sleep(isOpen ? interval : interval * Self.settledPollFactor)
                     guard !Task.isCancelled, let self else { return }
                     await self.refresh()
                 }
@@ -79,6 +83,7 @@ final class PullRequestDetailStore: PullRequestReviewing {
 
     func refresh() async {
         if let refreshTask {
+            didJoinRefresh?()
             await refreshTask.value
             return
         }

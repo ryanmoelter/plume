@@ -17,12 +17,14 @@ struct GitStateStoreForgetTests {
         store.watch("/repo/task") // a second reference, e.g. the warm pass and a row both
 
         store.forget(directory: "/repo/task")
+        #expect(!store.isWatching("/repo/task"))
 
         // Watching again afterwards should start fresh rather than resume a
         // stale refcount, which would need a matching number of `release`s
         // that no longer exist.
         store.watch("/repo/task")
         store.release("/repo/task")
+        #expect(!store.isWatching("/repo/task"))
     }
 
     @Test func forgetDropsTheLastKnownState() {

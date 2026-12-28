@@ -65,9 +65,13 @@ final class ReviewModel {
     }
 
     @ObservationIgnored private var watcher: DirectoryTreeWatcher?
+    /// Replaced by a test that sends the batches itself.
+    @ObservationIgnored var makeWatcher: (
+        [String], @escaping @MainActor (DirectoryTreeWatcher.Batch) -> Void
+    ) -> DirectoryTreeWatcher = { DirectoryTreeWatcher(paths: $0, onChange: $1) }
     @ObservationIgnored private var scope: RepositoryWatchScope?
     @ObservationIgnored private var viewers = 0
-    @ObservationIgnored private var isListing = false
+    @ObservationIgnored private(set) var isListing = false
     @ObservationIgnored private var needsRelist = false
     @ObservationIgnored private var repositoryRoot: String?
     @ObservationIgnored private var baseRefIsStale = true
@@ -527,7 +531,7 @@ final class ReviewModel {
             }.value
             guard viewers > 0, watcher == nil, let scope else { return }
             self.scope = scope
-            let watcher = DirectoryTreeWatcher(paths: scope.watchedPaths) { [weak self] batch in
+            let watcher = makeWatcher(scope.watchedPaths) { [weak self] batch in
                 self?.handle(batch)
             }
             watcher.start()

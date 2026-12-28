@@ -6,35 +6,35 @@ import Testing
 /// Finding a pull request's clone by its remotes, and fetching its head
 /// without a checkout. Off the main actor, since every step blocks on git.
 nonisolated struct PullRequestCheckoutTests {
-    private let reference = PullRequestReference(owner: "RyanMoelter", repo: "Stack-Script-Test", number: 1)
+    private let reference = PullRequestReference(owner: "SampleOwner", repo: "Stack-Script-Test", number: 1)
 
     // MARK: Remotes
 
     @Test(arguments: [
-        "https://github.com/ryanmoelter/stack-script-test.git",
-        "https://github.com/RyanMoelter/Stack-Script-Test",
-        "https://github.com/ryanmoelter/stack-script-test/",
-        "git@github.com:ryanmoelter/stack-script-test.git",
-        "ssh://git@github.com/ryanmoelter/stack-script-test.git",
-        "https://user@github.com/ryanmoelter/stack-script-test.git",
+        "https://github.com/sampleowner/stack-script-test.git",
+        "https://github.com/SampleOwner/Stack-Script-Test",
+        "https://github.com/sampleowner/stack-script-test/",
+        "git@github.com:sampleowner/stack-script-test.git",
+        "ssh://git@github.com/sampleowner/stack-script-test.git",
+        "https://user@github.com/sampleowner/stack-script-test.git",
     ])
     func aGitHubRemoteInAnyFormMatches(_ url: String) {
         #expect(PullRequestCheckout.remote(url, matches: reference))
     }
 
     @Test(arguments: [
-        "https://github.com/ryanmoelter/stack-script-test-fork.git",
-        "https://gitlab.com/ryanmoelter/stack-script-test.git",
+        "https://github.com/sampleowner/stack-script-test-fork.git",
+        "https://gitlab.com/sampleowner/stack-script-test.git",
         "git@github.com:someone/stack-script-test.git",
         "/Users/me/stack-script-test",
-        "https://github.com/ryanmoelter",
+        "https://github.com/sampleowner",
     ])
     func anotherRepositoryDoesNotMatch(_ url: String) {
         #expect(!PullRequestCheckout.remote(url, matches: reference))
     }
 
     @Test func originWinsAmongMatchingRemotes() {
-        let url = "git@github.com:ryanmoelter/stack-script-test.git"
+        let url = "git@github.com:sampleowner/stack-script-test.git"
         #expect(PullRequestCheckout.matchingRemote(in: [("upstream", url), ("origin", url)], for: reference) == "origin")
         #expect(PullRequestCheckout.matchingRemote(in: [("origin", "git@github.com:me/fork.git"), ("upstream", url)], for: reference) == "upstream")
         #expect(PullRequestCheckout.matchingRemote(in: [("origin", "git@github.com:me/fork.git")], for: reference) == nil)
@@ -46,7 +46,7 @@ nonisolated struct PullRequestCheckoutTests {
         try GitRunner.run(["remote", "add", "origin", "https://github.com/someone/else.git"], in: other)
         let clone = try Self.initRepository()
         try GitRunner.run(["remote", "add", "origin", "https://github.com/me/fork.git"], in: clone)
-        try GitRunner.run(["remote", "add", "upstream", "git@github.com:ryanmoelter/stack-script-test.git"], in: clone)
+        try GitRunner.run(["remote", "add", "upstream", "git@github.com:sampleowner/stack-script-test.git"], in: clone)
         defer { for path in [plain, other, clone] { try? FileManager.default.removeItem(atPath: path) } }
 
         let found = PullRequestCheckout.locateClone(for: reference, candidates: [plain, other, clone])
@@ -218,7 +218,7 @@ nonisolated struct PullRequestCheckoutTests {
 /// head.
 @MainActor
 struct PullRequestFilesTests {
-    private let reference = PullRequestReference(owner: "RyanMoelter", repo: "Stack-Script-Test", number: 1)
+    private let reference = PullRequestReference(owner: "SampleOwner", repo: "Stack-Script-Test", number: 1)
 
     // MARK: Threads and drafts
 

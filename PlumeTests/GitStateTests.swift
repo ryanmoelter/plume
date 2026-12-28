@@ -99,6 +99,14 @@ struct GitStateTests {
         #expect(!state.hasUpstream)
     }
 
+    /// Lets a repository commit whatever this machine's git config says.
+    /// Signing would hang the test host waiting on an external agent.
+    private func configureCommits(in repository: String) throws {
+        for (key, value) in [("commit.gpgsign", "false"), ("user.name", "T"), ("user.email", "t@example.com")] {
+            _ = try GitRunner.run(["config", key, value], in: repository)
+        }
+    }
+
     /// The real command against a real repository, which is what catches a
     /// format change in git itself.
     @Test func aRealRepositoryReportsItsState() throws {
@@ -109,8 +117,7 @@ struct GitStateTests {
 
         let path = root.path
         _ = try GitRunner.run(["init", "-q", "-b", "trunk", "."], in: path)
-        // Signing would hang the test host waiting on an external agent.
-        _ = try GitRunner.run(["config", "commit.gpgsign", "false"], in: path)
+        try configureCommits(in: path)
         _ = try GitRunner.run(["commit", "-q", "--allow-empty", "-m", "first"], in: path)
 
         let clean = try #require(GitRunner.state(in: path))
@@ -137,11 +144,11 @@ struct GitStateTests {
         }
 
         _ = try GitRunner.run(["init", "-q", "-b", "trunk", "."], in: origin.path)
-        _ = try GitRunner.run(["config", "commit.gpgsign", "false"], in: origin.path)
+        try configureCommits(in: origin.path)
         _ = try GitRunner.run(["commit", "-q", "--allow-empty", "-m", "first"], in: origin.path)
 
         _ = try GitRunner.run(["clone", "-q", origin.path, clone.path])
-        _ = try GitRunner.run(["config", "commit.gpgsign", "false"], in: clone.path)
+        try configureCommits(in: clone.path)
 
         let level = try #require(GitRunner.state(in: clone.path))
         #expect(level.hasUpstream)
@@ -167,7 +174,7 @@ struct GitStateTests {
         }
 
         _ = try GitRunner.run(["init", "-q", "-b", "trunk", "."], in: origin.path)
-        _ = try GitRunner.run(["config", "commit.gpgsign", "false"], in: origin.path)
+        try configureCommits(in: origin.path)
         _ = try GitRunner.run(["commit", "-q", "--allow-empty", "-m", "first"], in: origin.path)
         _ = try GitRunner.run(["clone", "-q", origin.path, clone.path])
         _ = try GitRunner.run(["update-ref", "-d", "refs/remotes/origin/trunk"], in: clone.path)
@@ -190,7 +197,7 @@ struct GitStateTests {
         }
 
         _ = try GitRunner.run(["init", "-q", "-b", "trunk", "."], in: repository.path)
-        _ = try GitRunner.run(["config", "commit.gpgsign", "false"], in: repository.path)
+        try configureCommits(in: repository.path)
         _ = try GitRunner.run(["commit", "-q", "--allow-empty", "-m", "first"], in: repository.path)
         _ = try GitRunner.run(["worktree", "add", "-q", worktree.path, "-b", "side"], in: repository.path)
 

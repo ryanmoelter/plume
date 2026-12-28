@@ -134,11 +134,12 @@ struct RecentFolderDefaultTests {
         return ModelContext(container)
     }
 
-    private func withRecentFolder(_ path: String?, _ body: () throws -> Void) rethrows {
-        let saved = RecentFolders.load()
-        defer { UserDefaults.standard.set(saved, forKey: "recentRepositories") }
-        UserDefaults.standard.set(path.map { [$0] } ?? [], forKey: "recentRepositories")
-        try body()
+    private func withRecentFolder(_ path: String?, _ body: (UserDefaults) throws -> Void) throws {
+        let suite = "RecentFolderDefaultTests-\(UUID().uuidString)"
+        let defaults = try #require(ScratchDefaults.make(suiteName: suite))
+        defer { ScratchDefaults.remove(suite) }
+        if let path { RecentFolders.remember(path, in: defaults) }
+        try body(defaults)
     }
 
     @Test func optingInSeedsTheWorkspaceFromTheLastFolderUsed() throws {
@@ -147,9 +148,9 @@ struct RecentFolderDefaultTests {
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(atPath: folder) }
 
-        try withRecentFolder(folder) {
+        try withRecentFolder(folder) { defaults in
             let task = TaskStore.createTask(
-                in: try makeContext(), siblings: [], defaultsToRecentFolder: true
+                in: try makeContext(), siblings: [], defaultsToRecentFolder: true, recentFolders: defaults
             )
             #expect(task.orderedTabs[0].workingDirectoryPath == folder)
             #expect(task.orderedTabs[0].workspaceKind == .directory)
@@ -162,17 +163,17 @@ struct RecentFolderDefaultTests {
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(atPath: folder) }
 
-        try withRecentFolder(folder) {
-            let task = TaskStore.createTask(in: try makeContext(), siblings: [])
+        try withRecentFolder(folder) { defaults in
+            let task = TaskStore.createTask(in: try makeContext(), siblings: [], recentFolders: defaults)
             #expect(task.orderedTabs[0].workspaceKind == .unset)
             #expect(task.orderedTabs[0].workingDirectoryPath == nil)
         }
     }
 
     @Test func nothingRememberedLeavesTheTaskUnset() throws {
-        try withRecentFolder(nil) {
+        try withRecentFolder(nil) { defaults in
             let task = TaskStore.createTask(
-                in: try makeContext(), siblings: [], defaultsToRecentFolder: true
+                in: try makeContext(), siblings: [], defaultsToRecentFolder: true, recentFolders: defaults
             )
             #expect(task.orderedTabs[0].workspaceKind == .unset)
         }

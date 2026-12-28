@@ -34,6 +34,7 @@ enum TaskStore {
         group: TaskGroup? = nil,
         siblings: [WorkTask],
         defaultsToRecentFolder: Bool = false,
+        recentFolders: UserDefaults = .standard,
         inheritingFrom: WorkTask? = nil,
         firstTab kind: TabKind = .agent,
         placement: Placement = .top
@@ -46,7 +47,7 @@ enum TaskStore {
            case let inherited = directories.currentWorkspace(of: source),
            let folder = inherited.directory {
             tab.workspace = .directory(folder, repoPath: inherited.repoPath, branchName: inherited.branchName)
-        } else if defaultsToRecentFolder, let folder = RecentFolders.mostRecent() {
+        } else if defaultsToRecentFolder, let folder = RecentFolders.mostRecent(in: recentFolders) {
             tab.workspace = .directory(folder)
             // Filled in once `git` answers: creating a task must not wait on
             // a subprocess, and nothing reads `repoPath` before then.

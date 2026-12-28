@@ -192,39 +192,32 @@ nonisolated enum SidebarFixtureCatalog {
         return cases
     }()
 
-    /// Cases already covered by `cases`, keyed the same way a completeness
-    /// test would check them — every `PullRequestFetchState` case name and
-    /// every `TaskStatus` covered at least once.
-    static var coveredPullRequestFetchStateCases: Set<String> {
-        Set(cases.compactMap { $0.pullRequestState.map(pullRequestFetchStateCaseName) })
+    /// The `PullRequestFetchState` cases a fixture shows.
+    static var coveredPullRequestFetchStates: Set<PullRequestFetchStateCase> {
+        Set(cases.compactMap { $0.pullRequestState.map(PullRequestFetchStateCase.init) })
     }
 
     static var coveredTaskStatuses: Set<TaskStatus> {
         Set(cases.map(\.status))
     }
 
-    /// A stable name per `PullRequestFetchState` case, ignoring associated
-    /// values — this is deliberately not `Hashable`/`CaseIterable` on the enum
-    /// itself, so this is the seam a completeness test hangs off.
-    static func pullRequestFetchStateCaseName(_ state: PullRequestFetchState) -> String {
-        switch state {
-        case .pullRequest: "pullRequest"
-        case .noPR: "noPR"
-        case .localOnly: "localOnly"
-        case .loading: "loading"
-        case .timedOut: "timedOut"
-        case .failed: "failed"
-        case .forgeUnsupported: "forgeUnsupported"
+    /// `PullRequestFetchState` without its associated values, so a test can
+    /// list every case. The exhaustive switch below makes a new state add a
+    /// case here.
+    enum PullRequestFetchStateCase: CaseIterable {
+        case pullRequest, noPR, localOnly, loading, timedOut, failed, forgeUnsupported
+
+        init(_ state: PullRequestFetchState) {
+            self = switch state {
+            case .pullRequest: .pullRequest
+            case .noPR: .noPR
+            case .localOnly: .localOnly
+            case .loading: .loading
+            case .timedOut: .timedOut
+            case .failed: .failed
+            case .forgeUnsupported: .forgeUnsupported
+            }
         }
     }
-
-    /// Every case name `PullRequestFetchState` has today, for the
-    /// completeness test to compare `coveredPullRequestFetchStateCases`
-    /// against. Not `CaseIterable` itself (it carries associated values), so
-    /// this list is the thing that must be kept in sync by hand — a mismatch
-    /// here is exactly what the test is for.
-    static let allPullRequestFetchStateCaseNames: Set<String> = [
-        "pullRequest", "noPR", "localOnly", "loading", "timedOut", "failed", "forgeUnsupported",
-    ]
 }
 #endif

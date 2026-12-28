@@ -56,6 +56,8 @@ final class FakePullRequestReviewing: PullRequestReviewing {
     private(set) var server: FakeGitHubServer?
 
     @ObservationIgnored private let repository: @Sendable () async throws -> FakeGitHubRepository.Built
+    /// Stands in for `Task.sleep`, so a test can hold a call where it waits.
+    @ObservationIgnored var sleep: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var pollTask: Task<Void, Never>?
@@ -120,13 +122,17 @@ final class FakePullRequestReviewing: PullRequestReviewing {
         await task.value
     }
 
+    func cancelRefresh() {
+        refreshTask?.cancel()
+    }
+
     private func performRefresh() async {
         isRefreshing = true
         defer { isRefreshing = false }
         await pause()
         switch scenario.load {
         case .never:
-            while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+            while !Task.isCancelled { await sleep(.seconds(3600)) }
             return
         case .fails(let message):
             state = .failed(message ?? "Could not resolve to a PullRequest with the number of \(reference.number).")
@@ -295,7 +301,7 @@ final class FakePullRequestReviewing: PullRequestReviewing {
     }
 
     private func pause() async {
-        if knobs.delay > .zero { try? await Task.sleep(for: knobs.delay) }
+        if knobs.delay > .zero { await sleep(knobs.delay) }
     }
 
     private static func failure(_ operation: Operation) -> String {
