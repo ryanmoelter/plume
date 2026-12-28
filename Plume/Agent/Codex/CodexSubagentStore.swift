@@ -325,21 +325,24 @@ final class CodexSubagentStore {
     }
 
     private func receiveActivity(tabID: UUID, threadID: String, item: JSONValue, historical: Bool) {
-        update(tabID: tabID, threadID: threadID) { child in
+        // A message to a child doesn't start a turn. When a follow-up does,
+        // the child's own `turn/started` reports it.
+        let isLifecycle = item["kind"]?.stringValue != "interacted"
+        update(tabID: tabID, threadID: threadID, advanceRevision: isLifecycle) { child in
             child.path = item["agentPath"]?.stringValue ?? child.path
             if child.descriptor == nil, let path = child.path {
                 child.descriptor = SubagentDescriptor(agentType: path)
             }
             if !historical || !child.hasLiveLifecycle {
                 switch item["kind"]?.stringValue {
-                case "started", "interacted":
+                case "started":
                     if !historical { child.status = .working }
                 case "interrupted": child.status = .interrupted
                 case "completed": child.status = .done
                 default: break
                 }
             }
-            if !historical { child.hasLiveLifecycle = true }
+            if !historical, isLifecycle { child.hasLiveLifecycle = true }
         }
     }
 
