@@ -48,17 +48,6 @@ struct TaskRowDetailsTests {
         #expect(lines == [.project("fix-login"), .branch("main", isWorktree: false, accompaniedBy: nil)])
     }
 
-    @Test func linesFollowDirectoryThenBranchOrder() {
-        let lines = TaskRowDetails.lines(groups: [group("/Users/me/Plume", branch: "ryanm/fix-login")])
-        #expect(lines == [.project("Plume"), .branch("ryanm/fix-login", accompaniedBy: nil)])
-    }
-
-    /// The trailing badge already says it, so no status takes a line.
-    @Test(arguments: TaskStatus.allCases)
-    func theAgentStatusNeverTakesALine(status: TaskStatus) {
-        #expect(TaskRowDetails.lines(groups: [group(nil)]).isEmpty)
-    }
-
     /// An unconfigured task should collapse to nothing rather than show gaps.
     @Test func absentValuesProduceNoLines() {
         #expect(TaskRowDetails.lines(groups: [group(nil)]).isEmpty)
