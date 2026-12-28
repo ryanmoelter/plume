@@ -7,7 +7,8 @@ import Testing
 /// against what Claude Code actually writes. Each test runs on the anonymized
 /// fixture sample everywhere, and on this machine's `~/.claude` too where it
 /// has transcripts. A Claude Code format change shows up there first, as main
-/// transcripts that suddenly yield nothing.
+/// transcripts that suddenly yield nothing. A transcript that crashes or hangs
+/// the parser takes the whole suite down.
 struct RealTranscriptCorpusTests {
     /// A main transcript is one directly under a project directory; the
     /// `subagents/agent-*.jsonl` files beside it hold sidechain lines, which
@@ -112,16 +113,6 @@ struct RealTranscriptCorpusTests {
             decoded > total * 9 / 10,
             "only \(decoded) of \(total) interactive tool calls decoded"
         )
-    }
-
-    /// No real transcript may crash or hang the parser.
-    @Test(arguments: ClaudeCorpus.withTranscripts)
-    func everyTranscriptParsesWithoutCrashing(in corpus: ClaudeCorpus) throws {
-        let (main, subagent) = transcripts(in: corpus)
-        for url in main + subagent {
-            guard let data = try? Data(contentsOf: url) else { continue }
-            _ = TranscriptParser.parse(data)
-        }
     }
 
     /// The resume picker must not degrade into a list of bare UUIDs. A
