@@ -225,10 +225,15 @@ struct HeadlessLoginShellCommandTests {
         // `printf` stands in for `claude`, so what gets asserted is the real
         // wrap's word splitting rather than a stubbed command string.
         let command = LoginShellCommand.wrap(
-            arguments: ["printf", "%s\\n"] + arguments
+            arguments: ["printf", "%s\\n"] + arguments, shell: "/bin/zsh"
         )
+        // An empty home, so nobody's shell profile can print into the words.
+        let home = FileManager.default.temporaryDirectory.appending(path: "plume-home-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
 
         let process = Process()
+        process.environment = ["HOME": home.path, "ZDOTDIR": home.path, "PATH": "/usr/bin:/bin"]
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["-c", command]
         let pipe = Pipe()

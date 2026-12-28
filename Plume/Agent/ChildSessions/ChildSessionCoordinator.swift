@@ -21,17 +21,23 @@ final class ChildSessionCoordinator {
     private let now: @MainActor () -> Date
     private let scheduleCheck: ScheduleCheck
     private let preflight: ClaudePreflight
+    private let notesDirectory: (UUID) -> URL
+    private let resolveTranscriptPath: (String, String) -> String
 
     init(
         prepareWorktree: @escaping PrepareWorktree = ChildSessionWorkspace.worktree,
         now: @escaping @MainActor () -> Date = Date.init,
         scheduleCheck: @escaping ScheduleCheck = ChildSessionCoordinator.sleepUntil,
-        preflight: ClaudePreflight = .live
+        preflight: ClaudePreflight = .live,
+        notesDirectory: @escaping (UUID) -> URL = AppPaths.sideSessionNotesDirectory,
+        resolveTranscriptPath: @escaping (String, String) -> String = SessionJSONLReader.resolvedTranscriptPath
     ) {
         self.prepareWorktree = prepareWorktree
         self.now = now
         self.scheduleCheck = scheduleCheck
         self.preflight = preflight
+        self.notesDirectory = notesDirectory
+        self.resolveTranscriptPath = resolveTranscriptPath
     }
 
     static func sleepUntil(_ date: Date, _ check: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
@@ -350,7 +356,7 @@ final class ChildSessionCoordinator {
             title: request.title,
             sessionID: Self.sessionID(of: child),
             name: childNames[child.id] ?? WorkspaceProvisioner.slugify(request.title),
-            notesFolder: AppPaths.sideSessionNotesDirectory(parentTabID: parent.id).path,
+            notesFolder: notesDirectory(parent.id).path,
             presentation: request.presentation
         )
         var notes = [started]
@@ -466,9 +472,9 @@ final class ChildSessionCoordinator {
         }
         ChildSessionWorkspace.apply(worktree, to: child, parent: parent)
 
-        let notes = AppPaths.sideSessionNotesDirectory(parentTabID: parent.id)
+        let notes = notesDirectory(parent.id)
         try? FileManager.default.createDirectory(at: notes, withIntermediateDirectories: true)
-        let inheritedNotes = parent.parentTabID.map { AppPaths.sideSessionNotesDirectory(parentTabID: $0).path }
+        let inheritedNotes = parent.parentTabID.map { notesDirectory($0).path }
         var directories = parent.additionalDirectories.filter { $0 != inheritedNotes }
         if request.provider == .claudeCode { directories.append(notes.path) }
         child.additionalDirectories = AdditionalDirectories.list(directories, excluding: nil)
@@ -486,9 +492,7 @@ final class ChildSessionCoordinator {
             : TabDirectoryStore.shared.directory(for: child)
         if request.provider == .claudeCode { child.agentSessionID = newSessionID }
         if request.provider == .claudeCode, let directory = launchDirectory {
-            child.sessionJSONLPath = SessionJSONLReader.resolvedTranscriptPath(
-                workingDirectory: directory, sessionID: newSessionID
-            )
+            child.sessionJSONLPath = resolveTranscriptPath(directory, newSessionID)
         }
 
         let brief = ChildSessionFormats.firstMessage(

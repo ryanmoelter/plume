@@ -121,8 +121,11 @@ nonisolated enum LoginShellCommand {
 
     /// Renders argv as one login-shell command line, quoting each argument so
     /// spaces and JSON punctuation survive the trip through the shell.
-    static func wrap(arguments: [String]) -> String {
-        wrap(arguments.map(shellQuoted).joined(separator: " "))
+    static func wrap(
+        arguments: [String],
+        shell: String? = ProcessInfo.processInfo.environment["SHELL"]
+    ) -> String {
+        wrap(arguments.map(shellQuoted).joined(separator: " "), shell: shell)
     }
 
     /// Builds `<shell> -lc '<command>'` — a login shell that is *not*
