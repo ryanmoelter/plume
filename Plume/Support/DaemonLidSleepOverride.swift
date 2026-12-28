@@ -326,9 +326,17 @@ final class DaemonLidSleepOverride: LidSleepOverride {
     private func engageRefused(_ reason: String) {
         isEngaged = false
         stopHeartbeat()
+        // A refusal says nothing about how long a real failure will last.
+        if (engageFailure == sleepHelperHeldByAnotherApp) != (reason == sleepHelperHeldByAnotherApp) {
+            engageFailureCount = 0
+        }
         engageFailure = reason
         engageFailureCount += 1
-        let delay = SleepHelperRetryPolicy.delay(afterFailures: engageFailureCount)
+        let delay = SleepHelperRetryPolicy.delay(
+            afterFailures: engageFailureCount,
+            cap: reason == sleepHelperHeldByAnotherApp
+                ? SleepHelperRetryPolicy.maxDelayWhileHeldByAnotherApp : SleepHelperRetryPolicy.maxDelay
+        )
         Log.app.error("Lid-closed override failed: \(reason, privacy: .public); retrying in \(delay, privacy: .public)s")
         scheduleRetry(after: delay)
         readStatus()
@@ -575,14 +583,14 @@ final class DaemonLidSleepOverride: LidSleepOverride {
 
     private var isLocalHoldActive: Bool { wantsEngaged || isEngaged || engagePending }
 
-    /// The helper requests a lid-closed sleep about a second after a release,
+    /// The helper requests a lid-closed sleep some seconds after a release,
     /// and a reinstall inside that window would kill the request.
     private var releasedRecently: Bool {
         guard let lastRelease else { return false }
         return Date().timeIntervalSince(lastRelease) < Self.releaseSettleDelay
     }
 
-    private static let releaseSettleDelay: TimeInterval = 3
+    private static let releaseSettleDelay: TimeInterval = sleepHelperContendedSleepDelay + 2
     /// How often to look again while another install holds the override.
     private static let remoteHoldRecheckDelay: TimeInterval = 60
 

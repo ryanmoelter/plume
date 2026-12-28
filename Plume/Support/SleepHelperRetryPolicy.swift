@@ -12,6 +12,9 @@ import Foundation
 nonisolated struct SleepHelperRetryPolicy: Equatable, Sendable {
     static let baseDelay: TimeInterval = 1
     static let maxDelay: TimeInterval = 60
+    /// The other install can release at any moment, and until this one engages
+    /// a shut lid sleeps the Mac.
+    static let maxDelayWhileHeldByAnotherApp: TimeInterval = sleepHelperRefusalRetryCap
     static let failuresBeforeUnresponsive = 3
 
     private(set) var consecutiveFailures = 0
@@ -44,9 +47,9 @@ nonisolated struct SleepHelperRetryPolicy: Equatable, Sendable {
 
     var isUnresponsive: Bool { consecutiveFailures >= Self.failuresBeforeUnresponsive }
 
-    static func delay(afterFailures failures: Int) -> TimeInterval {
+    static func delay(afterFailures failures: Int, cap: TimeInterval = maxDelay) -> TimeInterval {
         guard failures > 0 else { return 0 }
         let exponent = min(failures - 1, 16)
-        return min(baseDelay * pow(2, Double(exponent)), maxDelay)
+        return min(baseDelay * pow(2, Double(exponent)), cap)
     }
 }

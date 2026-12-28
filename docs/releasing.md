@@ -187,11 +187,13 @@ To simulate an approved but unloaded helper without Homebrew, `sudo launchctl bo
 
 **The override persists, so the helper sweeps it.** Writing `SleepDisabled` straight onto `IOPMrootDomain` returns `kIOReturnUnsupported` even as root; the only route that takes is `IOPMSetSystemPowerSetting`, the call behind `pmset disablesleep`, and powerd persists it to `/Library/Preferences/com.apple.PowerManagement.plist`. powerd applies it only after the call returns, so the helper waits up to two seconds to read it back before it replies to an engage or a release. Because the setting persists, a crash could leave the Mac unable to sleep, and the helper is built around not letting that stand: the daemon has `RunAtLoad` so it clears the setting at every boot, clears it on its own launch, when the app's XPC connection drops, and when 90 seconds pass without a heartbeat. If a clear fails, or the setting still reads on after it, the helper keeps running and tries again every 90 seconds. The app clears it on termination and whenever the plain assertion is released. The worst case after any crash is "awake until the next boot". If it is ever stuck, `sudo pmset -a disablesleep 0` clears it by hand.
 
+**One app holds the override at a time.** While an install holds it, the helper refuses any other, which reads as unavailable with the reason and asks again with a back-off of up to 10 seconds. When the holder releases with the lid shut within 12 seconds of a refusal, the helper waits 12 seconds instead of one before it sleeps the Mac, so the refused app can engage first. Any engage cancels the sleep. A holder can't lock others out: its lease ends when its process dies or 90 seconds after its last heartbeat, and an app that reconnects takes over its own lease, matched by process ID. `SleepHelperLease` holds the rules, and `SleepHelperLeaseTests` runs them against a fake Mac. A helper through 0.23.0-beta.3 lets a second install take the lease.
+
 Both sides check the other's code signature by team ID. Re-signing with a different team breaks the XPC handshake — see *Bundle ID and signing team migration*.
 
 ### Manual checklist
 
-The tests cover the coordinator's decisions against a fake; the daemon itself needs a real install, and the lid needs a hand. After an install, with the helper installed and approved, the toggle on, and an agent working:
+The tests cover the coordinator, the app's side of the helper connection and the helper's lease against fakes; the daemon itself needs a real install, and the lid needs a hand. After an install, with the helper installed and approved, the toggle on, and an agent working:
 
 1. System Settings → Login Items & Extensions → *Allow in the Background* lists Plume, enabled.
 2. `ioreg -r -n IOPMrootDomain -d 1 | grep SleepDisabled` reads `Yes` while the panel says the lid can stay closed, and `No` after the agent finishes.

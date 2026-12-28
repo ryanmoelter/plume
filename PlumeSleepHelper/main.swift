@@ -68,10 +68,10 @@ let lease = SleepHelperLease(system: powerManagement, log: log)
 /// The object each connection talks to. One per connection, so the lease knows
 /// who is asking without trusting a caller-supplied identity.
 final class ClientSession: NSObject, SleepHelperProtocol {
-    let id: ObjectIdentifier
+    let id: SleepHelperLease.Client
 
     init(connection: NSXPCConnection) {
-        id = ObjectIdentifier(connection)
+        id = .init(connection: ObjectIdentifier(connection), process: connection.processIdentifier)
     }
 
     func setSleepDisabled(_ disabled: Bool, reply: @escaping @Sendable (Bool, String?) -> Void) {

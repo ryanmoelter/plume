@@ -140,6 +140,37 @@ struct DaemonLidSleepOverrideTests {
         #expect(scheduler.pendingCount == 0)
     }
 
+    /// Every retry past the cap waits the same time, so the last two show it.
+    @Test(arguments: [(sleepHelperHeldByAnotherApp, 10), ("powerd said no", 60)] as [(String, Int)])
+    func aRefusalIsRetriedSoonerThanAFailure(reason: String, cap: Int) async {
+        helper.script { $0.engageAnswers = Array(repeating: (false, reason), count: 9) }
+        override.apply(true)
+        for attempt in 1...8 {
+            await scheduler.waitUntilScheduled()
+            #expect(helper.count(.engage) == attempt)
+            scheduler.advance(by: .seconds(min(1 << (attempt - 1), cap)) - .milliseconds(1))
+            #expect(scheduler.pendingCount == 1)
+            scheduler.advance(by: .milliseconds(1))
+            #expect(scheduler.pendingCount == 0)
+        }
+    }
+
+    @Test func aRealFailureAfterRefusalsStartsItsOwnBackOff() async throws {
+        helper.script {
+            $0.engageAnswers = Array(repeating: (false, sleepHelperHeldByAnotherApp), count: 4) + [(false, "powerd said no")]
+        }
+        override.apply(true)
+        for delay in [1, 2, 4, 8] {
+            await scheduler.waitUntilScheduled()
+            scheduler.advance(by: .seconds(delay))
+        }
+        await waitForStatus(.unavailable("powerd said no"))
+        await scheduler.waitUntilScheduled()
+        scheduler.advance(by: .seconds(1))
+        try #require(scheduler.pendingCount == 0)
+        await waitForStatus(.engaged)
+    }
+
     private func makeOverride(connect: @escaping @Sendable () -> NSXPCConnection) -> DaemonLidSleepOverride {
         DaemonLidSleepOverride(
             isInert: false, service: ApprovedService(), connect: connect, scheduler: scheduler

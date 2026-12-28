@@ -12,8 +12,10 @@ struct SleepHelperLeaseTests {
     private let mac = FakeSleepSystem()
     private let scheduler = ManualTimeoutScheduler()
     private let lease: SleepHelperLease
-    private let app = NSObject()
-    private let otherApp = NSObject()
+    private let connections = [NSObject(), NSObject(), NSObject()]
+    private var app: SleepHelperLease.Client { client(0, process: 100) }
+    private var appReconnected: SleepHelperLease.Client { client(1, process: 100) }
+    private var otherApp: SleepHelperLease.Client { client(2, process: 200) }
 
     init() {
         lease = SleepHelperLease(system: mac, scheduler: scheduler, log: Logger(.disabled))
@@ -21,7 +23,7 @@ struct SleepHelperLeaseTests {
 
     @Test func aCrashedHolderReleasesTheOverrideWithItsConnection() async {
         await engage(app)
-        lease.release(for: ObjectIdentifier(app), reason: "connection invalidated")
+        lease.release(for: app, reason: "connection invalidated")
         #expect(await heartbeat(app) == false)
         #expect(!mac.isSleepDisabled)
         #expect(await engage(otherApp) == Reply(engaged: true))
@@ -63,7 +65,7 @@ struct SleepHelperLeaseTests {
         mac.closeLid(onBattery: true)
         await engage(app)
         mac.refuseWrites(with: kIOReturnNotReady)
-        lease.release(for: ObjectIdentifier(app), reason: "connection invalidated")
+        lease.release(for: app, reason: "connection invalidated")
         #expect(await mustKeepRunning())
         #expect(mac.isSleepDisabled)
         mac.refuseWrites(with: KERN_SUCCESS)
@@ -78,7 +80,7 @@ struct SleepHelperLeaseTests {
     @Test func aFailedReleaseStillLetsAnotherAppEngage() async {
         await engage(app)
         mac.refuseWrites(with: kIOReturnNotReady)
-        lease.release(for: ObjectIdentifier(app), reason: "connection invalidated")
+        lease.release(for: app, reason: "connection invalidated")
         #expect(await mustKeepRunning())
         mac.refuseWrites(with: KERN_SUCCESS)
         #expect(await engage(otherApp) == Reply(engaged: true))
@@ -91,7 +93,7 @@ struct SleepHelperLeaseTests {
         #expect(await mustKeepRunning() == false)
         await engage(app)
         #expect(await mustKeepRunning())
-        lease.release(for: ObjectIdentifier(app), reason: "client asked", sleepIfLidClosed: false)
+        lease.release(for: app, reason: "client asked", sleepIfLidClosed: false)
         #expect(await mustKeepRunning() == false)
     }
 
@@ -123,9 +125,36 @@ struct SleepHelperLeaseTests {
         #expect(mac.isSleepDisabled)
     }
 
+    @Test func aSecondAppCannotTakeALiveLease() async {
+        await engage(app)
+        #expect(await engage(otherApp) == Reply(engaged: false, error: sleepHelperHeldByAnotherApp))
+        #expect(await heartbeat(app))
+        #expect(await heartbeat(otherApp) == false)
+        #expect(mac.isSleepDisabled)
+    }
+
+    /// The relaunched app can ask before the helper hears that the crashed one is gone.
+    @Test func aRelaunchedAppGetsTheOverrideOnceItsCrashedPredecessorIsGone() async {
+        await engage(app)
+        let relaunched = otherApp
+        #expect(await engage(relaunched).engaged == false)
+        lease.release(for: app, reason: "connection invalidated")
+        #expect(await engage(relaunched) == Reply(engaged: true))
+        lease.release(for: app, reason: "connection interrupted")
+        #expect(await heartbeat(relaunched))
+    }
+
+    @Test func anAppThatReconnectsKeepsItsOwnLease() async {
+        await engage(app)
+        #expect(await engage(appReconnected) == Reply(engaged: true))
+        lease.release(for: app, reason: "connection invalidated")
+        #expect(await heartbeat(appReconnected))
+        #expect(mac.isSleepDisabled)
+    }
+
     @Test func anotherClientCannotReleaseTheOverride() async {
         await engage(app)
-        lease.release(for: ObjectIdentifier(otherApp), reason: "connection invalidated")
+        lease.release(for: otherApp, reason: "connection invalidated")
         #expect(await heartbeat(app))
         #expect(mac.isSleepDisabled)
     }
@@ -134,11 +163,92 @@ struct SleepHelperLeaseTests {
     func aReleaseWithTheLidShutSleepsAMacThatWasPutAway(clientSays: Bool?, onBattery: Bool, sleeps: Int) async {
         mac.closeLid(onBattery: onBattery)
         await engage(app)
-        lease.release(for: ObjectIdentifier(app), reason: "client asked", sleepIfLidClosed: clientSays)
+        lease.release(for: app, reason: "client asked", sleepIfLidClosed: clientSays)
         _ = await heartbeat(app)
         scheduler.advance(by: .seconds(1))
         _ = await heartbeat(app)
         #expect(mac.sleepRequests == sleeps)
+    }
+
+    @Test func engagingCancelsASleepStillToCome() async {
+        mac.closeLid(onBattery: true)
+        await engage(app)
+        await release(app)
+        #expect(await engage(app) == Reply(engaged: true))
+        scheduler.advance(by: .seconds(1))
+        #expect(await heartbeat(app))
+        #expect(mac.sleepRequests == 0)
+    }
+
+    @Test func anEngageThatFailsLeavesTheSleepToCome() async {
+        mac.closeLid(onBattery: true)
+        await engage(app)
+        await release(app)
+        mac.refuseWrites(with: kIOReturnNotReady)
+        #expect(await engage(otherApp).engaged == false)
+        scheduler.advance(by: .seconds(1))
+        #expect(await mustKeepRunning() == false)
+        #expect(mac.sleepRequests == 1)
+    }
+
+    /// A refused app is still working and asks again within its retry cap.
+    @Test func aRefusedAppGetsItsNextRetryBeforeTheMacSleeps() async {
+        mac.closeLid(onBattery: true)
+        await engage(app)
+        await engage(otherApp)
+        await release(app)
+        scheduler.advance(by: .seconds(sleepHelperRefusalRetryCap))
+        #expect(await mustKeepRunning())
+        #expect(mac.sleepRequests == 0)
+        #expect(await engage(otherApp) == Reply(engaged: true))
+        scheduler.advance(by: .seconds(sleepHelperContendedSleepDelay))
+        #expect(await heartbeat(otherApp))
+        #expect(mac.sleepRequests == 0)
+    }
+
+    @Test func aRefusedAppThatNeverAsksAgainOnlyDelaysTheSleep() async {
+        mac.closeLid(onBattery: true)
+        await engage(app)
+        await engage(otherApp)
+        await release(app)
+        scheduler.advance(by: .seconds(sleepHelperContendedSleepDelay))
+        #expect(await mustKeepRunning() == false)
+        #expect(mac.sleepRequests == 1)
+    }
+
+    @Test func aRefusalFromLongAgoDoesNotDelayTheSleep() async {
+        mac.closeLid(onBattery: true)
+        await engage(app)
+        await engage(otherApp)
+        scheduler.advance(by: .seconds(sleepHelperContendedSleepDelay))
+        await release(app)
+        scheduler.advance(by: .seconds(1))
+        #expect(await mustKeepRunning() == false)
+        #expect(mac.sleepRequests == 1)
+    }
+
+    /// The app that was refused holds the override now, so nobody is waiting.
+    @Test func aRefusedAppThatEngagedNoLongerDelaysTheSleep() async {
+        mac.closeLid(onBattery: true)
+        await engage(app)
+        await engage(otherApp)
+        await release(app)
+        await engage(otherApp)
+        await release(otherApp)
+        scheduler.advance(by: .seconds(1))
+        #expect(await mustKeepRunning() == false)
+        #expect(mac.sleepRequests == 1)
+    }
+
+    @Test func aLidOpenedBeforeADelayedSleepKeepsTheMacAwake() async {
+        mac.closeLid(onBattery: true)
+        await engage(app)
+        await engage(otherApp)
+        await release(app)
+        mac.openLid()
+        scheduler.advance(by: .seconds(sleepHelperContendedSleepDelay))
+        #expect(await mustKeepRunning() == false)
+        #expect(mac.sleepRequests == 0)
     }
 
     /// The app's connection drops before its failed release is tried again.
@@ -148,7 +258,7 @@ struct SleepHelperLeaseTests {
         mac.refuseWrites(with: kIOReturnNotReady)
         await release(app)
         mac.refuseWrites(with: KERN_SUCCESS)
-        lease.release(for: ObjectIdentifier(app), reason: "connection invalidated")
+        lease.release(for: app, reason: "connection invalidated")
         #expect(await mustKeepRunning())
         scheduler.advance(by: .seconds(1))
         #expect(await mustKeepRunning() == false)
@@ -165,7 +275,7 @@ struct SleepHelperLeaseTests {
         await release(app, sleepIfLidClosed: false)
         mac.refuseWrites(with: KERN_SUCCESS)
         if connectionDrops {
-            lease.release(for: ObjectIdentifier(app), reason: "connection invalidated")
+            lease.release(for: app, reason: "connection invalidated")
         } else {
             scheduler.advance(by: .seconds(sleepHelperLeaseTimeout))
         }
@@ -198,23 +308,39 @@ struct SleepHelperLeaseTests {
         await release(app)
         mac.refuseWrites(with: KERN_SUCCESS)
         await engage(otherApp)
-        lease.release(for: ObjectIdentifier(otherApp), reason: "connection invalidated")
+        lease.release(for: otherApp, reason: "connection invalidated")
         scheduler.advance(by: .seconds(1))
         #expect(await mustKeepRunning() == false)
         #expect(mac.sleepRequests == 0)
     }
 
+    /// The app asks for a release and then its connection closes as it quits.
+    @Test func aSecondReleaseDoesNotRequestASecondSleep() async {
+        mac.closeLid(onBattery: true)
+        await engage(app)
+        await release(app)
+        lease.release(for: app, reason: "connection invalidated")
+        #expect(await mustKeepRunning())
+        scheduler.advance(by: .seconds(1))
+        #expect(await mustKeepRunning() == false)
+        #expect(mac.sleepRequests == 1)
+    }
+
+    private func client(_ connection: Int, process: pid_t) -> SleepHelperLease.Client {
+        .init(connection: ObjectIdentifier(connections[connection]), process: process)
+    }
+
     @discardableResult
-    private func engage(_ client: NSObject) async -> Reply {
+    private func engage(_ client: SleepHelperLease.Client) async -> Reply {
         await withCheckedContinuation { continuation in
-            lease.engage(for: ObjectIdentifier(client)) { continuation.resume(returning: Reply(engaged: $0, error: $1)) }
+            lease.engage(for: client) { continuation.resume(returning: Reply(engaged: $0, error: $1)) }
         }
     }
 
     @discardableResult
-    private func release(_ client: NSObject, sleepIfLidClosed: Bool? = true) async -> Reply {
+    private func release(_ client: SleepHelperLease.Client, sleepIfLidClosed: Bool? = true) async -> Reply {
         let reply = await withCheckedContinuation { continuation in
-            lease.release(for: ObjectIdentifier(client), reason: "client asked", sleepIfLidClosed: sleepIfLidClosed) {
+            lease.release(for: client, reason: "client asked", sleepIfLidClosed: sleepIfLidClosed) {
                 continuation.resume(returning: Reply(engaged: $0, error: $1))
             }
         }
@@ -224,9 +350,9 @@ struct SleepHelperLeaseTests {
     }
 
     /// The lease answers in order, so this also waits out whatever was asked before it.
-    private func heartbeat(_ client: NSObject) async -> Bool {
+    private func heartbeat(_ client: SleepHelperLease.Client) async -> Bool {
         await withCheckedContinuation { continuation in
-            lease.heartbeat(from: ObjectIdentifier(client)) { continuation.resume(returning: $0) }
+            lease.heartbeat(from: client) { continuation.resume(returning: $0) }
         }
     }
 
@@ -271,6 +397,8 @@ private nonisolated final class FakeSleepSystem: SleepHelperSystem {
             $0.isOnBattery = onBattery
         }
     }
+
+    func openLid() { state.withLock { $0.isLidClosed = false } }
 
     func readSleepDisabled() -> Bool? { isSleepDisabled }
 

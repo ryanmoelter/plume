@@ -19,6 +19,16 @@ nonisolated let sleepHelperTeamID = "U6J478KTGV"
 nonisolated let sleepHelperHeartbeatInterval: TimeInterval = 30
 nonisolated let sleepHelperLeaseTimeout: TimeInterval = 90
 
+/// The helper's reply to an engage while another install holds the override.
+/// The app also matches it, to ask again sooner than after a real failure.
+nonisolated let sleepHelperHeldByAnotherApp = "Another copy of Plume is keeping your Mac awake"
+
+/// The longest a refused app waits before it asks for the override again.
+nonisolated let sleepHelperRefusalRetryCap: TimeInterval = 10
+/// How long after a release the helper sleeps a shut lid while a refused app
+/// may still ask, which outlasts that app's next retry.
+nonisolated let sleepHelperContendedSleepDelay: TimeInterval = sleepHelperRefusalRetryCap + 2
+
 /// What the root helper does on Plume's behalf: flip `SleepDisabled` on
 /// `IOPMrootDomain`, the one setting powerd consults on a lid close.
 ///
