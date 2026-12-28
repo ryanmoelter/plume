@@ -60,8 +60,7 @@ struct Dimensions: Equatable {
 
     /// The standard content rhythm within the panel: spacing between rows
     /// (the autocomplete popup, the composer, the statusline), and inset
-    /// within a row (the plan dock bar, the slash-command popup's own rows,
-    /// the controls row's items).
+    /// within a row (the plan dock bar, the controls row's items).
     let panelContentInset: CGFloat = Spacing.xs
 
     /// The composer's inset from the glass panel's edge, on every side —

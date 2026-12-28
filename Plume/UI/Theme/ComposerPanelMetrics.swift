@@ -13,11 +13,16 @@ enum ComposerPanelMetrics {
     }
 
     /// How far a suggestion panel's rows sit inside its box.
-    static let suggestionRowInset: CGFloat = Spacing.xxs
+    static let suggestionRowInset: CGFloat = Spacing.s / 2
+
+    /// A suggestion row's padding around its text. With `suggestionRowInset`
+    /// it adds up to `Spacing.s`, which leaves a gap between the box and the
+    /// glass, so all three corners nest.
+    static let suggestionRowPadding: CGFloat = Spacing.s / 2
 
     /// What a suggestion row's text pays inside the box before it starts,
     /// which is also how far the box steps out past the composer's content.
-    static func suggestionTextInset(contentInset: CGFloat) -> CGFloat {
-        suggestionRowInset + contentInset
+    static func suggestionTextInset(rowPadding: CGFloat = suggestionRowPadding) -> CGFloat {
+        suggestionRowInset + rowPadding
     }
 }

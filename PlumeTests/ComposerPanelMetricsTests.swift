@@ -30,7 +30,7 @@ struct ComposerPanelMetricsTests {
 
     @Test func suggestionPanelClearsTheGlass() {
         let dimensions = Dimensions(bodySize: 16)
-        let reach = ComposerPanelMetrics.suggestionTextInset(contentInset: dimensions.panelContentInset)
+        let reach = ComposerPanelMetrics.suggestionTextInset()
         #expect(dimensions.composerFieldInset > reach)
     }
 

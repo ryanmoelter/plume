@@ -417,7 +417,7 @@ struct ChatComposer: View, ThemedView {
     /// past the panel's edge on the side it opens toward when nothing else
     /// sits there.
     private var suggestionPanelOverhang: EdgeInsets {
-        let inset = ComposerPanelMetrics.suggestionTextInset(contentInset: dimensions.panelContentInset)
+        let inset = ComposerPanelMetrics.suggestionTextInset()
         return EdgeInsets(
             top: opensUp && !hasContentAbove ? inset : 0,
             leading: inset,

@@ -25,7 +25,7 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
     var maxListHeight: CGFloat = 200
     /// Scrolls back to the top whenever this changes. Nil never does.
     var scrollResetKey: String?
-    /// A row's side padding, or nil for the panel's content inset. Captions keep that inset.
+    /// A row's side padding, or nil for the composer's. Captions keep that inset.
     var rowPadding: CGFloat?
     @ViewBuilder let row: (Int, Item) -> Row
 
@@ -48,7 +48,7 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
         .clipShape(shape)
         .background(washColor, in: shape)
         .overlay { shape.strokeBorder(.separator) }
-        .padding(.horizontal, -(rowPadding.map(ComposerPanelMetrics.suggestionTextInset) ?? textInset))
+        .padding(.horizontal, -ComposerPanelMetrics.suggestionTextInset(rowPadding: textPadding))
         .padding(.top, isTopOfPanel ? -textInset : 0)
         .padding(.bottom, isBottomOfPanel ? -textInset : 0)
     }
@@ -118,7 +118,7 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
     private static var topID: String { "top" }
 
     private var textInset: CGFloat {
-        ComposerPanelMetrics.suggestionTextInset(contentInset: dimensions.panelContentInset)
+        ComposerPanelMetrics.suggestionTextInset()
     }
 
     /// The box steps out past the composer by everything its text pays
@@ -140,11 +140,12 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
     }
 
     private var rowInset: CGFloat { ComposerPanelMetrics.suggestionRowInset }
+    private var textPadding: CGFloat { rowPadding ?? ComposerPanelMetrics.suggestionRowPadding }
     private var verticalPadding: CGFloat { Spacing.xxs }
 
     private func rowChrome(_ item: Item, at index: Int, isSelected: Bool) -> some View {
         row(index, item)
-            .padding(.horizontal, rowPadding ?? dimensions.panelContentInset)
+            .padding(.horizontal, textPadding)
             .padding(.vertical, verticalPadding)
             .background(
                 isSelected ? colors.selection.emphasized(.divider, in: colors) : .clear,
