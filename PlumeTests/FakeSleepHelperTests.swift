@@ -19,7 +19,8 @@ struct FakeSleepHelperTests {
     func aRemovalEndsTheWayTheScenarioSays(
         scenario: FakeSleepHelper.Scenario, uninstalled: LidSleepOverrideStatus, repaired: LidSleepOverrideStatus?
     ) async {
-        let override = FakeSleepHelper(scenario: scenario).makeOverride()
+        // In real time, a busy main queue can end the release timeout before the fake's reply arrives.
+        let override = FakeSleepHelper(scenario: scenario).makeOverride(scheduler: ManualTimeoutScheduler())
         #expect(override.status == .ready)
         override.unregister()
         await waitForObservedCondition { override.status == uninstalled }

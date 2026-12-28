@@ -59,12 +59,14 @@ final class FakeSleepHelper: SleepHelperService {
         environment["PLUME_FAKE_SLEEP_HELPER"].flatMap(Scenario.init).map { FakeSleepHelper(scenario: $0).makeOverride() }
     }
 
-    func makeOverride() -> DaemonLidSleepOverride {
+    func makeOverride(
+        scheduler: any TimeoutScheduler = DispatchTimeoutScheduler(queue: .main)
+    ) -> DaemonLidSleepOverride {
         DaemonLidSleepOverride(
             isInert: false,
             service: self,
             connect: { [helper] in helper.connect() },
-            scheduler: DispatchTimeoutScheduler(queue: .main),
+            scheduler: scheduler,
             isSleepDisabled: { [helper] in helper.readSleepDisabled() ?? false }
         )
     }
