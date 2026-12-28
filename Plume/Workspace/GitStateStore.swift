@@ -51,7 +51,9 @@ final class GitStateStore {
 #endif
     /// Cancels each directory's debounced refresh.
     @ObservationIgnored private var pending: [String: Task<Void, Error>] = [:]
-    @ObservationIgnored private var inFlight: Set<String> = []
+    @ObservationIgnored private var inFlight: [String: Task<Void, Never>] = [:]
+    /// Directories to read once more when their read in flight ends.
+    @ObservationIgnored private var askedAgain: Set<String> = []
 
     @ObservationIgnored private let readState: @MainActor (String) async -> GitState?
     @ObservationIgnored private let sleep: @MainActor (Duration) async -> Void
@@ -180,15 +182,22 @@ final class GitStateStore {
 #endif
         // One `git` process per directory at a time. Without this a slow
         // repository would queue a subprocess per event behind the debounce.
-        guard !inFlight.contains(directory) else { return }
-        inFlight.insert(directory)
-        Task {
+        // The read in flight may predate the change being reported.
+        guard inFlight[directory] == nil else {
+            askedAgain.insert(directory)
+            return
+        }
+        inFlight[directory] = Task {
             let state = await readState(directory)
-            inFlight.remove(directory)
+            inFlight[directory] = nil
+            let readAgain = askedAgain.remove(directory) != nil
             guard watches[directory] != nil else { return }
             publish(state, for: directory)
+            if readAgain { refresh(directory) }
         }
     }
+
+    func refreshInProgress(_ directory: String) -> Task<Void, Never>? { inFlight[directory] }
 
     /// The `.git` watcher fires on every write inside `.git`, and an agent
     /// working in the repo makes many that leave the answer unchanged.
@@ -231,6 +240,7 @@ final class GitStateStore {
         for task in pending.values { task.cancel() }
         pending.removeAll()
         inFlight.removeAll()
+        askedAgain.removeAll()
         watches.removeAll()
         states.removeAll()
         lastKnownBranches.removeAll()
