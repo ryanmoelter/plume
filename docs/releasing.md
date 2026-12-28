@@ -278,7 +278,7 @@ scripts/package-release.sh
 
 The second run reuses nothing — it rebuilds and re-notarizes, which takes the same few minutes. It also refuses if the tag points anywhere but `HEAD`, so the DMG and the tagged source always agree.
 
-**Before publishing, update a real install to the candidate.** On a second Mac or a VM, install the previous release's DMG. Serve the new DMG and `out/feed/appcast.xml` locally, point that install at the feed (step 4 of *Testing an update end-to-end*), and install the update through Sparkle. Plume must relaunch as the new version. This is the only check of the Developer ID signature, the EdDSA signature and the installer together; a failure here strands every DMG user on the old version.
+**Before publishing, update a real install to the candidate.** Follow *Updating the previous release* under *Testing an update end-to-end* on a second Mac or a VM. Plume must relaunch as the new version. This is the only check of the Developer ID signature, the EdDSA signature and the installer together; a failure here strands every DMG user on the old version.
 
 Then review the draft on GitHub, publish it, and publish the feed:
 
@@ -397,17 +397,78 @@ scripts/debug/serve-test-appcast.sh 1.2.3 42     # or pick your own
 
 It copies the built Debug app, bumps its version, re-signs it, signs the update with the EdDSA key at `SPARKLE_KEY_REF`, and serves an appcast on `http://localhost:8765`. The appcast's notes are the real `CHANGELOG.md` under a test section. The window shows the sections newer than the running build, so build with a lower `CURRENT_PROJECT_VERSION=<build>` on the `xcodebuild` line to see the cumulative notes. It points the Debug build's `PlumeUpdateFeedURLOverride` default at the appcast. Launch the Debug build and open Settings ▸ **Debug** — `#if DEBUG` only — to apply a feed URL without relaunching, run the scheduled background check now, or reset the skipped version and the last-check date. The feed URL override replaces `SUFeedURL` but not the channel: a beta item in a served appcast shows only while the "Update source" picker is on Beta. Ctrl-C stops the server, removes the temp dir, and clears the default. Installing the update replaces the DerivedData Debug app with the bumped copy; rebuild to restore the real one.
 
-For a test against a genuine **installed Release build** (Developer ID signed, not the script's ad hoc signature) — a real installer swap, say, or a Homebrew-installed copy updating in place — there's no shortcut:
+For a test against a genuine **installed Release build** (Developer ID signed, not the script's ad hoc signature), such as a real installer swap, there's no shortcut. A Release build ignores `PlumeUpdateFeedURLOverride` and the `SUFeedURL` user default, so the older install must carry the local feed in its own `Info.plist`. Neither method below edits a tracked file for that.
 
-1. Install an older Release build (`scripts/install-release.sh`).
-2. Bump the version and build a higher-version signed DMG (`scripts/package-release.sh`, or the DMG steps above by hand).
-3. Serve the DMG and the `feed/appcast.xml` that `package-release.sh` wrote — e.g. `python3 -m http.server 8000` from the `out/` directory.
-4. Point the installed app at that local feed:
+#### Serving the candidate
+
+The appcast that `package-release.sh` writes points its enclosure at the GitHub release, which 404s until you publish it. Serve a copy that points at the local DMG instead. Run this on the build Mac, from the repo root:
+
+```
+rm -rf /tmp/plume-update-test && mkdir -p /tmp/plume-update-test/feed
+cp out/Plume-<version>.dmg /tmp/plume-update-test/
+sed 's|https://github.com/ryanmoelter/plume/releases/download/v<version>/|http://localhost:8000/|' \
+  out/feed/appcast.xml > /tmp/plume-update-test/feed/appcast.xml
+python3 -m http.server 8000 -d /tmp/plume-update-test
+```
+
+**Never publish that copy.** Leave the server running. The feed and the DMG are both at `localhost:8000`, which an older install on the build Mac reaches as it is.
+
+For an older install on a test Mac or VM, still serve from the build Mac, and forward the port from a second terminal there:
+
+```
+ssh -o ExitOnForwardFailure=yes -R 8000:localhost:8000 <user>@<test machine>
+```
+
+Keep that session open until the update finishes. The test machine needs Remote Login on. For a Plume VM, the user is `admin` (password `admin`), and `scripts/vm/plume-vm ssh -- ipconfig getifaddr en0` prints its address.
+
+#### Updating a local build
+
+This replaces the installed Plume, so work in a terminal outside Plume.
+
+1. Build Release: `xcodebuild -scheme Plume -configuration Release -destination 'platform=macOS' build`.
+2. Point the built app at the local feed:
    ```
-   defaults write com.ryanmoelter.Plume PlumeUpdateFeedURLOverride http://localhost:8000/feed/appcast.xml
+   APP="$(xcodebuild -scheme Plume -configuration Release -destination 'platform=macOS' \
+     -showBuildSettings 2>/dev/null | awk '$1 == "BUILT_PRODUCTS_DIR" {print $3; exit}')/Plume.app"
+   /usr/libexec/PlistBuddy -c 'Set :SUFeedURL http://localhost:8000/feed/appcast.xml' "$APP/Contents/Info.plist"
    ```
-5. Launch the app and use Check for Updates….
-6. `defaults delete com.ryanmoelter.Plume PlumeUpdateFeedURLOverride` afterward, so the installed app goes back to the real feed.
+3. Run `scripts/install-release.sh`. It re-signs the app after your edit. It writes to `/tmp/plume-install.log`, not the terminal, so check there that it ended with `=== done`.
+4. Make a candidate on a throwaway branch (`git switch -c update-test`):
+   - Set `MARKETING_VERSION` to an untagged version with no `-beta` suffix, such as `99.0.0`.
+   - Set `CURRENT_PROJECT_VERSION` above every published build number and above the one you installed.
+   - Add a `## 99.0.0 (<build>)` section at the top of `CHANGELOG.md`, with that build number.
+5. Commit both files, then run `scripts/package-release.sh`. It needs the same setup as a release (*One-time setup*). It stops before the draft release, because the tag doesn't exist. Don't run the tag or push commands it prints. Packaging replaces `out/`. If a real release is waiting there, run `scripts/package-release.sh` for it again before you publish it.
+6. Serve the candidate, as above.
+7. Launch Plume and use Check for Updates….
+8. Restore the real feed: stop the server, `git switch` back to the real branch, run the step 1 command with `clean build`, then run `scripts/install-release.sh` again. Delete the throwaway branch with `git branch -D update-test`. Then `rm -rf out /tmp/plume-update-test`: `out/feed/appcast.xml` still offers `99.0.0`, and `publish-feed.sh` would publish it to every install, with a download that doesn't exist.
+
+#### Updating the previous release
+
+1. On the build Mac, from the repo root, download the previous release's DMG, copy the app out of it, and point the app at the local feed:
+   ```
+   rm -rf /tmp/plume-previous && mkdir -p /tmp/plume-previous
+   gh release download v<previous> --pattern 'Plume-<previous>.dmg' --dir /tmp/plume-previous
+   hdiutil attach -nobrowse -mountpoint /tmp/plume-previous/dmg /tmp/plume-previous/Plume-<previous>.dmg
+   cp -R /tmp/plume-previous/dmg/Plume.app /tmp/plume-previous/
+   hdiutil detach /tmp/plume-previous/dmg
+   /usr/libexec/PlistBuddy -c 'Set :SUFeedURL http://localhost:8000/feed/appcast.xml' \
+     /tmp/plume-previous/Plume.app/Contents/Info.plist
+   ```
+2. Re-sign it with the Developer ID, since the edit breaks the signature:
+   ```
+   IDENTITY="$(security find-identity -v -p codesigning \
+     | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)"
+   bash -c 'set -uo pipefail; fail() { echo "FAILED: $*"; exit 1; }
+     source scripts/lib/sign-bundle.sh; sign_bundle "$1" /tmp/plume-previous/Plume.app' _ "$IDENTITY"
+   ```
+3. Quit Plume on the test Mac or VM. Then copy the app there, and clear any quarantine, since the copy isn't notarized. `--delete` matters: merging into an installed copy breaks the signature.
+   ```
+   rsync -a --delete /tmp/plume-previous/Plume.app/ <user>@<test machine>:/Applications/Plume.app/
+   ssh <user>@<test machine> xattr -dr com.apple.quarantine /Applications/Plume.app
+   ```
+4. Serve the candidate from the build Mac and forward the port, as above.
+5. Launch Plume and use Check for Updates…. For a beta candidate, set "Update source" to Beta first.
+6. Stop the server, close the `ssh` session, and `rm -rf /tmp/plume-update-test /tmp/plume-previous`, since both hold copies that point at `localhost`. Keep `out/`: publishing uses it.
 
 ### The first Sparkle-enabled release
 
