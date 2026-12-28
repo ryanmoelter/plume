@@ -505,15 +505,15 @@ enum AgentLauncher {
 
     /// Records a headless session's id with the transcript it writes, which
     /// the chat watches.
-    static func recordSessionID(_ sessionID: String, on tab: TaskTab) {
+    static func recordSessionID(
+        _ sessionID: String, on tab: TaskTab,
+        transcriptPath: (String, String) -> String = SessionJSONLReader.resolvedTranscriptPath
+    ) {
         tab.agentSessionID = sessionID
         // Only Claude Code keeps a transcript on disk; Codex serves its
         // history over the protocol, so a Codex tab has no path to derive.
         guard tab.provider == .claudeCode, let workingDirectory = TabDirectoryStore.shared.directory(for: tab) else { return }
-        tab.sessionJSONLPath = SessionJSONLReader.resolvedTranscriptPath(
-            workingDirectory: workingDirectory,
-            sessionID: sessionID
-        )
+        tab.sessionJSONLPath = transcriptPath(workingDirectory, sessionID)
     }
 
     private static func launchClaudeHeadless(

@@ -3,12 +3,7 @@ import SwiftData
 import Testing
 @testable import Plume
 
-/// A forked tab records its session id before the process exists, which is
-/// what makes the fork addressable — but `ChatTabView.persistHeadlessSessionID`
-/// derives the transcript path only for an id it has not already seen. A tab
-/// carrying an id with no path watches nothing: its transcript is never read,
-/// so the chat list never mounts and the composer stays disabled forever, with
-/// the forked `claude` process alive the whole time.
+/// A second context sees only what the fork saved before launching the CLI.
 @MainActor
 struct ForkedTabWatchTests {
     private func context() throws -> ModelContext {
@@ -18,36 +13,28 @@ struct ForkedTabWatchTests {
         ))
     }
 
-    @Test func aTabThatKnowsItsSessionCanDeriveAPathToWatch() throws {
+    // At least one source differs from the app's default provider.
+    @Test(arguments: [AgentProviderKind.claudeCode, .codex])
+    func aForkSavesItsProviderAndSessionBeforeLaunch(provider: AgentProviderKind) throws {
         let context = try context()
         let task = WorkTask(title: "forked", orderIndex: 0)
         context.insert(task)
-        let tab = TaskStore.addTab(to: task, kind: .agent, in: context)
-        tab.workingDirectoryPath = "/tmp/plume-fork-test"
-
+        let source = TaskStore.addTab(to: task, kind: .agent, provider: provider, in: context)
+        let directory = "/tmp/plume-fork-test"
+        source.workspace = .directory(directory)
         let sessionID = UUID().uuidString.lowercased()
-        tab.agentSessionID = sessionID
-        tab.sessionJSONLPath = SessionJSONLReader.resolvedTranscriptPath(
-            workingDirectory: try #require(tab.workingDirectoryPath),
-            sessionID: sessionID
+
+        let fork = ChatTabView.prepareFork(
+            from: source, in: task, resumeSessionID: "parent", newSessionID: sessionID, context: context
         )
 
-        let path = try #require(tab.sessionJSONLPath)
-        #expect(!path.isEmpty)
-        // The session's own file, not some other conversation's.
-        #expect(path.hasSuffix("\(sessionID).jsonl"))
-    }
-
-    /// The shape the bug had: an id with no path. `registerWatchIfNeeded`
-    /// returns without starting either watch, and nothing later supplies one,
-    /// because the id is already the one the CLI reports back.
-    @Test func aSessionIDWithoutAPathStartsNoWatch() throws {
-        let context = try context()
-        let task = WorkTask(title: "forked", orderIndex: 0)
-        context.insert(task)
-        let tab = TaskStore.addTab(to: task, kind: .agent, in: context)
-        tab.agentSessionID = UUID().uuidString.lowercased()
-
-        #expect(tab.sessionJSONLPath == nil)
+        let saved = ModelContext(context.container)
+        let tabs = try saved.fetch(FetchDescriptor<TaskTab>())
+        let persisted = try #require(tabs.first { $0.id == fork.id })
+        #expect(persisted.provider == provider)
+        #expect(persisted.agentSessionID == sessionID)
+        let expected = provider == .claudeCode
+            ? SessionJSONLReader.transcriptPath(workingDirectory: directory, sessionID: sessionID) : nil
+        #expect(persisted.sessionJSONLPath == expected)
     }
 }
