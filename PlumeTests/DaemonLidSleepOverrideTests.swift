@@ -38,6 +38,119 @@ struct DaemonLidSleepOverrideTests {
         await helper.waitFor(.engage, count: 2)
     }
 
+    /// A helper through 0.23.0-beta.3 reads the setting back before powerd has
+    /// applied it, and keeps serving after the app updates.
+    @Test func anOlderHelpersStaleReplyStillEngages() async {
+        helper.script { $0.engageAnswers = [(false, nil)] }
+        override.apply(true)
+        await waitForObservedCondition { override.status != .ready }
+        #expect(override.status == .engaged)
+        await expectHeartbeat()
+        #expect(helper.count(.engage) == 1)
+    }
+
+    @Test func aStaleReplyThatNeverComesTrueIsAFailure() async {
+        helper.script {
+            $0.engageAnswers = [(false, nil)]
+            $0.state = false
+        }
+        override.apply(true)
+        await waitForStatus(.engaged)
+        scheduler.advance(by: DaemonLidSleepOverride.staleReplyCheckDelay)
+        await waitForStatus(.unavailable("The sleep helper could not set the override."))
+        await helper.waitFor(.release, count: 1)
+    }
+
+    @Test func aHoldThatEndsMidEngageIsReleased() async {
+        override.apply(true)
+        override.apply(false)
+        await helper.waitFor(.release, count: 1)
+        #expect(override.status == .ready)
+    }
+
+    /// The first engage's connection can die after a second one was asked for.
+    @Test func anEarlierEngagesErrorLeavesTheLaterOneToBeReleased() async throws {
+        let connection = HeldConnection()
+        let override = makeOverride(connect: { connection })
+        override.apply(true)
+        override.apply(false)
+        override.apply(true)
+        connection.engages[0].fail()
+        await runMainQueue()
+        override.apply(false)
+        #expect(connection.releaseCount == 2)
+        override.apply(true)
+        try #require(connection.engages.count == 3)
+        connection.engages[2].reply(true, nil)
+        await waitForObservedCondition { override.status == .engaged }
+    }
+
+    @Test func anEarlierEngagesReplyDoesNotEndTheLaterHold() async {
+        let connection = HeldConnection()
+        let override = makeOverride(connect: { connection })
+        override.apply(true)
+        override.apply(false)
+        override.apply(true)
+        connection.engages[0].reply(true, nil)
+        await runMainQueue()
+        #expect(override.status == .ready)
+        connection.engages[1].reply(true, nil)
+        await waitForObservedCondition { override.status == .engaged }
+        #expect(connection.releaseCount == 1)
+    }
+
+    @Test func anEngageThatSucceedsWithNoHoldIsReleasedAgain() async {
+        let connection = HeldConnection()
+        let override = makeOverride(connect: { connection })
+        override.apply(true)
+        override.apply(false)
+        connection.engages[0].reply(true, nil)
+        await runMainQueue()
+        #expect(connection.releaseCount == 2)
+        #expect(override.status == .ready)
+    }
+
+    @Test func aFailedEngageShowsItsReasonAndIsRetried() async {
+        helper.script { $0.engageAnswers = [(false, "powerd said no"), (false, "powerd said no")] }
+        override.apply(true)
+        await waitForStatus(.unavailable("powerd said no"))
+        scheduler.advance(by: .seconds(1))
+        await scheduler.waitUntilScheduled()
+        #expect(helper.count(.engage) == 2)
+        #expect(override.status == .unavailable("powerd said no"))
+        scheduler.advance(by: .seconds(2))
+        await waitForStatus(.engaged)
+        await expectHeartbeat()
+    }
+
+    /// An older helper replies with the registry's value even when it refused,
+    /// which another client's hold can make true.
+    @Test func anErrorIsAFailureEvenWithSleepDisabled() async {
+        helper.script { $0.engageAnswers = [(true, "powerd said no")] }
+        override.apply(true)
+        await waitForStatus(.unavailable("powerd said no"))
+    }
+
+    @Test func aFailureClearsWhenTheHoldEnds() async {
+        helper.script { $0.engageAnswers = [(false, "powerd said no")] }
+        override.apply(true)
+        await waitForStatus(.unavailable("powerd said no"))
+        override.apply(false)
+        #expect(override.status == .ready)
+        #expect(scheduler.pendingCount == 0)
+    }
+
+    private func makeOverride(connect: @escaping @Sendable () -> NSXPCConnection) -> DaemonLidSleepOverride {
+        DaemonLidSleepOverride(
+            isInert: false, service: ApprovedService(), connect: connect, scheduler: scheduler
+        )
+    }
+
+    /// Lets the main-actor work that replies have already queued run first.
+    private func runMainQueue() async {
+        for _ in 0..<5 { await Task { @MainActor in }.value }
+    }
+
     private func expectHeartbeat() async {
         scheduler.advance(by: .seconds(sleepHelperHeartbeatInterval))
         await helper.waitFor(.heartbeat, count: 1)
@@ -53,6 +166,49 @@ private final class ApprovedService: SleepHelperService {
     func register() throws { Issue.record("a test registered the helper") }
     func unregister() throws { Issue.record("a test unregistered the helper") }
     func unregisterAndWait() async throws { Issue.record("a test unregistered the helper") }
+}
+
+/// A connection whose engages are answered, or failed, in the order a test picks.
+private nonisolated final class HeldConnection: NSXPCConnection, @unchecked Sendable {
+    struct Engage: Sendable {
+        let reply: @Sendable (Bool, String?) -> Void
+        let fail: @Sendable () -> Void
+    }
+
+    private let calls = Mutex<(engages: [Engage], releases: Int)>(([], 0))
+    var engages: [Engage] { calls.withLock { $0.engages } }
+    var releaseCount: Int { calls.withLock { $0.releases } }
+
+    override func resume() {}
+    override func invalidate() {}
+
+    override func remoteObjectProxyWithErrorHandler(_ handler: @escaping (any Error) -> Void) -> Any {
+        nonisolated(unsafe) let handler = handler
+        return Proxy(connection: self) { handler(CocoaError(.xpcConnectionInterrupted)) }
+    }
+
+    private final class Proxy: NSObject, SleepHelperProtocol {
+        private let connection: HeldConnection
+        private let fail: @Sendable () -> Void
+
+        init(connection: HeldConnection, fail: @escaping @Sendable () -> Void) {
+            self.connection = connection
+            self.fail = fail
+        }
+
+        func setSleepDisabled(_ disabled: Bool, reply: @escaping @Sendable (Bool, String?) -> Void) {
+            connection.calls.withLock { $0.engages.append(Engage(reply: reply, fail: fail)) }
+        }
+
+        func releaseOverride(sleepIfLidClosed: Bool, reply: @escaping @Sendable (Bool, String?) -> Void) {
+            connection.calls.withLock { $0.releases += 1 }
+            reply(false, nil)
+        }
+
+        func currentState(reply: @escaping @Sendable (Bool) -> Void) { reply(false) }
+        func heartbeat(reply: @escaping @Sendable (Bool) -> Void) { reply(true) }
+        func helperBuild(reply: @escaping @Sendable (String, String) -> Void) { reply("1", "") }
+    }
 }
 
 private nonisolated final class ScriptedHelper: NSObject, SleepHelperProtocol {

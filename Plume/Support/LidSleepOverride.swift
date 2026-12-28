@@ -18,6 +18,10 @@ enum LidSleepOverrideStatus: Equatable, Sendable {
 
     /// Whether an `apply(true)` can take effect right now.
     var canEngage: Bool { self == .ready || self == .engaged }
+
+    /// Whether the lid setting can be changed. One that is on can always be
+    /// turned off, or a failing helper would leave the user no way out.
+    func allowsLidToggle(whileOn isOn: Bool) -> Bool { canEngage || isOn }
 }
 
 /// The seam over the privileged helper, so the coordinator and the panel are

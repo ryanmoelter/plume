@@ -20,6 +20,7 @@ final class DaemonLidSleepOverride: LidSleepOverride {
     @ObservationIgnored private lazy var registrar = ServiceRegistrar(service: service)
     @ObservationIgnored private var connection: NSXPCConnection?
     @ObservationIgnored private var cancelHeartbeat: (@Sendable () -> Void)?
+    @ObservationIgnored private var cancelStaleReplyCheck: (@Sendable () -> Void)?
     /// Bumped when a lease starts or ends, so a heartbeat or reply from an
     /// earlier lease is ignored.
     @ObservationIgnored private var leaseNumber = 0
@@ -27,9 +28,17 @@ final class DaemonLidSleepOverride: LidSleepOverride {
     @ObservationIgnored private var activationObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var wantsEngaged = false
     @ObservationIgnored private var isEngaged = false
-    @ObservationIgnored private var engagePending = false
+    /// The engage whose answer still counts. A reply or error from any other
+    /// belongs to a hold that has ended.
+    @ObservationIgnored private var pendingEngage: Int?
+    @ObservationIgnored private var engageNumber = 0
+    private var engagePending: Bool { pendingEngage != nil }
     @ObservationIgnored private var probePending = false
     @ObservationIgnored private var retryPolicy = SleepHelperRetryPolicy()
+    /// Why the helper, though it answers, could not engage, until an engage
+    /// works or the hold ends.
+    @ObservationIgnored private var engageFailure: String?
+    @ObservationIgnored private var engageFailureCount = 0
     @ObservationIgnored private var cancelRetry: (@Sendable () -> Void)?
     /// Set from a failed engage until its retry is scheduled, and through a
     /// reinstall, so nothing engages while launchd is being asked or changed.
@@ -182,7 +191,6 @@ final class DaemonLidSleepOverride: LidSleepOverride {
         stopDeferredCheck()
         resetRecovery()
         isEngaged = false
-        engagePending = false
         stopHeartbeat()
         isRecovering = true
         let generation = generation
@@ -223,8 +231,12 @@ final class DaemonLidSleepOverride: LidSleepOverride {
         case .enabled:
             if retryPolicy.isUnresponsive || reachability.isUnreachable {
                 set(.unresponsive)
+            } else if isEngaged {
+                set(.engaged)
+            } else if let engageFailure {
+                set(.unavailable(engageFailure))
             } else {
-                set(isEngaged ? .engaged : .ready)
+                set(.ready)
             }
             stopApprovalPoll()
             if wantsEngaged, !isEngaged { engage() }
@@ -236,51 +248,120 @@ final class DaemonLidSleepOverride: LidSleepOverride {
 
     // MARK: - Engaging
 
+    /// powerd applies the setting well within a second.
+    nonisolated static let staleReplyCheckDelay: Duration = .seconds(2)
+
     private func engage() {
         guard !isEngaged, !engagePending, !isRecovering, cancelRetry == nil else { return }
-        engagePending = true
+        engageNumber += 1
+        let number = engageNumber
+        pendingEngage = number
         let generation = generation
         let helper = proxy { [weak self] in
-            Task { @MainActor in self?.engageFailed(generation: generation) }
+            Task { @MainActor in self?.engageFailed(number: number) }
         }
         helper?.setSleepDisabled(true) { [weak self] now, error in
-            Task { @MainActor in self?.didEngage(now: now, error: error) }
+            Task { @MainActor in
+                guard let self, generation == self.generation else { return }
+                if number == self.pendingEngage {
+                    self.didEngage(now: now, error: error)
+                } else if !self.wantsEngaged {
+                    self.didEngageAfterTheHold(error: error)
+                }
+            }
         }
     }
 
-    private func didEngage(now: Bool, error: String?) {
-        engagePending = false
+    private func didEngageAfterTheHold(error: String?) {
         let wasUnresponsive = retryPolicy.isUnresponsive || reachability.isUnreachable
         retryPolicy.recordSuccess()
         reachability.recordReached()
-        guard wantsEngaged else {
-            // The hold ended while the request was in flight.
-            if now { proxy()?.setSleepDisabled(false) { _, _ in } }
-            if wasUnresponsive { readStatus() }
+        // Can't end a newer hold: none has been asked for yet, and the helper
+        // refuses a release from a connection that doesn't hold the lease.
+        if error == nil { sendRelease() }
+        if wasUnresponsive { readStatus() }
+    }
+
+    private func didEngage(now: Bool, error: String?) {
+        pendingEngage = nil
+        retryPolicy.recordSuccess()
+        reachability.recordReached()
+        if let error {
+            engageRefused(error)
             return
         }
+        isEngaged = true
+        set(.engaged)
+        startHeartbeat()
         if now {
-            isEngaged = true
-            set(.engaged)
-            startHeartbeat()
+            clearEngageFailure()
             Log.app.notice("Lid-closed override engaged")
         } else {
-            set(.unavailable(error ?? "The sleep helper could not set the override."))
-            Log.app.error("Lid-closed override failed: \(error ?? "no reason", privacy: .public)")
+            checkStaleReply(lease: leaseNumber)
         }
+    }
+
+    /// `(false, nil)` comes only from an older helper, which took the lease
+    /// but read the setting back too early.
+    private func checkStaleReply(lease: Int) {
+        Log.app.notice("Lid-closed override engaged by an older helper; checking that it took effect")
+        cancelStaleReplyCheck = scheduler.schedule(after: Self.staleReplyCheckDelay) { [weak self] in
+            Task { @MainActor in
+                guard let self, lease == self.leaseNumber else { return }
+                self.proxy()?.currentState { [weak self] engaged in
+                    Task { @MainActor in
+                        guard let self, lease == self.leaseNumber else { return }
+                        if engaged {
+                            self.clearEngageFailure()
+                        } else {
+                            self.proxy()?.releaseOverride(sleepIfLidClosed: false) { _, _ in }
+                            self.engageRefused("The sleep helper could not set the override.")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func engageRefused(_ reason: String) {
+        isEngaged = false
+        stopHeartbeat()
+        engageFailure = reason
+        engageFailureCount += 1
+        let delay = SleepHelperRetryPolicy.delay(afterFailures: engageFailureCount)
+        Log.app.error("Lid-closed override failed: \(reason, privacy: .public); retrying in \(delay, privacy: .public)s")
+        scheduleRetry(after: delay)
+        readStatus()
+    }
+
+    private func clearEngageFailure() {
+        engageFailure = nil
+        engageFailureCount = 0
     }
 
     private func disengage() {
         stopHeartbeat()
         if versionPolicy.isReinstallDeferred { scheduleDeferredCheck(after: Self.releaseSettleDelay) }
-        guard isEngaged || engagePending else { return }
+        let hadFailed = engageFailure != nil
+        if hadFailed {
+            clearEngageFailure()
+            stopRetry()
+        }
+        guard isEngaged || engagePending else {
+            if hadFailed { readStatus() }
+            return
+        }
         isEngaged = false
-        engagePending = false
+        pendingEngage = nil
+        sendRelease()
+        readStatus()
+    }
+
+    private func sendRelease() {
         let sleepIfLidClosed = !ExternalDisplay.isConnected
         lastRelease = Date()
         proxy()?.releaseOverride(sleepIfLidClosed: sleepIfLidClosed) { _, _ in }
         Log.app.notice("Lid-closed override released (sleepIfLidClosed=\(sleepIfLidClosed))")
-        readStatus()
     }
 
     // MARK: - Recovery
@@ -289,9 +370,11 @@ final class DaemonLidSleepOverride: LidSleepOverride {
     /// this runs once per failed engage, however the connection died. An
     /// engage from before an uninstall or reinstall was torn down on purpose,
     /// so its failure says nothing about the helper.
-    private func engageFailed(generation: Int) {
-        guard generation == self.generation else { return }
-        engagePending = false
+    private func engageFailed(number: Int) {
+        guard number == pendingEngage else { return }
+        pendingEngage = nil
+        let generation = generation
+        clearEngageFailure()
         isRecovering = true
         let delay = retryPolicy.recordFailure()
         Log.app.error(
@@ -325,7 +408,9 @@ final class DaemonLidSleepOverride: LidSleepOverride {
     /// Drops the connection, the back-off, and any recovery still suspended.
     private func resetRecovery() {
         generation += 1
+        pendingEngage = nil
         stopRetry()
+        clearEngageFailure()
         retryPolicy = SleepHelperRetryPolicy()
         reachability = SleepHelperReachabilityCheck()
         isRecovering = false
@@ -598,6 +683,8 @@ final class DaemonLidSleepOverride: LidSleepOverride {
         leaseNumber += 1
         cancelHeartbeat?()
         cancelHeartbeat = nil
+        cancelStaleReplyCheck?()
+        cancelStaleReplyCheck = nil
     }
 
     /// A `false` reply means the helper no longer knows this lease — it

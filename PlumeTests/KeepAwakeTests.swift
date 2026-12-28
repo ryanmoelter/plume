@@ -1269,6 +1269,20 @@ struct LidCloseGuidanceTests {
         #expect(guidance.note == "nope")
     }
 
+    @Test(arguments: [
+        .notRegistered, .needsApproval, .unavailable("refused"), .unresponsive,
+    ] as [LidSleepOverrideStatus])
+    func aLidSettingThatIsOnCanBeTurnedOffWhateverTheHelperSays(status: LidSleepOverrideStatus) {
+        #expect(status.allowsLidToggle(whileOn: true))
+        #expect(!status.allowsLidToggle(whileOn: false))
+    }
+
+    @Test(arguments: [.ready, .engaged] as [LidSleepOverrideStatus])
+    func aWorkingHelperAllowsTheLidSettingEitherWay(status: LidSleepOverrideStatus) {
+        #expect(status.allowsLidToggle(whileOn: true))
+        #expect(status.allowsLidToggle(whileOn: false))
+    }
+
     @Test func anUnresponsiveHelperShowsAsBrokenWithRepair() {
         let guidance = LidCloseGuidance.resolve(mode: .auto, wantsLidClosed: true, override: .unresponsive)
         #expect(guidance == .helperBroken)

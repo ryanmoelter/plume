@@ -42,7 +42,7 @@ struct KeepAwakeSettingsPane: View {
                         value: String(settings.keepsAwakeWithLidClosed),
                         setValue: { settings.keepsAwakeWithLidClosed = ($0 == "true" || $0 == "1") }
                     )
-                    .disabled(!keepAwake.lidOverrideStatus.canEngage)
+                    .disabled(!keepAwake.lidOverrideStatus.allowsLidToggle(whileOn: settings.keepsAwakeWithLidClosed))
                 KeepAwakeHelperRow()
                 LabeledContent("Allow sleep when temperature is") {
                     ThermalCutoffMenu(selection: $settings.lidClosedThermalCutoff)

@@ -84,8 +84,8 @@ struct KeepAwakePanel: View {
                     value: String(settings.keepsAwakeWithLidClosed),
                     setValue: { settings.keepsAwakeWithLidClosed = ($0 == "true" || $0 == "1") }
                 )
-                .disabled(!coordinator.lidOverrideStatus.canEngage)
-                .opacity(coordinator.lidOverrideStatus.canEngage ? 1 : 0.5)
+                .disabled(!allowsLidToggle)
+                .opacity(allowsLidToggle ? 1 : 0.5)
 
                 Reveal(progress: settings.keepsAwakeWithLidClosed ? 1 : 0) {
                     LabeledContent("Allow sleep when temperature is") {
@@ -165,6 +165,10 @@ struct KeepAwakePanel: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .plumeID(AccessibilityID.keepAwakeLidNote)
         }
+    }
+
+    private var allowsLidToggle: Bool {
+        coordinator.lidOverrideStatus.allowsLidToggle(whileOn: settings.keepsAwakeWithLidClosed)
     }
 
     private var lidToggleIsOn: Bool {
