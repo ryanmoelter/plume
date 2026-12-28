@@ -24,7 +24,7 @@ nonisolated enum ShellIntegration {
               '(--body)--message[Notification body]:body:' \\
               '1:title:' '2:body:'
             """),
-        Command(name: "quota", summary: "Print the Claude 5h and 7d quota Plume last heard", completion: """
+        Command(name: "quota", summary: "Print the last quota reading for each provider", completion: """
             if (( CURRENT == 2 )); then
               local -a quota_commands=('watch:Alert this agent as its quota runs down' 'unwatch:Stop those alerts')
               _describe -t commands 'quota command' quota_commands

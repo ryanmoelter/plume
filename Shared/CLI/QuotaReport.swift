@@ -1,13 +1,21 @@
 import Foundation
 
-/// What `plume quota` prints: the app's last reading of the account's Claude
-/// quota. Nothing here is fetched for the request, so `heardAt` says how old
-/// the reading is.
 nonisolated struct QuotaReport: Codable, Equatable, Sendable {
     struct Window: Codable, Equatable, Sendable {
-        /// 0–100.
+        var label: String?
         var percentUsed: Int
         var resetsAt: Date?
+        var percentElapsed: Int?
+        var heardAt: Date?
+        var isStale: Bool?
+    }
+
+    struct Provider: Codable, Equatable, Sendable {
+        var available: Bool
+        var heardAt: Date?
+        var isStale: Bool?
+        var windows: [Window]
+        var remainingCredits: Int64?
     }
 
     struct Credit: Codable, Equatable, Sendable {
@@ -17,10 +25,10 @@ nonisolated struct QuotaReport: Codable, Equatable, Sendable {
         var currency: String?
         var resetsAt: Date?
         var heardAt: Date?
+        var isStale: Bool?
     }
 
-    /// False when the app has heard nothing yet, in which case every other
-    /// value is empty.
+    // Older tools decode Claude directly from the top level.
     var available: Bool
     /// When the newest reading arrived.
     var heardAt: Date?
@@ -31,6 +39,10 @@ nonisolated struct QuotaReport: Codable, Equatable, Sendable {
     var fable: Window?
     var isUsingOverage: Bool
     var credit: Credit?
+    var claudeInstalled: Bool?
+    var isStale: Bool?
+    var codex: Provider?
+    var antigravity: Provider?
 
     static let empty = QuotaReport(available: false, isUsingOverage: false)
 
@@ -42,20 +54,58 @@ nonisolated struct QuotaReport: Codable, Equatable, Sendable {
     }
 
     func text(now: Date = Date(), timeZone: TimeZone = .current) -> String {
-        guard available, let heardAt else {
-            return "No Claude quota reading yet: Plume has not heard from Claude since it launched."
+        var sections: [String] = []
+        if claudeInstalled != false {
+            sections.append(claudeText(now: now, timeZone: timeZone))
         }
-        let windowsHeardAt = windowsHeardAt ?? heardAt
-        var lines = ["Claude quota, windows last heard \(Self.duration(now.timeIntervalSince(windowsHeardAt))) ago"]
+        for (name, provider) in [("Codex", codex), ("Antigravity", antigravity)] {
+            guard let provider else { continue }
+            guard provider.available else {
+                sections.append("No \(name) quota reading yet.")
+                continue
+            }
+            var header = "\(name) quota"
+            if let date = provider.heardAt {
+                header += ", last heard \(Self.age(date, stale: provider.isStale, now: now))"
+            }
+            var lines = [header]
+            for window in provider.windows {
+                lines.append(Self.windowLine(window, label: window.label ?? name, heardAt: provider.heardAt, now: now, timeZone: timeZone))
+            }
+            if let credits = provider.remainingCredits { lines.append("Credits remaining: \(credits)") }
+            sections.append(lines.joined(separator: "\n"))
+        }
+        return sections.isEmpty ? "No provider CLIs installed." : sections.joined(separator: "\n\n")
+    }
+
+    private func claudeText(now: Date, timeZone: TimeZone) -> String {
+        guard available, let heardAt else { return "No Claude quota reading yet." }
+        let date = windowsHeardAt ?? heardAt
+        let subject = fiveHour == nil && sevenDay == nil ? "last heard" : "windows last heard"
+        var lines = ["Claude quota, \(subject) \(Self.age(date, stale: isStale, now: now))"]
         for (label, window) in [("5h", fiveHour), ("7d", sevenDay), ("Fable 7d", fable)] {
             guard let window else { continue }
-            lines.append("\(label): \(window.percentUsed)% used\(Self.resetSuffix(window.resetsAt, now: now, timeZone: timeZone))")
+            lines.append(Self.windowLine(window, label: label, heardAt: date, now: now, timeZone: timeZone))
         }
         if isUsingOverage { lines.append("Using overage: yes") }
         if let credit, credit.usedCents != nil || credit.limitCents != nil {
             lines.append(Self.creditLine(credit, now: now, timeZone: timeZone))
         }
         return lines.joined(separator: "\n")
+    }
+
+    private static func age(_ date: Date, stale: Bool?, now: Date) -> String {
+        duration(now.timeIntervalSince(date)) + " ago" + (stale == true ? " (stale)" : "")
+    }
+
+    private static func windowLine(_ window: Window, label: String, heardAt: Date?, now: Date, timeZone: TimeZone) -> String {
+        var line = "\(label): \(window.percentUsed)% used"
+        if let elapsed = window.percentElapsed { line += ", \(elapsed)% elapsed" }
+        line += resetSuffix(window.resetsAt, now: now, timeZone: timeZone)
+        if let date = window.heardAt, date != heardAt {
+            line += ", heard \(age(date, stale: window.isStale, now: now))"
+        }
+        return line
     }
 
     private static func creditLine(_ credit: Credit, now: Date, timeZone: TimeZone) -> String {
@@ -74,7 +124,12 @@ nonisolated struct QuotaReport: Codable, Equatable, Sendable {
         }
         if let remaining = credit.remainingCents { line += ", \(money(remaining)) left" }
         line += resetSuffix(credit.resetsAt, now: now, timeZone: timeZone)
-        if let heardAt = credit.heardAt { line += " (heard \(duration(now.timeIntervalSince(heardAt))) ago)" }
+        if let heardAt = credit.heardAt {
+            let stale = credit.isStale == true ? ", stale" : ""
+            line += " (heard \(duration(now.timeIntervalSince(heardAt))) ago\(stale))"
+        } else if credit.isStale == true {
+            line += " (stale)"
+        }
         return line
     }
 

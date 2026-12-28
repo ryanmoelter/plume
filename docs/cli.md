@@ -18,7 +18,7 @@ The code is split three ways:
 |---|---|---|
 | `plume notify <title> [body]` | No | Posts a desktop notification that routes back to the calling tab. Also takes `--title`, `--body` and `--message`, as the script did. Arguments apply in order and the last to name a field wins, again as the script did, so the first positional sets the title even after `--title`. `--` is skipped without ending the flags, and `-h` prints the usage to stderr and exits 2. |
 | `plume presence [--json]` | No | Prints `awake`, `asleep` or `locked`. |
-| `plume quota [--json]` | Yes | Prints the Claude quota the app last heard: the 5h and 7d windows with percent used and reset time, the Fable window and usage credits when it has them, and how long ago the newest reading arrived. |
+| `plume quota [--json]` | Yes | Prints quota for Claude, Codex and Antigravity. Compare percent used with percent elapsed in each window. |
 | `plume quota watch [--at 70,90] [--quiet]` | Yes | Has Plume message the calling agent as its provider's quota passes each percentage, until the shortest window resets. Prints usage now, the alerts still to come and when the watch ends. See Quota alerts below. |
 | `plume quota unwatch` | Yes | Ends the calling tab's watch and drops any alert its agent has not read. Exits 0 when nothing was watching. |
 | `plume tab new [--cwd DIR] [--task ID] [--select]` | Yes | Opens a terminal tab in the calling task, or in `--task`, and prints its ID. Like every terminal tab, it reopens after a relaunch in the folder it last reported, unless that folder is gone. |
@@ -60,7 +60,14 @@ The code is split three ways:
 
 An argument that starts with a dash and contains a space is text, so a message may be a list. `--` ends the options. `docs/child-sessions.md` covers when a message arrives, what the receiving agent and the user see, and the notice the sender gets if the user removes the message unread.
 
-**`quota` answers from `QuotaStore.shared`**, the reading behind the sidebar and statusline meters, and never fetches or starts a turn. The reading comes from `rate_limit_event`s in running sessions and the credit poll, so it can be old: the output leads with how long ago it was heard, and with no reading yet it says so and exits 0 (`"available": false` in JSON). `--json` prints a `QuotaReport`: `available`, `heardAt`, `fiveHour`, `sevenDay` and `fable` (`percentUsed` 0–100, `resetsAt`), `isUsingOverage` and `credit` (cents, `currency`, `resetsAt`, `heardAt`), with ISO 8601 dates and absent values left out. The wire answer is `CLIResponse.quota`.
+**`quota` reads the same cached readings as the meters.** It never fetches usage or starts a process. Plume skips CLIs it knows are absent. A provider with no reading gets one line and the command still exits 0. Each section shows the age of the reading and flags stale data. Codex can update windows separately. A window with 0% usage still appears. Plume shows the reset time when known and calculates percent elapsed only for a future reset with a known window length.
+
+**`--json` keeps Claude at the top level.** Dates use ISO 8601. The wire answer is `CLIResponse.quota`.
+
+- `claudeInstalled` reports whether Plume found the Claude CLI, when known. `available` says whether Plume has a Claude reading. `fiveHour`, `sevenDay`, `fable`, `isUsingOverage` and `credit` describe Claude alone.
+- `heardAt` dates the newest Claude reading. Top-level `isStale` describes `windowsHeardAt`, the time Plume heard the 5h and 7d windows. Only when those windows are absent does it use `heardAt`. Usage credits have their own `credit.heardAt` and `credit.isStale`.
+- Check `codex.available` and `antigravity.available` independently. A provider can appear with `available: false`. A missing key can mean the CLI is absent or an older app answered. Each provider has `windows` and, when known, `heardAt` and `isStale`. `antigravity.remainingCredits` gives the credit balance when reported.
+- All windows report `percentUsed` and may include `resetsAt` and `percentElapsed`. Codex and Antigravity windows include a `label`. Codex windows and Claude's Fable window can carry their own `heardAt` and `isStale` because their readings can arrive separately.
 
 **Quota alerts push what `quota` only answers.** A watch belongs to one headless agent tab and covers every window that tab's own provider reports. For Claude, the Fable window counts only while the tab runs Fable. `QuotaWatch` holds the rules as a pure value, and `QuotaWatchCoordinator` feeds it what the three quota stores record.
 
