@@ -1,4 +1,3 @@
-import ServiceManagement
 import SwiftData
 import SwiftUI
 
@@ -84,8 +83,8 @@ struct KeepAwakePanel: View {
                     value: String(settings.keepsAwakeWithLidClosed),
                     setValue: { settings.keepsAwakeWithLidClosed = ($0 == "true" || $0 == "1") }
                 )
-                .disabled(!coordinator.lidOverrideStatus.canEngage)
-                .opacity(coordinator.lidOverrideStatus.canEngage ? 1 : 0.5)
+                .disabled(!allowsLidToggle)
+                .opacity(allowsLidToggle ? 1 : 0.5)
 
                 Reveal(progress: settings.keepsAwakeWithLidClosed ? 1 : 0) {
                     LabeledContent("Allow sleep when temperature is") {
@@ -128,43 +127,34 @@ struct KeepAwakePanel: View {
 
     @ViewBuilder
     private var lidClose: some View {
-        if guidance.offersInstall {
-            Button("Install Sleep Helper…") {
-                coordinator.installLidHelper()
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .plumeID(AccessibilityID.keepAwakeLidInstallButton)
-        } else if guidance.offersLoginItems {
-            Button("Open Login Items…") {
-                SMAppService.openSystemSettingsLoginItems()
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .plumeID(AccessibilityID.keepAwakeLidApprovalButton)
-        } else if guidance.offersRepair {
+        let guidance = guidance
+        let hasButton = !guidance.actions.isEmpty || guidance.change != nil
+        if hasButton || guidance.note != nil {
             VStack(alignment: .leading, spacing: Spacing.xs) {
                 if let note = guidance.note {
                     Text(note)
                         .font(.callout)
-                        .foregroundStyle(ChatRole.danger(for: colorScheme))
+                        .foregroundStyle(
+                            guidance.isWarning
+                                ? AnyShapeStyle(ChatRole.danger(for: colorScheme))
+                                : AnyShapeStyle(Emphasis.secondary.textHierarchy)
+                        )
                         .fixedSize(horizontal: false, vertical: true)
                         .plumeID(AccessibilityID.keepAwakeLidNote)
                 }
-                Button("Repair Sleep Helper") {
-                    coordinator.reinstallLidHelper()
+                if hasButton {
+                    HStack(spacing: Spacing.xs) {
+                        SleepHelperButtons(actions: guidance.actions, change: guidance.change, namesHelper: true)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .plumeID(AccessibilityID.keepAwakeLidReinstallButton)
             }
-        } else if let note = guidance.note {
-            Text(note)
-                .font(.callout)
-                .emphasis(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .plumeID(AccessibilityID.keepAwakeLidNote)
         }
+    }
+
+    private var allowsLidToggle: Bool {
+        coordinator.lidOverrideStatus.allowsLidToggle(whileOn: settings.keepsAwakeWithLidClosed)
     }
 
     private var lidToggleIsOn: Bool {
@@ -172,39 +162,23 @@ struct KeepAwakePanel: View {
     }
 
     private var summary: Text {
-        switch settings.keepAwakeMode {
-        case .never:
+        switch KeepAwakeSummary.resolve(
+            mode: settings.keepAwakeMode,
+            isHolding: coordinator.isHolding,
+            override: coordinator.lidOverrideStatus,
+            offReason: coordinator.offReason,
+            hasReasons: !coordinator.reasons.isEmpty
+        ) {
+        case .mayNotSleep:
+            Text("Your Mac may not sleep").bold().foregroundStyle(ChatRole.danger(for: colorScheme))
+        case .keepingAwake:
+            // Warning, like the sidebar row: the Mac staying up is worth knowing.
+            Text("Keeping your Mac awake.").foregroundStyle(ChatRole.warning(for: colorScheme))
+        case .off:
             Text("Keep Awake is off.").foregroundStyle(Emphasis.secondary.textHierarchy)
-        case .always:
-            coordinator.isHolding ? holding : canSleep(notHoldingReason)
-        case .auto:
-            if coordinator.isHolding {
-                holding
-            } else if coordinator.reasons.isEmpty {
-                canSleep("No work happening.")
-            } else {
-                canSleep(notHoldingReason)
-            }
-        }
-    }
-
-    /// Warning, like the sidebar row: the Mac staying up is worth knowing.
-    private var holding: Text {
-        Text("Keeping your Mac awake.").foregroundStyle(ChatRole.warning(for: colorScheme))
-    }
-
-    private func canSleep(_ reason: String) -> Text {
-        (Text("Your Mac can sleep").bold() + Text(" • \(reason)")).foregroundStyle(Emphasis.secondary.textHierarchy)
-    }
-
-    /// Something wanted the Mac awake and it is still not held. On battery
-    /// that is the setting; otherwise the request itself failed, which the
-    /// panel should not dress up as a choice.
-    private var notHoldingReason: String {
-        switch coordinator.offReason {
-        case .battery: "Your Mac is on battery."
-        case .batteryLow(let percent): "Battery is at \(percent)%."
-        case .refused, nil: "macOS refused."
+        case .canSleep(let reason):
+            Text("\(Text("Your Mac can sleep").bold()) • \(reason)")
+                .foregroundStyle(Emphasis.secondary.textHierarchy)
         }
     }
 

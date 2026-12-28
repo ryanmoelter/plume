@@ -293,7 +293,7 @@ nonisolated enum SleepHelperVersionQuery {
     }
 }
 
-private nonisolated final class ResumeOnce<Value: Sendable>: @unchecked Sendable {
+nonisolated final class ResumeOnce<Value: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<Value?, Never>?
     /// Set once `resume` runs, so a continuation attached after it resumes at once.

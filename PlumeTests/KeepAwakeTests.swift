@@ -858,6 +858,17 @@ struct KeepAwakeTests {
         #expect(assertion.held != nil, "the plain hold is untouched")
     }
 
+    @Test func uninstallingDuringARepairLeavesTheSettingAlone() {
+        let lid = FakeLidSleepOverride()
+        lid.status = .changing(.repairing, sleepLeftDisabled: false)
+        let (coordinator, _, settings) = makeCoordinator(engine: StatusEngine(), lidOverride: lid)
+        settings.keepsAwakeWithLidClosed = true
+
+        coordinator.uninstallLidHelper()
+        #expect(lid.unregisterCalls == 0)
+        #expect(settings.keepsAwakeWithLidClosed)
+    }
+
     @Test func verifyingTheLidHelperAsksTheOverrideOnce() {
         let lid = FakeLidSleepOverride()
         lid.status = .ready
@@ -1225,23 +1236,23 @@ struct LidCloseGuidanceTests {
     @Test func aMissingHelperOffersInstallInsteadOfText() {
         let guidance = LidCloseGuidance.resolve(mode: .auto, wantsLidClosed: false, override: .notRegistered)
         #expect(guidance == .helperNotInstalled)
-        #expect(guidance.offersInstall)
-        #expect(guidance.offersLoginItems == false)
+        #expect(guidance.actions == [.install])
+        #expect(!guidance.actions.contains(.openLoginItems))
         #expect(guidance.note == nil)
     }
 
     @Test func anUnapprovedHelperOffersLoginItemsInsteadOfText() {
         let guidance = LidCloseGuidance.resolve(mode: .auto, wantsLidClosed: true, override: .needsApproval)
         #expect(guidance == .helperNeedsApproval)
-        #expect(guidance.offersLoginItems)
-        #expect(guidance.offersInstall == false)
+        #expect(guidance.actions == [.openLoginItems])
+        #expect(!guidance.actions.contains(.install))
         #expect(guidance.note == nil)
     }
 
     @Test func onlyAMissingHelperOffersInstall() {
         for override in [LidSleepOverrideStatus.needsApproval, .ready, .engaged, .unavailable("x")] {
             let guidance = LidCloseGuidance.resolve(mode: .auto, wantsLidClosed: true, override: override)
-            #expect(guidance.offersInstall == false, "\(override)")
+            #expect(!guidance.actions.contains(.install), "\(override)")
         }
     }
 
@@ -1249,7 +1260,7 @@ struct LidCloseGuidanceTests {
         let guidance = LidCloseGuidance.resolve(mode: .auto, wantsLidClosed: false, override: .ready)
         #expect(guidance == .sleepsOnLidClose)
         #expect(guidance.note == nil)
-        #expect(guidance.offersInstall == false)
+        #expect(!guidance.actions.contains(.install))
     }
 
     /// The checked states are the only ones that promise anything, and the
@@ -1269,12 +1280,60 @@ struct LidCloseGuidanceTests {
         #expect(guidance.note == "nope")
     }
 
+    @Test(arguments: [
+        .notRegistered, .needsApproval, .unavailable("refused"), .unresponsive,
+        .sleepLeftDisabled(.noHelper), .kept(heldByAnotherApp: false),
+        .changing(.repairing, sleepLeftDisabled: true),
+    ] as [LidSleepOverrideStatus])
+    func aLidSettingThatIsOnCanBeTurnedOffWhateverTheHelperSays(status: LidSleepOverrideStatus) {
+        #expect(status.allowsLidToggle(whileOn: true))
+        #expect(!status.allowsLidToggle(whileOn: false))
+    }
+
+    @Test(arguments: [.ready, .engaged] as [LidSleepOverrideStatus])
+    func aWorkingHelperAllowsTheLidSettingEitherWay(status: LidSleepOverrideStatus) {
+        #expect(status.allowsLidToggle(whileOn: true))
+        #expect(status.allowsLidToggle(whileOn: false))
+    }
+
     @Test func anUnresponsiveHelperShowsAsBrokenWithRepair() {
         let guidance = LidCloseGuidance.resolve(mode: .auto, wantsLidClosed: true, override: .unresponsive)
         #expect(guidance == .helperBroken)
-        #expect(guidance.offersRepair)
+        #expect(guidance.actions == [.repair])
         #expect(guidance.note?.contains("broken") == true)
         #expect(!LidSleepOverrideStatus.unresponsive.canEngage)
+    }
+
+    /// The Mac may not sleep, so neither Never mode nor heat hides it.
+    @Test(arguments: [
+        (.sleepLeftDisabled(.noHelper), [.install]),
+        (.sleepLeftDisabled(.installRefused), [.install]),
+        (.sleepLeftDisabled(.needsApproval), [.openLoginItems]),
+        (.sleepLeftDisabled(.helperNotWorking), [.repair]),
+        (.sleepLeftDisabled(.heldByAnotherApp), []),
+        (.kept(heldByAnotherApp: true), [.uninstall]),
+        (.kept(heldByAnotherApp: false), [.repair, .uninstall]),
+    ] as [(LidSleepOverrideStatus, [SleepHelperAction])])
+    func aRemovalWarningShowsWithItsActionsInEveryMode(status: LidSleepOverrideStatus, actions: [SleepHelperAction]) {
+        for mode in KeepAwakeMode.allCases {
+            for isHot in [false, true] {
+                let guidance = LidCloseGuidance.resolve(
+                    mode: mode, wantsLidClosed: true, override: status, pausedForHeat: isHot
+                )
+                #expect(guidance.note != nil)
+                #expect(guidance.note == status.removalWarning)
+                #expect(guidance.actions == actions)
+                #expect(guidance.isWarning)
+            }
+        }
+    }
+
+    @Test func aHelperBeingChangedOffersNothingElse() {
+        let guidance = LidCloseGuidance.resolve(
+            mode: .never, wantsLidClosed: false, override: .changing(.repairing, sleepLeftDisabled: true)
+        )
+        #expect(guidance.change == .repairing)
+        #expect(guidance.actions.isEmpty)
     }
 
     /// Never mode means the user declined Plume's say over sleep, so lid
@@ -1284,7 +1343,7 @@ struct LidCloseGuidanceTests {
             let guidance = LidCloseGuidance.resolve(mode: .never, wantsLidClosed: true, override: override)
             #expect(guidance == .notApplicable, "\(override)")
             #expect(guidance.note == nil, "\(override)")
-            #expect(guidance.offersInstall == false, "\(override)")
+            #expect(!guidance.actions.contains(.install), "\(override)")
         }
     }
 
@@ -1305,5 +1364,52 @@ struct LidCloseGuidanceTests {
     @Test func pausedForHeatNeverFiresWithTheSettingOff() {
         let guidance = LidCloseGuidance.resolve(mode: .auto, wantsLidClosed: false, override: .ready, pausedForHeat: true)
         #expect(guidance == .sleepsOnLidClose)
+    }
+}
+
+@MainActor
+struct KeepAwakeSummaryTests {
+    @Test(arguments: [
+        .sleepLeftDisabled(.noHelper), .kept(heldByAnotherApp: true), .changing(.repairing, sleepLeftDisabled: true),
+    ] as [LidSleepOverrideStatus])
+    func aMacLeftUnableToSleepNeverReadsAsAbleTo(status: LidSleepOverrideStatus) {
+        for mode in KeepAwakeMode.allCases {
+            for offReason in [nil, .battery, .batteryLow(5), .refused] as [KeepAwakeOffReason?] {
+                #expect(summary(mode, override: status, offReason: offReason) == .mayNotSleep)
+                #expect(
+                    KeepAwakeSummary.tooltip(isHolding: false, override: status, offReason: offReason)
+                        == "Your Mac may not sleep"
+                )
+            }
+        }
+    }
+
+    @Test func aHoldReadsAsKeepingTheMacAwakeWhateverTheWarning() {
+        let status = LidSleepOverrideStatus.kept(heldByAnotherApp: false)
+        #expect(summary(.auto, isHolding: true, override: status) == .keepingAwake)
+        #expect(KeepAwakeSummary.tooltip(isHolding: true, override: status, offReason: nil) == "Keeping your Mac awake")
+    }
+
+    @Test func withNoWarningTheReasonShows() {
+        #expect(summary(.never) == .off)
+        #expect(summary(.auto) == .canSleep("No work happening."))
+        #expect(summary(.always, offReason: .battery) == .canSleep("Your Mac is on battery."))
+        #expect(
+            KeepAwakeSummary.tooltip(isHolding: false, override: .ready, offReason: .battery)
+                == "Your Mac can sleep while on battery"
+        )
+        #expect(
+            KeepAwakeSummary.tooltip(isHolding: true, override: .engaged, offReason: nil)
+                == "Keeping your Mac awake, even with the lid closed"
+        )
+    }
+
+    private func summary(
+        _ mode: KeepAwakeMode,
+        isHolding: Bool = false,
+        override: LidSleepOverrideStatus = .ready,
+        offReason: KeepAwakeOffReason? = nil
+    ) -> KeepAwakeSummary {
+        .resolve(mode: mode, isHolding: isHolding, override: override, offReason: offReason, hasReasons: false)
     }
 }

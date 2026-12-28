@@ -84,8 +84,15 @@ final class KeepAwakeCoordinator {
         self.settings = settings
         self.assertion = assertion ?? IOKitSleepAssertion()
         self.powerSnapshotReader = powerSnapshot
-        self.lidOverride = lidOverride ?? DaemonLidSleepOverride()
+        self.lidOverride = lidOverride ?? Self.makeLidOverride()
         self.thermal = thermal ?? ThermalStateMonitor()
+    }
+
+    private static func makeLidOverride() -> any LidSleepOverride {
+        #if DEBUG
+        if let fake = FakeSleepHelper.overrideFromEnvironment() { return fake }
+        #endif
+        return DaemonLidSleepOverride()
     }
 
     // MARK: - Lifecycle
@@ -157,6 +164,7 @@ final class KeepAwakeCoordinator {
     /// Removing the helper also turns the setting off, so a later reinstall
     /// is an explicit choice rather than something the next hold does.
     func uninstallLidHelper() {
+        guard lidOverride.status.change == nil else { return }
         settings.keepsAwakeWithLidClosed = false
         lidOverride.unregister()
         mirrorLidOverrideStatus()

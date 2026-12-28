@@ -22,6 +22,9 @@ enum LidCloseGuidance: Equatable, Sendable {
     case helperUnavailable(String)
     /// Registered, but the helper does not answer; a reinstall repairs it.
     case helperBroken
+    /// Removing or repairing the helper left the Mac unable to sleep.
+    case sleepLeftDisabled(String, [SleepHelperAction])
+    case changingHelper(SleepHelperChange)
     /// The override would otherwise be in effect, but the Mac is running hot
     /// enough to trip the thermal cutoff.
     case pausedForHeat
@@ -34,6 +37,12 @@ enum LidCloseGuidance: Equatable, Sendable {
         override: LidSleepOverrideStatus,
         pausedForHeat: Bool = false
     ) -> LidCloseGuidance {
+        // The Mac may not sleep, so say so whatever the mode or the heat.
+        if let warning = override.removalWarning {
+            return .sleepLeftDisabled(warning, override.actions)
+        }
+        if let change = override.change { return .changingHelper(change) }
+
         // Never mode already means the user does not want Plume touching
         // sleep, so lid advice would be noise.
         guard mode != .never else { return .notApplicable }
@@ -57,6 +66,8 @@ enum LidCloseGuidance: Equatable, Sendable {
             return .helperNotInstalled
         case .ready:
             return .sleepsOnLidClose
+        case .sleepLeftDisabled, .kept, .changing:
+            return .notApplicable
         }
     }
 
@@ -68,20 +79,35 @@ enum LidCloseGuidance: Equatable, Sendable {
                 + "and know that \(AppIdentity.displayName) will put it to sleep if it gets too hot."
         case .pausedForHeat:
             "Paused while the Mac is running hot."
-        case .helperUnavailable(let reason):
+        case .helperUnavailable(let reason), .sleepLeftDisabled(let reason, _):
             reason
         case .helperBroken:
             "The sleep helper is broken: it's installed but not responding."
-        case .sleepsOnLidClose, .helperNeedsApproval, .helperNotInstalled, .notApplicable:
+        case .sleepsOnLidClose, .helperNeedsApproval, .helperNotInstalled, .changingHelper, .notApplicable:
             nil
         }
     }
 
-    /// Whether to offer the install button, which stands in for any text.
-    var offersInstall: Bool { self == .helperNotInstalled }
+    /// Whether the note reports a helper problem the buttons beside it fix.
+    var isWarning: Bool {
+        switch self {
+        case .helperBroken, .sleepLeftDisabled: true
+        default: false
+        }
+    }
 
-    /// Whether to offer the Login Items shortcut.
-    var offersLoginItems: Bool { self == .helperNeedsApproval }
+    var actions: [SleepHelperAction] {
+        switch self {
+        case .helperNotInstalled: [.install]
+        case .helperNeedsApproval: [.openLoginItems]
+        case .helperBroken: [.repair]
+        case .sleepLeftDisabled(_, let actions): actions
+        default: []
+        }
+    }
 
-    var offersRepair: Bool { self == .helperBroken }
+    /// The change under way, which stands in for the buttons.
+    var change: SleepHelperChange? {
+        if case .changingHelper(let change) = self { change } else { nil }
+    }
 }
