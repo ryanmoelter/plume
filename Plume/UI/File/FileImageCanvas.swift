@@ -24,7 +24,7 @@ struct FileImageCanvas: View, ThemedView {
                         badge.transition(.opacity.combined(with: .scale(scale: 0.9)))
                     }
                 }
-                .padding(16)
+                .padding(Spacing.base)
                 .animation(.easeOut(duration: 0.2), value: zoom.isFitted)
             }
     }
@@ -35,8 +35,8 @@ struct FileImageCanvas: View, ThemedView {
             Text("\(zoom.percent)%")
                 .font(typography.caption.font)
                 .monospacedDigit()
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
+                .padding(.horizontal, Spacing.s)
+                .padding(.vertical, Spacing.xxs)
                 .contentShape(.capsule)
         }
         .buttonStyle(.plain)

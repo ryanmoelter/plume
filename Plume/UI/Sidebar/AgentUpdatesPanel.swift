@@ -11,7 +11,7 @@ struct AgentUpdatesPanel: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Spacing.s) {
             Text("Agent Updates")
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
@@ -27,7 +27,7 @@ struct AgentUpdatesPanel: View {
                 )
             }
         }
-        .padding(12)
+        .padding(Spacing.s)
         .frame(width: 340)
         .plumeID(AccessibilityID.sidebarAgentUpdatesPanel)
     }

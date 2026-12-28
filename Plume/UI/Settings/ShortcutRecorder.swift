@@ -91,7 +91,7 @@ struct ShortcutRecorder: NSViewRepresentable {
         }
 
         override func draw(_ dirtyRect: NSRect) {
-            let rounded = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 5, yRadius: 5)
+            let rounded = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: CornerRadius.medium, yRadius: CornerRadius.medium)
             let accent = ThemeChrome.accentNSColor()
             (isRecording ? accent.withAlphaComponent(0.15) : NSColor.controlBackgroundColor).setFill()
             rounded.fill()

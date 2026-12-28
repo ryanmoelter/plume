@@ -9,7 +9,7 @@ struct ComposerAttachmentStrip: View, ThemedView {
 
     var body: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 6) {
+            HStack(spacing: Spacing.xs) {
                 ForEach(Array(images.enumerated()), id: \.offset) { index, image in
                     thumbnail(image, at: index)
                 }
@@ -35,9 +35,9 @@ struct ComposerAttachmentStrip: View, ThemedView {
                 }
             }
             .frame(width: Self.thumbnailSize, height: Self.thumbnailSize)
-            .clipShape(.rect(cornerRadius: 6))
+            .clipShape(.rect(cornerRadius: CornerRadius.medium))
             .overlay {
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: CornerRadius.medium)
                     .strokeBorder(colors.divider, lineWidth: 1)
             }
 
@@ -50,7 +50,7 @@ struct ComposerAttachmentStrip: View, ThemedView {
                     .foregroundStyle(colors.foreground)
             }
             .buttonStyle(.plain)
-            .padding(2)
+            .padding(Spacing.xxxs)
             .help("Remove")
             .accessibilityLabel("Remove image")
             .plumeID(AccessibilityID.composerAttachmentRemoveButton, label: "\(index + 1)", invoke: { onRemove(index) })

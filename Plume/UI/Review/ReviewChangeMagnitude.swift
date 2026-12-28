@@ -44,7 +44,7 @@ struct ReviewChangeMagnitudeView: View, ThemedView {
         if count > 0 {
             let kind = ReviewChangeMagnitude.tint(added: file.addedLines, removed: file.removedLines)
             let color = ReviewChangeBadge.color(for: kind, in: colors)
-            HStack(alignment: .bottom, spacing: 2) {
+            HStack(alignment: .bottom, spacing: Spacing.xxxs) {
                 ForEach(0..<count, id: \.self) { index in
                     let side = ReviewChangeMagnitude.side(ofBox: index)
                     RoundedRectangle(cornerRadius: 1.5)

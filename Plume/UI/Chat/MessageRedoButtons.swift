@@ -24,7 +24,7 @@ struct MessageRedoButtons: View, ThemedView {
         // draws nothing at all, so the footer keeps its spacing.
         #if DEBUG
         if let context {
-            HStack(spacing: 4) {
+            HStack(spacing: Spacing.xxs) {
                 forkMarker(context: context)
                 if role == .assistant,
                    let target = context.rollbackTargetByReplyID[messageID],

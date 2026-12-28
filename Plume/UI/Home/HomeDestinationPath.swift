@@ -10,7 +10,7 @@ struct HomeDestinationPath: View, ThemedView {
 
     var body: some View {
         let menus = HomeDestinationMenus(model: model)
-        HStack(spacing: 2) {
+        HStack(spacing: Spacing.xxxs) {
             groupSegment(menus)
             gap
             HomeDestinationSegment(glyph: .symbol("folder"), title: model.projectTitle, wipeKey: wipeKey, help: projectHelp) {
@@ -40,13 +40,13 @@ struct HomeDestinationPath: View, ThemedView {
                 )
                 if let branch = model.workspaceBranch {
                     // The branch the worktree has out, not the worktree itself.
-                    HStack(spacing: 3) {
+                    HStack(spacing: Spacing.xxs) {
                         Image(systemName: "arrow.triangle.branch")
                             .imageScale(.small)
                         FadeWipeText(branch, key: wipeKey) { Text($0).lineLimit(1) }
                     }
                     .emphasis(.secondary)
-                    .padding(.leading, 2)
+                    .padding(.leading, Spacing.xxxs)
                     .help("Branch: \(branch)")
                     // Truncates before any menu does.
                     .layoutPriority(-1)
@@ -138,7 +138,7 @@ private struct HomeDestinationSegment<Items: View>: View, ThemedView {
         Menu {
             items()
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: Spacing.xxs) {
                 glyph.view
                     .symbolRenderingMode(
                         isSidebarIcon ? SidebarIcons.renderingMode(twoTone: AppSettings.shared.sidebarTwoToneIcons) : nil
@@ -154,10 +154,10 @@ private struct HomeDestinationSegment<Items: View>: View, ThemedView {
                     .fixedSize()
             }
             .emphasis(.primary)
-            .padding(.horizontal, 4)
-            .padding(.vertical, 2)
+            .padding(.horizontal, Spacing.xxs)
+            .padding(.vertical, Spacing.xxxs)
             .background {
-                RoundedRectangle(cornerRadius: 5)
+                RoundedRectangle(cornerRadius: CornerRadius.small)
                     .fill(isHovered ? Color.chatSurface(.backgroundTint, colorScheme: colorScheme) : .clear)
             }
             .contentShape(.rect)

@@ -225,7 +225,7 @@ struct AgentsSettingsPane: View {
                         .foregroundStyle(.secondary)
                 } else {
                     Link(destination: AgentCLIInstallation.downloadURL(for: provider)) {
-                        HStack(spacing: 4) {
+                        HStack(spacing: Spacing.xxs) {
                             Text("Install")
                             Image(systemName: "arrow.up.right.square")
                         }

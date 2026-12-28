@@ -5,7 +5,7 @@ struct AboutSettingsPane: View {
     var body: some View {
         Form {
             Section {
-                VStack(spacing: 8) {
+                VStack(spacing: Spacing.xs) {
                     Image(nsImage: NSApp.applicationIconImage)
                         .resizable()
                         .frame(width: 64, height: 64)
@@ -19,7 +19,7 @@ struct AboutSettingsPane: View {
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
+                .padding(.vertical, Spacing.xs)
             }
 
             Section {
@@ -55,11 +55,11 @@ struct AboutSettingsPane: View {
 
     private func appLink(_ name: String, tagline: String, icon: String, destination: URL) -> some View {
         Link(destination: destination) {
-            HStack(spacing: 10) {
+            HStack(spacing: Spacing.s) {
                 Image(icon)
                     .resizable()
                     .frame(width: 32, height: 32)
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: Spacing.xxxs) {
                     Text(name)
                         .foregroundStyle(.primary)
                     Text(tagline)

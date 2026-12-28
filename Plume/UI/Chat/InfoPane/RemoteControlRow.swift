@@ -168,7 +168,7 @@ struct RemoteControlRow: View, ThemedView {
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: Spacing.xxs)
                 Image(systemName: "ellipsis")
                     .foregroundStyle(colors.selection)
                     .frame(width: InfoPaneLayout.iconColumnWidth)

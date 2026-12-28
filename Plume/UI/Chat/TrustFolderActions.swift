@@ -34,7 +34,7 @@ struct TrustFolderActions: View {
     var body: some View {
         switch layout {
         case .stacked:
-            VStack(spacing: 12) {
+            VStack(spacing: Spacing.s) {
                 Text(displayPath)
                     .font(.callout.monospaced())
                     .emphasis(.secondary)
@@ -48,7 +48,7 @@ struct TrustFolderActions: View {
                 buttons
             }
         case .inline:
-            VStack(alignment: .trailing, spacing: 6) {
+            VStack(alignment: .trailing, spacing: Spacing.xs) {
                 buttons
                 Text(displayPath)
                     .font(.caption.monospaced())
@@ -70,7 +70,7 @@ struct TrustFolderActions: View {
     }
 
     private var buttons: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Spacing.s) {
             if !isTooBroad {
                 Button("Trust This Folder", action: trust)
                     .buttonStyle(.borderedProminent)

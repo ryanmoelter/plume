@@ -7,7 +7,7 @@ struct FileDiffView: View, ThemedView {
     let diff: FileDiff
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Spacing.xxs) {
             counts
             ScrollView([.vertical, .horizontal]) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -18,19 +18,19 @@ struct FileDiffView: View, ThemedView {
                         Text("… \(diff.truncatedLineCount) more lines")
                             .font(typography.caption.font)
                             .emphasis(.subtle)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 3)
+                            .padding(.horizontal, Spacing.xs)
+                            .padding(.vertical, Spacing.xxs)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(maxHeight: 320)
-            .background(colors.surfaceTint, in: .rect(cornerRadius: 6))
+            .background(colors.surfaceTint, in: .rect(cornerRadius: CornerRadius.medium))
         }
     }
 
     private var counts: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.xs) {
             Text("+\(diff.addedCount)")
                 .foregroundStyle(colors.success)
             Text("−\(diff.removedCount)")
@@ -51,7 +51,7 @@ struct FileDiffView: View, ThemedView {
             .foregroundStyle(foreground(line.kind))
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 6)
+            .padding(.horizontal, Spacing.xs)
             .padding(.vertical, 1)
             .background(background(line.kind))
     }

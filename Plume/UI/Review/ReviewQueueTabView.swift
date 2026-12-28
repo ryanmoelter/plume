@@ -38,7 +38,7 @@ private struct ReviewQueueTabContent: View, ThemedView {
                     .emphasis(.primary)
                     .padding(.horizontal, ReviewQueueRow.horizontalPadding)
                     .accessibilityAddTraits(.isHeader)
-                    .padding(.bottom, 4)
+                    .padding(.bottom, Spacing.xxs)
                 if store.hasRepositories {
                     ReviewQueueList(
                         store: store,
@@ -56,7 +56,7 @@ private struct ReviewQueueTabContent: View, ThemedView {
             }
             .frame(maxWidth: dimensions.contentWidth, alignment: .leading)
             .padding(.horizontal, dimensions.horizontalEdgePadding)
-            .padding(.vertical, 40)
+            .padding(.vertical, Spacing.xxl)
             .frame(maxWidth: .infinity)
         }
         .plumeID(

@@ -46,21 +46,21 @@ struct CodexPairingQRCode: View {
                     .interpolation(.none)
                     .resizable()
                     .scaledToFit()
-                    .padding(12)
+                    .padding(Spacing.s)
                     .accessibilityLabel("Scan this pairing code with your phone to connect ChatGPT")
             } else if failed {
                 Text("QR code unavailable. Use Copy Pairing Link.")
                     .font(.caption)
                     .foregroundStyle(.black)
                     .multilineTextAlignment(.center)
-                    .padding(12)
+                    .padding(Spacing.s)
             } else {
                 ProgressView().controlSize(.small)
             }
         }
         .frame(width: 180, height: 180)
         .fixedSize()
-        .clipShape(.rect(cornerRadius: 8))
+        .clipShape(.rect(cornerRadius: CornerRadius.medium))
         .plumeID("codex-pairing-qr", value: "\(image != nil ? "ready" : failed ? "failed" : "loading"); characters=\(url.absoluteString.count)")
         .task(id: url) {
             image = CodexPairingQRRenderer.image(for: url)

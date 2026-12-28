@@ -417,7 +417,7 @@ struct ChatComposer: View, ThemedView {
     /// past the panel's edge on the side it opens toward when nothing else
     /// sits there.
     private var suggestionPanelOverhang: EdgeInsets {
-        let inset = ComposerPanelMetrics.suggestionTextInset(contentInset: dimensions.panelContentInset)
+        let inset = ComposerPanelMetrics.suggestionTextInset()
         return EdgeInsets(
             top: opensUp && !hasContentAbove ? inset : 0,
             leading: inset,
@@ -793,7 +793,7 @@ struct ChatComposer: View, ThemedView {
     /// Says what the composer will do with what is being typed. Its button
     /// leaves the mode, as Delete in an empty field does.
     private var commandModeChip: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Spacing.xxs) {
             Image(systemName: "terminal")
                 .font(typography.caption.font)
             Text("bash command")
@@ -1019,7 +1019,7 @@ struct ChatComposer: View, ThemedView {
     }
 
     private func composerErrorRow(_ error: String, id: String) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Spacing.xxs) {
             Image(systemName: "exclamationmark.triangle")
                 .font(typography.caption.font)
             Text(error)

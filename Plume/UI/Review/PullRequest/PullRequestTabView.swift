@@ -85,21 +85,21 @@ private struct PullRequestTabContent: View {
     }
 
     private func refreshFailureStrip(_ message: String) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.xs) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange)
             Text("Couldn't refresh: \(message)")
                 .lineLimit(1)
                 .truncationMode(.tail)
-            Spacer(minLength: 8)
+            Spacer(minLength: Spacing.xs)
             Button("Retry", action: refresh)
                 .buttonStyle(.borderless)
                 .disabled(reviewing.isRefreshing)
                 .plumeID(AccessibilityID.prRetryButton, invoke: refresh)
         }
         .font(.caption)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 5)
+        .padding(.horizontal, Spacing.s)
+        .padding(.vertical, Spacing.xs)
         .background(.quaternary)
         .plumeID(AccessibilityID.prRefreshFailureStrip, value: message)
     }
@@ -119,7 +119,7 @@ private struct PullRequestTabContent: View {
         case .loading, .loaded:
             ProgressView("Loading \(reviewing.reference.shorthand)…")
         case .failed(let message):
-            VStack(spacing: 10) {
+            VStack(spacing: Spacing.s) {
                 Text("Couldn't load \(reviewing.reference.shorthand)")
                     .font(.headline)
                 Text(message)
@@ -129,14 +129,14 @@ private struct PullRequestTabContent: View {
                     .plumeID(AccessibilityID.prRetryButton, invoke: refresh)
                     .disabled(reviewing.isRefreshing)
             }
-            .padding(24)
+            .padding(Spacing.l)
         }
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
+        HStack(spacing: Spacing.xs) {
+            VStack(alignment: .leading, spacing: Spacing.xxxs) {
+                HStack(spacing: Spacing.xs) {
                     Text(reviewing.detail?.title ?? "\(reviewing.reference.owner)/\(reviewing.reference.repo)")
                         .font(.headline)
                         .lineLimit(1)
@@ -147,10 +147,10 @@ private struct PullRequestTabContent: View {
                         .fixedSize()
                 }
                 if let detail = reviewing.detail {
-                    HStack(spacing: 8) {
+                    HStack(spacing: Spacing.xs) {
                         PullRequestStateBadge(state: detail.state, isDraft: detail.isDraft)
                         if detail.state == .open { statusGlyphs(detail) }
-                        HStack(spacing: 4) {
+                        HStack(spacing: Spacing.xxs) {
                             Text(detail.headRefName).truncationMode(.middle)
                             Text(verbatim: "→").fixedSize()
                             Text(detail.baseRefName).truncationMode(.middle)
@@ -168,7 +168,7 @@ private struct PullRequestTabContent: View {
                     }
                 }
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: Spacing.xs)
             Picker("Mode", selection: modeBinding) {
                 ForEach(ReviewMode.allCases, id: \.self) { mode in
                     Text(title(for: mode)).tag(mode)
@@ -212,8 +212,8 @@ private struct PullRequestTabContent: View {
             #endif
             .plumeID(AccessibilityID.prMoreMenu)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, Spacing.s)
+        .padding(.vertical, Spacing.xs)
     }
 
     @ViewBuilder
@@ -266,13 +266,13 @@ struct PullRequestStateBadge: View {
     }
 
     var body: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: Spacing.xxs) {
             PullRequestGlyphImage(glyph: glyph)
             Text(ReferenceChipTooltip.stateLabel(state, isDraft: isDraft))
         }
         .font(.caption.weight(.medium))
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2)
+        .padding(.horizontal, Spacing.xs)
+        .padding(.vertical, Spacing.xxxs)
         .background(.quaternary, in: Capsule())
     }
 }

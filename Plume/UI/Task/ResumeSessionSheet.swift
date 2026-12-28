@@ -37,7 +37,7 @@ struct ResumeSessionSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Spacing.s) {
             Text("Resume a Conversation").font(.headline)
 
             TextField("Search", text: $query)
@@ -54,7 +54,7 @@ struct ResumeSessionSheet: View {
                     .plumeID(AccessibilityID.resumeSessionCancelButton, invoke: { dismiss() })
             }
         }
-        .padding(20)
+        .padding(Spacing.l)
         .frame(width: 520)
         .task(id: provider) {
             await load()
@@ -136,10 +136,10 @@ struct ResumeSessionSheet: View {
     }
 
     private func row(for session: StoredSession) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Spacing.xxxs) {
             Text(session.displayTitle)
                 .lineLimit(1)
-            HStack(spacing: 6) {
+            HStack(spacing: Spacing.xs) {
                 Text(session.lastModified.formatted(.relative(presentation: .named)))
                 if isElsewhere(session) {
                     // Resuming runs in this tab's directory, not the one the

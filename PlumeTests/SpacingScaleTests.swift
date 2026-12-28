@@ -21,4 +21,11 @@ struct SpacingScaleTests {
         #expect(steps.allSatisfy { $0 == $0.rounded() })
         #expect(zip(steps, steps.dropFirst()).allSatisfy { $0 < $1 })
     }
+
+    @Test func interfaceStepsKeepTheirSizes() {
+        #expect([
+            Spacing.xxxs, Spacing.xxs, Spacing.xs, Spacing.s, Spacing.base,
+            Spacing.l, Spacing.xl, Spacing.xxl, Spacing.xxxl, Spacing.xxxxl
+        ] == [2, 4, 8, 12, 16, 24, 32, 48, 64, 96])
+    }
 }

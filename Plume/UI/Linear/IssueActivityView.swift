@@ -27,12 +27,12 @@ struct IssueActivityView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Spacing.base) {
             Text("Activity").font(.title3.weight(.semibold))
             ForEach(Entry.timeline(detail.activity, detail.comments)) { entry in
                 switch entry {
                 case .activity(let event):
-                    HStack(alignment: .firstTextBaseline, spacing: 9) {
+                    HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
                         avatar(event.author)
                         TimelineView(.everyMinute) { _ in
                             Text("\(Text(event.author).fontWeight(.medium)) \(event.action) · \(timestamp(entry.date))")
@@ -41,8 +41,8 @@ struct IssueActivityView: View {
                     }
                     .plumeID("issues-activity", label: event.author, value: event.action)
                 case .comment(let comment):
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: Spacing.xs) {
+                        HStack(spacing: Spacing.xs) {
                             avatar(comment.author)
                             Text(comment.author).fontWeight(.medium)
                             TimelineView(.everyMinute) { _ in
@@ -52,9 +52,9 @@ struct IssueActivityView: View {
                         IssueMarkdownView(source: comment.body)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(14)
-                    .background(.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.1)))
+                    .padding(Spacing.s)
+                    .background(.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: CornerRadius.large))
+                    .overlay(RoundedRectangle(cornerRadius: CornerRadius.large).strokeBorder(.primary.opacity(0.1)))
                     .plumeID("issues-comment", label: comment.author, value: comment.body)
                 }
             }

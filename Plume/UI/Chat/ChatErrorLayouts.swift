@@ -15,7 +15,7 @@ struct ChatErrorBannerLayout<Message: View, Actions: View>: View {
         if stacksWhenNarrow {
             ViewThatFits(in: .horizontal) {
                 row
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: Spacing.xs) {
                     message
                     HStack { actions }
                         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -41,8 +41,8 @@ struct FailedStartButtonLayout<Buttons: View>: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) { buttons }
-            VStack(spacing: 12) { buttons }
+            HStack(spacing: Spacing.s) { buttons }
+            VStack(spacing: Spacing.s) { buttons }
                 .buttonSizing(.flexible)
                 .fixedSize(horizontal: true, vertical: false)
         }

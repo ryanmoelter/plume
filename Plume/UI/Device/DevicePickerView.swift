@@ -25,13 +25,13 @@ struct DevicePickerView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: Spacing.l) {
                 Label("Device", systemImage: "ipad.landscape.and.iphone")
                     .font(.title2.weight(.semibold))
                 content
             }
             .frame(maxWidth: 460, alignment: .leading)
-            .padding(32)
+            .padding(Spacing.xl)
             .frame(maxWidth: .infinity)
         }
         .onAppear {
@@ -65,7 +65,7 @@ struct DevicePickerView: View {
         case nil:
             ProgressView().controlSize(.small)
         case .notFound(let searched):
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
                 Text("No Android SDK or adb was found.").font(.headline)
                 Text("Plume looked in:").foregroundStyle(.secondary)
                 ForEach(searched, id: \.self) { path in
@@ -96,8 +96,8 @@ struct DevicePickerView: View {
                 placeholder(message)
                 Button("Try Again") { Task { await loadSimulators() } }
                     .plumeID(AccessibilityID.devicePickerRetryButton, label: "simulators")
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 10)
+                    .padding(.horizontal, Spacing.s)
+                    .padding(.bottom, Spacing.s)
             }
         case .listed(_, let list):
             let groups = SimulatorCatalog.pickerGroups(list)
@@ -187,7 +187,7 @@ struct DevicePickerView: View {
         section("Remote devices", accessory: { remoteProjectLine }) {
             switch remoteCatalog.availability {
             case .loading:
-                ProgressView().controlSize(.small).padding(10)
+                ProgressView().controlSize(.small).padding(Spacing.s)
             case .cliMissing:
                 remotePlaceholder("Reserve a device from Google's lab with the android command-line tool. Install it, then sign in from Settings ▸ Integrations.")
             case .signedOut:
@@ -196,7 +196,7 @@ struct DevicePickerView: View {
                 remotePlaceholder(message)
                 Button("Try Again") { Task { await remoteCatalog.load(refresh: true) } }
                     .plumeID(AccessibilityID.devicePickerRemoteRetryButton)
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, Spacing.s)
             case .signedIn:
                 remoteModels
             }
@@ -209,9 +209,9 @@ struct DevicePickerView: View {
             TextField("Search models", text: $remoteSearch)
                 .textFieldStyle(.roundedBorder)
                 .plumeID(AccessibilityID.devicePickerRemoteSearch, value: remoteSearch)
-                .padding(10)
+                .padding(Spacing.s)
             if remoteCatalog.isLoadingModels {
-                ProgressView().controlSize(.small).padding(10)
+                ProgressView().controlSize(.small).padding(Spacing.s)
             } else if let error = remoteCatalog.modelsError {
                 placeholder(error)
             } else if filteredModels.isEmpty {
@@ -247,9 +247,9 @@ struct DevicePickerView: View {
         Text(title)
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 10)
-            .padding(.top, 10)
-            .padding(.bottom, 2)
+            .padding(.horizontal, Spacing.s)
+            .padding(.top, Spacing.s)
+            .padding(.bottom, Spacing.xxxs)
     }
 
     private func modelRow(_ model: RemoteDeviceModel, project: String, isRecent: Bool = false) -> some View {
@@ -299,7 +299,7 @@ struct DevicePickerView: View {
             Button("Open Settings", action: openIntegrationsSettings)
                 .plumeID(AccessibilityID.devicePickerRemoteSettingsButton, invoke: openIntegrationsSettings)
         }
-        .padding(10)
+        .padding(Spacing.s)
     }
 
     private func openIntegrationsSettings() {
@@ -368,11 +368,11 @@ struct DevicePickerView: View {
         @ViewBuilder accessory: () -> some View = { EmptyView() },
         @ViewBuilder rows: () -> some View
     ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             Text(title).font(.headline)
             accessory()
             VStack(spacing: 0) { rows() }
-                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: CornerRadius.medium))
         }
     }
 
@@ -380,7 +380,7 @@ struct DevicePickerView: View {
         Text(text)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(10)
+            .padding(Spacing.s)
     }
 
     private func row(
@@ -394,7 +394,7 @@ struct DevicePickerView: View {
         perform: @escaping () -> Void
     ) -> some View {
         HStack {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Spacing.xxxs) {
                 if let symbol {
                     Label(title, systemImage: symbol)
                 } else {
@@ -409,7 +409,7 @@ struct DevicePickerView: View {
                 .plumeID(id, label: label, invoke: perform)
             if let menu { menu() }
         }
-        .padding(10)
+        .padding(Spacing.s)
     }
 
     private func lookAgain() {

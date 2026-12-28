@@ -293,8 +293,8 @@ struct SidebarFooter: View, ThemedView {
 }
 
 enum SidebarFooterMetrics {
-    static let inset: CGFloat = 4
-    static let washCornerRadius: CGFloat = 4
+    static let inset: CGFloat = Spacing.xxs
+    static let washCornerRadius: CGFloat = CornerRadius.medium
 }
 
 private struct SidebarFooterRow: View {
@@ -323,14 +323,14 @@ private struct SidebarFooterRow: View {
         // full width so a layout that cannot fit it is skipped instead of
         // truncating it; only the last one lets the subtitle wrap.
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.xs) {
                 glyph
                 titleBlock().fixedSize(horizontal: true, vertical: false)
-                Spacer(minLength: 4)
+                Spacer(minLength: Spacing.xxs)
                 detailLabel
                 chevron
             }
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.xs) {
                 glyph
                 VStack(alignment: .leading, spacing: 0) {
                     titleBlock().fixedSize(horizontal: true, vertical: false)
@@ -339,7 +339,7 @@ private struct SidebarFooterRow: View {
                 Spacer(minLength: 0)
                 chevron
             }
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.xs) {
                 glyph
                 VStack(alignment: .leading, spacing: 0) {
                     titleBlock(wrapsSubtitle: true)
@@ -358,8 +358,8 @@ private struct SidebarFooterRow: View {
         .animation(.default, value: subtitle)
         .animation(.default, value: detail)
         .animation(.default, value: detailSymbol)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 5)
+        .padding(.horizontal, Spacing.s)
+        .padding(.vertical, Spacing.rowEdge)
         .contentShape(.rect)
     }
 
@@ -390,7 +390,7 @@ private struct SidebarFooterRow: View {
     @ViewBuilder
     private var detailLabel: some View {
         if detail != nil || detailSymbol != nil {
-            HStack(spacing: 3) {
+            HStack(spacing: Spacing.xxs) {
                 if let detail {
                     Text(detail)
                         .contentTransition(.numericText())

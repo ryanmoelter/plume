@@ -12,8 +12,8 @@ struct FullDiskAccessSheet: View {
     let onDismiss: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: Spacing.base) {
+            HStack(spacing: Spacing.s) {
                 Image(systemName: "lock.shield")
                     .foregroundStyle(.tint)
                 Text("Grant Full Disk Access?")
@@ -54,7 +54,7 @@ struct FullDiskAccessSheet: View {
                 .plumeID(AccessibilityID.fullDiskAccessOpenButton)
             }
         }
-        .padding(24)
+        .padding(Spacing.l)
         .frame(width: 460)
     }
 }

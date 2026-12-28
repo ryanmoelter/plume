@@ -86,7 +86,7 @@ private struct ReviewTabContent: View, ThemedView {
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.xs) {
             ReviewFileListToggle()
             ReviewBasePicker(model: model)
             Text(summary)
@@ -115,8 +115,8 @@ private struct ReviewTabContent: View, ThemedView {
             .help("Refresh")
             .plumeID(AccessibilityID.reviewRefreshButton, invoke: { model.refresh() })
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.horizontal, Spacing.s)
+        .padding(.vertical, Spacing.xs)
     }
 
     private var summary: String {
@@ -228,7 +228,7 @@ private struct ReviewFileList: View, ThemedView {
                         row(file)
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, Spacing.xxs)
             }
             .onChange(of: model.selectedPath) { _, path in
                 guard let path else { return }
@@ -251,9 +251,9 @@ private struct ReviewFileList: View, ThemedView {
         return Button {
             model.reveal(file.path)
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: Spacing.xxs) {
                 ReviewChangeBadge(kind: file.kind)
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: Spacing.xxxs) {
                     Text(name)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -265,19 +265,19 @@ private struct ReviewFileList: View, ThemedView {
                             .truncationMode(.head)
                     }
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: Spacing.xxs)
                 ReviewChangeMagnitudeView(file: file)
                 ReviewLineCounts(file: file)
                     .fixedSize()
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
+            .padding(.horizontal, Spacing.xs)
+            .padding(.vertical, Spacing.rowEdge)
             .contentShape(.rect)
             // The unemphasized selection keeps the colored counts readable.
-            .background(isSelected ? Color(nsColor: .unemphasizedSelectedContentBackgroundColor) : .clear, in: .rect(cornerRadius: 5))
+            .background(isSelected ? Color(nsColor: .unemphasizedSelectedContentBackgroundColor) : .clear, in: .rect(cornerRadius: CornerRadius.medium))
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 4)
+        .padding(.horizontal, Spacing.xxs)
         .id(file.path)
         .plumeID(
             AccessibilityID.reviewFileRow,
@@ -325,7 +325,7 @@ struct ReviewChangeBadge: View, ThemedView {
             .font(.system(size: 9, weight: .bold, design: .monospaced))
             .foregroundStyle(Self.color(for: kind, in: colors))
             .frame(width: 14, height: 14)
-            .background(Self.color(for: kind, in: colors).opacity(0.15), in: .rect(cornerRadius: 3))
+            .background(Self.color(for: kind, in: colors).opacity(0.15), in: .rect(cornerRadius: CornerRadius.small))
     }
 
     static func color(for kind: DiffChangeKind, in colors: Palette) -> Color {
@@ -348,7 +348,7 @@ struct ReviewLineCounts: View, ThemedView {
                 .font(typography.caption.mono)
                 .emphasis(.subtle)
         } else {
-            HStack(spacing: 4) {
+            HStack(spacing: Spacing.xxs) {
                 Text("+\(file.addedLines)").foregroundStyle(colors.success)
                 Text("−\(file.removedLines)").foregroundStyle(colors.danger)
             }

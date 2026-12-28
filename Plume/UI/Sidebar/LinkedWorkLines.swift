@@ -14,7 +14,7 @@ private struct SidebarChipStyle: ViewModifier, ThemedView {
 
     func body(content: Content) -> some View {
         content
-            .padding(.horizontal, 4)
+            .padding(.horizontal, Spacing.xxs)
             .animation(RowLineMotion.highlight(isCurrent: isCurrent, change: change)) {
                 $0.background(isCurrent ? colors.currentItemTint : colors.surfaceTint, in: .capsule)
             }
@@ -149,7 +149,7 @@ struct LinkedLine<Glyph: View, Content: View, Chips: View>: View, ThemedView {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static var markReach: CGFloat { 7 }
-    private static var spacing: CGFloat { 4 }
+    private static var spacing: CGFloat { Spacing.xxs }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {

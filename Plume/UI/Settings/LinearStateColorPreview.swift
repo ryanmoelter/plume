@@ -8,15 +8,15 @@ struct LinearStateColorPreview: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: Spacing.s) {
                 if store.accounts.accounts.isEmpty {
                     Text("No workspaces connected").foregroundStyle(.secondary)
                 }
                 ForEach(store.accounts.accounts) { account in
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: Spacing.xs) {
                         Text(account.orgName)
                             .font(.title3.weight(.semibold))
-                            .padding(.top, account == store.accounts.accounts.first ? 0 : 8)
+                            .padding(.top, account == store.accounts.accounts.first ? 0 : Spacing.xs)
                         if let catalog = store.catalog(orgID: account.orgID) {
                             ForEach(LinearStateGroups(catalog: catalog).sections) { section in
                                 SectionView(section: section, strategy: settings.linearStateColors)
@@ -27,7 +27,7 @@ struct LinearStateColorPreview: View {
                     }
                 }
             }
-            .padding(14)
+            .padding(Spacing.s)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(width: 250)
@@ -44,14 +44,14 @@ private struct SectionView: View, ThemedView {
     let strategy: LinearStateColorStrategy
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Spacing.xxs) {
             switch section.kind {
             case .onlyTeam: EmptyView()
             case .sharedByTeams: heading("Multiple teams", nil)
             case .team(let team): heading(team.name, team.key)
             }
             ForEach(section.entries) { entry in
-                HStack(spacing: 6) {
+                HStack(spacing: Spacing.xs) {
                     Group {
                         if isMapped(entry.state) {
                             LinearIssueGlyph(
@@ -95,7 +95,7 @@ private struct SectionView: View, ThemedView {
     }
 
     private func heading(_ title: String, _ key: String?) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.xs) {
             Text(title).fontWeight(.semibold)
             if let key { Text(key).foregroundStyle(.secondary) }
         }

@@ -579,7 +579,7 @@ enum InfoPaneLayout {
     /// The shared width every row's icon centers in, so the text beside the
     /// icons starts on one edge.
     static let iconColumnWidth: CGFloat = 16
-    static let columnSpacing: CGFloat = 6
+    static let columnSpacing: CGFloat = Spacing.xs
     /// Puts a nested row's icon under the start of its parent's text.
     static let nestedIndent = iconColumnWidth / 2 + columnSpacing
     /// A checks row lines up with the chips under it, and with the child
@@ -589,15 +589,15 @@ enum InfoPaneLayout {
     }
     /// Above and below every row, so a clickable row's hover wash has room
     /// and plain rows keep the same rhythm.
-    static let rowVerticalPadding: CGFloat = 5
+    static let rowVerticalPadding: CGFloat = Spacing.rowEdge
     /// Below an expanded issue's last row, half the usual space between two
     /// rows, so its indent line doesn't seem to reach the next issue.
     static let expandedIssueSpacing: CGFloat = rowVerticalPadding
     static let sectionAnimation: Animation = .snappy(duration: 0.22)
-    static let panePadding: CGFloat = 12
+    static let panePadding: CGFloat = Spacing.s
     /// Above and below a section, and above a subgroup, which always ends
     /// its section, so a bar still ends on the section's last row.
-    static let groupVerticalPadding: CGFloat = 4
+    static let groupVerticalPadding: CGFloat = Spacing.xxs
     /// Brackets sit in the pane's padding, measured from the content edge.
     static let sectionBarX: CGFloat = 6 - panePadding
     static let nestedBarX: CGFloat = sectionBarX + 2.5

@@ -50,7 +50,7 @@ struct InlineChips {
     /// chips on adjacent lines, so the padding only spends the line spacing.
     var verticalPad: CGFloat = Self.defaultVerticalPad
     var lineGap: CGFloat = 1
-    var radius: CGFloat = 4
+    var radius: CGFloat = CornerRadius.small
 
     nonisolated static let defaultVerticalPad: CGFloat = 2
 

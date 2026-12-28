@@ -33,17 +33,17 @@ struct SideQuestionsOverlay: View, ThemedView {
                     }
                     .frame(maxWidth: dimensions.contentWidth)
                     .frame(maxWidth: .infinity)
-                    .padding(12)
+                    .padding(Spacing.s)
                 }
             }
         }
-        .glassEffect(glass, in: .rect(cornerRadius: 12))
+        .glassEffect(glass, in: .rect(cornerRadius: CornerRadius.overlay))
         .listItemPadding(bleed: true)
-        .padding(.vertical, 8)
+        .padding(.vertical, Spacing.xs)
     }
 
     private var header: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Spacing.s) {
             Image(systemName: SideQuestionChip.symbol)
                 .emphasis(.secondary)
             Text("Side chats")
@@ -58,7 +58,7 @@ struct SideQuestionsOverlay: View, ThemedView {
             .help("Close")
             .plumeID(AccessibilityID.sideQuestionsClose)
         }
-        .padding(12)
+        .padding(Spacing.s)
     }
 }
 
@@ -68,8 +68,8 @@ private struct SideQuestionRow: View, ThemedView {
     let onCancel: ((String) -> Void)?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            VStack(alignment: .leading, spacing: Spacing.xxs) {
                 Text(exchange.question)
                     .font(typography.body.font)
                     .textSelection(.enabled)
@@ -80,12 +80,12 @@ private struct SideQuestionRow: View, ThemedView {
                 }
                 footer(copying: exchange.question, label: "Copy prompt", at: exchange.askedAt)
             }
-            .padding(10)
-            .background(colors.surfaceTint, in: .rect(cornerRadius: 10))
+            .padding(Spacing.s)
+            .background(colors.surfaceTint, in: .rect(cornerRadius: CornerRadius.large))
             .frame(maxWidth: .infinity, alignment: .trailing)
             answerView
         }
-        .padding(.vertical, 14)
+        .padding(.vertical, Spacing.base)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -93,7 +93,7 @@ private struct SideQuestionRow: View, ThemedView {
     private var answerView: some View {
         switch exchange.state {
         case .pending, .running:
-            HStack(spacing: 6) {
+            HStack(spacing: Spacing.xs) {
                 ProgressView()
                     .controlSize(.small)
                 Text("Asking…")
@@ -104,7 +104,7 @@ private struct SideQuestionRow: View, ThemedView {
             }
             .font(typography.caption.font)
         case .answered(let answer):
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Spacing.xxs) {
                 MarkdownView(answer, isAgentVoice: true)
                     // Each block pads itself off the chat list's edges, which
                     // would indent the answer from the question above it.
@@ -121,7 +121,7 @@ private struct SideQuestionRow: View, ThemedView {
     }
 
     private func footer(copying text: String, label: String, at date: Date?) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Spacing.xxs) {
             ChatCopyButton(markdown: text, isRevealed: true, label: label, isFloating: false)
             if let date {
                 Text(ChatTimestampFormat.string(for: date, now: .now))

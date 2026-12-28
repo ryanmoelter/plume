@@ -35,7 +35,7 @@ struct ChatTurnRow<Label: ChatTurnCollapse.RowLabel>: View, ThemedView {
         return Button {
             onToggle?()
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: Spacing.xxs) {
                 ChatActivityCaption(
                     glyph: showsProgress ? Self.glyph(for: activity) : .none,
                     caption: caption(for: activity),

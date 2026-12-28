@@ -14,9 +14,9 @@ struct AgentCLIUpdateRow: View {
     @State private var copyCount = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
+                VStack(alignment: .leading, spacing: Spacing.xxs) {
                     Label {
                         Text(title)
                     } icon: {
@@ -28,13 +28,13 @@ struct AgentCLIUpdateRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                Spacer(minLength: 4)
+                Spacer(minLength: Spacing.xxs)
                 action
             }
 
             if let release = state?.release, release.isOutdated,
                case .manual(let command?) = release.action {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: Spacing.xxs) {
                     Text(command)
                         .font(.caption.monospaced())
                         .textSelection(.enabled)
@@ -82,7 +82,7 @@ struct AgentCLIUpdateRow: View {
     private var action: some View {
         if let state, state.isUpdating || (state.needsVerification && state.isChecking) {
             let title = state.needsVerification ? "Checking…" : "Updating…"
-            HStack(spacing: 6) {
+            HStack(spacing: Spacing.xs) {
                 ProgressView()
                 Text(title)
                     .font(.callout)

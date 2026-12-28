@@ -894,7 +894,7 @@ struct ChatTabView: View, ThemedView {
         let isTrustQuestion = if case .trustDirectory = failure?.remedy { true } else { false }
         return ChatErrorBannerLayout(stacksWhenNarrow: !isTrustQuestion) {
             Label {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: Spacing.xxs) {
                     Text(shown)
                         .textSelection(.enabled)
                         .plumeID(AccessibilityID.chatErrorBanner, value: shown)
@@ -926,9 +926,9 @@ struct ChatTabView: View, ThemedView {
             }
         }
         .font(.callout)
-        .padding(10)
-        .background(.regularMaterial, in: .rect(cornerRadius: 10))
-        .listItemPadding(vertical: false)
+        .padding(Spacing.s)
+        .background(.regularMaterial, in: .rect(cornerRadius: CornerRadius.large))
+        .composerPanelColumn()
     }
 
     /// The floating bottom chrome: any queued messages, waiting their turn
@@ -958,7 +958,7 @@ struct ChatTabView: View, ThemedView {
             RestartRefusalToast(tabID: tab.id)
                 .listItemPadding(vertical: false)
             TurnRecoveryBanner(tabID: tab.id, onSwitchToManual: switchToManualMode)
-                .listItemPadding(vertical: false)
+                .composerPanelColumn()
             if !commandRuns.isEmpty {
                 commandRunsView
             }
@@ -973,7 +973,7 @@ struct ChatTabView: View, ThemedView {
                         { session.cancelSideQuestion(exchange.id) }
                     }
                 )
-                .listItemPadding(vertical: false)
+                .composerPanelColumn()
             }
             VStack(spacing: 0) {
                 QueuedMessageStack(
@@ -1112,14 +1112,14 @@ struct ChatTabView: View, ThemedView {
     }
 
     private var commandRunsView: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: Spacing.xs) {
             ForEach(commandRuns) { run in
                 CommandRunChip(run: run) {
                     CommandModeRuns.shared.cancel(run.id, tabID: tab.id, session: headlessSession)
                 }
             }
         }
-        .listItemPadding(vertical: false)
+        .composerPanelColumn()
     }
 
     private func retireSentRuns(queued: Set<String>) {
@@ -1129,10 +1129,10 @@ struct ChatTabView: View, ThemedView {
         }
     }
 
-    /// The bottom chrome as one floating panel, content width like the prose
-    /// above it: the plan dock bar when a plan is docked, then the composer,
-    /// then the session facts under it. One glass surface carries all three.
-    /// A closed plan opens from the info pane instead.
+    /// The bottom chrome as one floating panel: the plan dock bar when a plan
+    /// is docked, then the composer, then the session facts under it. One glass
+    /// surface carries all three. A closed plan opens from the info pane
+    /// instead.
     private func composerPanel(transcript: Transcript) -> some View {
         let isDocked = planPresentation.hiddenForm == .dockBar
         let progress = composerProgress(paneShowsSteps: infoPaneShowsProgressSteps)
@@ -1163,7 +1163,7 @@ struct ChatTabView: View, ThemedView {
         }
         .animation(reduceMotion ? nil : InfoPaneLayout.sectionAnimation, value: progress != nil)
         .glassEffect(planGlass, in: .rect(cornerRadius: dimensions.panelCornerRadius))
-        .listItemPadding(vertical: false)
+        .composerPanelColumn()
         .padding(.bottom, dimensions.panelInset)
     }
 
@@ -1325,11 +1325,11 @@ struct ChatTabView: View, ThemedView {
 
     private func planPanel(path: String?) -> some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
+            HStack(spacing: Spacing.s) {
                 // The whole row dismisses, not just the trailing chevron;
                 // close stays a sibling so it isn't a nested button.
                 Button(action: dismissPlanPanel) {
-                    HStack(spacing: 12) {
+                    HStack(spacing: Spacing.s) {
                         Text(path.map { ($0 as NSString).lastPathComponent } ?? "Proposed plan")
                             .font(.headline)
                         Spacer()
@@ -1340,16 +1340,16 @@ struct ChatTabView: View, ThemedView {
                 .plumeID(AccessibilityID.planTitleRow)
                 hidePlanButton
             }
-            .padding(12)
+            .padding(Spacing.s)
             Divider()
             PlanDocumentView(markdown: displayedPlanMarkdown)
             planFooter
         }
         .environment(\.chatFontSize, CGFloat(settings.chatFontSize))
         .plumeTheme(bodySize: CGFloat(settings.chatFontSize))
-        .glassEffect(planGlass, in: .rect(cornerRadius: dimensions.panelCornerRadius))
+        .glassEffect(planGlass, in: .rect(cornerRadius: CornerRadius.overlay))
         .listItemPadding(bleed: true)
-        .padding(.vertical, dimensions.panelInset)
+        .padding(.vertical, Spacing.xs)
     }
 
     /// One button for leaving the plan, whose form follows what leaving it
@@ -1394,9 +1394,9 @@ struct ChatTabView: View, ThemedView {
             }
         }
         .chatTextColumn()
-        .padding(.top, 16)
-        .padding(.bottom, 12)
-        .padding(.horizontal, 12)
+        .padding(.top, Spacing.base)
+        .padding(.bottom, Spacing.s)
+        .padding(.horizontal, Spacing.s)
     }
 
     /// Feedback and the two decisions, right-aligned with Approve last —
@@ -1411,7 +1411,7 @@ struct ChatTabView: View, ThemedView {
     /// it, and it is the only way to reach approve-with-feedback.
     @ViewBuilder
     private var planApprovalOptions: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Spacing.xxs) {
             HStack(alignment: .center, spacing: DecisionCard.nestedPadding) {
                 feedbackField
                 ReservedWidthButton(
@@ -1517,13 +1517,13 @@ struct ChatTabView: View, ThemedView {
     }
 
     private func planDockBar(path: String?) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.xs) {
             // The whole row expands, so the target is the bar rather than just
             // the chevron; close stays a sibling so it isn't a nested button.
             Button {
                 planPresentation = .expanded
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: Spacing.xs) {
                     Image(systemName: "doc.text")
                         .emphasis(.secondary)
                     if let title = displayedPlanMarkdown.flatMap(PlanSummary.title(of:)) {
@@ -1662,7 +1662,7 @@ struct ChatTabView: View, ThemedView {
         InfoPaneLayout.side(
             width: width,
             gap: dimensions.panelInset,
-            chatColumnWidth: dimensions.contentWidth + chatEdgePadding,
+            chatColumnWidth: dimensions.composerPanelWidth + dimensions.horizontalBleedPadding * 2,
             comfortableChatWidth: max(
                 dimensions.comfortableContentWidth + chatEdgePadding,
                 WindowMetrics.paneMinimumWidth
@@ -1849,13 +1849,13 @@ struct ChatTabView: View, ThemedView {
             }
             .animation(reduceMotion ? nil : InfoPaneLayout.sectionAnimation, value: progress != nil)
             .glassEffect(planGlass, in: .rect(cornerRadius: dimensions.panelCornerRadius))
-            .listItemPadding(vertical: false)
+            .composerPanelColumn()
             .padding(.bottom, dimensions.panelInset)
         }
     }
 
     private func emptyStateContent(isComposerEnabled: Bool) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: Spacing.s) {
             Spacer()
             // The composer's own column, so the sentence is as wide as the
             // panel below it and shares its leading edge rather than running
@@ -1881,7 +1881,7 @@ struct ChatTabView: View, ThemedView {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, dimensions.composerFieldInset)
-            .listItemPadding(vertical: false)
+            .composerPanelColumn()
             Spacer()
         }
         .frame(maxWidth: .infinity)
@@ -1913,7 +1913,7 @@ struct ChatTabView: View, ThemedView {
     }
 
     private func agentErrorState(_ message: String) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: Spacing.s) {
             Spacer()
             Image(systemName: "exclamationmark.triangle")
                 .font(.system(size: 28))
@@ -1946,7 +1946,7 @@ struct ChatTabView: View, ThemedView {
     /// headless transport can't surface the real folder-trust prompt, so the
     /// user grants trust here or answers the prompt in a terminal tab.
     private func untrustedDirectoryState(path: String) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: Spacing.s) {
             Spacer()
             Image(systemName: "lock.trianglebadge.exclamationmark")
                 .font(.system(size: 28))
@@ -1972,7 +1972,7 @@ struct ChatTabView: View, ThemedView {
     /// process's own last stderr line, which is the only account of what
     /// happened.
     private func startFailureState(_ failure: ChatStartFailure) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: Spacing.s) {
             Spacer()
             Image(systemName: "exclamationmark.triangle")
                 .font(.system(size: 28))
@@ -2000,7 +2000,7 @@ struct ChatTabView: View, ThemedView {
                     .frame(maxWidth: 360)
             }
             if !failure.replacesConversation { heldMessagesNotice }
-            HStack(spacing: 12) {
+            HStack(spacing: Spacing.s) {
                 // The CLI would usually refuse the fork again, so this offers
                 // to drop the empty fork tab instead.
                 if failure.replacesInheritedHistory {
@@ -2234,14 +2234,13 @@ private struct CommandRunChip: View, ThemedView {
                 outputPreview
             }
         }
-        .padding(10)
-        .glassEffect(Glass.regular.tint(colors.surfaceTint), in: .rect(cornerRadius: 10))
-        .frame(maxWidth: dimensions.contentWidth, alignment: .trailing)
+        .padding(Spacing.s)
+        .glassEffect(Glass.regular.tint(colors.surfaceTint), in: .rect(cornerRadius: CornerRadius.large))
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
     private var commandLine: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
             status
             Text(run.command)
                 .font(typography.body.font.monospaced())
@@ -2291,6 +2290,6 @@ private struct CommandRunChip: View, ThemedView {
             .lineLimit(1)
             .truncationMode(.middle)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 6)
+            .padding(.top, Spacing.xs)
     }
 }

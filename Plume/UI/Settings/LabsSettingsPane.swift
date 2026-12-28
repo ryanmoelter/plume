@@ -19,7 +19,7 @@ struct LabsSettingsPane: View {
                     setValue: { settings.labsVMsEnabled = ($0 == "true" || $0 == "1") }
                 )
                 Link(destination: Self.vmSetupGuide) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: Spacing.xxs) {
                         Text("Setup guide")
                         Image(systemName: "arrow.up.right.square")
                     }

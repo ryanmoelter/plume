@@ -9,9 +9,9 @@ struct PullRequestTimeline: View, ThemedView {
     let onOpenThread: (PullRequestDetail.ReviewThread) -> Void
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: 10) {
+        LazyVStack(alignment: .leading, spacing: Spacing.s) {
             if detail.isTimelineTruncated || detail.areThreadsTruncated {
-                HStack(spacing: 6) {
+                HStack(spacing: Spacing.xs) {
                     Text("Earlier activity isn't shown.")
                         .emphasis(.secondary)
                     Button("View on GitHub") { NSWorkspace.shared.open(detail.url) }
@@ -25,7 +25,7 @@ struct PullRequestTimeline: View, ThemedView {
             }
             let unattached = detail.unattachedThreads
             if !unattached.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: Spacing.xs) {
                     Text("Other threads")
                         .font(typography.caption.semibold)
                         .emphasis(.secondary)
@@ -33,7 +33,7 @@ struct PullRequestTimeline: View, ThemedView {
                         PullRequestThreadView(thread: thread, reviewing: reviewing, onOpenThread: onOpenThread)
                     }
                 }
-                .padding(.top, 6)
+                .padding(.top, Spacing.xs)
             }
         }
     }
@@ -55,7 +55,7 @@ struct PullRequestTimeline: View, ThemedView {
         switch item {
         case .comment(let comment):
             PullRequestCommentBody(comment: comment)
-                .padding(12)
+                .padding(Spacing.s)
                 .pullRequestCard()
         case .review(let review):
             ReviewCard(review: review, detail: detail, reviewing: reviewing, onOpenThread: onOpenThread)
@@ -89,7 +89,7 @@ private struct ReviewCard: View, ThemedView {
         let glyph = ReviewStatePresentation.glyph(review.state)
         let threads = review.threadIDs.compactMap(detail.thread(id:))
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.xs) {
                 PullRequestGlyphImage(glyph: glyph)
                     .font(typography.body.font)
                 PullRequestAuthorLine(
@@ -102,12 +102,12 @@ private struct ReviewCard: View, ThemedView {
                     .font(typography.caption.medium)
                     .foregroundStyle(glyph.tint.color(for: colorScheme))
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.horizontal, Spacing.s)
+            .padding(.vertical, Spacing.xs)
             .background(headerWash(glyph.tint))
             if !review.body.isEmpty || !threads.isEmpty {
                 Divider()
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: Spacing.s) {
                     if !review.body.isEmpty {
                         MarkdownView(review.body)
                             .fixedSize(horizontal: false, vertical: true)
@@ -117,7 +117,7 @@ private struct ReviewCard: View, ThemedView {
                         PullRequestThreadView(thread: thread, reviewing: reviewing, onOpenThread: onOpenThread)
                     }
                 }
-                .padding(12)
+                .padding(Spacing.s)
             }
         }
         .pullRequestCard()
@@ -140,8 +140,8 @@ private struct CommitList: View, ThemedView {
     let commits: [PullRequestDetail.Commit]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: Spacing.xxs) {
+            HStack(spacing: Spacing.xs) {
                 Image(systemName: "arrow.up.circle")
                     .emphasis(.subtle)
                     .frame(width: 16)
@@ -152,7 +152,7 @@ private struct CommitList: View, ThemedView {
                 }
             }
             ForEach(commits) { commit in
-                HStack(spacing: 8) {
+                HStack(spacing: Spacing.xs) {
                     Color.clear.frame(width: 16, height: 1)
                     Text(commit.abbreviatedOid)
                         .font(typography.caption.mono)
@@ -161,7 +161,7 @@ private struct CommitList: View, ThemedView {
                         .emphasis(.primary)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    Spacer(minLength: 4)
+                    Spacer(minLength: Spacing.xxs)
                     if let rollup = commit.checkRollup, let glyph = PullRequestChipContent.checkGlyph(rollup) {
                         PullRequestGlyphImage(glyph: glyph)
                     }
@@ -169,7 +169,7 @@ private struct CommitList: View, ThemedView {
             }
         }
         .font(typography.caption.font)
-        .padding(.horizontal, 4)
+        .padding(.horizontal, Spacing.xxs)
     }
 }
 
@@ -185,11 +185,11 @@ private struct TimelineEventLine: View, ThemedView {
             index == 0 || phrases[index].verb != phrases[index - 1].verb || phrases[index].label == nil
         }
         let lastClause = startsClause.lastIndex(of: true) ?? 0
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
             Image(systemName: phrases.first?.symbol ?? "circle.fill")
                 .emphasis(.subtle)
                 .frame(width: 16)
-            FlowLayout(spacing: 4, lineSpacing: 3) {
+            FlowLayout(spacing: Spacing.xxs, lineSpacing: Spacing.xxs) {
                 AvatarView(actor: events.first?.actor, size: 16)
                 Text(events.first?.actor?.login ?? "ghost")
                     .font(typography.caption.semibold)
@@ -200,7 +200,7 @@ private struct TimelineEventLine: View, ThemedView {
                             Text("and").emphasis(.subtle)
                         } else {
                             // Hugs the word before it, across the layout's spacing.
-                            Text(verbatim: ",").emphasis(.subtle).padding(.leading, -4)
+                            Text(verbatim: ",").emphasis(.subtle).padding(.leading, -Spacing.xxs)
                         }
                     }
                     if startsClause[index] {
@@ -221,6 +221,6 @@ private struct TimelineEventLine: View, ThemedView {
             }
         }
         .font(typography.caption.font)
-        .padding(.horizontal, 4)
+        .padding(.horizontal, Spacing.xxs)
     }
 }

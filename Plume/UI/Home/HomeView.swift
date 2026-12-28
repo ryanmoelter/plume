@@ -127,6 +127,9 @@ private struct HomeContent: View, ThemedView {
         (skills.needsInstallPrompt || skills.error(for: .home) != nil) && claudeCodeInstalled
     }
 
+    /// How far a panel steps out past the rows, so its text lines up with theirs.
+    private var panelOutset: CGFloat { dimensions.composerFieldInset - HomeRow.horizontalPadding }
+
     private var bleed: CGFloat {
         hangsMarkers ? HomeRow.gutterWidth : 0
     }
@@ -138,11 +141,14 @@ private struct HomeContent: View, ThemedView {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 32) {
+            VStack(alignment: .leading, spacing: Spacing.xl) {
                 HomeGreetingHeader()
                 composer
+                    .padding(.horizontal, -panelOutset)
                 HomeSkillsOfferSlot(status: skills, isWanted: wantsSkillsOffer)
+                    .padding(.horizontal, -panelOutset)
                 HomeRetentionOfferSlot(isBlocked: wantsSkillsOffer)
+                    .padding(.horizontal, -panelOutset)
                 needsYouSection
                 if !feed.running.isEmpty {
                     quietSection("Running", items: feed.running, plainEmphasis: .primary)
@@ -177,7 +183,7 @@ private struct HomeContent: View, ThemedView {
             }
             .frame(maxWidth: dimensions.contentWidth, alignment: .leading)
             .padding(.horizontal, dimensions.horizontalEdgePadding)
-            .padding(.vertical, 40)
+            .padding(.vertical, Spacing.xxl)
             .padding(.bottom, scrollReserve)
             .frame(maxWidth: .infinity)
             .coordinateSpace(.named(HomeScrollGeometry.contentSpace))
@@ -255,7 +261,7 @@ private struct HomeContent: View, ThemedView {
             } else {
                 ForEach(Array(feed.needsYou.enumerated()), id: \.element.id) { index, item in
                     HomeRow(item: item, isProminent: true, hangsMarkers: hangsMarkers) { open(item.taskID, item.tabID) }
-                        .padding(.top, index == 0 ? 0 : 4)
+                        .padding(.top, index == 0 ? 0 : Spacing.xxs)
                         .transition(transition(index))
                 }
             }
@@ -372,12 +378,12 @@ struct HomeSection<Rows: View>: View, ThemedView {
                     .emphasis(emphasis)
                     .padding(.horizontal, HomeRow.horizontalPadding)
                     .accessibilityAddTraits(.isHeader)
-                    .padding(.bottom, 4)
+                    .padding(.bottom, Spacing.xxs)
             case .collapsible(let collapse):
                 CollapsibleSectionHeader(
                     title: title, collapse: collapse, isExpanded: isOpen, bleed: style.bleed
                 ) { toggle(collapse.isExpanded) }
-                .padding(.bottom, 4)
+                .padding(.bottom, Spacing.xxs)
             }
             if isShown {
                 rows { index in
@@ -449,7 +455,7 @@ private struct CollapsibleSectionHeader: View, ThemedView {
 
     var body: some View {
         Button(action: toggle) {
-            HStack(spacing: 6) {
+            HStack(spacing: Spacing.xxs) {
                 Text(title)
                     .font(typography.bodyLarge.font)
                 Image(systemName: "chevron.right")
@@ -463,7 +469,7 @@ private struct CollapsibleSectionHeader: View, ThemedView {
             .animation(reduceMotion ? nil : HomeSectionReveal.chevron, value: isExpanded)
             .emphasis(collapse.emphasis)
             .padding(.horizontal, HomeRow.horizontalPadding + bleed)
-            .padding(.vertical, 2)
+            .padding(.vertical, Spacing.xxxs)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 RoundedRectangle(cornerRadius: SidebarMetrics.selectionCornerRadius)
@@ -485,7 +491,7 @@ private struct CollapsibleSectionHeader: View, ThemedView {
                 .font(typography.bodyLarge.font)
                 .monospacedDigit()
                 .emphasis(.subtle)
-                .padding(.leading, 2)
+                .padding(.leading, Spacing.xxxs)
                 .transition(.opacity)
         }
         if collapse.marksUnread {
@@ -527,7 +533,7 @@ private struct HomeGreetingHeader: View, ThemedView {
     var body: some View {
         TimelineView(.everyMinute) { context in
             let greeting = greeting(at: context.date)
-            HStack(spacing: 6) {
+            HStack(spacing: Spacing.xs) {
                 Text(greeting.title)
                 if let rgb = greeting.glyphRGB(in: colors) {
                     glyph(greeting, color: Color(rgb))
@@ -545,11 +551,11 @@ private struct HomeGreetingHeader: View, ThemedView {
 }
 
 struct HomeRow: View, ThemedView {
-    static let horizontalPadding: CGFloat = 10
+    static let horizontalPadding: CGFloat = Spacing.s
     private nonisolated static let markerWidth: CGFloat = 18
-    private nonisolated static let markerSpacing: CGFloat = 8
+    private nonisolated static let markerSpacing: CGFloat = Spacing.xs
     private nonisolated static let barWidth: CGFloat = 3
-    private nonisolated static let barTextGap: CGFloat = 8
+    private nonisolated static let barTextGap: CGFloat = Spacing.xs
     /// What sits left of the keyline: the status marker and the color bar.
     nonisolated static let gutterWidth = markerWidth + markerSpacing + barWidth + barTextGap
     private static let contextSeparator = "  •  "
@@ -572,7 +578,7 @@ struct HomeRow: View, ThemedView {
                 if !collapsesMarkerSlot {
                     leadingMarker
                 }
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Spacing.xxxs) {
                     titleLine
                     if isProminent, let reason = item.reason {
                         Text(reasonText(reason))
@@ -586,14 +592,14 @@ struct HomeRow: View, ThemedView {
                     contextLine
                     if !item.sideWork.isEmpty {
                         HomeSideWorkRow(items: item.sideWork)
-                            .padding(.top, 2)
+                            .padding(.top, Spacing.xxxs)
                             .transition(.opacity)
                     }
                 }
                 .animation(reduceMotion ? nil : .default, value: item.sideWork.map(\.id))
                 .padding(.leading, Self.barWidth + Self.barTextGap)
                 .overlay(alignment: .leading) { colorBar }
-                Spacer(minLength: 8)
+                Spacer(minLength: Spacing.xs)
                 if item.status.showsElapsed, let workStartedAt = item.workStartedAt {
                     ElapsedLabel(since: workStartedAt)
                         .font(typography.caption.font)
@@ -602,7 +608,7 @@ struct HomeRow: View, ThemedView {
             }
             .padding(.horizontal, Self.horizontalPadding)
             .padding(.trailing, bleed)
-            .padding(.vertical, isProminent ? 8 : 4)
+            .padding(.vertical, isProminent ? Spacing.xs : Spacing.rowEdge)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 RoundedRectangle(cornerRadius: SidebarMetrics.selectionCornerRadius)
@@ -664,7 +670,7 @@ struct HomeRow: View, ThemedView {
 
     @ViewBuilder
     private var titleLine: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.xxs) {
             if let iconName = item.iconName {
                 taskIcon(iconName)
             }
@@ -676,6 +682,7 @@ struct HomeRow: View, ThemedView {
                 Text(item.taskTitle)
                     .font(typography.caption.font)
                     .emphasis(item.isInactive ? .subtle : .secondary)
+                    .padding(.leading, Spacing.xs - Spacing.xxs)
             } else {
                 Text(item.taskTitle)
                     .font(isProminent ? typography.body.semibold : typography.caption.font)
@@ -724,7 +731,7 @@ struct HomeRow: View, ThemedView {
         case .project(let name):
             Text(name)
         case .branch(let branch, let isWorktree, let isLocalOnly):
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.xxs) {
                 if isWorktree { Image(systemName: "tree") }
                 Text(branch)
                 if isLocalOnly, let glyph = PullRequestChipContent.glyphs(for: .localOnly).first,
@@ -733,7 +740,7 @@ struct HomeRow: View, ThemedView {
                 }
             }
         case .issue(let reference, let more), .pullRequest(let reference, let more):
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.xxs) {
                 if let icon = reference.icon {
                     StatusGlyphView(icon.glyph)
                         .foregroundStyle(chipPalette.color(for: icon.tint))

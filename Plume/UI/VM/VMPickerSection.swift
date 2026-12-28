@@ -19,24 +19,24 @@ struct VMPickerSection: View {
                     .font(.caption)
                     .foregroundStyle(.red)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
+                    .padding(Spacing.s)
                     .plumeID(AccessibilityID.vmPickerError, value: actionError)
             }
         } else {
             Text(VMManager.unsupportedMessage)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
+                .padding(Spacing.s)
                 .plumeID(AccessibilityID.vmPickerUnsupported, value: VMManager.unsupportedMessage)
         }
     }
 
     private func slotRow(_ slot: VMManager.Slot) -> some View {
         let row = VMPickerRow(slot)
-        return HStack(spacing: 12) {
+        return HStack(spacing: Spacing.s) {
             Image(systemName: "desktopcomputer")
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Spacing.xxxs) {
                 Text(slot.key).font(.body.monospaced())
                 Text(row.summary).font(.caption).foregroundStyle(.secondary)
             }
@@ -48,7 +48,7 @@ struct VMPickerSection: View {
                 .plumeID(AccessibilityID.vmPickerClaimButton, label: slot.key, invoke: { claim(slot.number) })
                 .disabled(!row.canClaim || !AppSettings.shared.labsVMsEnabled)
         }
-        .padding(10)
+        .padding(Spacing.s)
         .plumeID(AccessibilityID.vmPickerRow, label: slot.key, value: row.summary)
     }
 

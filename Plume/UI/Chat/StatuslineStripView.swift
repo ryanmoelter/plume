@@ -667,7 +667,7 @@ struct QuotaDetailsPopover: View, ThemedView {
     var alertTab: TaskTab?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             ForEach(Array(summaries.enumerated()), id: \.offset) { index, summary in
                 if index > 0 { Divider() }
                 QuotaSummarySection(summary: summary)
@@ -688,10 +688,10 @@ struct QuotaSummarySection: View, ThemedView {
     let summary: QuotaWindowSummary
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Spacing.xxxs) {
             Text(summary.title).font(.headline)
             bar(for: summary)
-                .padding(.vertical, 4)
+                .padding(.vertical, Spacing.xxs)
             Text("\(summary.usagePercent)%").bold() + Text(" used")
             if let elapsedPercent = summary.elapsedPercent {
                 Text("\(elapsedPercent)%").bold() + Text(" of time elapsed")
@@ -730,7 +730,7 @@ struct QuotaSummarySection: View, ThemedView {
 extension View {
     func usagePopoverStyle(typography: Typography) -> some View {
         font(typography.caption.font)
-            .padding(12)
+            .padding(Spacing.s)
             .frame(minWidth: 200, alignment: .leading)
     }
 }

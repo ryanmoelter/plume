@@ -44,6 +44,15 @@ c screenshot
 
 To tear the instance down, capture its pid at launch — `open` reports none itself, so diff `pgrep -f "$APP/Contents/MacOS/Plume"` before and after — and `kill` that pid. Never `pkill -f` on the app's path: it matches every instance built from that DerivedData path, including a developer's own debug Plume. The `drive-plume` skill has the full launch-and-capture recipe.
 
+**`PLUME_FAKE_CLAUDE=1` seeds a chat with the cards that need a live agent**, and selects it. Settings ▸ Debug ▸ "Seed agent cards" adds the same task to a running build. `FakeClaudeCLI` stands in for the `claude` process, so nothing launches one:
+
+- The chat asks a permission, then a question, then for a plan's approval. Each answer brings the next card, and the last starts over.
+- One `/btw` is already answered. Open it from its chip, or type `/btw <question>` for another.
+- The plan opens over the chat from its card, and shrinks to a bar above the composer.
+- The info pane lists a finished subagent under Completed. Its row opens the transcript overlay.
+
+After you send a message, Stop clears the card, and the next message brings another. The fake lives in memory, so seed it again after a relaunch. Don't choose a folder for this chat: with one, reconnecting launches the real CLI.
+
 **`PLUME_SEED_CHILD_SESSIONS=<cases>` seeds sidebar rows with child sessions**, one task per comma-separated case, and selects the first. It works alongside `PLUME_SEED_TASKS`, which takes the selection when both are set:
 
 - `nested`: "Plan the refactor" on worktree `ryanm/plume-123-refactor` with open PR #1231 and PLUME-123 In Progress. Its child "Survey call sites" shares the folder, so it shows no folder lines. Its child "Update the models" sits in worktree `ryanm/refactor-models` with draft PR #1232, and the grandchild "Migrate the store tests" shares that folder.

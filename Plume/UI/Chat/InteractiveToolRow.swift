@@ -112,7 +112,7 @@ struct InteractiveToolRow: View, ThemedView {
     private func settledPlanState() -> some View {
         let isRejected = didFail || (resultText.map(PlanResolution.isRejection) ?? false)
         if isRejected {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Spacing.xxxs) {
                 Text("Rejected")
                     .font(typography.caption.semibold)
                     .foregroundStyle(colors.danger)
@@ -204,7 +204,7 @@ struct InteractiveToolRow: View, ThemedView {
         let recordedAnswers = resultText.map { InteractiveToolPayload.answers(from: $0, for: questions) } ?? [:]
         VStack(alignment: .leading, spacing: DecisionCard.rowSpacing) {
             ForEach(questions) { question in
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: Spacing.xxxs) {
                     Text(question.question)
                         .font(typography.caption.font)
                         .emphasis(.secondary)
@@ -253,11 +253,11 @@ struct InteractiveToolRow: View, ThemedView {
         in question: InteractiveToolPayload.AskedQuestion
     ) -> some View {
         let isSelected = answerState.isSelected(option.label, for: question)
-        let content = HStack(alignment: .firstTextBaseline, spacing: 8) {
+        let content = HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
             Image(systemName: glyph(forSelected: isSelected, multiSelect: question.multiSelect))
                 .imageScale(.small)
                 .foregroundStyle(glyphStyle(isSelected: isSelected))
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Spacing.xxxs) {
                 Text(option.label)
                     .font(typography.body.medium)
                 if !option.description.isEmpty {

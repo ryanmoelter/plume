@@ -123,14 +123,14 @@ struct SubagentRow: View, ThemedView {
 /// column can line the row up with it.
 struct StatusRowColumns {
     var badgeWidth: CGFloat = 12
-    var spacing: CGFloat = 8
+    var spacing: CGFloat = Spacing.xs
     var leadingWashInset: CGFloat = StatusRowColumns.washInset
     var trailingWashInset: CGFloat = StatusRowColumns.washInset
-    var washCornerRadius: CGFloat = 6
+    var washCornerRadius: CGFloat = CornerRadius.medium
 
     /// How far the hover wash reaches past the badge and the chevron.
-    static let washInset: CGFloat = 8
-    static let verticalPadding: CGFloat = 5
+    static let washInset: CGFloat = Spacing.xs
+    static let verticalPadding: CGFloat = Spacing.rowEdge
 
     /// The badge in the info pane's icon column, under its section's icon.
     static let infoPane = StatusRowColumns(
@@ -180,7 +180,7 @@ struct StatusRow<Badge: View>: View, ThemedView {
         HStack(alignment: .firstTextBaseline, spacing: columns.spacing) {
             badge
                 .frame(width: columns.badgeWidth, alignment: .center)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: Spacing.xxxs) {
                 FadeWipeText(title, key: changeKey) {
                     Text($0)
                         .lineLimit(1)
@@ -199,7 +199,7 @@ struct StatusRow<Badge: View>: View, ThemedView {
                     .emphasis(.subtle)
                     .lineLimit(1)
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: Spacing.xs)
             if let detail {
                 detail
                     .font(typography.caption.font)

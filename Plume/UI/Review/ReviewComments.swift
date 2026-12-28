@@ -381,7 +381,7 @@ struct ReviewCommentBar<Action: View>: View, ThemedView {
 
     var body: some View {
         let written = model.savedCommentCount
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.xs) {
             if written > 0 {
                 Text(written == 1 ? "1 comment" : "\(written) comments")
                     .font(typography.caption.font)
@@ -438,7 +438,7 @@ struct AgentCommentAction: View, ThemedView {
         let written = model.writtenComments.count
         let batchState = model.queuedBatch.map { ReviewCommentDelivery.state(of: $0, in: task) }
         let queued = batchState == .queued
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.xs) {
             if queued {
                 Text("Queued")
                     .font(typography.caption.font)
@@ -492,13 +492,13 @@ struct ReviewCommentEditor: View, ThemedView {
     }
 
     private func card(_ comment: ReviewComment) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+            HStack(spacing: Spacing.xs) {
                 Text("Pending")
                     .font(typography.caption.font.weight(.semibold))
                     .foregroundStyle(colors.attention)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1)
+                    .padding(.horizontal, Spacing.xs)
+                    .padding(.vertical, Spacing.xxxs)
                     .background(colors.attention.opacity(0.15), in: .capsule)
                 Text(label(comment))
                     .font(typography.caption.font)
@@ -529,17 +529,17 @@ struct ReviewCommentEditor: View, ThemedView {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(8)
-        .background(colors.attention.opacity(0.08), in: .rect(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(colors.attention.opacity(0.3)))
+        .padding(Spacing.xs)
+        .background(colors.attention.opacity(0.08), in: .rect(cornerRadius: CornerRadius.medium))
+        .overlay(RoundedRectangle(cornerRadius: CornerRadius.medium).stroke(colors.attention.opacity(0.3)))
         .padding(.leading, ReviewDocumentMetrics.gutterWidth)
-        .padding(.trailing, 12)
-        .padding(.vertical, 4)
+        .padding(.trailing, Spacing.s)
+        .padding(.vertical, Spacing.xxs)
     }
 
     private func editor(_ text: String, comment: ReviewComment) -> some View {
         let label = label(comment)
-        return VStack(alignment: .trailing, spacing: 6) {
+        return VStack(alignment: .trailing, spacing: Spacing.xs) {
             ReviewDraftTextField(
                 text: text,
                 font: NSFont.systemFont(ofSize: CGFloat(AppSettings.defaultChatFontSize)),
@@ -553,15 +553,15 @@ struct ReviewCommentEditor: View, ThemedView {
                         .font(typography.body.font)
                         .emphasis(.subtle)
                         .padding(.leading, 5)
-                        .padding(.top, 2)
+                        .padding(.top, Spacing.xxxs)
                         .allowsHitTesting(false)
                 }
             }
-            .padding(4)
-            .background(colors.background ?? Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 4))
-            .overlay(RoundedRectangle(cornerRadius: 4).stroke(colors.divider))
+            .padding(Spacing.xxs)
+            .background(colors.background ?? Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: CornerRadius.small))
+            .overlay(RoundedRectangle(cornerRadius: CornerRadius.small).stroke(colors.divider))
             .plumeID(AccessibilityID.reviewCommentField, label: label, value: text, setValue: { model.setEditingText($0, for: id) })
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.xs) {
                 Text("⌘↩ to save, Esc to cancel")
                     .font(typography.caption.font)
                     .emphasis(.subtle)

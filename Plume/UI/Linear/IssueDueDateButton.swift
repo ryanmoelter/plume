@@ -25,7 +25,7 @@ struct IssueDueDateButton: View {
             else if Self.parse(raw) != nil { submit(raw) }
         })
         .popover(isPresented: $showingPicker) {
-            VStack(spacing: 12) {
+            VStack(spacing: Spacing.s) {
                 DatePicker("Due date", selection: $date, displayedComponents: .date)
                     .datePickerStyle(.graphical)
                     .labelsHidden()
@@ -45,7 +45,7 @@ struct IssueDueDateButton: View {
             .fixedSize()
             .padding()
         }
-        .padding(.horizontal, -5)
+        .padding(.horizontal, -Spacing.xxs)
     }
 
     private func show() {

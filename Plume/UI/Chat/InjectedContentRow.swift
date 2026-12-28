@@ -66,9 +66,9 @@ struct InjectedContentBody: View, ThemedView {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxHeight: ChatPieceMetrics.maxDisclosedHeight)
-        .padding(8)
-        .background(colors.surfaceTint, in: .rect(cornerRadius: 6))
-        .padding(.top, 4)
+        .padding(Spacing.xs)
+        .background(colors.surfaceTint, in: .rect(cornerRadius: CornerRadius.medium))
+        .padding(.top, Spacing.xxs)
     }
 
     @ViewBuilder
@@ -101,7 +101,7 @@ struct SlashCommandPromptRow: View, ThemedView {
     var body: some View {
         VStack(alignment: .trailing, spacing: 0) {
             Button(action: toggle) {
-                HStack(spacing: 4) {
+                HStack(spacing: Spacing.xxs) {
                     Image(systemName: "chevron.right")
                         .imageScale(.small)
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))

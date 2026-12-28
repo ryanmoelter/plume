@@ -40,7 +40,7 @@ nonisolated struct BackgroundWorkCount: Equatable, Sendable {
 struct BackgroundWorkCountGlyphs: View {
     let count: BackgroundWorkCount
     var symbol: KeyPath<StatusSymbol, String> = \.name
-    var spacing: CGFloat = 6
+    var spacing: CGFloat = Spacing.xs
     /// Set where the counts should sit back from their glyphs.
     var countEmphasis: Emphasis?
 
@@ -62,7 +62,7 @@ struct BackgroundWorkCountGlyphs: View {
     }
 
     private func item(_ kind: StatusSymbol, _ count: Int) -> some View {
-        HStack(spacing: 2) {
+        HStack(spacing: Spacing.xxxs) {
             Image(systemName: kind[keyPath: symbol])
             if let countEmphasis {
                 Text("\(count)").emphasis(countEmphasis)

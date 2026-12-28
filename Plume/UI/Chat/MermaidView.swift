@@ -69,7 +69,7 @@ struct MermaidBlock<Fallback: View>: View, ThemedView {
                 MermaidExpandButton(isRevealed: isRevealed) { isFullScreen = true }
                     // Clear of the copy button the markdown block pins to the
                     // same corner.
-                    .padding(.trailing, 34)
+                    .padding(.trailing, Spacing.xs + 28)
             }
         }
         .sheet(isPresented: $isFullScreen) {
@@ -127,7 +127,7 @@ private struct MermaidExpandButton: View, ThemedView {
                 .background(colors.surface(.backgroundTint), in: .circle)
         }
         .buttonStyle(.plain)
-        .padding(6)
+        .padding(Spacing.xs)
         .opacity(isRevealed ? 1 : 0)
         .help("Open diagram full screen")
         .accessibilityLabel("Open diagram full screen")
@@ -166,7 +166,7 @@ private struct MermaidFullScreenView: View, ThemedView {
             // space it collapses and the page's percentage heights resolve
             // against nothing — a sheet that opens on a blank diagram.
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(16)
+            .padding(Spacing.base)
             .id(colorScheme)
         }
         .frame(
@@ -201,11 +201,11 @@ private struct MermaidFullScreenView: View, ThemedView {
             .accessibilityLabel("Close")
             .plumeID(AccessibilityID.mermaidFullScreenClose)
         }
-        .padding(12)
+        .padding(Spacing.s)
     }
 
     private var zoomControls: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Spacing.xxs) {
             Button(action: { zoomController.zoomOut() }) {
                 Image(systemName: "minus")
             }
@@ -227,7 +227,7 @@ private struct MermaidFullScreenView: View, ThemedView {
         .buttonStyle(.plain)
         .font(.system(size: 11, weight: .medium))
         .foregroundStyle(colors.foreground)
-        .padding(.horizontal, 8)
+        .padding(.horizontal, Spacing.xs)
     }
 }
 

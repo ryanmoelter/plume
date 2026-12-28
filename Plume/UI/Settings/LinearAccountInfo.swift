@@ -10,7 +10,7 @@ struct LinearAccountInfo: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: Spacing.s) {
                 summary
                 Divider()
                 if let catalog = store.catalog(orgID: account.orgID) {
@@ -19,7 +19,7 @@ struct LinearAccountInfo: View {
                     Text("No teams fetched yet").foregroundStyle(.secondary)
                 }
             }
-            .padding(14)
+            .padding(Spacing.s)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(width: 280)
@@ -30,12 +30,12 @@ struct LinearAccountInfo: View {
 
     private var summary: some View {
         let catalog = store.catalog(orgID: account.orgID)
-        return VStack(alignment: .leading, spacing: 4) {
+        return VStack(alignment: .leading, spacing: Spacing.xxs) {
             Text(account.orgName).font(.title3.weight(.semibold))
             Group {
                 Text("linear.app/\(account.urlKey)").foregroundStyle(.secondary)
                 LinearViewerName(name: account.viewerName)
-                HStack(spacing: 4) {
+                HStack(spacing: Spacing.xxs) {
                     Text(Self.statusLine(store.accountStatus(orgID: account.orgID), fetchedAt: catalog?.fetchedAt))
                     Button {
                         store.refreshCatalog(orgID: account.orgID)
@@ -52,7 +52,7 @@ struct LinearAccountInfo: View {
                 Button {
                     showsDetails.toggle()
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: Spacing.xxs) {
                         Text("Details")
                         DisclosureChevron(isExpanded: showsDetails)
                     }
@@ -82,11 +82,11 @@ struct LinearAccountInfo: View {
     }
 
     private func fact(_ name: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: .leading, spacing: Spacing.xxxs) {
             Text(name).foregroundStyle(.secondary)
             Text(value)
         }
-        .padding(.top, 2)
+        .padding(.top, Spacing.xxxs)
     }
 
     static func statusWord(_ status: LinearAccountStatus) -> String {
@@ -109,7 +109,7 @@ private struct TeamTable: View {
     let teams: [LinearTeam]
 
     var body: some View {
-        Grid(alignment: .leading, horizontalSpacing: 6, verticalSpacing: 4) {
+        Grid(alignment: .leading, horizontalSpacing: Spacing.xs, verticalSpacing: Spacing.xxs) {
             GridRow {
                 Text("Teams").gridCellColumns(2)
                 Text("Issue states").gridColumnAlignment(.trailing)

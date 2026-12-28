@@ -11,7 +11,7 @@ struct SentFilesView: View, ThemedView {
     let sent: SentUserFiles
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             if let caption = sent.caption {
                 Label {
                     Text(caption)
@@ -37,7 +37,7 @@ struct SentFilesView: View, ThemedView {
         if images.count == 1 {
             SentFileImage(file: images[0], maxHeight: 320)
         } else if !images.isEmpty {
-            Grid(alignment: .topLeading, horizontalSpacing: 8, verticalSpacing: 8) {
+            Grid(alignment: .topLeading, horizontalSpacing: Spacing.xs, verticalSpacing: Spacing.xs) {
                 ForEach(Array(stride(from: 0, to: images.count, by: 2)), id: \.self) { start in
                     GridRow {
                         SentFileImage(file: images[start], maxHeight: 200)
@@ -71,9 +71,9 @@ private struct SentFileImage: View, ThemedView {
                 Image(nsImage: image)
                     .resizable()
                     .scaledToFit()
-                    .clipShape(.rect(cornerRadius: 8))
+                    .clipShape(.rect(cornerRadius: CornerRadius.medium))
                     .overlay {
-                        RoundedRectangle(cornerRadius: 8)
+                        RoundedRectangle(cornerRadius: CornerRadius.medium)
                             .strokeBorder(colors.divider, lineWidth: 1)
                     }
                     .contentShape(.rect)
@@ -91,7 +91,7 @@ private struct SentFileImage: View, ThemedView {
             case .unreadable?:
                 SentFileCard(file: file)
             case nil:
-                RoundedRectangle(cornerRadius: 8)
+                RoundedRectangle(cornerRadius: CornerRadius.medium)
                     .fill(colors.surfaceTint)
                     .frame(maxWidth: .infinity)
                     .frame(height: min(maxHeight, 120))
@@ -124,13 +124,13 @@ private struct SentFileCard: View, ThemedView {
     private var isMissing: Bool { facts?.exists == false }
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Spacing.xs) {
             Button { SentFileActions.open(file, besideTab: linkTabID) } label: {
-                HStack(spacing: 10) {
+                HStack(spacing: Spacing.s) {
                     Image(nsImage: SentFileActions.icon(for: file))
                         .resizable()
                         .frame(width: 28, height: 28)
-                    VStack(alignment: .leading, spacing: 1) {
+                    VStack(alignment: .leading, spacing: Spacing.xxxs) {
                         Text(file.lastPathComponent)
                             .font(typography.body.font)
                             .lineLimit(1)
@@ -168,12 +168,12 @@ private struct SentFileCard: View, ThemedView {
             )
             .disabled(isMissing)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, Spacing.s)
+        .padding(.vertical, Spacing.xs)
         .frame(maxWidth: 420, alignment: .leading)
-        .background(isHovering && !isMissing ? colors.surfaceTint : .clear, in: .rect(cornerRadius: 6))
+        .background(isHovering && !isMissing ? colors.surfaceTint : .clear, in: .rect(cornerRadius: CornerRadius.medium))
         .overlay {
-            RoundedRectangle(cornerRadius: 6)
+            RoundedRectangle(cornerRadius: CornerRadius.medium)
                 .strokeBorder(colors.divider, lineWidth: 1)
         }
         .plumeHover { isHovering = $0 }

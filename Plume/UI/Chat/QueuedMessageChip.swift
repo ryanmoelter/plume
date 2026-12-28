@@ -180,7 +180,7 @@ struct QueuedMessageStack: View, ThemedView {
                         toggleChip(item.id, hiddenHeight: hiddenHeight)
                     }
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { chipSizes[item.id] = $0 }
-                    .frame(maxWidth: dimensions.contentWidth, alignment: item.voice == .user ? .trailing : .leading)
+                    .frame(maxWidth: dimensions.composerPanelWidth, alignment: item.voice == .user ? .trailing : .leading)
                     .frame(maxWidth: .infinity, alignment: item.voice == .user ? .center : .leading)
                     .padding(.top, item.id == items.first?.id ? 0 : spacing)
                     .transition(.opacity)
@@ -226,7 +226,7 @@ struct QueuedMessageStack: View, ThemedView {
             },
             spacing: spacing,
             bottomInset: bottomSpacing,
-            trailingColumnWidth: dimensions.contentWidth
+            trailingColumnWidth: dimensions.composerPanelWidth
         )))
         .allowsHitTesting(!items.isEmpty)
     }
@@ -236,7 +236,7 @@ struct QueuedMessageStack: View, ThemedView {
         height > 0 ? max(80, ((height - composerHeight) / 2).rounded(.down)) : nil
     }
 
-    private let spacing: CGFloat = 6
+    private let spacing: CGFloat = Spacing.xs
 
     private var animation: Animation? { reduceMotion ? nil : .easeOut(duration: 0.2) }
 
@@ -533,7 +533,7 @@ private struct QueuedMessageChip: View, ThemedView {
         // so top-aligning their frames left the clock sitting visibly above
         // the text's first line. Baseline alignment tracks that first line
         // instead, which also reads right once the text wraps to several.
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
             message
             if item.state.allowsChanges {
                 buttons
@@ -541,9 +541,9 @@ private struct QueuedMessageChip: View, ThemedView {
                 ProgressView().controlSize(.mini)
             }
         }
-        .padding(10)
+        .padding(Spacing.s)
         .mask { ChipTextFade() }
-        .glassEffect(Glass.regular.tint(colors.surfaceTint), in: .rect(cornerRadius: 10))
+        .glassEffect(Glass.regular.tint(colors.surfaceTint), in: .rect(cornerRadius: CornerRadius.large))
         .plumeID(
             item.control.id, label: item.control.label, value: item.control.value,
             invoke: canToggle ? { toggle() } : nil
@@ -552,13 +552,13 @@ private struct QueuedMessageChip: View, ThemedView {
 
     /// Everything but the buttons, which keep their own tooltips and clicks.
     private var message: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
             Image(systemName: item.symbol)
                 .font(typography.caption.font)
                 .foregroundStyle(supportingColor)
                 .accessibilityLabel(item.symbolLabel)
             if !item.text.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Spacing.xxxs) {
                     if let sender = item.sender {
                         senderLine(sender)
                     }
@@ -590,7 +590,7 @@ private struct QueuedMessageChip: View, ThemedView {
     }
 
     private func senderLine(_ sender: WaitingAgentMessage.Sender) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.xs) {
             Text("From \(sender.name)")
                 .font(typography.caption.semibold)
                 .lineLimit(1)
@@ -603,7 +603,7 @@ private struct QueuedMessageChip: View, ThemedView {
                 }
                 .labelStyle(.titleAndIcon)
                 .font(typography.caption.font)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, Spacing.xs)
                 .background(colors.surfaceTint, in: .capsule)
                 .fixedSize()
             }
@@ -669,7 +669,7 @@ private struct QueuedMessageChip: View, ThemedView {
     private var supportingColor: Color { colors.surface(.secondary) }
 
     private var buttons: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.xs) {
             if let onSendNow = item.onSendNow {
                 ChipButton(symbol: "arrow.up.circle.fill", help: sendNowHelp, label: "Send now", action: onSendNow)
                     .plumeID(AccessibilityID.queuedMessageSendNowButton, invoke: onSendNow)

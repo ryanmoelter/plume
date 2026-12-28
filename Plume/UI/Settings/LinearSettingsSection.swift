@@ -27,7 +27,7 @@ struct LinearSettingsSection: View {
                 invoke: { settings.showsBareIssueIDsAsChips.toggle() }
             )
 
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: Spacing.s) {
                 Text("Workspaces")
                 ForEach(store.accounts.accounts) { account in
                     accountRow(account)
@@ -42,7 +42,7 @@ struct LinearSettingsSection: View {
             Picker(selection: $settings.linearStateColors) {
                 ForEach(LinearStateColorStrategy.allCases, id: \.self) { Text($0.label).tag($0) }
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: Spacing.xxs) {
                     Text("Issue state color mapping")
                     Button {
                         showsStateColorPreview = true
@@ -87,7 +87,7 @@ struct LinearSettingsSection: View {
 
     private func accountRow(_ account: LinearAccount) -> some View {
         let status = Self.statusLine(for: store.accountStatus(orgID: account.orgID))
-        return HStack(spacing: 8) {
+        return HStack(spacing: Spacing.xs) {
             Button {
                 accountPendingRemoval = account
             } label: {
@@ -100,7 +100,7 @@ struct LinearSettingsSection: View {
             .plumeID(AccessibilityID.linearRemoveAccountButton, label: account.orgName, invoke: {
                 accountPendingRemoval = account
             })
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Spacing.xxxs) {
                 Text(account.orgName)
                 LinearViewerName(name: account.viewerName)
                     .font(.caption)
@@ -141,7 +141,7 @@ struct LinearSettingsSection: View {
     }
 
     private var addForm: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             HStack {
                 SecureField("Personal API key", text: $apiKey, prompt: Text("Personal API key"))
                     .labelsHidden()
@@ -169,14 +169,14 @@ struct LinearSettingsSection: View {
                     .font(.caption)
                     .foregroundStyle(.red)
             }
-            HStack(spacing: 4) {
+            HStack(spacing: Spacing.xxs) {
                 Image(systemName: "lock").imageScale(.small)
                 Text("Securely stored in your Keychain")
             }
             .font(.caption)
             .foregroundStyle(.secondary)
             Link(destination: Self.createKeyURL) {
-                HStack(spacing: 2) {
+                HStack(spacing: Spacing.xxxs) {
                     Text("Create a new API key")
                     Image(systemName: "arrow.up.right.square")
                 }
@@ -191,7 +191,7 @@ struct LinearSettingsSection: View {
         Button {
             showsAddForm = true
         } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.xs) {
                 Image(systemName: "plus").frame(width: Self.leadingIconWidth)
                 Text("Add")
             }
@@ -254,7 +254,7 @@ struct LinearViewerName: View {
     let name: String
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: Spacing.xxxs) {
             Image(systemName: "person")
             Text(name)
         }

@@ -7,15 +7,15 @@ struct DeviceFoldControls: View {
 
     var body: some View {
         if !session.postures.isEmpty {
-            let layout = vertical ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 2))
+            let layout = vertical ? AnyLayout(VStackLayout(spacing: Spacing.xxxs)) : AnyLayout(HStackLayout(spacing: Spacing.xxxs))
             layout {
                 ForEach(session.postures, id: \.self) { posture in
                     button(for: posture)
                 }
                 if vertical {
-                    Divider().frame(width: 14).padding(.vertical, 4)
+                    Divider().frame(width: 14).padding(.vertical, Spacing.xxs)
                 } else {
-                    Divider().frame(height: 14).padding(.horizontal, 4)
+                    Divider().frame(height: 14).padding(.horizontal, Spacing.xxs)
                 }
             }
         }

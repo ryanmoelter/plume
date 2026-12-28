@@ -17,7 +17,7 @@ struct LimitContinueRow: View, ThemedView {
     var body: some View {
         VStack(alignment: .trailing, spacing: 0) {
             Button(action: toggle) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
                     Text("Continue")
                         .font(typography.body.font)
                     Text("Sent by Plume")
@@ -28,8 +28,8 @@ struct LimitContinueRow: View, ThemedView {
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
                         .emphasis(.secondary)
                 }
-                .padding(10)
-                .background(colors.surfaceTint, in: .rect(cornerRadius: 10))
+                .padding(Spacing.s)
+                .background(colors.surfaceTint, in: .rect(cornerRadius: CornerRadius.large))
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)

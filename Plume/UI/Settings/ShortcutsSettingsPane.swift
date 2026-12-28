@@ -79,7 +79,7 @@ struct ShortcutsSettingsPane: View {
 
     private func recorderRow(_ action: ShortcutAction) -> some View {
             LabeledContent {
-                HStack(spacing: 6) {
+                HStack(spacing: Spacing.xs) {
                     ShortcutRecorder(shortcut: settings.shortcutBindings[action]) { shortcut in
                         assign(shortcut, to: action)
                     }

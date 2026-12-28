@@ -467,7 +467,7 @@ struct MarkdownDocumentTests {
         (width: 400.0, inset: 24.0),
     ])
     func theColumnIsCenteredAndCapped(width: CGFloat, inset: CGFloat) {
-        #expect(MarkdownEditorTextView.inset(forWidth: width) == NSSize(width: inset, height: 20))
+        #expect(MarkdownEditorTextView.inset(forWidth: width) == NSSize(width: inset, height: 24))
     }
 
     @Test func aKeptSelectionIsClampedToTheNewText() {
