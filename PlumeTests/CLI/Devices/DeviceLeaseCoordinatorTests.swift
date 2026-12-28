@@ -480,6 +480,25 @@ struct DeviceLeaseCoordinatorSimulatorTests {
         #expect(try store.loadSimulators().leases.keys.sorted() == [second])
     }
 
+    @Test func theLaunchSweepReleasesOnlyThisAppsStaleSimulatorLeases() async throws {
+        let store = try makeDeviceStore()
+        let pool = SimulatorPool(store: store, environment: env, limits: DeviceLimits(maxSimulators: 5), warn: { _ in }, log: { _ in })
+        let live = UUID()
+        let owners: [DeviceLeaseOwner] = [
+            .tab(id: UUID(), app: me), .tab(id: live, app: me), .tab(id: UUID(), app: "/other/cli.sock"), .label("ci"),
+        ]
+        let udids = (1...4).map { env.add($0, state: "Booted") }
+        for (owner, udid) in zip(owners, udids) {
+            _ = try pool.acquire(claimant: DeviceClaimant(owner: owner), ttl: 3600, udid: udid, filter: .init())
+        }
+        let coordinator = coordinator(store: store)
+
+        coordinator.sweepAtLaunch(liveTabIDs: [live])
+        await coordinator.settle()
+
+        #expect(try Set(store.loadSimulators().leases.keys) == Set(udids.dropFirst()))
+    }
+
     func coordinator(
         store: DeviceRegistryStore,
         isTabLive: Bool = true,
