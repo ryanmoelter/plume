@@ -54,6 +54,9 @@ final class GitStateStore {
     @ObservationIgnored private let readState: @MainActor (String) async -> GitState?
     @ObservationIgnored private let sleep: @MainActor (Duration) async -> Void
     @ObservationIgnored private let polls: Bool
+    @ObservationIgnored var makeWatcher: (URL, @escaping () -> Void) -> FileWatcher? = {
+        FileWatcher(url: $0, onChange: $1)
+    }
 
     init(
         readState: (@MainActor (String) async -> GitState?)? = nil,
@@ -136,10 +139,10 @@ final class GitStateStore {
             // Debounced: an agent working in the repo writes to `.git` — index,
             // lock files, refs, logs — many times a second, and each write would
             // otherwise spawn its own `git status`.
-            let watcher = FileWatcher(url: gitDirectory) { [weak self] in
+            let watcher = makeWatcher(gitDirectory) { [weak self] in
                 Task { @MainActor in self?.scheduleRefresh(directory) }
             }
-            watcher.start()
+            watcher?.start()
             watches[directory]?.watcher = watcher
         }
     }

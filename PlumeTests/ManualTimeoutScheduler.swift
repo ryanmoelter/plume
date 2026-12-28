@@ -20,6 +20,7 @@ nonisolated final class ManualTimeoutScheduler: TimeoutScheduler {
 
     private let state = Mutex(State())
 
+    var scheduledCount: Int { state.withLock { $0.nextID } }
     var pendingCount: Int { state.withLock { $0.pending.count } }
 
     func schedule(after delay: Duration, _ action: @escaping @Sendable () -> Void) -> @Sendable () -> Void {
