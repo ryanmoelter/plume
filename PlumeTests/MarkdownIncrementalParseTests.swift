@@ -71,6 +71,17 @@ struct MarkdownIncrementalParseTests {
         }
     }
 
+    @Test func anEditInTheMiddleKeepsTheLinesAtBothEnds() {
+        let old = "# Heading\n- one\n- two\npara\nlast" as NSString
+        let edited = "# Heading\n- one\n- two!\npara\nlast" as NSString
+        let prefix = edited.range(of: "!").location
+        let kept = MarkdownLineStructure.parse(edited).unchangedLines(
+            since: MarkdownLineStructure.parse(old), prefix: prefix, suffix: old.length - prefix
+        )
+        #expect(kept.leading == 2)
+        #expect(kept.trailing == 2)
+    }
+
     @Test(arguments: 0..<40)
     func incrementalHighlightMatchesFullHighlight(seed: Int) {
         var random = SeededGenerator(seed: UInt64(seed))

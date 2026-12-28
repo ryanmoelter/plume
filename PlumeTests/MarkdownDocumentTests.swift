@@ -420,8 +420,9 @@ struct MarkdownDocumentTests {
 
         var save: Task<Void, Error>?
         let release = await holdWrite(1, of: document) { save = Task { try await document.save() } }
-        let reload = Task { await document.reload() }
-        try await Task.sleep(for: .milliseconds(100))
+        let reload = Task.immediate { await document.reload() }
+        // A reload that didn't wait for the save would have read the file by now.
+        await document.checkDisk()
         release()
         try await save?.value
         await reload.value
