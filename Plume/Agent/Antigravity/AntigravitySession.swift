@@ -863,6 +863,9 @@ final class AntigravitySession: AgentSession {
         activeMessageID = shown.hasContent
             ? itemStore.recordUserMessage(tabID: tabID, blocks: shown, written: turn.userBlocks, sent: turn.wire)
             : nil
+        if activeMessageID != nil, startFailure == nil {
+            PendingFirstMessageStore.shared.forget(tabID: tabID)
+        }
         if turn.userBlocks != nil {
             recordFallbackTitleIfNeeded(from: turn.display.plainText)
             hasUserSubmitted = true
