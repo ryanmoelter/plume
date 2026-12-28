@@ -43,13 +43,14 @@ enum AgentLauncher {
         tabModeRaw: String?,
         resumeSessionID: String?,
         isChildSession: Bool = false,
+        isUnusedSession: Bool = false,
         appDefault: AgentPermissionPreset
     ) -> String? {
         if let raw = tabModeRaw, !raw.isEmpty {
             return raw
         }
         let hasResumeID = resumeSessionID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-        guard !hasResumeID else { return nil }
+        guard !hasResumeID || isUnusedSession else { return nil }
         return isChildSession ? AgentPermissionPreset.antigravityDefault.id : appDefault.id
     }
 
@@ -186,11 +187,22 @@ enum AgentLauncher {
         preflight: ClaudePreflight = .live
     ) -> (any AgentSession)? {
         let previous = AgentSessionManager.shared.existingSession(for: tab.id)
+        if let antigravity = previous as? AntigravitySession,
+           !antigravity.hasExited,
+           antigravity.isReady,
+           !antigravity.agentCapabilities.loadSession,
+           !antigravity.agentCapabilities.supportsResume,
+           !antigravity.isConversationUnused {
+            antigravity.refuseRestart(.cannotReopenConversation)
+            return antigravity
+        }
         if previous?.startFailure?.remedy == .installCLI {
             ClaudeCLILocator.invalidate()
         }
         let queued = queue(of: previous)
         guard !requiresEmptyQueue || queued.isEmpty else { return nil }
+        let antigravityState = (previous as? AntigravitySession)?.capturedInheritedState()
+        let codexQueueState = (previous as? CodexSession)?.capturedQueueState()
         if let previous = previous as? HeadlessSession {
             persistLiveSettings(of: previous, to: tab)
             previous.carryTurnRecoveryToRelaunch()
@@ -207,7 +219,15 @@ enum AgentLauncher {
                 keepsCutOffTurn: (previous as? HeadlessSession)?.neverLaunched == true
             )
         }
-        let resumed = resume(task: task, tab: tab, inheriting: previous, queued: queued, returning: unsent) {
+        let resumed = resume(
+            task: task,
+            tab: tab,
+            inheriting: previous,
+            antigravityState: antigravityState,
+            codexQueueState: codexQueueState,
+            queued: queued,
+            returning: unsent
+        ) {
             if let unstarted = (previous as? HeadlessSession)?.unstartedLaunch, !hasTranscript(tab) {
                 launch(
                     blocks: [], task: task, tab: tab, resumeSessionID: unstarted.resumeSessionID,
@@ -365,6 +385,12 @@ enum AgentLauncher {
             return .refused(.missingFolder(path: workingDirectory))
         }
         guard let sessionID = tab.agentSessionID, !sessionID.isEmpty else { return .nothingToResume }
+        if previous.isReady
+            && !previous.agentCapabilities.loadSession
+            && !previous.agentCapabilities.supportsResume
+            && !previous.isConversationUnused {
+            return .refused(.cannotReopenConversation)
+        }
         let exiting = previous.stopForRestart()
         Task { [weak tab] in
             await exiting?.waitUntilExited()
@@ -374,8 +400,7 @@ enum AgentLauncher {
             else { return }
             _ = AgentSessionManager.shared.detachSession(for: tab.id)
             let task = tab.task ?? task
-            let resumed = resume(task: task, tab: tab, inheriting: previous, queued: previous.queue)
-            (resumed as? AntigravitySession)?.inheritQueueState(from: previous)
+            _ = resume(task: task, tab: tab, inheriting: previous, queued: previous.queue)
             ChildSessionCoordinator.shared.childRestarted(tab)
         }
         return .restarting
@@ -395,6 +420,8 @@ enum AgentLauncher {
         task: WorkTask,
         tab: TaskTab,
         inheriting previous: (any AgentSession)?,
+        antigravityState: AntigravitySession.InheritedState? = nil,
+        codexQueueState: CodexSession.QueueState? = nil,
         queued: [QueuedMessage],
         returning unsent: [UserContentBlock] = [],
         launching: (() -> Void)? = nil
@@ -412,11 +439,21 @@ enum AgentLauncher {
             hand(queued, to: resumed)
         } else if let resumed = resumed as? CodexSession {
             for message in queued { resumed.submit(message) }
+            if let codexQueueState {
+                resumed.inheritQueueState(codexQueueState)
+            } else if let previous = previous as? CodexSession {
+                resumed.inheritQueueState(from: previous)
+            }
         } else if let resumed = resumed as? AntigravitySession {
             if resumed.hasExited {
                 resumed.requeue(queued)
             } else {
                 for message in queued { resumed.submit(message) }
+            }
+            if let antigravityState {
+                resumed.inherit(antigravityState)
+            } else if let previous = previous as? AntigravitySession {
+                resumed.inheritQueueState(from: previous)
             }
         } else if let resumed {
             for message in queued { resumed.submit(blocks: message.display) }
@@ -898,10 +935,14 @@ enum AgentLauncher {
 
         ChildSessionCoordinator.shared.attach(to: session, tab: tab)
 
+        let isUnusedSession = resumeSessionID != nil
+            && tab.unusedAgentSessionID != nil
+            && tab.unusedAgentSessionID == resumeSessionID
         let resolvedModeID = Self.resolvedAntigravityModeID(
             tabModeRaw: tab.permissionModeRaw,
             resumeSessionID: resumeSessionID,
             isChildSession: tab.isChildSession,
+            isUnusedSession: isUnusedSession,
             appDefault: AppSettings.shared.defaultAntigravityModePreset
         )
 

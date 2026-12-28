@@ -99,6 +99,9 @@ final class AntigravitySession: AgentSession {
     /// The working directory and `--add-dir` paths this session launched with.
     private(set) var launchDirectory: String?
     private(set) var launchAdditionalDirectories: [String] = []
+    /// The `--add-dir` paths last confirmed by a ready process for this
+    /// conversation, carried across restarts until the new process becomes ready.
+    private(set) var appliedAdditionalDirectories: [String] = []
     /// True while a restart waits for the session to go idle, and after one
     /// failed to launch, until a later idle moment retries it.
     private(set) var isRestartPending = false
@@ -125,10 +128,22 @@ final class AntigravitySession: AgentSession {
 
     private var hasStartedHandshake = false
     private var hasUserSubmitted = false
-    private var queuePaused = false
+    /// IDs of queued messages paused by Stop or an error turn. Tracked per
+    /// message so inserting and then removing a new message leaves the paused
+    /// message paused.
+    private var pausedMessageIDs: Set<UUID> = []
     private var sendsQueueAsOneTurn = false
     private var hasPendingPlanFeedback = false
     private var promptSequence = 0
+
+    private var isNextQueuedMessagePaused: Bool {
+        guard let firstID = queue.first?.id else { return false }
+        return pausedMessageIDs.contains(firstID)
+    }
+
+    private func pauseQueue() {
+        pausedMessageIDs.formUnion(queue.map(\.id))
+    }
 
     private var modelConfigID: String?
     private var effortConfigID: String?
@@ -356,6 +371,11 @@ final class AntigravitySession: AgentSession {
                 desiredModel = desiredModel ?? replacementSettings.model
                 desiredModeID = desiredModeID ?? replacementSettings.modeID
                 desiredEffort = desiredEffort ?? replacementSettings.effort
+                if requestedNonPlanModeID == nil,
+                   let modeID = desiredModeID,
+                   Self.permissionMode(forModeID: modeID) != .plan {
+                    requestedNonPlanModeID = modeID
+                }
             }
             if latestPlanFilePath == nil, let restoredPlanPath = itemStore.planFilePath(forTab: tabID) {
                 latestPlanFilePath = restoredPlanPath
@@ -419,9 +439,10 @@ final class AntigravitySession: AgentSession {
 
             guard !hasExited, !Task.isCancelled else { return }
             settleModeToReturnToAfterPlan()
+            appliedAdditionalDirectories = launchAdditionalDirectories
             isReady = true
             if firePendingRestartIfIdle() { return }
-            if !isWorking && (queue.isEmpty || queuePaused) {
+            if !isWorking && (queue.isEmpty || isNextQueuedMessagePaused) {
                 workingSince = nil
                 statusEngine.setStatus(.awaitingReply, taskID: taskID, tabID: tabID)
             }
@@ -708,6 +729,9 @@ final class AntigravitySession: AgentSession {
 
     func refuseRestart(_ refusal: HeadlessRestart.Refusal) {
         restartRefusal = refusal
+        if refusal.isPermanent {
+            cancelPendingRestart()
+        }
     }
 
     func dismissRestartRefusal() {
@@ -734,6 +758,7 @@ final class AntigravitySession: AgentSession {
                 clearPendingRestart()
                 return true
             }
+            guard pendingRestart != nil else { return false }
             hasFailedRestart = true
         }
         guard !isObservingForRestart else { return false }
@@ -770,12 +795,13 @@ final class AntigravitySession: AgentSession {
         guard probe.wire.hasContent || message.display.hasContent else { return .queued }
         if message.parts.userBlocks != nil {
             hasUserSubmitted = true
+            restartRefusal = nil
         }
 
         guard isReady, !isWorking, !isRestarting, !hasExited, let sessionID else {
-            if queuePaused, !isWorking, !hasExited {
-                queuePaused = false
-                queue.insert(message, at: 0)
+            if !isWorking, !hasExited,
+               let firstPausedIndex = queue.firstIndex(where: { pausedMessageIDs.contains($0.id) }) {
+                queue.insert(message, at: firstPausedIndex)
             } else {
                 queue.append(message)
             }
@@ -783,7 +809,7 @@ final class AntigravitySession: AgentSession {
             return .queued
         }
 
-        queuePaused = false
+        pausedMessageIDs.removeAll()
         sendTurn(parts: message.parts, sessionID: sessionID)
         return .sent
     }
@@ -792,17 +818,41 @@ final class AntigravitySession: AgentSession {
         queue.append(contentsOf: messages)
     }
 
-    /// Whether the queue waits, and whether it goes out as one turn, outlive
-    /// the process a restart replaces.
+    /// Queue and folder state carried across a restart or reconnect, captured
+    /// before `stop()` tears down the previous session.
+    struct InheritedState {
+        let pausedMessageIDs: Set<UUID>
+        let sendsQueueAsOneTurn: Bool
+        let appliedAdditionalDirectories: [String]
+    }
+
+    func capturedInheritedState() -> InheritedState {
+        InheritedState(
+            pausedMessageIDs: pausedMessageIDs,
+            sendsQueueAsOneTurn: sendsQueueAsOneTurn,
+            appliedAdditionalDirectories: isReady ? launchAdditionalDirectories : appliedAdditionalDirectories
+        )
+    }
+
+    func inherit(_ state: InheritedState) {
+        pausedMessageIDs = state.pausedMessageIDs
+        sendsQueueAsOneTurn = state.sendsQueueAsOneTurn
+        if !isReady {
+            appliedAdditionalDirectories = state.appliedAdditionalDirectories
+        }
+    }
+
+    /// Whether the queue waits, whether it goes out as one turn, and which
+    /// folders were last applied outlive the process a restart replaces.
     func inheritQueueState(from previous: AntigravitySession) {
-        queuePaused = previous.queuePaused
-        sendsQueueAsOneTurn = previous.sendsQueueAsOneTurn
+        inherit(previous.capturedInheritedState())
     }
 
     @discardableResult
     func removeQueuedMessage(at index: Int, _ reason: HostMessageReturn) -> [UserContentBlock]? {
         guard queue.indices.contains(index) else { return nil }
         let removed = queue.remove(at: index)
+        pausedMessageIDs.remove(removed.id)
         if queue.isEmpty {
             sendsQueueAsOneTurn = false
             hasPendingPlanFeedback = false
@@ -837,8 +887,9 @@ final class AntigravitySession: AgentSession {
             queue.append(QueuedMessage(parts: [.user(normalized)]))
         }
         guard !queue.isEmpty else { return }
+        restartRefusal = nil
         sendsQueueAsOneTurn = true
-        queuePaused = false
+        pausedMessageIDs.removeAll()
         if isWorking {
             interrupt()
         } else {
@@ -884,7 +935,6 @@ final class AntigravitySession: AgentSession {
 
         lastError = nil
         turnProgress = nil
-        restartRefusal = nil
         isWorking = true
         if workingSince == nil { workingSince = .now }
         statusEngine.setStatus(.working, taskID: taskID, tabID: tabID)
@@ -962,7 +1012,7 @@ final class AntigravitySession: AgentSession {
                 replyID: reply.id
             )
             statusEngine.setStatus(.awaitingReply, taskID: taskID, tabID: tabID)
-            queuePaused = false
+            pausedMessageIDs.removeAll()
             hasPendingPlanFeedback = false
             if firePendingRestartIfIdle() {
                 onTurnFinished?(outcome)
@@ -980,14 +1030,14 @@ final class AntigravitySession: AgentSession {
             statusEngine.setStatus(.interrupted, taskID: taskID, tabID: tabID)
             if sendsQueueAsOneTurn || hasPendingPlanFeedback {
                 hasPendingPlanFeedback = false
-                queuePaused = false
+                pausedMessageIDs.removeAll()
                 if firePendingRestartIfIdle() {
                     onTurnFinished?(outcome)
                     return
                 }
                 flushQueue()
             } else {
-                queuePaused = true
+                pauseQueue()
                 returnUnaskedMessages()
                 if firePendingRestartIfIdle() {
                     onTurnFinished?(outcome)
@@ -1004,7 +1054,7 @@ final class AntigravitySession: AgentSession {
                 askedTurnFollows: false,
                 replyID: nil
             )
-            queuePaused = true
+            pauseQueue()
             sendsQueueAsOneTurn = false
             statusEngine.setStatus(.error, taskID: taskID, tabID: tabID, notifiable: hasUserSubmitted)
             _ = firePendingRestartIfIdle()
@@ -1016,7 +1066,7 @@ final class AntigravitySession: AgentSession {
                 askedTurnFollows: false,
                 replyID: reply.id
             )
-            queuePaused = true
+            pauseQueue()
             sendsQueueAsOneTurn = false
             statusEngine.setStatus(.awaitingReply, taskID: taskID, tabID: tabID)
             _ = firePendingRestartIfIdle()
@@ -1034,7 +1084,7 @@ final class AntigravitySession: AgentSession {
         workingSince = nil
         cancelPendingPermissions()
 
-        queuePaused = true
+        pauseQueue()
         sendsQueueAsOneTurn = false
         let reply = lastAssistantReplySinceTurnStart()
         let isCancellation = error is CancellationError
@@ -1090,17 +1140,20 @@ final class AntigravitySession: AgentSession {
             hasPendingPlanFeedback = false
             return
         }
-        guard isReady, !queuePaused, !hasExited, !isWorking, !isRestarting, let sessionID else {
+        guard isReady, !isNextQueuedMessagePaused, !hasExited, !isWorking, !isRestarting, let sessionID else {
             return
         }
         hasPendingPlanFeedback = false
         let nextParts: [QueuedMessage.Part]
         if sendsQueueAsOneTurn {
             sendsQueueAsOneTurn = false
+            pausedMessageIDs.removeAll()
             nextParts = queue.flatMap(\.parts)
             queue.removeAll()
         } else {
-            nextParts = queue.removeFirst().parts
+            let next = queue.removeFirst()
+            pausedMessageIDs.remove(next.id)
+            nextParts = next.parts
         }
         let probe = OutgoingTurn(parts: nextParts)
         guard probe.wire.hasContent || probe.display.hasContent else {
@@ -1252,6 +1305,7 @@ final class AntigravitySession: AgentSession {
                 return
             } catch {
                 guard !hasExited, !Task.isCancelled, generation == modeMutationGeneration else { return }
+                if Self.isConnectionLoss(error) { return }
                 Log.agent.error("Antigravity set_config_option(mode) failed: \(error.localizedDescription, privacy: .public)")
             }
         }
@@ -1272,9 +1326,18 @@ final class AntigravitySession: AgentSession {
             }
         } catch {
             guard !hasExited, !Task.isCancelled, generation == modeMutationGeneration else { return }
+            if Self.isConnectionLoss(error) { return }
             settledModeGeneration = generation
             Log.agent.error("Antigravity session/set_mode failed: \(error.localizedDescription, privacy: .public)")
             revertToConfirmedMode()
+        }
+    }
+
+    private nonisolated static func isConnectionLoss(_ error: Error) -> Bool {
+        guard let failure = error as? ACPClient.Failure else { return false }
+        switch failure {
+        case .notRunning, .exited: return true
+        case .server: return false
         }
     }
 
@@ -1517,7 +1580,7 @@ final class AntigravitySession: AgentSession {
             hasPendingPlanFeedback = true
             return
         }
-        queuePaused = false
+        pausedMessageIDs.removeAll()
         hasPendingPlanFeedback = false
         sendTurn(parts: [.user(blocks)], sessionID: sessionID)
     }
@@ -1831,6 +1894,7 @@ final class AntigravitySession: AgentSession {
         stopMCPBridge()
 
         let wasWorking = isWorking
+        let wasReady = isReady
         itemStore.restoreReplay(tabID: tabID)
         itemStore.finishAssistantTurn(tabID: tabID)
         Task { [itemStore, tabID] in
@@ -1852,8 +1916,9 @@ final class AntigravitySession: AgentSession {
         isWorking = false
         workingSince = nil
         isReady = false
-        queuePaused = true
-        sendsQueueAsOneTurn = false
+        if wasReady {
+            sendsQueueAsOneTurn = false
+        }
         desiredModel = nil
         desiredModeID = nil
         desiredEffort = nil
@@ -1974,6 +2039,10 @@ final class AntigravitySession: AgentSession {
     }
 
     // MARK: - Helpers
+
+    func waitForBrainPlanDiscovery() async {
+        await brainPlanDiscoveryTask?.value
+    }
 
     private func scheduleBrainPlanDiscoveryIfNeeded(for sessionID: String) {
         guard latestPlanFilePath == nil, itemStore.planFilePath(forTab: tabID) == nil else {
