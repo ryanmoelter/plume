@@ -58,6 +58,31 @@ enum WorktreeRemovalPrompt {
         let taskTitle: String
     }
 
+    /// What the alert says when git refuses part of a removal.
+    struct Failure {
+        let title: String
+        let message: String
+
+        init(_ error: any Error, verb: WorktreeRemovalVerb) {
+            guard let error = error as? WorkspaceProvisioner.BranchDeletionError else {
+                title = "Could Not Remove Worktree"
+                message = error.localizedDescription
+                return
+            }
+            let done = switch verb {
+            case .delete: "deleted"
+            case .archive: "archived"
+            }
+            title = "Could Not Remove Branch"
+            message = """
+                Plume removed the worktree, but couldn’t remove its branch “\(error.branch)”, so the task wasn’t \(done). \
+                \(verb.title) the task again to finish. The branch stays until you remove it yourself.
+
+                \(error.reason)
+                """
+        }
+    }
+
     /// A worktree removal awaiting confirmation. `dirtySummaries` is filled in
     /// only once the async uncommitted-changes checks resolve, so the dialog
     /// never presents until its copy is final — its text must not change

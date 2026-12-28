@@ -7,7 +7,7 @@ import SwiftUI
 /// everything else already in that view.
 struct WorktreeRemovalDialogModifier: ViewModifier {
     @Binding var pendingRemoval: WorktreeRemovalPrompt.PendingRemoval?
-    @Binding var removalError: String?
+    @Binding var removalError: WorktreeRemovalPrompt.Failure?
     let onConfirm: (WorktreeRemovalPrompt.PendingRemoval, Bool, Bool) -> Void
 
     func body(content: Content) -> some View {
@@ -38,15 +38,16 @@ struct WorktreeRemovalDialogModifier: ViewModifier {
                 Text(removal.message)
             }
             .modifier(WorktreeRemovalControls(pendingRemoval: $pendingRemoval, onConfirm: onConfirm))
-            .alert("Could Not Remove Worktree", isPresented: Binding(
+            .alert(removalError?.title ?? "Could Not Remove Worktree", isPresented: Binding(
                 get: { removalError != nil },
                 set: { if !$0 { removalError = nil } }
             )) {
                 Button("OK") { removalError = nil }
             } message: {
-                Text(removalError ?? "")
+                Text(removalError?.message ?? "")
             }
     }
+
 }
 
 /// The dialog's choices for the control server. A `confirmationDialog` is
