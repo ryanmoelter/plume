@@ -194,14 +194,30 @@ struct CmuxCandidateTests {
     /// An agent tab that cannot restore its conversation is a broken promise,
     /// so the workspace is refused rather than imported hollow.
     @Test func anAgentWhoseTranscriptIsGoneIsRejectedDuringValidation() async throws {
-        let built = try candidates()
-        let worktree = try #require(built.first { $0.workingDirectoryPath.hasSuffix("fix-crash") })
-        try #require(worktree.rejection == nil)
+        let directory = FileManager.default.temporaryDirectory.appending(path: "cmux-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let sessionID = UUID().uuidString.lowercased()
+        let session = CmuxSessionRecord(
+            sessionId: sessionID, workspaceId: nil, surfaceId: "p1", cwd: directory.path,
+            startedAt: 1, updatedAt: 2, isRestorable: true, lastPermissionMode: nil,
+            transcriptPath: nil, launchCommand: nil
+        )
+        let workspace = CmuxWorkspaceView(
+            stableID: "gone-transcript",
+            workspaceID: "gone-transcript",
+            groupName: nil,
+            currentDirectory: directory.path,
+            branch: nil,
+            processTitle: "Gone",
+            panels: [CmuxPanelView(panelID: "p1", type: "terminal", title: nil, directory: directory.path, session: session)]
+        )
+        let candidate = CmuxCandidateBuilder.candidate(for: workspace)
+        try #require(candidate.rejection == nil)
 
-        let validated = await CmuxImportValidator.validating(worktree)
+        let validated = await CmuxImportValidator.validating(candidate)
 
-        // Its directory does not exist either; whichever fires, the row is refused.
-        #expect(validated.rejection != nil)
+        #expect(validated.rejection == .unresolvableSession(sessionID))
         #expect(!validated.isImportable)
     }
 
