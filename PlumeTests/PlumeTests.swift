@@ -120,6 +120,23 @@ struct TaskStoreTests {
         #expect(elsewhere.orderIndex == 0)
     }
 
+    @Test func aMovedTaskLandsAfterTheTasksAlreadyThere() throws {
+        let context = try makeContext()
+        let group = TaskStore.createGroup(in: context, existing: [])
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let there = (0..<2).map { index in
+            let sibling = TaskStore.createTask(in: context, group: group, siblings: [])
+            sibling.orderIndex = index
+            return sibling
+        }
+
+        TaskStore.move(task, to: group, siblings: there)
+
+        #expect(task.group?.id == group.id)
+        #expect(task.orderIndex == 2)
+        #expect(there.map(\.orderIndex) == [0, 1])
+    }
+
     @Test func closingSelectedTabSelectsAnother() throws {
         let context = try makeContext()
         let task = TaskStore.createTask(in: context, siblings: [])
