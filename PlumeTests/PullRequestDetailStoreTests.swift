@@ -290,19 +290,19 @@ struct PullRequestDetailStoreTests {
         let data = fixture
         let github = FakeGitHub { request, _ in
             if isDetail(request) { return data }
-            if request.query.contains("user(login:") { return Data(#"{"data": {"u0": {"id": "U_ryan", "login": "ryanmoelter"}}}"#.utf8) }
+            if request.query.contains("user(login:") { return Data(#"{"data": {"u0": {"id": "U_sample", "login": "sampleowner"}}}"#.utf8) }
             return ok
         }
         let store = PullRequestDetailStore(reference: reference, directory: nil, run: github.runner)
         await store.refresh()
 
-        try await store.setAssignees(logins: ["RyanMoelter"])
+        try await store.setAssignees(logins: ["SampleOwner"])
 
         let requests = await github.requests
         #expect(requests.count == 4)
-        #expect(requests[1].variables == ["l0": .string("ryanmoelter")])
+        #expect(requests[1].variables == ["l0": .string("sampleowner")])
         #expect(requests[2].query.contains("addAssigneesToAssignable"))
-        #expect(requests[2].variables["input"]?["assigneeIds"] == .array([.string("U_ryan")]))
+        #expect(requests[2].variables["input"]?["assigneeIds"] == .array([.string("U_sample")]))
     }
 
     @Test func settingTheSameReviewersSendsNoRequest() async throws {
