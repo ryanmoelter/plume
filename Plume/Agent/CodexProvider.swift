@@ -31,7 +31,7 @@ struct CodexProvider: AgentProvider {
         // than a flag of its own.
         if let permissionMode, !permissionMode.isEmpty {
             arguments.append("-c")
-            arguments.append(shellQuoted("permissions=\"\(permissionMode)\""))
+            arguments.append(shellQuoted("permissions=\(Self.tomlString(permissionMode))"))
         }
 
         if let firstMessage {
@@ -53,5 +53,17 @@ struct CodexProvider: AgentProvider {
             command: LoginShellCommand.wrap(command),
             environment: LoginShellCommand.plumeEnvironment
         )
+    }
+
+    /// A TOML basic string, which allows no bare control character.
+    private static func tomlString(_ text: String) -> String {
+        let escaped = text.unicodeScalars.map { scalar in
+            switch scalar {
+            case "\"", "\\": "\\\(scalar)"
+            case "\u{0}"..."\u{1F}", "\u{7F}": String(format: "\\u%04X", scalar.value)
+            default: String(scalar)
+            }
+        }
+        return "\"\(escaped.joined())\""
     }
 }
