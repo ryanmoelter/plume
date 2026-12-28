@@ -14,10 +14,15 @@ import ServiceManagement
 final class DaemonLidSleepOverride: LidSleepOverride {
     private(set) var status: LidSleepOverrideStatus = .notRegistered
 
-    @ObservationIgnored private let service = SMAppService.daemon(plistName: sleepHelperPlistName)
+    @ObservationIgnored private let service: any SleepHelperService
+    @ObservationIgnored private let connect: @Sendable () -> NSXPCConnection
+    @ObservationIgnored private let scheduler: any TimeoutScheduler
     @ObservationIgnored private lazy var registrar = ServiceRegistrar(service: service)
     @ObservationIgnored private var connection: NSXPCConnection?
-    @ObservationIgnored private var heartbeat: Timer?
+    @ObservationIgnored private var cancelHeartbeat: (@Sendable () -> Void)?
+    /// Bumped when a lease starts or ends, so a heartbeat or reply from an
+    /// earlier lease is ignored.
+    @ObservationIgnored private var leaseNumber = 0
     @ObservationIgnored private var approvalPoll: Timer?
     @ObservationIgnored private var activationObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var wantsEngaged = false
@@ -25,7 +30,7 @@ final class DaemonLidSleepOverride: LidSleepOverride {
     @ObservationIgnored private var engagePending = false
     @ObservationIgnored private var probePending = false
     @ObservationIgnored private var retryPolicy = SleepHelperRetryPolicy()
-    @ObservationIgnored private var retryTimer: Timer?
+    @ObservationIgnored private var cancelRetry: (@Sendable () -> Void)?
     /// Set from a failed engage until its retry is scheduled, and through a
     /// reinstall, so nothing engages while launchd is being asked or changed.
     @ObservationIgnored private var isRecovering = false
@@ -54,9 +59,27 @@ final class DaemonLidSleepOverride: LidSleepOverride {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
         && NSClassFromString("XCTestCase") == nil
 
-    @ObservationIgnored private let isInert = !SleepHelperRegistrationGate.allowsRegistrationInThisProcess
+    @ObservationIgnored private let isInert: Bool
 
-    init() {
+    convenience init() {
+        self.init(
+            isInert: !SleepHelperRegistrationGate.allowsRegistrationInThisProcess,
+            service: SMAppService.daemon(plistName: sleepHelperPlistName),
+            connect: { Self.makeConnection() },
+            scheduler: DispatchTimeoutScheduler(queue: .main)
+        )
+    }
+
+    init(
+        isInert: Bool,
+        service: any SleepHelperService,
+        connect: @escaping @Sendable () -> NSXPCConnection,
+        scheduler: any TimeoutScheduler
+    ) {
+        self.isInert = isInert
+        self.service = service
+        self.connect = connect
+        self.scheduler = scheduler
         if isInert {
             status = .unavailable(SleepHelperRegistrationGate.disabledReason)
             return
@@ -102,7 +125,7 @@ final class DaemonLidSleepOverride: LidSleepOverride {
         Task {
             let reading = await SleepHelperVersionQuery.ask(
                 timeout: 5,
-                connect: { Self.makeConnection() },
+                connect: connect,
                 legacyBundlePath: { nil }
             )
             guard generation == self.generation else {
@@ -214,7 +237,7 @@ final class DaemonLidSleepOverride: LidSleepOverride {
     // MARK: - Engaging
 
     private func engage() {
-        guard !isEngaged, !engagePending, !isRecovering, retryTimer == nil else { return }
+        guard !isEngaged, !engagePending, !isRecovering, cancelRetry == nil else { return }
         engagePending = true
         let generation = generation
         let helper = proxy { [weak self] in
@@ -285,18 +308,18 @@ final class DaemonLidSleepOverride: LidSleepOverride {
 
     private func scheduleRetry(after delay: TimeInterval) {
         stopRetry()
-        retryTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated {
+        cancelRetry = scheduler.schedule(after: .seconds(delay)) { [weak self] in
+            Task { @MainActor in
                 guard let self else { return }
-                self.retryTimer = nil
+                self.cancelRetry = nil
                 self.readStatus()
             }
         }
     }
 
     private func stopRetry() {
-        retryTimer?.invalidate()
-        retryTimer = nil
+        cancelRetry?()
+        cancelRetry = nil
     }
 
     /// Drops the connection, the back-off, and any recovery still suspended.
@@ -419,9 +442,9 @@ final class DaemonLidSleepOverride: LidSleepOverride {
     }
 
     private final class ServiceRegistrar: SleepHelperRegistrar {
-        let service: SMAppService
+        let service: any SleepHelperService
 
-        init(service: SMAppService) {
+        init(service: any SleepHelperService) {
             self.service = service
         }
 
@@ -447,7 +470,7 @@ final class DaemonLidSleepOverride: LidSleepOverride {
 
         func unregister() async -> String? {
             do {
-                try await service.unregister()
+                try await service.unregisterAndWait()
                 return nil
             } catch {
                 return error.localizedDescription
@@ -486,7 +509,7 @@ final class DaemonLidSleepOverride: LidSleepOverride {
         Task {
             let reading = await SleepHelperVersionQuery.ask(
                 timeout: 5,
-                connect: { Self.makeConnection() },
+                connect: connect,
                 legacyBundlePath: { await Self.runningHelperBundlePath() }
             )
             guard generation == self.generation else {
@@ -557,24 +580,33 @@ final class DaemonLidSleepOverride: LidSleepOverride {
     // MARK: - Lease
 
     private func startHeartbeat() {
-        heartbeat?.invalidate()
-        heartbeat = Timer.scheduledTimer(withTimeInterval: sleepHelperHeartbeatInterval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.sendHeartbeat() }
+        stopHeartbeat()
+        scheduleHeartbeat(lease: leaseNumber)
+    }
+
+    private func scheduleHeartbeat(lease: Int) {
+        cancelHeartbeat = scheduler.schedule(after: .seconds(sleepHelperHeartbeatInterval)) { [weak self] in
+            Task { @MainActor in
+                guard let self, lease == self.leaseNumber else { return }
+                self.scheduleHeartbeat(lease: lease)
+                self.sendHeartbeat(lease: lease)
+            }
         }
     }
 
     private func stopHeartbeat() {
-        heartbeat?.invalidate()
-        heartbeat = nil
+        leaseNumber += 1
+        cancelHeartbeat?()
+        cancelHeartbeat = nil
     }
 
     /// A `false` reply means the helper no longer knows this lease — it
     /// restarted, or the lease lapsed — so the override has to be re-asked.
-    private func sendHeartbeat() {
+    private func sendHeartbeat(lease: Int) {
         proxy()?.heartbeat { [weak self] alive in
             guard !alive else { return }
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, lease == self.leaseNumber else { return }
                 self.isEngaged = false
                 if self.wantsEngaged { self.engage() }
             }
@@ -585,7 +617,7 @@ final class DaemonLidSleepOverride: LidSleepOverride {
 
     private func proxy(onError: (() -> Void)? = nil) -> (any SleepHelperProtocol)? {
         if connection == nil {
-            let connection = Self.makeConnection()
+            let connection = connect()
             connection.invalidationHandler = { [weak self, weak connection] in
                 Task { @MainActor in self?.connectionDropped(connection) }
             }
@@ -641,4 +673,17 @@ final class DaemonLidSleepOverride: LidSleepOverride {
     private func set(_ new: LidSleepOverrideStatus) {
         if status != new { status = new }
     }
+}
+
+/// The parts of `SMAppService` the override uses, so a test never reaches the
+/// real one.
+protocol SleepHelperService: AnyObject {
+    var status: SMAppService.Status { get }
+    func register() throws
+    func unregister() throws
+    func unregisterAndWait() async throws
+}
+
+extension SMAppService: SleepHelperService {
+    func unregisterAndWait() async throws { try await unregister() }
 }
