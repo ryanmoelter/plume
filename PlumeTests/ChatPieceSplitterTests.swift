@@ -954,8 +954,10 @@ struct ChatPieceSplitterTests {
     @Test func onlyTheMostRecentTabsKeepTheirCaches() {
         let tabs = (0..<9).map { _ in UUID() }
         let first = ChatPieceCache.forTab(tabs[0])
-        for tab in tabs.dropFirst() { _ = ChatPieceCache.forTab(tab) }
+        let second = ChatPieceCache.forTab(tabs[1])
+        for tab in tabs.dropFirst(2) { _ = ChatPieceCache.forTab(tab) }
 
+        #expect(ChatPieceCache.forTab(tabs[1]) === second)
         #expect(ChatPieceCache.forTab(tabs[0]) !== first)
         for tab in tabs { ChatPieceCache.forget(tabID: tab) }
     }

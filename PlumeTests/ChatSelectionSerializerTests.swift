@@ -45,7 +45,7 @@ struct ChatSelectionSerializerTests {
     }
 
     @Test func codeContainingBackticksGetsALongerFence() {
-        #expect(markdown("run ``a`b`` now", selecting: "a`b") == "a`b")
+        #expect(markdown("run ``a`b`` now", selecting: "run a`b") == "run ``a`b``")
     }
 
     @Test func literalMarkupCharactersAreEscaped() {
