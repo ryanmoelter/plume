@@ -808,6 +808,7 @@ private struct InfoPaneSubagentRow: View {
             tabID: tabID,
             columns: .infoPane(wash: wash),
             lineAnimation: InfoPaneLayout.sectionAnimation,
+            showsProviderIcon: true,
             onOpen: onOpen
         )
         .padding(.horizontal, -wash.inset)
