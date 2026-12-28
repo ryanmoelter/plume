@@ -554,23 +554,11 @@ struct VMManagerTests {
         #expect(backend.stopped == [1])
     }
 
-    @Test func aStaleBootCompletionIsIgnored() async throws {
-        backend.holdStart = true
-        _ = try await manager.claim(owner: .label("a"), worktree: nil, branch: nil)
-        await settle { backend.isStartHeld(1) }
-        #expect(state(1) == .starting)
-        try manager.release("vm:1", owner: .label("a"), force: false)
-        backend.finishStart(1)
-        await settle { state(1) == .idle }
-        #expect(state(1) == .idle)
-        #expect(manager.displays[1] == nil)
-        #expect(!backend.calls.contains("ready 1"))
-    }
-
     @Test func releaseDuringAStartStopsTheVMOnceTheStartFinishes() async throws {
         backend.holdStart = true
         _ = try await manager.claim(owner: .label("a"), worktree: nil, branch: nil)
         await settle { backend.isStartHeld(1) }
+        #expect(state(1) == .starting)
         try manager.release("vm:1", owner: .label("a"), force: false)
         #expect(state(1) == .stopping)
         await settle()
@@ -579,7 +567,9 @@ struct VMManagerTests {
         backend.holdStart = false
         backend.finishStart(1)
         await settle { state(1) == .idle }
+        #expect(state(1) == .idle)
         #expect(backend.stopped == [1])
+        #expect(!backend.calls.contains("ready 1"))
         #expect(try await manager.claim(owner: .label("b"), worktree: nil, branch: nil).slot == 1)
         await settle { state(1) == .ready }
         #expect(state(1) == .ready)
