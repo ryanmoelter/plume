@@ -131,7 +131,7 @@ struct PlumeApp: App {
 
     /// SQLite keeps its write-ahead log and shared memory beside the store, so
     /// leaving them behind would corrupt the fresh one.
-    private static func archiveStore(_ store: URL) {
+    static func archiveStore(_ store: URL) {
         let suffix = ".\(Int(Date.now.timeIntervalSince1970)).bak"
 
         for path in [store.path, store.path + "-shm", store.path + "-wal"] {
