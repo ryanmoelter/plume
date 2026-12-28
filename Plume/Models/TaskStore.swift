@@ -1145,6 +1145,9 @@ enum TaskStore {
     /// and is where the caller actually deletes or archives the task. Each
     /// worktree removed leaves `ownedWorktrees`, so an archived task never
     /// offers it again.
+    ///
+    /// Returns the removal, or nil when there was nothing to remove.
+    @discardableResult
     static func removeWorktreesThenFinish(
         _ worktrees: [WorktreeRemovalTarget],
         of task: WorkTask,
@@ -1152,13 +1155,13 @@ enum TaskStore {
         in context: ModelContext,
         onError: @escaping (String) -> Void,
         finish: @escaping () -> Void
-    ) {
+    ) -> Task<Void, Never>? {
         guard !worktrees.isEmpty else {
             finish()
-            return
+            return nil
         }
         forgetTabs(of: task)
-        Task {
+        return Task {
             for worktree in worktrees {
                 do {
                     try await GitService.shared.removeWorktree(
