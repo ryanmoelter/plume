@@ -11,7 +11,8 @@ final class AgentCLIAvailability {
     @ObservationIgnored private let probe: @Sendable () async -> Set<AgentProviderKind>
 
     init(probe: @escaping @Sendable () async -> Set<AgentProviderKind> = {
-        await Task.detached(priority: .userInitiated) {
+        guard !TestHost.isRunning else { return [] }
+        return await Task.detached(priority: .userInitiated) {
             AgentCLIInstallation.installedProviders()
         }.value
     }) {

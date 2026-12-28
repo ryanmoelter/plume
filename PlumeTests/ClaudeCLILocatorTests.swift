@@ -1,9 +1,8 @@
 import Testing
 @testable import Plume
 
-/// The probe runs a real login shell, so these assert the contract against
-/// names whose presence is certain either way rather than against `claude`,
-/// which may or may not be installed on the machine running the tests.
+/// The test host uses a shell without startup files and a PATH that resolves
+/// no executables. The probe can still find shell builtins and absolute paths.
 ///
 /// Serialized because every test here drives the one process-wide cache.
 @Suite(.serialized)
