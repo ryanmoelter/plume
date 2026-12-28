@@ -4,6 +4,8 @@ import SwiftUI
 /// iOS Simulators, and macOS VM slots. Discovery runs only while this view is on screen.
 struct DevicePickerView: View {
     let tab: TaskTab
+    /// The device whose reservation just ended, after an attempt that failed.
+    var endedReservationName: String?
     let onConnect: (PhysicalDevice) -> Void
     let onAttach: (RunningEmulator) -> Void
     let onBoot: (AVD) -> Void
@@ -26,8 +28,18 @@ struct DevicePickerView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.l) {
-                Label("Device", systemImage: "ipad.landscape.and.iphone")
-                    .font(.title2.weight(.semibold))
+                VStack(alignment: .leading, spacing: Spacing.xxxs) {
+                    Label("Device", systemImage: "ipad.landscape.and.iphone")
+                        .font(.title2.weight(.semibold))
+                    if let endedReservationName {
+                        let text = ReleaseCopy.ended(endedReservationName)
+                        Text(text)
+                            .foregroundStyle(.secondary)
+                            .plumeID(AccessibilityID.devicePickerReservationEnded, value: text)
+                            .transition(.opacity)
+                    }
+                }
+                .animation(.easeInOut(duration: 0.25), value: endedReservationName)
                 content
             }
             .frame(maxWidth: 460, alignment: .leading)

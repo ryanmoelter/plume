@@ -11,7 +11,7 @@ struct AndroidDeviceView: View, ThemedView {
 
     /// A live reservation's identity row and buttons need the width of a top bar.
     private func placement(for size: CGSize) -> DeviceToolbarPlacement {
-        guard !session.hasLiveReservation else { return .top }
+        guard !session.hasLiveReservation, session.state != .endingReservation else { return .top }
         return DeviceToolbarPlacement.choose(tabSize: size, deviceAspect: session.toolbarAspect)
     }
 
@@ -82,6 +82,10 @@ struct AndroidDeviceView: View, ThemedView {
             isPresented: $confirmingEndReservation
         ) {
             Button("End Reservation", role: .destructive) { session.endReservation() }
+                .plumeID(AccessibilityID.deviceEndReservationConfirmButton, invoke: {
+                    confirmingEndReservation = false
+                    session.endReservation()
+                })
         } message: {
             Text("The device will be disconnected and stop costing money per minute.")
         }
@@ -94,6 +98,13 @@ struct AndroidDeviceView: View, ThemedView {
             Text(session.extendError ?? "")
         }
     }
+
+    private var hasFailedRelease: Bool {
+        if case .releaseFailed = session.state { true } else { false }
+    }
+
+    /// The failure card's Try Again takes its place.
+    private var offersEndReservation: Bool { session.canEndReservation && !hasFailedRelease }
 
     private var isEmulator: Bool { session.target?.isEmulator == true }
 
@@ -173,7 +184,7 @@ struct AndroidDeviceView: View, ThemedView {
             }
             .disabled(!session.isConnected)
             Menu {
-                if !(session.isRemote && session.canEndReservation) {
+                if !(session.isRemote && offersEndReservation) {
                     Button("Change Device…") { session.changeDevice() }
                         .plumeID(AccessibilityID.deviceChangeDeviceMenuItem)
                 }
@@ -200,7 +211,7 @@ struct AndroidDeviceView: View, ThemedView {
                         videoQualityPicker
                     }
                 }
-                if session.canEndReservation {
+                if offersEndReservation {
                     Button("End Reservation…") { confirmingEndReservation = true }
                         .plumeID(AccessibilityID.deviceEndReservationMenuItem)
                 }
@@ -262,18 +273,18 @@ struct AndroidDeviceView: View, ThemedView {
                     .foregroundStyle((minutes ?? Int.max) < 3 ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
                     .plumeID(AccessibilityID.deviceTimeLeft, value: minutes.map(String.init))
             }
-            Button(action: extend) {
-                if session.isExtending {
-                    ProgressView().controlSize(.mini)
-                } else {
-                    Text("+\(DeviceSession.extendMinutes) min")
+            if offersEndReservation {
+                Button(action: extend) {
+                    if session.isExtending {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Text("+\(DeviceSession.extendMinutes) min")
+                    }
                 }
-            }
-            .controlSize(.small)
-            .help("Extend the reservation by \(DeviceSession.extendMinutes) minutes")
-            .plumeID(AccessibilityID.deviceExtendButton, invoke: extend)
-            .disabled(session.isExtending)
-            if session.canEndReservation {
+                .controlSize(.small)
+                .help("Extend the reservation by \(DeviceSession.extendMinutes) minutes")
+                .plumeID(AccessibilityID.deviceExtendButton, invoke: extend)
+                .disabled(session.isExtending)
                 Button("End Reservation…") { confirmingEndReservation = true }
                     .controlSize(.small)
                     .tint(.red)
@@ -377,6 +388,22 @@ struct AndroidDeviceView: View, ThemedView {
                     reserveAgainButton
                 }
             }
+        case .endingReservation:
+            status(ReleaseCopy.ending(session.displayName ?? "this device"), showsProgress: true)
+        case .releaseFailed(let reason):
+            TimelineView(.periodic(from: .now, by: 15)) { context in
+                let minutes = session.reservation?.expiresAt.map { Self.minutesLeft(until: $0, now: context.date) }
+                status(
+                    ReleaseCopy.failed(session.displayName ?? "this device"),
+                    isWarning: true,
+                    message: ReleaseCopy.charges(minutesLeft: minutes)
+                        + " \(AppIdentity.displayName) also tries again when you close this tab or quit.",
+                    detail: reason
+                ) {
+                    Button("Try Again") { session.endReservation() }
+                        .plumeID(AccessibilityID.deviceRetryButton, invoke: session.endReservation)
+                }
+            }
         }
     }
 
@@ -390,13 +417,26 @@ struct AndroidDeviceView: View, ThemedView {
 
     private func status(
         _ title: String,
+        isWarning: Bool = false,
+        message: String? = nil,
         detail: String? = nil,
         showsProgress: Bool = false,
         @ViewBuilder actions: () -> some View = { EmptyView() }
     ) -> some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
             if showsProgress { ProgressView().controlSize(.small) }
-            Text(title).font(.headline)
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
+                if isWarning {
+                    ReleaseWarningIcon()
+                        .plumeTheme(bodySize: CGFloat(AppSettings.defaultChatFontSize), setsAmbientFont: false)
+                }
+                Text(title)
+            }
+            .font(.headline)
+            if let message {
+                Text(message)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let detail {
                 Text(detail)
                     .font(.caption)
@@ -407,10 +447,10 @@ struct AndroidDeviceView: View, ThemedView {
             HStack {
                 Spacer()
                 // A live reservation is ended only through End Reservation, which confirms first.
-                if session.state == .reserving || !session.hasLiveReservation {
+                if session.state == .reserving || !session.hasLiveReservation || hasFailedRelease {
                     Button(session.state == .reserving ? "Cancel" : "Change Device…") { session.changeDevice() }
                         .buttonStyle(.bordered)
-                        .plumeID(AccessibilityID.deviceChangeDeviceButton)
+                        .plumeID(AccessibilityID.deviceChangeDeviceButton, invoke: session.changeDevice)
                 }
                 actions()
                     .buttonStyle(.borderedProminent)
@@ -443,6 +483,8 @@ struct AndroidDeviceView: View, ThemedView {
         case .reserving: "reserving"
         case .reservationEnded: "reservationEnded"
         case .reservationFailed: "reservationFailed"
+        case .endingReservation: "endingReservation"
+        case .releaseFailed: "releaseFailed"
         }
     }
 }

@@ -752,14 +752,21 @@ enum TaskStore {
     /// any VM lease it owns stays its own.
     static func showVM(slot: Int, in tab: TaskTab) {
         if tab.kind == .device { DeviceSessionManager.shared.closeSession(for: tab.id) }
+        forgetDevice(of: tab)
         tab.kind = .vm
         tab.vmSlot = slot
     }
 
     /// Turns a VM tab back into a device tab with no device, which shows the device picker.
     static func showDevicePicker(in tab: TaskTab) {
+        forgetDevice(of: tab)
         tab.kind = .device
         tab.vmSlot = 0
+    }
+
+    private static func forgetDevice(of tab: TaskTab) {
+        guard tab.deviceTarget != nil else { return }
+        tab.setDevice(nil, displayName: nil)
     }
 
     /// Read from the store rather than from open windows, so a lease outlives a closed window.

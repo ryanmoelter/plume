@@ -156,4 +156,25 @@ struct VMTabTests {
         #expect(back.vmSlot == 0)
         #expect(task.orderedTabs.map(\.id) == order)
     }
+
+    /// Left behind, it would show in place of the picker.
+    @Test func changingSlotForgetsTheDeviceTheTabShowedBefore() throws {
+        let container = try ModelContainer(
+            for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),
+            configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
+        )
+        let context = ModelContext(container)
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let tab = TaskStore.addTab(to: task, kind: .device, in: context)
+        tab.setDevice(.remote(reservationID: "r1"), displayName: "Pixel 6")
+        tab.setRemoteDetails(RemoteDeviceDetails(projectID: "p", model: "oriole/31"))
+
+        TaskStore.showVM(slot: 1, in: tab)
+        #expect(tab.deviceTarget == nil)
+        #expect(tab.title == nil)
+        tab.setDevice(.remote(reservationID: "r1"), displayName: "Pixel 6")
+        TaskStore.showDevicePicker(in: tab)
+        #expect(tab.deviceTarget == nil)
+        #expect(tab.remoteDetails == nil)
+    }
 }

@@ -9,6 +9,12 @@ nonisolated enum RemoteReservationStatus: Equatable, Sendable {
     case unknown(String)
 }
 
+nonisolated enum RemoteReleaseOutcome: Equatable, Sendable {
+    case released
+    /// The reservation may still be billed.
+    case failed(String)
+}
+
 /// One Device Streaming reservation, from `create` to `remove`. Reservations are billed, so
 /// `release()` always runs `disconnect` and `remove`, and nothing outlives the tab or the app.
 @MainActor
@@ -26,15 +32,21 @@ final class RemoteReservation {
     private(set) var reservationID: String?
     private(set) var expiresAt: Date?
     private(set) var serial: String?
+    /// True from the start of a release, and false again if it fails.
     private(set) var isReleased = false
+    /// Why the latest release failed, until the next one starts.
+    private(set) var releaseFailure: String?
+
+    /// Whether device leases already know it is over, so a retried release doesn't tell them again.
+    @ObservationIgnored var hasReportedEnd = false
 
     @ObservationIgnored private let cli: AndroidCLIRunning
     @ObservationIgnored private let ledger: RemoteReservationLedger
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let listADB: @Sendable () async -> ADBListing
-    /// Written from the create command's output as it arrives, so a release can find an id the
-    /// main actor hasn't seen yet.
-    @ObservationIgnored private let createdID = Mutex<String?>(nil)
+    /// Written from the create command's output as it arrives, so a release can find an id and
+    /// an end time the main actor hasn't seen yet.
+    @ObservationIgnored private let created = Mutex<(id: String, endsAt: Date?)?>(nil)
     @ObservationIgnored private var createRun: Task<AndroidCLIResult, Error>?
     @ObservationIgnored private var releaseTask: Task<Void, Never>?
 
@@ -58,7 +70,7 @@ final class RemoteReservation {
         self.ledger = ledger
         self.now = now
         self.listADB = listADB
-        createdID.withLock { $0 = reservationID }
+        created.withLock { $0 = reservationID.map { ($0, expiresAt) } }
     }
 
     private var projectArgument: String { "--project=\(projectID)" }
@@ -71,14 +83,15 @@ final class RemoteReservation {
         let cli = cli
         let arguments = ["device", "remote", "create", model, projectArgument]
         let lines = Mutex(LineSplitter())
+        let startedAt = now()
         let run = Task.detached { [self] in
             do {
                 return try await cli.run(arguments, timeout: Self.createTimeout) { text in
-                    self.recordCreated(fromOutput: lines.withLock { $0.completeLines(appending: text) })
+                    self.recordCreated(fromOutput: lines.withLock { $0.completeLines(appending: text) }, now: startedAt)
                 }
             } catch {
                 // A cancel kills the tool, so an unterminated last line is all it will ever print.
-                recordCreated(fromOutput: [lines.withLock { $0.remainder }])
+                recordCreated(fromOutput: [lines.withLock { $0.remainder }], isCutOff: true, now: startedAt)
                 throw error
             }
         }
@@ -88,12 +101,9 @@ final class RemoteReservation {
         } onCancel: {
             run.cancel()
         }
-        let created = RemoteDeviceParsers.createdReservation(result.output, now: now())
-        if let id = created?.id ?? knownReservationID {
-            recordCreated(id)
-            reservationID = id
-        }
-        if let endsAt = created?.endsAt { expiresAt = endsAt }
+        recordCreated(fromOutput: [result.output], now: startedAt)
+        reservationID = knownReservationID
+        if let endsAt = created.withLock({ $0?.endsAt }) { expiresAt = endsAt }
         guard result.succeeded, reservationID != nil else { throw AndroidCLIError(message: result.failureMessage) }
     }
 
@@ -163,32 +173,29 @@ final class RemoteReservation {
     }
 
     /// The id as soon as `create` printed it, which a release ends even before `create` returns.
-    nonisolated var knownReservationID: String? { createdID.withLock { $0 } }
+    nonisolated var knownReservationID: String? { created.withLock { $0?.id } }
 
-    private nonisolated func recordCreated(fromOutput lines: [String]) {
-        guard knownReservationID == nil,
-              let created = lines.lazy.compactMap({ RemoteDeviceParsers.createdReservation($0) }).first
-        else { return }
-        recordCreated(created.id)
-    }
-
-    /// Adds the id to the ledger the first time it is seen.
-    private nonisolated func recordCreated(_ id: String) {
-        let isNew = createdID.withLock { stored in
+    /// Adds the id to the ledger the first time it is seen. A cut-off line's end time is dropped:
+    /// without its "PM" it would read as already past.
+    private nonisolated func recordCreated(fromOutput lines: [String], isCutOff: Bool = false, now: Date) {
+        guard let parsed = lines.lazy.compactMap({ RemoteDeviceParsers.createdReservation($0, now: now) }).first else { return }
+        let isNew = created.withLock { stored in
             guard stored == nil else { return false }
-            stored = id
+            stored = (parsed.id, isCutOff ? nil : parsed.endsAt)
             return true
         }
-        if isNew { ledger.add(reservationID: id, projectID: projectID) }
+        if isNew { ledger.add(reservationID: parsed.id, projectID: projectID) }
     }
 
-    /// Ends the reservation. Safe to call any number of times; only the first does anything. A
-    /// create still running is stopped first, and its id released if it printed one.
+    /// Ends the reservation. Safe to call any number of times: a call joins a release that is
+    /// running or done, and runs a failed one again. A create still running is stopped first, and
+    /// its id released if it printed one.
     /// `concurrently` is for app termination; see `release(reservationID:…)`.
     @discardableResult
     func release(concurrently: Bool = false) -> Task<Void, Never> {
         if let releaseTask { return releaseTask }
         isReleased = true
+        releaseFailure = nil
         serial = nil
         let createRun = createRun
         createRun?.cancel()
@@ -197,13 +204,25 @@ final class RemoteReservation {
         group.enter()
         let task = Task.detached { [self] in
             _ = await createRun?.result
+            var outcome = RemoteReleaseOutcome.released
             if let id = knownReservationID {
-                await Self.release(reservationID: id, projectID: projectID, cli: cli, ledger: ledger, concurrently: concurrently)
+                outcome = await Self.release(reservationID: id, projectID: projectID, cli: cli, ledger: ledger, concurrently: concurrently)
             }
+            // Before the hop below, since a quit blocks the main actor until the group empties.
             group.leave()
+            if case .failed(let message) = outcome { await releaseDidFail(message) }
         }
         releaseTask = task
         return task
+    }
+
+    private func releaseDidFail(_ message: String) {
+        reservationID = knownReservationID
+        releaseFailure = message
+        // A cancelled create never set it.
+        if expiresAt == nil { expiresAt = created.withLock { $0?.endsAt } }
+        isReleased = false
+        releaseTask = nil
     }
 
     /// Releases a reservation no session holds, counted in `awaitTerminations()`.
@@ -220,9 +239,9 @@ final class RemoteReservation {
         _ = terminations.wait(timeout: .now() + terminationWait)
     }
 
-    /// Disconnects, then removes. "Not connected" and "already ended" count as done. Returns
-    /// whether the reservation is gone, which is when the ledger forgets it. `concurrently` runs
-    /// both at once, so a quit's bounded wait always reaches `remove`, the call that stops billing.
+    /// Disconnects, then removes. "Not connected" and "already ended" count as done. The ledger
+    /// forgets the reservation only once it is released. `concurrently` runs both at once, so a
+    /// quit's bounded wait always reaches `remove`, the call that stops billing.
     @discardableResult
     nonisolated static func release(
         reservationID: String,
@@ -230,7 +249,7 @@ final class RemoteReservation {
         cli: AndroidCLIRunning,
         ledger: RemoteReservationLedger,
         concurrently: Bool = false
-    ) async -> Bool {
+    ) async -> RemoteReleaseOutcome {
         let project = "--project=\(projectID)"
         let disconnectArguments = ["device", "remote", "disconnect", reservationID, project]
         let removeArguments = ["device", "remote", "remove", reservationID, project]
@@ -250,14 +269,14 @@ final class RemoteReservation {
             }
             guard remove.succeeded || RemoteDeviceParsers.saysAlreadyEnded(remove.output) else {
                 EmulatorLog.error("removing \(reservationID) failed: \(remove.failureMessage)")
-                return false
+                return .failed(remove.failureMessage)
             }
             ledger.remove(reservationID: reservationID)
             EmulatorLog.info("released reservation \(reservationID)")
-            return true
+            return .released
         } catch {
             EmulatorLog.error("releasing \(reservationID) failed: \(error.localizedDescription)")
-            return false
+            return .failed(error.localizedDescription)
         }
     }
 }
