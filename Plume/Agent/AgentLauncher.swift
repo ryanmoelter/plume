@@ -507,7 +507,7 @@ enum AgentLauncher {
     /// the chat watches.
     static func recordSessionID(
         _ sessionID: String, on tab: TaskTab,
-        transcriptPath: (String, String) -> String = SessionJSONLReader.resolvedTranscriptPath
+        transcriptPath: (String, String) -> String = { SessionJSONLReader.resolvedTranscriptPath(workingDirectory: $0, sessionID: $1) }
     ) {
         tab.agentSessionID = sessionID
         // Only Claude Code keeps a transcript on disk; Codex serves its

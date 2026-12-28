@@ -1792,7 +1792,9 @@ struct ChatTabView: View, ThemedView {
         newTab.transport = .headless
         newTab.inheritMove(from: tab, parentSessionID: resumeSessionID, forkSessionID: newSessionID)
         // A freshly minted id has no transcript to search for yet.
-        AgentLauncher.recordSessionID(newSessionID, on: newTab, transcriptPath: SessionJSONLReader.transcriptPath)
+        AgentLauncher.recordSessionID(newSessionID, on: newTab) {
+            SessionJSONLReader.transcriptPath(workingDirectory: $0, sessionID: $1)
+        }
         newTab.model = tab.model
         newTab.isModelUserChosen = tab.isModelUserChosen
         newTab.permissionMode = tab.permissionMode

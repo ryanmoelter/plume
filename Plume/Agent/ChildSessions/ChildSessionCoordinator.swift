@@ -30,7 +30,7 @@ final class ChildSessionCoordinator {
         scheduleCheck: @escaping ScheduleCheck = ChildSessionCoordinator.sleepUntil,
         preflight: ClaudePreflight = .live,
         notesDirectory: @escaping (UUID) -> URL = AppPaths.sideSessionNotesDirectory,
-        resolveTranscriptPath: @escaping (String, String) -> String = SessionJSONLReader.resolvedTranscriptPath
+        resolveTranscriptPath: @escaping (String, String) -> String = { SessionJSONLReader.resolvedTranscriptPath(workingDirectory: $0, sessionID: $1) }
     ) {
         self.prepareWorktree = prepareWorktree
         self.now = now
