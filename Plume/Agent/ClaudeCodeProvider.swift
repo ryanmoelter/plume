@@ -9,10 +9,22 @@ struct ClaudeCodeProvider: AgentProvider {
     /// session rather than failing to launch.
     var settingsPath: String?
     var additionalDirectories: [String]
+    var model: AgentModel?
+    var isModelExplicitlyChosen: Bool
+    var effort: AgentEffort?
 
-    init(settingsPath: String? = nil, additionalDirectories: [String] = []) {
+    init(
+        settingsPath: String? = nil,
+        additionalDirectories: [String] = [],
+        model: AgentModel? = nil,
+        isModelExplicitlyChosen: Bool = false,
+        effort: AgentEffort? = nil
+    ) {
         self.settingsPath = settingsPath
         self.additionalDirectories = additionalDirectories
+        self.model = model
+        self.isModelExplicitlyChosen = isModelExplicitlyChosen
+        self.effort = effort
     }
 
     func launchCommand(
@@ -33,6 +45,19 @@ struct ClaudeCodeProvider: AgentProvider {
         if let permissionMode {
             arguments.append("--permission-mode")
             arguments.append(permissionMode)
+        }
+
+        if let model = HeadlessCommand.launchModel(
+            model, isExplicitlyChosen: isModelExplicitlyChosen, resumeSessionID: resumeSessionID
+        ) {
+            arguments.append("--model")
+            // `opus[1m]` is a glob to the shell.
+            arguments.append(shellQuoted(model.token))
+        }
+
+        if let effort {
+            arguments.append("--effort")
+            arguments.append(effort.token)
         }
 
         if let resumeSessionID, !resumeSessionID.isEmpty {

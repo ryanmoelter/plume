@@ -591,6 +591,10 @@ struct MainWindow: View {
             else { return }
             tab.agentSessionID = sessionID
         }
+        AgentEventMonitor.shared.onPermissionModeReported = { tabID, reported in
+            guard let tab = tasks.lazy.flatMap(\.tabs).first(where: { $0.id == tabID }) else { return }
+            AgentLauncher.recordReportedPermissionMode(reported, on: tab)
+        }
         AgentEventMonitor.shared.onSessionCleared = { tabID, clearedSessionID in
             // Never fires for a launch's backlog replay — `AgentEventMonitor`
             // itself withholds a clear read that way. This guard covers a
@@ -657,7 +661,8 @@ struct MainWindow: View {
                 if let source = tab.restorableTitleSource { TitleStore.shared.seedSource(source, forTab: tab.id) }
                 switch (tab.provider, tab.transport) {
                 case (.claudeCode, .terminal):
-                    AgentEventMonitor.shared.watch(taskID: task.id, tabID: tab.id)
+                    // Every new window runs this, with processes already running.
+                    AgentEventMonitor.shared.restoreWatching(taskID: task.id, tabID: tab.id)
                 case (.claudeCode, .headless), (.codex, _), (.antigravity, _):
                     // The stream carries status directly once resumed; hook
                     // events are a Claude Code TUI concern, and Codex / Antigravity
