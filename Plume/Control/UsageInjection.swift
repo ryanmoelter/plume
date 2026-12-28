@@ -37,7 +37,7 @@ enum UsageInjection {
         case .antigravity:
             return InjectUsageResult(antigravity.windows.map { ($0.durationMinutes, $0.utilization, $0.resetsAt) }, settings: settings)
         }
-        return InjectUsageResult(store.snapshot, rejectedLimit: store.rejectedLimit(at: now), settings: settings, now: store.now)
+        return InjectUsageResult(store.snapshot, promotion: store.promotion, rejectedLimit: store.rejectedLimit(at: now), settings: settings, now: store.now)
     }
 
     private static func inject(_ params: InjectUsageParams, store: QuotaStore, poller: ClaudeUsagePoller, now: Date) {
@@ -78,8 +78,24 @@ enum UsageInjection {
             clearsWindows: params.clearWindows == true,
             fiveHour: window(params.fiveHour, params.fiveHourResetsInHours),
             sevenDay: window(params.sevenDay, params.sevenDayResetsInHours),
-            limit: limit, at: now
+            promotion: promotion(in: params, now: now), limit: limit, at: now
         )
+    }
+
+    private static func promotion(in params: InjectUsageParams, now: Date) -> ClaudePromotion? {
+        guard let rate = params.promoMultiplier, let ago = params.promoStartedHoursAgo,
+              let remaining = params.promoEndsInHours else { return nil }
+        let end = now.addingTimeInterval(remaining * 3600)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "America/Los_Angeles")
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = formatter.timeZone
+        formatter.dateFormat = calendar.component(.minute, from: end) == 0 ? "MMM d, ha" : "MMM d, h:mma"
+        formatter.amSymbol = "am"
+        formatter.pmSymbol = "pm"
+        let label = "\(rate.formatted(.number.locale(Locale(identifier: "en_US_POSIX"))))x usage until \(formatter.string(from: end)) PT"
+        return ClaudePromotion(startsAt: now.addingTimeInterval(-ago * 3600), endsAt: end, multiplier: rate, label: label)
     }
 
     private static let fiveHourMinutes = 300
@@ -172,7 +188,7 @@ extension InjectUsageResult {
         )
     }
 
-    init(_ snapshot: QuotaSnapshot?, rejectedLimit: RejectedLimit?, settings: AppSettings, now: Date) {
+    init(_ snapshot: QuotaSnapshot?, promotion: ClaudePromotion? = nil, rejectedLimit: RejectedLimit?, settings: AppSettings, now: Date) {
         let dollars = { (cents: Int?) in cents.map { Double($0) / 100 } }
         let epochSeconds = { (date: Date?) in date?.timeIntervalSince1970 }
         let extras = SidebarQuotaExtras(snapshot: snapshot, alwaysShows: settings.alwaysShowsCreditAndFableQuota,
@@ -182,6 +198,9 @@ extension InjectUsageResult {
         if extras.showsFable { shows.append("fable") }
         if extras.showsCredit { shows.append("credit") }
         self.init(
+            promoMultiplier: promotion?.multiplier,
+            promoStartsAt: epochSeconds(promotion?.startsAt),
+            promoEndsAt: epochSeconds(promotion?.endsAt),
             fable: snapshot?.rateLimit.fable?.utilization,
             fiveHour: snapshot?.rateLimit.fiveHour?.utilization,
             fiveHourResetsAt: epochSeconds(snapshot?.rateLimit.fiveHour?.resetsAt),

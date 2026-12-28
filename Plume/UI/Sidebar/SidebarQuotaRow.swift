@@ -119,6 +119,8 @@ struct SidebarQuotaRow: View, ThemedView {
                     receivedAt: snapshot.receivedAt,
                     barWidth: StatuslineMeterWidth.sidebarShortQuota,
                     windowLength: QuotaWindowLength.fiveHour,
+                    promotion: quota.promotion?.presentation(window: fiveHour, length: QuotaWindowLength.fiveHour, now: quota.now),
+                    meterID: "sidebar-quota-five-hour-meter",
                     readingAlignment: .leading
                 )
                 .transition(.opacity)
@@ -133,6 +135,8 @@ struct SidebarQuotaRow: View, ThemedView {
                     receivedAt: snapshot.receivedAt,
                     barWidth: StatuslineMeterWidth.sidebarQuota,
                     windowLength: QuotaWindowLength.sevenDay,
+                    promotion: quota.promotion?.presentation(window: sevenDay, length: QuotaWindowLength.sevenDay, now: quota.now),
+                    meterID: "sidebar-quota-seven-day-meter",
                     readingAlignment: .leading
                 )
                 .transition(.opacity)

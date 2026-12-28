@@ -175,9 +175,10 @@ struct StatuslineStripView: View, ThemedView {
                     receivedAt: receivedAt,
                     barWidth: StatuslineMeterWidth.shortQuota,
                     windowLength: QuotaWindowLength.fiveHour,
+                    promotion: quota.promotion?.presentation(window: fiveHour, length: QuotaWindowLength.fiveHour, now: quota.now),
+                    meterID: AccessibilityID.statuslineFiveHourMeter,
                     alertTab: alertTab
                 )
-                .plumeID(AccessibilityID.statuslineFiveHourMeter)
                 .transition(.opacity)
             }
             if let sevenDay = rateLimit?.sevenDay {
@@ -190,9 +191,10 @@ struct StatuslineStripView: View, ThemedView {
                     receivedAt: receivedAt,
                     barWidth: StatuslineMeterWidth.quota,
                     windowLength: QuotaWindowLength.sevenDay,
+                    promotion: quota.promotion?.presentation(window: sevenDay, length: QuotaWindowLength.sevenDay, now: quota.now),
+                    meterID: AccessibilityID.statuslineSevenDayMeter,
                     alertTab: alertTab
                 )
-                .plumeID(AccessibilityID.statuslineSevenDayMeter)
                 .transition(.opacity)
             }
             quotaGlyphs
@@ -243,9 +245,10 @@ struct StatuslineStripView: View, ThemedView {
                             barWidth: StatuslineMeterWidth.shortQuota,
                             showsReading: false,
                             windowLength: QuotaWindowLength.fiveHour,
+                            promotion: quota.promotion?.presentation(window: fiveHour, length: QuotaWindowLength.fiveHour, now: quota.now),
+                            meterID: AccessibilityID.statuslineFiveHourMeter,
                             isInteractive: false
                         )
-                        .plumeID(AccessibilityID.statuslineFiveHourMeter)
                         .transition(.opacity)
                     }
                     if let sevenDay = rateLimit?.sevenDay {
@@ -259,9 +262,10 @@ struct StatuslineStripView: View, ThemedView {
                             barWidth: StatuslineMeterWidth.quota,
                             showsReading: false,
                             windowLength: QuotaWindowLength.sevenDay,
+                            promotion: quota.promotion?.presentation(window: sevenDay, length: QuotaWindowLength.sevenDay, now: quota.now),
+                            meterID: AccessibilityID.statuslineSevenDayMeter,
                             isInteractive: false
                         )
-                        .plumeID(AccessibilityID.statuslineSevenDayMeter)
                         .transition(.opacity)
                     }
                 }
@@ -321,7 +325,8 @@ struct StatuslineStripView: View, ThemedView {
                     resetsAt: $0.resetsAt,
                     windowLength: length,
                     receivedAt: receivedAt,
-                    now: quota.now
+                    now: quota.now,
+                    promotion: quota.promotion?.presentation(window: $0, length: length, now: quota.now)
                 )
             }
         }
@@ -515,6 +520,7 @@ struct StackedMeter: View, ThemedView {
     /// `accessibilityValue`, rather than disappearing with the label.
     var showsReading: Bool = true
     var pacing: Double?
+    var notchFraction: Double?
     /// Leading rather than centered, for a row whose bars have to line up
     /// with content below them.
     var readingAlignment: HorizontalAlignment = .center
@@ -530,6 +536,7 @@ struct StackedMeter: View, ThemedView {
             color: StatuslineColors.meter(for: attention, colors: colors),
             attention: attention,
             pacing: pacing,
+            notchFraction: notchFraction,
             isStale: isStale
         )
         .frame(width: barWidth)
@@ -581,6 +588,8 @@ struct StatuslineMeterSegment: View, ThemedView {
     /// The window's own length, which turns `resetsAt` into how far through
     /// it the clock is. Nil draws no pacing band.
     var windowLength: TimeInterval?
+    var promotion: ClaudePromotion.Presentation?
+    var meterID: String = "quota-meter"
     var readingAlignment: HorizontalAlignment = .center
     /// False inside a control that opens its own popover for every meter.
     var isInteractive: Bool = true
@@ -598,12 +607,15 @@ struct StatuslineMeterSegment: View, ThemedView {
             .help(summary.text)
             .accessibilityLabel("\(label) quota")
             .accessibilityValue(summary.lines.joined(separator: ", "))
+            .plumeID(meterID, value: summary.text, invoke: { showingDetails = true })
             .popover(isPresented: $showingDetails) {
                 QuotaDetailsPopover(summaries: [summary], alertTab: alertTab)
+                    .plumeID(meterID + "-popover", value: summary.text)
                     .environment(\.theme, theme)
             }
         } else {
             meter
+                .plumeID(meterID, value: summary.text)
                 .help(summary.text)
                 .accessibilityLabel("\(label) quota")
                 .accessibilityValue(summary.lines.joined(separator: ", "))
@@ -622,6 +634,7 @@ struct StatuslineMeterSegment: View, ThemedView {
             attention: StatuslineAttention.quotaAttention(percent: percent, pacing: pacing),
             showsReading: showsReading,
             pacing: pacing,
+            notchFraction: promotion?.notchFraction,
             readingAlignment: readingAlignment,
             isStale: isStale
         )
@@ -635,7 +648,8 @@ struct StatuslineMeterSegment: View, ThemedView {
             resetsAt: resetsAt,
             windowLength: windowLength,
             receivedAt: receivedAt,
-            now: now
+            now: now,
+            promotion: promotion
         )
     }
 
@@ -688,6 +702,9 @@ struct QuotaSummarySection: View, ThemedView {
             if let reset = summary.reset {
                 Text("Resets ") + Text(reset).bold()
             }
+            if let promotion = summary.promotion {
+                Text(promotion.text)
+            }
         }
     }
 
@@ -702,6 +719,7 @@ struct QuotaSummarySection: View, ThemedView {
             color: StatuslineColors.meter(for: attention, colors: colors),
             attention: attention,
             pacing: pacing,
+            notchFraction: summary.promotion?.notchFraction,
             isStale: summary.lastHeard != nil,
             height: PacingMark.barHeight * 2
         )
@@ -790,6 +808,7 @@ struct MeterView: View, ThemedView {
     /// is short of it or past it. Nil draws nothing, which is what every
     /// non-quota meter wants — a context window does not refill on a clock.
     var pacing: Double?
+    var notchFraction: Double?
     /// Dims the fill alone. The track stays put — see `StackedMeter.isStale`.
     var isStale: Bool = false
     var height: CGFloat = PacingMark.barHeight
@@ -818,7 +837,7 @@ struct MeterView: View, ThemedView {
             // own shape: at narrow track widths a capsule's rounded caps can
             // otherwise render past the nominal frame, spilling the fill past
             // the track it sits over.
-            ZStack(alignment: Alignment(horizontal: .leading, vertical: .center)) {
+            let bar = ZStack(alignment: Alignment(horizontal: .leading, vertical: .center)) {
                 Capsule()
                     .fill(color.opacity(trackOpacity))
 
@@ -842,7 +861,32 @@ struct MeterView: View, ThemedView {
                         .clipped()
                 }
             }
-            .clipShape(Capsule())
+            if let notchFraction {
+                bar.overlay {
+                    Canvas { context, size in
+                        if let mark {
+                            let dot = CGRect(x: mark, y: (size.height - dotSize) / 2, width: dotSize, height: dotSize)
+                            context.clip(to: Path(ellipseIn: dot), options: .inverse)
+                        }
+                        let center = size.width * notchFraction
+                        let depth = min(size.height * 0.3, 2)
+                        var cuts = Path()
+                        for (edge, tip) in [(CGFloat.zero, depth), (size.height, size.height - depth)] {
+                            cuts.move(to: CGPoint(x: center - depth, y: edge))
+                            cuts.addLine(to: CGPoint(x: center, y: tip))
+                            cuts.addLine(to: CGPoint(x: center + depth, y: edge))
+                            cuts.closeSubpath()
+                        }
+                        context.fill(cuts, with: .color(.black))
+                    }
+                    .blendMode(.destinationOut)
+                    .allowsHitTesting(false)
+                }
+                .compositingGroup()
+                .clipShape(Capsule())
+            } else {
+                bar.clipShape(Capsule())
+            }
         }
         .frame(height: height)
         .onAppear { animateToCurrentFraction() }

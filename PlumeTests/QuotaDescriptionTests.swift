@@ -38,6 +38,19 @@ struct QuotaDescriptionTests {
         ])
     }
 
+    @Test(arguments: [
+        ClaudePromotion.Presentation(text: "2x usage until Jan 1, 9am PT", notchFraction: 0.5),
+        ClaudePromotion.Presentation(text: "Up to 2x usage until Jan 1, 9am PT", notchFraction: nil),
+    ])
+    func promotionAppearsInTooltipAndPopover(_ promotion: ClaudePromotion.Presentation) {
+        let summary = QuotaDescription.summary(
+            provider: "Claude", timeframe: "7d", utilization: 0.25, resetsAt: nil,
+            windowLength: QuotaWindowLength.sevenDay, receivedAt: now, now: now, promotion: promotion
+        )
+        #expect(summary.promotion == promotion)
+        #expect(summary.text == "Claude 7d quota\n25% used\n" + promotion.text)
+    }
+
     @Test func freshReadingOmitsLastHeard() {
         let receivedAt = now.addingTimeInterval(-5 * 60)
         let summary = QuotaDescription.summary(
