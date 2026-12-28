@@ -292,13 +292,15 @@ enum ReviewCommentDelivery {
     enum BatchState: Equatable {
         case queued
         case delivered
-        /// Taken off the queue, or its session is gone, so nothing says it
-        /// reached the agent.
+        /// Taken off the queue, or the queue is gone with its session, so
+        /// nothing says it reached the agent.
         case notDelivered
     }
 
     static func state(of batch: ReviewModel.SentBatch, in task: WorkTask) -> BatchState {
-        guard let session = AgentSessionManager.shared.existingSession(for: batch.tabID) else { return .notDelivered }
+        guard let session = AgentSessionManager.shared.existingSession(for: batch.tabID),
+              session.queueWithdrawals.queueID == batch.queueID
+        else { return .notDelivered }
         return state(of: batch, queued: session.queuedMessages, withdrawn: session.withdrawnQueuedMessages)
     }
 
@@ -344,6 +346,7 @@ enum ReviewCommentDelivery {
         case .queued:
             model.markQueued(.init(
                 tabID: tab.id,
+                queueID: session.queueWithdrawals.queueID,
                 blocks: blocks,
                 commentIDs: Set(written.map(\.id)),
                 withdrawnBefore: session.withdrawnQueuedMessages.count

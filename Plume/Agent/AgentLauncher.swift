@@ -426,6 +426,7 @@ enum AgentLauncher {
             launch(message: nil, task: task, tab: tab, resumeSessionID: tab.agentSessionID)
         }
         let resumed = AgentSessionManager.shared.existingSession(for: tab.id)
+        if let previous { resumed?.queueWithdrawals = previous.queueWithdrawals }
         if let previous = previous as? HeadlessSession, let resumed = resumed as? HeadlessSession {
             resumed.inherit(from: previous)
         }

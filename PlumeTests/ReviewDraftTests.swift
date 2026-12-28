@@ -50,7 +50,7 @@ struct ReviewDraftTests {
         model.setEditingText("sent", for: sent)
         model.saveEditing(sent)
         let blocks: [UserContentBlock] = [.text(ReviewCommentBatch.message(model.writtenComments))]
-        let batch = ReviewModel.SentBatch(tabID: UUID(), blocks: blocks, commentIDs: [sent])
+        let batch = ReviewModel.SentBatch(tabID: UUID(), queueID: UUID(), blocks: blocks, commentIDs: [sent])
         model.markQueued(batch)
         let later = try #require(model.addComment(path: "a.txt", lines: [line]))
         model.setEditingText("written while queued", for: later)

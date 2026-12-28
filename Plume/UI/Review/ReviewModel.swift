@@ -159,6 +159,8 @@ final class ReviewModel {
 
     struct SentBatch: Equatable {
         let tabID: UUID
+        /// The queue it waits in, as `QueueWithdrawals.queueID`.
+        let queueID: UUID
         let blocks: [UserContentBlock]
         let commentIDs: Set<UUID>
         /// How many withdrawals the session had recorded when this batch queued.
