@@ -24,7 +24,7 @@ Either way, Plume will let you know (unobtrusively) when there's a new update.
 
 - **Stop staring at the terminal**: Chat with your agents in non-monospaced fonts, with proper UI affordances for plans, questions, permission prompts, slash commands, and more.
 - **Keep your agents running**: Automatically keep your Mac awake when you want it to stay awake. Want to throw your laptop in your bag and remote control from your phone, but stop if your battery gets low or your Mac gets too hot? Done.
-- **Recover gracefully after interruptions**: Chats auto-resume when Plume or your Mac is restarted. Terminal auto-resume coming soon.
+- **Recover gracefully after interruptions**: Chats auto-resume when Plume or your Mac is restarted. Terminal tabs get their earlier output back, but their programs aren't resumed yet.
 - **Visually stay on top of your agents**: A sidebar with agent, sub-agent, and PR statuses directs your attention where it needs to be. Each task can have multiple tabs of agents and terminals.
 - **First-class terminal when you need it**: A [ghostty](https://ghostty.org/)-powered terminal is just a ⌥⌘T away, and the whole interface takes on your ghostty theme.
 - **Work your way, with great UX**: There's no prescribed workflow, but smart touches throughout to support however you work. Create your worktree through Plume's UI, or have Claude do it for you in a session; up to you.

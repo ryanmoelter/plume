@@ -78,7 +78,7 @@ nonisolated enum CLICommandLine {
                                     --quiet waits for its next turn instead
           wt <command>              Manage worktrees (`plume wt help`)
           stack <command>           Manage stacked branches (`plume stack help`)
-          devices <command>         Lease Android devices between agents (`plume devices help`)
+          devices <command>         Lease devices and VMs between agents (`plume devices help`)
           init zsh [--aliases] [--alias NAME]
                                     Print zsh completions, for `eval "$(plume init zsh)"`;
                                     --aliases adds a bare `wt`, whose `wt switch` cds,

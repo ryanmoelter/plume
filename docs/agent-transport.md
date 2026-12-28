@@ -31,7 +31,7 @@ Headless `claude -p`, speaking `stream-json` over stdin/stdout, replaces all of 
 
 Both transports run `claude` inside a login shell, via `LoginShellCommand.wrap`. `claude` typically lives at `~/.local/bin`, which reaches PATH only through the user's shell profile — and a GUI-launched app inherits launchd's minimal PATH, not the profile's. Exec'ing `claude` directly works when the app is launched from a terminal (Xcode included) and fails with `No such file or directory` once it is launched from Finder or the Dock, so the terminal is a misleading place to test it.
 
-`HeadlessCommand.loginShellCommand(arguments:)` shell-quotes each argument and joins them into the wrapped command, keeping a spaced `--settings` path and the stream-json tokens intact as separate words.
+`LoginShellCommand.wrap(arguments:)` shell-quotes each argument and joins them into the wrapped command, keeping a spaced `--settings` path and the stream-json tokens intact as separate words.
 
 One consequence of `-lic`: the user's `.zshrc` runs, and anything it prints lands on stderr. `HeadlessProcess` therefore reports stderr as a failure explanation only for a run that produced no stream-json message at all — a launch that never started. Profile chatter from a session that ran normally explains nothing.
 

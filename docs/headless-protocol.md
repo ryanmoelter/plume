@@ -91,7 +91,7 @@ Every launch passes `--effort`: the user's pick for the tab, or else Settings â–
 
 The flag outlives a model that ignores it, so Plume passes the effort unchanged on every model and lets the CLI lower it. The composer shows the level the CLI lowers to, the highest supported one below, and hides its effort control on a model that takes none. The environment variable still beats the flag.
 
-`/effort <level>` runs in the CLI itself: its result has `num_turns` 0 and no cost, and it changes only that session. It survives `set_model` too, so Plume sends it once. A process forgets it on exit, so Plume records a typed `/effort <level>` as the tab's pick, as its effort menu does, and the next launch passes it. Other arguments, such as `auto` and `ultracode`, go to the CLI unrecorded.
+No control request sets effort, so Plume changes it on a running process by sending `/effort <level>`. The command runs in the CLI itself: its result has `num_turns` 0 and no cost, and it changes only that session. It survives `set_model` too, so Plume sends it once. A process forgets it on exit, so Plume records a typed `/effort <level>` as the tab's pick, as its effort menu does, and the next launch passes it. Other arguments, such as `auto` and `ultracode`, go to the CLI unrecorded.
 
 Plume doesn't read the user's own Claude Code effort, and the flag overrides it. That effort isn't one value: `modelSettings` holds a level per model, project and managed files can set `effortLevel`, and the CLI ignores a user-level `effortLevel` on Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2 and newer ([settings reference](https://code.claude.com/docs/en/settings-reference.md#effortlevel)).
 

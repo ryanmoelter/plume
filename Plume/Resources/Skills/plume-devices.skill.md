@@ -1,11 +1,11 @@
 ---
 name: plume-devices
-description: Coordinate Android emulators and devices, and iOS Simulators, between concurrent agents with Plume's `plume devices` command — claim a free device (booting an emulator or simulator if needed), release, renew, rotate, fold, list leases and record the installed branch. Use before any adb, maestro, simctl or `xcodebuild -destination` use of a device, when picking an emulator or simulator to test on, when a device seems busy, or on "claim a device", "which emulators are free", "release the emulator", "boot a simulator".
+description: Coordinate Android emulators and devices, iOS Simulators, and macOS VMs (a Labs feature) between concurrent agents with Plume's `plume devices` command — claim a free device (booting an emulator or simulator if needed), release, renew, rotate, fold, list leases and record the installed branch. Use before any adb, maestro, simctl or `xcodebuild -destination` use of a device, when picking an emulator or simulator to test on, when a device seems busy, or on "claim a device", "which emulators are free", "release the emulator", "boot a simulator".
 ---
 
 # Devices with `plume devices`
 
-`plume devices` leases Android devices and iOS Simulators so parallel agents never install onto or drive the same one. Run `plume devices help` first; its output wins over anything here.
+`plume devices` leases Android devices, iOS Simulators and macOS VMs so parallel agents never install onto or drive the same one. VMs are a Labs feature, off by default. Run `plume devices help` first; its output wins over anything here.
 
 If `plume` is not on PATH, run `"$PLUME_CLI"` instead.
 
