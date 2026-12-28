@@ -17,9 +17,11 @@ final class SurfaceManager {
 
     private var sessions: [UUID: TerminalSession] = [:]
     @ObservationIgnored private var closeCounts: [UUID: Int] = [:]
-    @ObservationIgnored private let detachedTicker = DetachedSurfaceTicker()
+    @ObservationIgnored private let detachedTicker: DetachedSurfaceTicker
 
-    private init() {}
+    init(detachedTicker: DetachedSurfaceTicker = DetachedSurfaceTicker()) {
+        self.detachedTicker = detachedTicker
+    }
 
     /// The session for a tab, created on first request.
     ///
