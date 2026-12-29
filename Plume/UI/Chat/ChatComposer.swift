@@ -52,6 +52,7 @@ struct ChatComposer: View, ThemedView {
     @Environment(\.theme) var theme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reducesMotion
+    @Environment(\.paneResizeWidth) private var paneResizeWidth
     @State private var settings = AppSettings.shared
     @State private var drafts = DraftStore.shared
     @State private var commandMemory = SlashCommandMemory.shared
@@ -435,6 +436,7 @@ struct ChatComposer: View, ThemedView {
     }
 
     var body: some View {
+        let animatesHeight = paneResizeWidth == nil && settings.animateTypedText
         VStack(spacing: 0) {
             // A composer pinned to the bottom grows its panel upward from the
             // field; one anchored to the top grows it downward.
@@ -455,9 +457,9 @@ struct ChatComposer: View, ThemedView {
             }
 
             ComposerFieldStack(
-                animation: ComposerHeightMotion.editAnimation(reducesMotion: reducesMotion, animatesTypedText: settings.animateTypedText),
-                crossfadeAnimation: ComposerHeightMotion.crossfadeAnimation(reducesMotion: reducesMotion, animatesTypedText: settings.animateTypedText),
-                slideAnimation: ComposerHeightMotion.slideAnimation(reducesMotion: reducesMotion, animatesTypedText: settings.animateTypedText),
+                animation: ComposerHeightMotion.editAnimation(reducesMotion: reducesMotion, animatesTypedText: animatesHeight),
+                crossfadeAnimation: ComposerHeightMotion.crossfadeAnimation(reducesMotion: reducesMotion, animatesTypedText: animatesHeight),
+                slideAnimation: ComposerHeightMotion.slideAnimation(reducesMotion: reducesMotion, animatesTypedText: animatesHeight),
                 growsUp: opensUp
             ) {
                 if let aboveField {

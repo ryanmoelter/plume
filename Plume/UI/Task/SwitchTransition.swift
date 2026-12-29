@@ -536,6 +536,8 @@ final class SwitchTransitionController {
     /// selection is expected to change.
     func freezeTabContent(anchor: NSView, areas: [CGRect]) {
         guard SwitchTransitionStyle.isEnabled, !isTaskSwitchPending else { return }
+        // A split writes the selection after its snapshot is already in place.
+        guard paneResize?.isPreparing != true else { return }
         paneResize?.cancel()
         #if DEBUG
         SwitchLatencyProbe.mark("frozen")

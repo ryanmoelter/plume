@@ -25,7 +25,7 @@ struct PaneFocusBar {
 
 struct PaneResizePlan: Equatable {
     struct State: Equatable {
-        let panes: SplitOpening.Panes
+        var panes: TaskStore.PaneSelection
         var layout: SplitLayout
         let height: CGFloat
         var chatTabIDs: [UUID] = []
@@ -33,6 +33,7 @@ struct PaneResizePlan: Equatable {
 
     let pane: Int
     let restoring: Bool
+    let closing: Bool
     let narrow: SplitLayout.Pane
     let reduceMotion: Bool
     let centersChat: Bool
@@ -40,17 +41,27 @@ struct PaneResizePlan: Equatable {
 
     init?(from old: State, to new: State, reduceMotion: Bool) {
         guard old.panes.taskID == new.panes.taskID,
-              old.panes.shown.count == 2, new.panes.shown.count == 2,
               old.layout.width == new.layout.width, old.height == new.height,
-              old.layout.isSplit != new.layout.isSplit,
-              let pane = old.layout.maximizedPane ?? new.layout.maximizedPane,
-              old.panes.shown[pane] == new.panes.shown[pane]
+              old.layout.isSplit != new.layout.isSplit
         else { return nil }
+        let split = new.layout.isSplit ? new : old
+        let full = new.layout.isSplit ? old : new
+        let index = full.layout.maximizedPane ?? 0
+        guard split.panes.shown.count == 2, full.panes.shown.count == full.layout.panes.count,
+              full.panes.shown.indices.contains(index)
+        else { return nil }
+        // Splitting a parent can replace its selected child in both strips.
+        // In that case unfold from the leading edge.
+        let retained = split.panes.shown.firstIndex(of: full.panes.shown[index])
+        guard retained != nil || old.layout.panes.count == 1 else { return nil }
+        let pane = retained ?? 0
+        guard full.layout.maximizedPane == nil || index == pane else { return nil }
         self.pane = pane
         restoring = new.layout.isSplit
-        narrow = (new.layout.isSplit ? new.layout : old.layout).panes[pane]
+        closing = !restoring && full.layout.maximizedPane == nil
+        narrow = split.layout.panes[pane]
         self.reduceMotion = reduceMotion
-        centersChat = !reduceMotion && old.chatTabIDs.contains(old.panes.shown[pane])
+        centersChat = !reduceMotion && old.chatTabIDs.contains(full.panes.shown[index])
         // Height stays fixed. Only the horizontal coordinate of the chat's
         // bottom center or the terminal's top left changes.
         let anchor = narrow.x + (centersChat ? (narrow.width - old.layout.width) / 2 : 0)
@@ -98,17 +109,24 @@ final class PaneResize {
     @ObservationIgnored private var cover: SwitchOverlayView?
     @ObservationIgnored private var readiness: ContentReadiness.Subscription?
     @ObservationIgnored private var pending: PaneResizePlan?
+    var isPreparing: Bool { pending != nil }
     private(set) var isRestoringFocusBar = false
+    private(set) var isCovering = false
 
     /// Flush the cover before a visibility change can clear a terminal surface.
     func prepare(from old: PaneResizePlan.State, to layout: SplitLayout, reduceMotion: Bool) {
-        guard cover == nil else { return cancel() }
         var new = old
         new.layout = layout
+        prepare(from: old, to: new, reduceMotion: reduceMotion)
+    }
+
+    func prepare(from old: PaneResizePlan.State, to new: PaneResizePlan.State, reduceMotion: Bool) {
+        guard cover == nil else { return cancel() }
         guard let plan = PaneResizePlan(from: old, to: new, reduceMotion: reduceMotion),
               let cover = controller?.coverPanes(for: self, plan: plan)
         else { return }
         self.cover = cover
+        isCovering = true
         pending = plan
         isRestoringFocusBar = plan.restoring && !reduceMotion
         AfterCommit.perform { [weak self, weak cover] in
@@ -136,6 +154,7 @@ final class PaneResize {
         readiness = nil
         cover.removeFromSuperview()
         self.cover = nil
+        isCovering = false
         pending = nil
         isRestoringFocusBar = false
         controller?.endPaneResize(self)
@@ -143,7 +162,7 @@ final class PaneResize {
 
     private func animate(_ cover: SwitchOverlayView, plan: PaneResizePlan, bar: PaneFocusBar, tint: Color) {
         guard let kept = cover.snapshotLayers.first, let root = cover.layer else { return cancel() }
-        let motion = PaneResizeMotion()
+        let motion = PaneResizeMotion(closing: plan.closing && !plan.reduceMotion)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         var pictures = root
@@ -183,7 +202,7 @@ final class PaneResize {
         wait.fromValue = 0
         wait.toValue = 0
         wait.beginTime = root.convertTime(motion.start, from: nil)
-        wait.duration = motion.duration
+        wait.duration = motion.duration + motion.expansionDelay
         root.add(wait, forKey: "lifetime")
         CATransaction.commit()
         CATransaction.commit()
@@ -196,6 +215,12 @@ struct PaneResizeMotion {
     let start = CACurrentMediaTime()
     let duration = SwitchTransitionStyle.duration(SwitchTransitionStyle.taskDuration)
     let crossfade = SwitchTransitionStyle.duration(SwitchTransitionStyle.tabDuration)
+    let expansionDelay: CFTimeInterval
+
+    init(closing: Bool = false) {
+        expansionDelay = closing ? duration * 0.4 : 0
+    }
+
     private let slideCurve = CAMediaTimingFunction(controlPoints: 0.2, 0.7, 0.3, 1)
 
     private func add(_ animation: CABasicAnimation, to layer: CALayer, delay: CFTimeInterval = 0) {
@@ -208,7 +233,7 @@ struct PaneResizeMotion {
     func fade(_ layer: CALayer, delayed: Bool = false) {
         let fadeDuration = delayed ? crossfade : duration
         let fade = SwitchTransitionController.fade(from: 1, to: 0, duration: fadeDuration)
-        add(fade, to: layer, delay: duration - fadeDuration)
+        add(fade, to: layer, delay: expansionDelay + duration - fadeDuration)
     }
 
     func exit(_ layer: CALayer) {
@@ -217,7 +242,7 @@ struct PaneResizeMotion {
             from: CATransform3DIdentity, to: CATransform3DMakeScale(scale, scale, 1), duration: duration, curve: SwitchEasing.exit
         )
         add(move, to: layer)
-        fade(layer)
+        add(SwitchTransitionController.fade(from: 1, to: 0, duration: duration), to: layer)
     }
 
     func focusBar(_ bar: PaneFocusBar, at y: CGFloat, in root: CALayer, tint: Color, restoring: Bool) {
@@ -232,11 +257,11 @@ struct PaneResizeMotion {
         width.toValue = bar.endWidth
         width.duration = duration
         width.timingFunction = slideCurve
-        add(width, to: line)
+        add(width, to: line, delay: expansionDelay)
         let fade = SwitchTransitionController.fade(
             from: restoring ? 0 : 1, to: restoring ? 1 : 0, duration: restoring ? crossfade : duration / 4
         )
-        add(fade, to: line, delay: restoring ? 0 : duration - fade.duration)
+        add(fade, to: line, delay: restoring ? 0 : expansionDelay + duration - fade.duration)
     }
 
     func slide(_ layer: CALayer, by offset: CGFloat) {
@@ -248,7 +273,7 @@ struct PaneResizeMotion {
         // At the midpoint of the crossfade the snapshot has covered 97.5%
         // of its travel, keeping the two copies of the text close together.
         slide.timingFunction = slideCurve
-        add(slide, to: layer)
+        add(slide, to: layer, delay: expansionDelay)
     }
 
     func wipe(_ image: CALayer, by offset: CGFloat) {

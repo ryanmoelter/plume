@@ -18,8 +18,8 @@ struct TabContentView: View {
     let layout: SplitLayout
     let committedLayout: SplitLayout
     let dividerDrag: SplitDividerDrag?
-    var opening: SplitOpening.Frame?
     var showsFocusBar = true
+    var isResizing = false
     var onDividerDragBegan: () -> Void = {}
     @Environment(\.colorScheme) private var colorScheme
 
@@ -143,13 +143,10 @@ struct TabContentView: View {
         let placement = (isVisible ? layout : committedLayout).pane(tab.paneIndex)
         let isFocused = isVisible && TabVisibility.isFocused(tabID: tab.id, selectedTabID: task.selectedTabID)
         let isUnfocusedPane = layout.isSplit && isVisible && !isFocused
-        let step = isVisible ? openingStep(forPane: tab.paneIndex) : nil
-        let takesFinalWidth = SplitOpening.takesFinalWidthAtOnce(kind: tab.kind, transport: tab.transport)
-        let width = step != nil && takesFinalWidth ? step?.finalWidth : placement?.width
         return tabContent(for: tab, isVisible: isVisible, isFocused: isFocused)
-            .environment(\.splitOpeningStep, step)
+            .environment(\.paneResizeWidth, isVisible && isResizing ? placement?.width : nil)
             .modifier(TabEntranceOffset(tabID: tab.id))
-            .frame(width: width ?? size.width, height: size.height)
+            .frame(width: placement?.width ?? size.width, height: size.height)
             .clipped()
             .paneAnchored()
             .overlay(alignment: .top) {
@@ -178,13 +175,6 @@ struct TabContentView: View {
             .opacity(isVisible ? 1 : 0)
             .allowsHitTesting(isVisible)
             .plumeControlsHidden(!isVisible)
-    }
-
-    private func openingStep(forPane pane: Int) -> SplitOpeningStep? {
-        guard let opening, opening.narrowingPane == pane,
-              let final = committedLayout.pane(pane)?.width
-        else { return nil }
-        return SplitOpeningStep(startWidth: committedLayout.width, finalWidth: final, progress: opening.progress)
     }
 
     private func gripXRange(for placement: SplitLayout.Pane?) -> ClosedRange<CGFloat>? {

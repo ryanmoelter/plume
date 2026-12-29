@@ -1,5 +1,11 @@
 import CoreGraphics
 import Observation
+import SwiftUI
+
+extension EnvironmentValues {
+    /// The destination width while a pane resize snapshot covers the chat.
+    @Entry var paneResizeWidth: CGFloat?
+}
 
 /// The chat's measured width, which a window resize writes on every step.
 ///

@@ -6,12 +6,12 @@ import Testing
 
 @MainActor
 struct PaneResizePlanTests {
-    private let panes = SplitOpening.Panes(taskID: UUID(), shown: [UUID(), UUID()])
+    private let panes = TaskStore.PaneSelection(taskID: UUID(), shown: [UUID(), UUID()])
     private let split = SplitLayout(paneCount: 2, fraction: 0.35, width: 901, minimumPaneWidth: 200)
     private let size = CGSize(width: 901, height: 600)
     private let stripHeight: CGFloat = 43
 
-    private func state(_ pane: Int?, panes: SplitOpening.Panes? = nil, chats: [UUID] = []) -> PaneResizePlan.State {
+    private func state(_ pane: Int?, panes: TaskStore.PaneSelection? = nil, chats: [UUID] = []) -> PaneResizePlan.State {
         PaneResizePlan.State(panes: panes ?? self.panes, layout: split.maximizing(pane), height: size.height, chatTabIDs: chats)
     }
 
@@ -119,8 +119,8 @@ struct PaneResizePlanTests {
     }
 
     @Test func taskSwitchesAndClosingASplitDoNotRestoreAPane() {
-        let other = SplitOpening.Panes(taskID: UUID(), shown: panes.shown)
-        let closing = SplitOpening.Panes(taskID: panes.taskID, shown: [panes.shown[0]])
+        let other = TaskStore.PaneSelection(taskID: UUID(), shown: panes.shown)
+        let closing = TaskStore.PaneSelection(taskID: panes.taskID, shown: [panes.shown[0]])
         #expect(PaneResizePlan(from: state(0), to: state(nil, panes: other), reduceMotion: false) == nil)
         #expect(PaneResizePlan(from: state(0), to: state(nil, panes: closing), reduceMotion: false) == nil)
     }

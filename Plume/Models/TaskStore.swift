@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Observation
 import SwiftData
@@ -508,6 +509,13 @@ enum TaskStore {
 
     // MARK: - Split
 
+    struct PaneSelection: Equatable {
+        let taskID: UUID
+        var shown: [UUID]
+    }
+
+    static let splitWillChange = PassthroughSubject<PaneSelection, Never>()
+
     enum SplitSide: Equatable {
         case left
         case right
@@ -922,10 +930,13 @@ enum TaskStore {
     }
 
     /// Writes `panes` back: drops empty ones, numbers the rest densely, and
-    /// sets `focus` as the selected tab. Reads nothing from `task.tabs`, so a
-    /// tab on its way out can still be listed there.
+    /// sets `focus` as the selected tab. A tab on its way out can still be
+    /// listed in `task.tabs` until the caller finishes detaching it.
     private static func commit(_ panes: [PaneState], to task: WorkTask, focusing focus: UUID?) {
         let kept = panes.filter { !$0.tabs.isEmpty }
+        if kept.count != task.paneCount, !kept.isEmpty {
+            splitWillChange.send(PaneSelection(taskID: task.id, shown: kept.compactMap(\.shown)))
+        }
         if let pane = maximizedPane(in: task),
            kept.count < 2 || !kept.indices.contains(pane) || !kept[pane].tabs.contains(where: { $0.id == focus }) {
             maximizedPanes.byTask[task.id] = nil
@@ -1324,6 +1335,9 @@ enum TaskStore {
     static func closeTab(_ tab: TaskTab, in context: ModelContext) {
         guard !tab.isPinned else { return }
         ChildSessionCoordinator.shared.childClosing(tab)
+        // Let the window capture a closing pane before its surface goes away.
+        let wasFocused = tab.task?.selectedTabID == tab.id
+        let focus = tab.task.flatMap { detach([tab], from: $0) }
         forgetTab(tab, capturingHistory: false)
         terminalHistory.deleteHistory(tabID: tab.id)
         ChildSessionIndex.shared.forget(tab)
@@ -1335,8 +1349,6 @@ enum TaskStore {
         if task.lastFocusedAgentTabID == tab.id {
             task.lastFocusedAgentTabID = remaining.first { $0.kind == .agent }?.id
         }
-        let wasFocused = task.selectedTabID == tab.id
-        let focus = detach([tab], from: task)
         if wasFocused, let next = remaining.first(where: { $0.id == focus }), next.kind == .agent {
             task.lastFocusedAgentTabID = next.id
         }

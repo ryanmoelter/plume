@@ -693,8 +693,5 @@ enum InfoPaneLayout {
         /// Added above the first message, so the collapsed pane never covers
         /// it at rest.
         var chatTopInset: CGFloat
-        /// From 0, collapsed, to 1, open, while something else drives the
-        /// change between the two.
-        var openness: CGFloat?
     }
 }
