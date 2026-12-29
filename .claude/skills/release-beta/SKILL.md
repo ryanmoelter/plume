@@ -27,10 +27,11 @@ On the release branch:
 
 ## 3. Merge to main
 
-- Merge the release branch into `main` with `--no-ff`, from the primary checkout. The user's request for the beta is the confirmation that it may reach `main`.
+- Run `scripts/sign-commits.sh` on the release branch. It gives new SHAs to every commit from the first unsigned one on, so send its `git rebase --onto` line to each package still in flight. If it fails, ask the user to unlock 1Password.
+- Merge the release branch into `main` with `--no-ff -S`, from the primary checkout. The user's request for the beta is the confirmation that it may reach `main`.
 - Move every issue that shipped to **Done** through the `roadmap` skill, except the `Release <version>` issue and the testing issue from step 1. Issues still in progress on the release branch stay In Progress.
 - Delegate a Release build and `PlumeTests` to Sonnet. Tell it **not** to install. It verifies the bundle in `BUILT_PRODUCTS_DIR`, as in `release-cycle`.
-- If commits sign here, `git log --format='%G? %h %s' <last-tag>..main | grep -v '^G'` must print nothing. `<last-tag>` is the newest `v*` tag of any kind.
+- `git log --format='%G? %h %s' <last-tag>..main | grep -v '^G'` must print nothing. `<last-tag>` is the newest `v*` tag of any kind.
 - Tag `v<version>-beta.<n>` on `main`'s HEAD. Ask, then push `main` and the tag.
 
 ## 4. Package and publish

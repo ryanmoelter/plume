@@ -53,7 +53,8 @@ If macOS gained SF Symbols since the last release, run `scripts/update-symbol-na
 Merge to `main` first — see the note above the steps. The Release build and everything after it happen on `main`, so the tag names a commit that stays reachable.
 
 ```
-git checkout main && git merge --no-ff ryanm/release-<version>
+scripts/sign-commits.sh    # on the release branch
+git checkout main && git merge --no-ff -S ryanm/release-<version>
 xcodebuild -scheme Plume -configuration Release -destination 'platform=macOS' clean build
 xcodebuild -scheme Plume -destination 'platform=macOS' test -only-testing:PlumeTests \
   -test-timeouts-enabled YES -default-test-execution-time-allowance 300
@@ -133,7 +134,7 @@ Tag the commit that carries the version bump, so the tag and `CFBundleShortVersi
 git branch --contains v0.1.0 | grep -qx '\* main\|  main' || echo "NOT on main"
 ```
 
-If commits are signed here (`git config commit.gpgsign` prints `true`), check every one is signed before pushing. Agents fall back to `--no-gpg-sign` when the signing agent locks mid-run, and re-signing afterwards means rewriting history the tag already points into:
+Commits stay unsigned while work is in progress and are signed on the way into `main`. Run `scripts/sign-commits.sh` on the release branch before merging it, and check every commit before pushing, because signing afterwards means rewriting history the tag already points into:
 
 ```
 git log --format='%G? %h %s' <last-tag>..main | grep -v '^G'

@@ -209,6 +209,8 @@ A one-line subject, no prose body. Imperative mood, capitalized, no trailing per
 
 Every commit an agent creates ends with a `Co-Authored-By:` trailer naming the model. This includes subagent commits, merges and version bumps. Older history lacks the trailer, so don't copy that, and never strip the trailer to fit the one-line style.
 
+**Don't sign commits while you work.** The maintainer's clone sets `git config --local commit.gpgsign false`, which covers every worktree, so a locked 1Password never stalls a commit, and an unsigned commit needs no report. Commits are signed once, when they reach `main` or a pull request: run `scripts/sign-commits.sh` on the branch, then merge into `main` with `git merge --no-ff -S`, and pass `-S` to any commit made on `main` itself. Whoever opens the pull request or merges into `main` does that. If signing fails there, ask the user to unlock 1Password; never push an unsigned commit to `main` or a pull request.
+
 **Before a branch lands, reorganize it into commits a reviewer can read one at a time.** Commit as often as you like while working. Do this once, before you open a PR, hand the branch to a release agent, or merge it locally:
 
 - Each commit is one change with one reason, and holds its own tests and docs. A reviewer can judge it without reading the later commits.
