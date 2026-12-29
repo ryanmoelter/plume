@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import SwiftData
 import Testing
@@ -40,6 +41,21 @@ struct SplitTabsTests {
         TaskStore.moveTab(tabs[3], toPane: 1, in: task)
         TaskStore.selectTab(tabs[2], in: task)
         return (task, tabs)
+    }
+
+    @Test func movingTheSelectedTabOutAndBackRetainsTheOriginalPane() throws {
+        let context = try makeContext()
+        let (task, tabs) = try makeTask(in: context)
+        var changes: [TaskStore.SplitChange] = []
+        let observation = TaskStore.splitWillChange.sink { change in
+            if change.selection.taskID == task.id { changes.append(change) }
+        }
+        defer { observation.cancel() }
+
+        TaskStore.openInSplit(tabs[0], side: .right, in: task)
+        TaskStore.moveTab(tabs[0], toPane: 0, in: task)
+        #expect(changes.map(\.retainedPane) == [0, 0])
+        #expect(changes.map(\.selection.shown) == [[tabs[1].id, tabs[0].id], [tabs[0].id]])
     }
 
     @Test func maximizingFocusesThePaneAndRestoringKeepsBothSelectionsAndWidths() throws {

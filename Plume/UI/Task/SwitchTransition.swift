@@ -219,9 +219,9 @@ final class TabEntrance {
         withTransaction(transaction) { offsets[tabID] = offset }
     }
 
-    func settle(_ tabID: UUID, duration: CFTimeInterval) {
+    func settle(_ tabID: UUID, duration: CFTimeInterval, delay: CFTimeInterval = 0) {
         guard offsets[tabID] != nil else { return }
-        withAnimation(SwitchEasing.entry.animation(duration: duration)) { offsets[tabID] = nil }
+        withAnimation(SwitchEasing.entry.animation(duration: duration).delay(delay)) { offsets[tabID] = nil }
     }
 
     func reset() {
@@ -330,7 +330,7 @@ final class SwitchTransitionController {
         let bands = plan.slices(in: rect.size, stripHeight: strip.height).map { SwitchBand(rect: $0, hasBackdrop: false) }
         let cover = install(snapshot: snapshot, bands: bands, frame: rect, covering: [rect], in: contentView)
         cover.layer?.masksToBounds = true
-        if plan.hasDepartingPane, let departing = cover.snapshotLayers.dropFirst().first {
+        if !plan.handsOffTab, plan.hasDepartingPane, let departing = cover.snapshotLayers.dropFirst().first {
             let backdrop = plan.snapshotOffset != 0 ? cover.layer : departing.superlayer
             backdrop?.backgroundColor = Self.backdropColor(for: contentView)
         }
@@ -340,7 +340,7 @@ final class SwitchTransitionController {
         return cover
     }
 
-    func revealRestoredPane(_ rect: CGRect, under cover: SwitchOverlayView, motion: PaneResizeMotion) {
+    func revealRestoredPane(_ rect: CGRect, under cover: SwitchOverlayView, motion: PaneResizeMotion, grows: Bool) {
         guard let contentView = window?.contentView else { return }
         let backdrop = CALayer()
         backdrop.frame = rect
@@ -348,7 +348,7 @@ final class SwitchTransitionController {
         cover.layer?.insertSublayer(backdrop, at: 0)
         motion.fade(backdrop)
         // Scaling the whole column would also move the adjacent Review pane.
-        guard let detailAnchor, detailAnchor.bounds.width <= cover.bounds.width + 1 else { return }
+        guard grows, let detailAnchor, detailAnchor.bounds.width <= cover.bounds.width + 1 else { return }
         cover.growCenter = cover.convert(CGPoint(x: rect.midX, y: rect.midY), to: contentView)
         _ = growDetailColumn(under: cover, from: SwitchTransitionStyle.taskScale, duration: motion.duration)
     }
@@ -859,7 +859,7 @@ final class SwitchTransitionController {
         return rect.width >= 1 && rect.height >= 1 ? rect.integral : nil
     }
 
-    fileprivate static func backdropColor(for view: NSView) -> CGColor {
+    static func backdropColor(for view: NSView) -> CGColor {
         let scheme: ColorScheme = view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .dark : .light
         if let color = ThemeChrome.background(for: scheme) { return NSColor(color).cgColor }
         var cg = NSColor.windowBackgroundColor.cgColor

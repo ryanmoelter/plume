@@ -50,6 +50,46 @@ struct SplitOpeningTests {
         #expect(PaneResizePlan(from: split, to: single, reduceMotion: false) == nil)
     }
 
+    @Test(arguments: [0, 1])
+    func draggingTheSelectedTabHandsItOffAndLeavesTheOtherPaneInPlace(_ kept: Int) throws {
+        let single = state([chat])
+        let split = state(kept == 0 ? [terminal, chat] : [chat, terminal])
+        let open = try #require(PaneResizePlan(from: single, to: split, reduceMotion: false, retaining: kept))
+        let close = try #require(PaneResizePlan(from: split, to: single, reduceMotion: false, retaining: kept))
+        #expect(open.handsOffTab && close.handsOffTab)
+        #expect(open.pane == kept && close.pane == kept)
+        #expect(open.narrow == split.layout.panes[kept])
+        #expect(open.enteringTabs == split.panes.shown)
+        #expect(close.enteringTabs == [chat])
+        #expect(open.entryOffset == (kept == 0 ? -1 : 1) * SwitchTransitionStyle.tabOffset)
+        #expect(close.entryOffset == -open.entryOffset)
+        let size = CGSize(width: 1001, height: 700)
+        for plan in [open, close] {
+            let slices = plan.slices(in: size, stripHeight: 43)
+            #expect(slices.last == CGRect(x: 0, y: 0, width: size.width, height: 43))
+            #expect(slices.dropLast().allSatisfy { $0.minY == 43 })
+        }
+        let reduced = try #require(PaneResizePlan(from: single, to: split, reduceMotion: true, retaining: kept))
+        #expect(reduced.handsOffTab && reduced.entryOffset == 0)
+    }
+
+    @Test func aLinkEntersFromTheExistingPaneWithoutWaitingForATabExit() throws {
+        let plan = try #require(PaneResizePlan(from: state([chat]), to: state([chat, terminal]), reduceMotion: false, retaining: 0))
+        #expect(!plan.handsOffTab)
+        #expect(plan.enteringTabs == [terminal])
+        #expect(plan.entryOffset == -SwitchTransitionStyle.tabOffset)
+        #expect(PaneResizeMotion(handoff: plan.handsOffTab).entryDelay == 0)
+    }
+
+    @Test func sourceFinishesBeforeTheMovedTabCanAppear() {
+        for closing in [true, false] {
+            let motion = PaneResizeMotion(closing: closing, handoff: true)
+            #expect(motion.entryDelay >= motion.crossfade)
+            #expect(motion.totalDuration >= motion.entryDelay + motion.crossfade)
+            #expect(motion.expansionDelay == motion.entryDelay)
+        }
+    }
+
     @Test func closingGivesTheDepartingPaneAHeadStart() throws {
         let motion = PaneResizeMotion(closing: true)
         let departing = CALayer()

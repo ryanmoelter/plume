@@ -195,12 +195,13 @@ struct TaskDetailView: View {
                 }
                 .overlay { MarkdownOpenPaletteHost(task: task) }
             }
-            .onReceive(TaskStore.splitWillChange) { selection in
+            .onReceive(TaskStore.splitWillChange) { change in
+                let selection = change.selection
                 guard selection.taskID == task.id, contentTask === task else { return }
                 var target = current
                 target.panes = selection
                 target.layout = layout(panes: selection.shown.count, fraction: task.splitFraction, width: current.layout.width)
-                paneResize.prepare(from: current, to: target, reduceMotion: reduceMotion)
+                paneResize.prepare(from: current, to: target, reduceMotion: reduceMotion, retaining: change.retainedPane)
             }
             .onChange(of: current) { old, new in
                 if old.layout.isSplit && !new.layout.isSplit { dividerDrag.clear() }

@@ -514,7 +514,12 @@ enum TaskStore {
         var shown: [UUID]
     }
 
-    static let splitWillChange = PassthroughSubject<PaneSelection, Never>()
+    struct SplitChange {
+        let selection: PaneSelection
+        let retainedPane: Int?
+    }
+
+    static let splitWillChange = PassthroughSubject<SplitChange, Never>()
 
     enum SplitSide: Equatable {
         case left
@@ -580,7 +585,7 @@ enum TaskStore {
         let moved = take(subtree(of: tab, in: panes[source].tabs).map(\.id), from: &panes[source])
         let pane = PaneState(tabs: moved, shown: tab.id)
         if side == .left { panes.insert(pane, at: 0) } else { panes.append(pane) }
-        commit(panes, to: task, focusing: tab.id)
+        commit(panes, to: task, focusing: tab.id, retaining: side == .right ? 0 : 1)
         selectTab(tab, in: task)
     }
 
@@ -815,7 +820,7 @@ enum TaskStore {
     /// leaves focus alone.
     static func moveTab(_ tab: TaskTab, toPane pane: Int, at position: Int? = nil, in task: WorkTask) {
         guard let (panes, isReorder) = rearranged(task, moving: tab, toPane: pane, at: position) else { return }
-        commit(panes, to: task, focusing: isReorder ? task.selectedTabID : tab.id)
+        commit(panes, to: task, focusing: isReorder ? task.selectedTabID : tab.id, retaining: pane)
         if !isReorder { selectTab(tab, in: task) }
     }
 
@@ -932,10 +937,11 @@ enum TaskStore {
     /// Writes `panes` back: drops empty ones, numbers the rest densely, and
     /// sets `focus` as the selected tab. A tab on its way out can still be
     /// listed in `task.tabs` until the caller finishes detaching it.
-    private static func commit(_ panes: [PaneState], to task: WorkTask, focusing focus: UUID?) {
+    private static func commit(_ panes: [PaneState], to task: WorkTask, focusing focus: UUID?, retaining pane: Int? = nil) {
         let kept = panes.filter { !$0.tabs.isEmpty }
         if kept.count != task.paneCount, !kept.isEmpty {
-            splitWillChange.send(PaneSelection(taskID: task.id, shown: kept.compactMap(\.shown)))
+            let selection = PaneSelection(taskID: task.id, shown: kept.compactMap(\.shown))
+            splitWillChange.send(SplitChange(selection: selection, retainedPane: pane))
         }
         if let pane = maximizedPane(in: task),
            kept.count < 2 || !kept.indices.contains(pane) || !kept[pane].tabs.contains(where: { $0.id == focus }) {
