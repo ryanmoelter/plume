@@ -58,7 +58,7 @@ nonisolated enum CLICommandLine {
         Commands:
           notify <title> [body]     Send a desktop notification for this tab
           presence [--json]         Print whether the Mac is awake, asleep or locked
-          quota [--json]            Print the last quota reading for each provider
+          quota [--json]            Suggest a provider and show cached quota readings
           quota watch [--at 70,90] [--quiet]
                                     Alert this agent as its quota runs down, waking
                                     it if it is idle, until the shortest window

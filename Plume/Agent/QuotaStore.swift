@@ -90,6 +90,7 @@ final class QuotaStore {
     /// The latest `rejected` limit the stream reported, kept in memory only.
     /// Read it through `rejectedLimit`, which drops one whose reset has passed.
     private var latestRejection: RejectedLimit? = nil
+    private var latestOverageRejection: RejectedLimit?
 
     /// The usage limit the account is held at, or nil once the stream says
     /// `allowed`, overage takes over, or the limit's reset time passes.
@@ -103,21 +104,26 @@ final class QuotaStore {
         return latestRejection
     }
 
+    func hasQuotaRejection(at date: Date) -> Bool {
+        if rejectedLimit(at: date) != nil { return true }
+        guard let latestOverageRejection else { return false }
+        return latestOverageRejection.resetsAt.map { $0 > date } ?? true
+    }
+
     func record(_ rateLimit: RateLimitInfo, at date: Date = Date()) {
         recordLimit(rateLimit)
         let hasWindows = rateLimit.fiveHour != nil || rateLimit.sevenDay != nil
-        // The windows go missing from a payload that reports neither, which is
-        // not the same as the account having no quota — keep the last reading.
+        // Track omissions for the CLI without keeping the old window in the meters.
         guard hasWindows || rateLimit.fable != nil else { return }
         let previous = snapshot
+        var previousWindows = previous
+#if DEBUG
+        if let injection { previousWindows = injection.baseline }
+#endif
         var next = hasWindows
-            ? QuotaSnapshot(
-                rateLimit: RateLimitInfo(
-                    fiveHour: rateLimit.fiveHour,
-                    sevenDay: rateLimit.sevenDay,
-                    isUsingOverage: rateLimit.isUsingOverage
-                ),
-                receivedAt: date
+            ? (previousWindows ?? .empty(at: date)).mergingWindows(
+                fiveHour: rateLimit.fiveHour, sevenDay: rateLimit.sevenDay,
+                isUsingOverage: rateLimit.isUsingOverage, at: date, retainsWindows: false
             )
             : previous ?? .empty(at: date)
         next.credit = previous?.credit
@@ -155,8 +161,10 @@ final class QuotaStore {
         // A server throttle reports a bare `rejected`, which says nothing about the account.
         if status == .rejected, rateLimit.rateLimitType == nil, rateLimit.resetsAt == nil { return }
         let limit = rateLimit.isBlocked ? RejectedLimit(rateLimit) : nil
+        latestOverageRejection = status == .rejected && limit == nil ? RejectedLimit(rateLimit) : nil
 #if DEBUG
         injection?.realRejection = limit
+        injection?.realOverageRejection = latestOverageRejection
 #endif
         setRejection(limit)
     }
@@ -182,18 +190,10 @@ final class QuotaStore {
         guard snapshot != nil || hasWindows || usage.fable != nil || credit != nil else { return }
         var next = snapshot ?? .empty(at: date)
         if hasWindows, next.receivedAt <= date {
-            next = QuotaSnapshot(
-                rateLimit: RateLimitInfo(
-                    fiveHour: usage.fiveHour ?? next.rateLimit.fiveHour,
-                    sevenDay: usage.sevenDay ?? next.rateLimit.sevenDay,
-                    isUsingOverage: next.rateLimit.isUsingOverage,
-                    fable: next.rateLimit.fable
-                ),
-                receivedAt: date,
-                fableReceivedAt: next.fableReceivedAt,
-                fableSource: next.fableSource,
-                credit: next.credit,
-                creditReceivedAt: next.creditReceivedAt
+            next = next.mergingWindows(
+                fiveHour: usage.fiveHour, sevenDay: usage.sevenDay,
+                isUsingOverage: next.rateLimit.isUsingOverage && next.restored(now: date).rateLimit.isUsingOverage,
+                at: date
             )
         }
         if next.fableHeardAt <= date {
@@ -226,6 +226,7 @@ final class QuotaStore {
         var replacesWindows = false
         var realPromotion: ClaudePromotion?
         var realRejection: RejectedLimit?
+        var realOverageRejection: RejectedLimit?
     }
 
     @ObservationIgnored private var injection: Injection?
@@ -253,7 +254,10 @@ final class QuotaStore {
         at date: Date = Date()
     ) {
         if injection == nil {
-            injection = Injection(baseline: snapshot, realPromotion: self.promotion, realRejection: latestRejection)
+            injection = Injection(
+                baseline: snapshot, realPromotion: self.promotion,
+                realRejection: latestRejection, realOverageRejection: latestOverageRejection
+            )
         }
         self.promotion = promotion
         if isUsingOverage != nil { injection?.overridesOverage = true }
@@ -268,6 +272,12 @@ final class QuotaStore {
         // An old receipt time would dim injected windows as stale.
         var next = QuotaSnapshot(rateLimit: windows, receivedAt: setsWindows ? date : base.receivedAt)
             .with(fable: fable, receivedAt: date)
+        if !clearsWindows, fiveHour == nil {
+            next.fiveHourReceivedAt = base.fiveHourReceivedAt ?? (setsWindows && windows.fiveHour != nil ? base.receivedAt : nil)
+        }
+        if !clearsWindows, sevenDay == nil {
+            next.sevenDayReceivedAt = base.sevenDayReceivedAt ?? (setsWindows && windows.sevenDay != nil ? base.receivedAt : nil)
+        }
         next.credit = credit
         next.creditReceivedAt = credit == nil ? nil : date
         snapshot = next
@@ -275,8 +285,10 @@ final class QuotaStore {
         case .unchanged:
             break
         case .allowed:
+            latestOverageRejection = nil
             setRejection(nil)
         case .rejected(let rateLimitType, let resetsAt):
+            latestOverageRejection = nil
             var rejected = windows
             rejected.rateLimitType = rateLimitType
             rejected.resetsAt = resetsAt
@@ -291,6 +303,7 @@ final class QuotaStore {
         guard let injection else { return }
         promotion = acceptsUsageReadings ? injection.realPromotion : nil
         setRejection(injection.realRejection)
+        latestOverageRejection = injection.realOverageRejection
         if let snapshot {
             self.snapshot = withoutInjection(snapshot)
         }
@@ -310,7 +323,9 @@ final class QuotaStore {
                     ? baseline?.rateLimit.isUsingOverage ?? false
                     : snapshot.rateLimit.isUsingOverage
             ),
-            receivedAt: windows?.receivedAt ?? snapshot.receivedAt
+            receivedAt: windows?.receivedAt ?? snapshot.receivedAt,
+            fiveHourReceivedAt: windows?.fiveHourReceivedAt,
+            sevenDayReceivedAt: windows?.sevenDayReceivedAt
         ).with(fable: baseline?.rateLimit.fable, receivedAt: baseline?.fableReceivedAt)
         real.fableSource = baseline?.fableSource
         real.credit = baseline?.credit
@@ -431,8 +446,11 @@ enum FableSource: String, Codable {
 
 struct QuotaSnapshot: Equatable, Codable {
     let rateLimit: RateLimitInfo
-    /// When the 5h and 7d windows were heard.
+    /// When the newest 5h or 7d reading arrived.
     let receivedAt: Date
+    /// Original reading times for windows retained or omitted by a partial update.
+    var fiveHourReceivedAt: Date?
+    var sevenDayReceivedAt: Date?
     /// When `rateLimit.fable` was heard, which can be later than
     /// `receivedAt`: `get_usage` reports it between turns.
     var fableReceivedAt: Date?
@@ -442,6 +460,25 @@ struct QuotaSnapshot: Equatable, Codable {
 
     static func empty(at date: Date) -> QuotaSnapshot {
         QuotaSnapshot(rateLimit: RateLimitInfo(fiveHour: nil, sevenDay: nil, isUsingOverage: false), receivedAt: date)
+    }
+
+    func mergingWindows(fiveHour: RateLimitInfo.Window?, sevenDay: RateLimitInfo.Window?,
+                        isUsingOverage: Bool, at date: Date, retainsWindows: Bool = true) -> QuotaSnapshot {
+        QuotaSnapshot(
+            rateLimit: RateLimitInfo(
+                fiveHour: fiveHour ?? (retainsWindows ? rateLimit.fiveHour : nil),
+                sevenDay: sevenDay ?? (retainsWindows ? rateLimit.sevenDay : nil),
+                isUsingOverage: isUsingOverage,
+                fable: rateLimit.fable
+            ),
+            receivedAt: date,
+            fiveHourReceivedAt: fiveHour == nil ? fiveHourReceivedAt ?? (rateLimit.fiveHour == nil ? nil : receivedAt) : nil,
+            sevenDayReceivedAt: sevenDay == nil ? sevenDayReceivedAt ?? (rateLimit.sevenDay == nil ? nil : receivedAt) : nil,
+            fableReceivedAt: fableReceivedAt,
+            fableSource: fableSource,
+            credit: credit,
+            creditReceivedAt: creditReceivedAt
+        )
     }
 
     /// Whether it holds anything heard, as opposed to placeholders.
@@ -483,6 +520,8 @@ struct QuotaSnapshot: Equatable, Codable {
                 fable: fable
             ),
             receivedAt: receivedAt,
+            fiveHourReceivedAt: fiveHourReceivedAt,
+            sevenDayReceivedAt: sevenDayReceivedAt,
             fableReceivedAt: fable == nil ? nil : fableDate,
             fableSource: fable == nil ? nil : fableSource,
             credit: credit,
@@ -501,6 +540,8 @@ struct QuotaSnapshot: Equatable, Codable {
                 fable: rateLimit.fable
             ),
             receivedAt: other.receivedAt,
+            fiveHourReceivedAt: other.fiveHourReceivedAt,
+            sevenDayReceivedAt: other.sevenDayReceivedAt,
             fableReceivedAt: fableReceivedAt,
             fableSource: fableSource,
             credit: credit,
@@ -522,8 +563,8 @@ struct QuotaSnapshot: Equatable, Codable {
         // A reading from a billing period that has ended says nothing about
         // the new one.
         let creditPeriodEnded = credit?.resetsAt.map { $0 <= now } ?? false
-        let fiveHour = restore(rateLimit.fiveHour, length: QuotaWindowLength.fiveHour, heardAt: receivedAt)
-        let sevenDay = restore(rateLimit.sevenDay, length: QuotaWindowLength.sevenDay, heardAt: receivedAt)
+        let fiveHour = restore(rateLimit.fiveHour, length: QuotaWindowLength.fiveHour, heardAt: fiveHourReceivedAt ?? receivedAt)
+        let sevenDay = restore(rateLimit.sevenDay, length: QuotaWindowLength.sevenDay, heardAt: sevenDayReceivedAt ?? receivedAt)
         // Overage is spent only while a window is full, so it ends with the
         // refill.
         let windowsRefilled = (fiveHour != rateLimit.fiveHour || sevenDay != rateLimit.sevenDay)
@@ -536,6 +577,8 @@ struct QuotaSnapshot: Equatable, Codable {
                 fable: restore(rateLimit.fable, length: QuotaWindowLength.sevenDay, heardAt: fableReceivedAt ?? receivedAt)
             ),
             receivedAt: receivedAt,
+            fiveHourReceivedAt: fiveHourReceivedAt,
+            sevenDayReceivedAt: sevenDayReceivedAt,
             fableReceivedAt: fableReceivedAt,
             fableSource: fableSource,
             credit: creditPeriodEnded ? nil : credit,

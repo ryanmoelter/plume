@@ -89,7 +89,7 @@ private struct CodexQuotaReadings {
     mutating func receive(_ payload: JSONValue, at date: Date) -> Bool {
         guard let object = payload.objectValue,
               object["rateLimitsByLimitId"] != nil || object["rateLimits"]?.objectValue != nil else { return false }
-        let oldWindows = limits.windows
+        let fallbackBucketID = limits.fallbackBucketID
         _ = limits.receive(payload)
         let windows = limits.windows
         let ids = Set(windows.map(\.id))
@@ -97,11 +97,9 @@ private struct CodexQuotaReadings {
         if object["rateLimitsByLimitId"] != nil {
             for window in windows { receivedAt[window.id] = date }
         } else if let update = object["rateLimits"]?.objectValue {
-            let oldBucketIDs = Set(oldWindows.map(\.bucketID))
-            let bucketID = update["limitId"]?.stringValue
-                ?? (oldBucketIDs.contains("codex") ? "codex" : oldBucketIDs.count == 1 ? oldWindows.first?.bucketID : nil)
+            let bucketID = update["limitId"]?.stringValue ?? fallbackBucketID
             for window in windows where window.bucketID == bucketID {
-                if update[window.slot.rawValue]?.objectValue != nil { receivedAt[window.id] = date }
+                if update[window.slot.rawValue]?["usedPercent"]?.intValue != nil { receivedAt[window.id] = date }
             }
         }
         return true

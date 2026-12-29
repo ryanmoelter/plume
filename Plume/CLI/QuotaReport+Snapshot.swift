@@ -6,6 +6,7 @@ extension QuotaReport {
         let snapshot = sources.claude.snapshot
         self.init(readsClaudeUsage ? snapshot : snapshot?.withoutEndpointReadings(), now: now)
         claudeInstalled = installed?.contains(.claudeCode)
+        claudeLimitHit = sources.claude.hasQuotaRejection(at: now) ? true : nil
         if installed?.contains(.codex) != false {
             let store = sources.codex
             let windows = store.windows.map { window in
@@ -13,7 +14,8 @@ extension QuotaReport {
                     label: window.timeframe ?? window.slot.rawValue.capitalized,
                     percentUsed: window.usedPercent, resetsAt: window.resetsAt,
                     percentElapsed: Self.elapsed(window.resetsAt, length: window.windowLength, now: now),
-                    heardAt: store.receivedAt(for: window), isStale: store.isStale(window, now: now)
+                    heardAt: store.receivedAt(for: window), isStale: store.isStale(window, now: now),
+                    windowLength: window.windowLength
                 )
             }
             let date = windows.compactMap(\.heardAt).max()
@@ -28,7 +30,8 @@ extension QuotaReport {
                 Window(
                     label: window.timeframe ?? window.id,
                     percentUsed: window.usedPercent, resetsAt: window.resetsAt,
-                    percentElapsed: Self.elapsed(window.resetsAt, length: window.windowLength, now: now)
+                    percentElapsed: Self.elapsed(window.resetsAt, length: window.windowLength, now: now),
+                    windowLength: window.windowLength
                 )
             }
             antigravity = Provider(
@@ -52,12 +55,15 @@ extension QuotaReport {
             return
         }
         let hasWindows = snapshot.rateLimit.fiveHour != nil || snapshot.rateLimit.sevenDay != nil
+        let hasMissingWindow = (snapshot.rateLimit.fiveHour == nil && snapshot.fiveHourReceivedAt != nil)
+            || (snapshot.rateLimit.sevenDay == nil && snapshot.sevenDayReceivedAt != nil)
         func window(_ window: RateLimitInfo.Window?, length: TimeInterval, heardAt: Date? = nil) -> Window? {
             guard let window else { return nil }
             return Window(
                 percentUsed: Int((window.utilization * 100).rounded()), resetsAt: window.resetsAt,
                 percentElapsed: Self.elapsed(window.resetsAt, length: length, now: now),
-                heardAt: heardAt, isStale: heardAt.map { QuotaFreshness.isStale(receivedAt: $0, now: now) }
+                heardAt: heardAt, isStale: heardAt.map { QuotaFreshness.isStale(receivedAt: $0, now: now) },
+                windowLength: length
             )
         }
         let credit = snapshot.credit.map {
@@ -71,11 +77,12 @@ extension QuotaReport {
             available: true,
             heardAt: snapshot.lastHeardAt,
             windowsHeardAt: hasWindows ? snapshot.receivedAt : nil,
-            fiveHour: window(snapshot.rateLimit.fiveHour, length: QuotaWindowLength.fiveHour),
-            sevenDay: window(snapshot.rateLimit.sevenDay, length: QuotaWindowLength.sevenDay),
+            fiveHour: window(snapshot.rateLimit.fiveHour, length: QuotaWindowLength.fiveHour, heardAt: snapshot.fiveHourReceivedAt),
+            sevenDay: window(snapshot.rateLimit.sevenDay, length: QuotaWindowLength.sevenDay, heardAt: snapshot.sevenDayReceivedAt),
             fable: window(snapshot.rateLimit.fable, length: QuotaWindowLength.sevenDay, heardAt: snapshot.fableHeardAt),
             isUsingOverage: snapshot.rateLimit.isUsingOverage,
             credit: credit,
+            claudeWindowMissing: hasMissingWindow ? true : nil,
             isStale: QuotaFreshness.isStale(receivedAt: hasWindows ? snapshot.receivedAt : snapshot.lastHeardAt, now: now)
         )
     }
