@@ -13,6 +13,7 @@ final class AntigravitySession: AgentSession, StartApprovalAsking {
     let catalogStore: AntigravityCatalogStore
     let subagentStore: AntigravitySubagentStore
     let backgroundTaskTracker: AntigravityBackgroundTaskTracker
+    let remoteControl: AntigravityRemoteControl
     private let statusEngine: StatusEngine
     private let backgroundTasks: BackgroundTaskTracker
     let brainBaseDirectory: URL
@@ -90,6 +91,7 @@ final class AntigravitySession: AgentSession, StartApprovalAsking {
 
     let supportsPlanApproval = true
     let supportsSendNow = false
+    var isRemotelyControlled: Bool { !hasExited && remoteControl.isAvailableForRemoteAccess }
 
     private(set) var latestPlanMarkdown: String?
     private(set) var latestPlanFilePath: String?
@@ -187,6 +189,7 @@ final class AntigravitySession: AgentSession, StartApprovalAsking {
         catalogStore: AntigravityCatalogStore = .shared,
         subagentStore: AntigravitySubagentStore = .shared,
         backgroundTaskTracker: AntigravityBackgroundTaskTracker = .shared,
+        remoteControl: AntigravityRemoteControl = .shared,
         statusEngine: StatusEngine = .shared,
         backgroundTasks: BackgroundTaskTracker = .shared,
         brainBaseDirectory: URL = AntigravitySession.defaultBrainBaseDirectory
@@ -199,6 +202,7 @@ final class AntigravitySession: AgentSession, StartApprovalAsking {
         self.catalogStore = catalogStore
         self.subagentStore = subagentStore
         self.backgroundTaskTracker = backgroundTaskTracker
+        self.remoteControl = remoteControl
         self.statusEngine = statusEngine
         self.backgroundTasks = backgroundTasks
         self.brainBaseDirectory = brainBaseDirectory
@@ -446,6 +450,7 @@ final class AntigravitySession: AgentSession, StartApprovalAsking {
             settleModeToReturnToAfterPlan()
             appliedAdditionalDirectories = launchAdditionalDirectories
             isReady = true
+            remoteControl.refreshIfNeeded()
             if firePendingRestartIfIdle() { return }
             if !isWorking && (queue.isEmpty || isNextQueuedMessagePaused) {
                 workingSince = nil

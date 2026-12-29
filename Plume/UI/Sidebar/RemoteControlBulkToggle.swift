@@ -35,7 +35,8 @@ struct RemoteControlEndpoint {
     /// Nil unless the session is live and has Remote Control, or the tab
     /// reconnects on resume.
     init?(tab: TaskTab?, session: (any AgentSession)?) {
-        if let session, !session.hasExited, session is CodexSession || session is HeadlessSession {
+        if let session, !session.hasExited,
+           session is CodexSession || session is HeadlessSession || session is AntigravitySession {
             self.session = session
             tabReconnectingOnResume = nil
         } else if let tab, tab.reconnectsRemoteControlOnResume(session: session) {
@@ -50,9 +51,14 @@ struct RemoteControlEndpoint {
         (session as? CodexSession)?.effectiveRemoteControl
     }
 
+    private var antigravityRemote: AntigravityRemoteControl? {
+        (session as? AntigravitySession)?.remoteControl
+    }
+
     var isOn: Bool {
         if tabReconnectingOnResume != nil { return true }
         if let codexRemote { return codexRemote.isAvailableForRemoteAccess }
+        if let antigravityRemote { return antigravityRemote.isAvailableForRemoteAccess }
         return session?.isRemotelyControlled == true
     }
 
@@ -61,6 +67,8 @@ struct RemoteControlEndpoint {
             if !enabled { tab.cancelRemoteControlOnResume() }
         } else if let codexRemote {
             Task { await codexRemote.setEnabled(enabled) }
+        } else if let antigravityRemote {
+            Task { await antigravityRemote.setEnabled(enabled) }
         } else {
             (session as? HeadlessSession)?.setRemoteControl(enabled: enabled)
         }

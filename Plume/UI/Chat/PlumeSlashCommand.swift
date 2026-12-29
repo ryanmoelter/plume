@@ -101,9 +101,20 @@ enum PlumeSlashCommand {
                 }
             }
         case .antigravity:
-            return all.filter { command in
-                command.name == "add-dir" && !reportedNames.contains(command.name)
+            var commands: [SlashCommand] = []
+            if hasLiveSession, !reportedNames.contains("rc") {
+                commands.append(SlashCommand(
+                    name: "rc",
+                    description: "Control Antigravity on this Mac from web or mobile",
+                    argumentHint: "[name]",
+                    isPlumeProvided: true
+                ))
             }
+            if !reportedNames.contains("add-dir"),
+               let addDir = all.first(where: { $0.name == "add-dir" }) {
+                commands.append(addDir)
+            }
+            return commands
         case .codex:
             return []
         }
@@ -116,8 +127,10 @@ enum PlumeSlashCommand {
         case .claudeCode:
             return parsed
         case .antigravity:
-            if case .addDirectory = parsed { return parsed }
-            return nil
+            switch parsed {
+            case .addDirectory, .remoteControl: return parsed
+            case .sideQuestion, .changeDirectory: return nil
+            }
         case .codex:
             return nil
         }

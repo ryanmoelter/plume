@@ -872,6 +872,12 @@ struct ChatComposer: View, ThemedView {
                     autocomplete.slash.dismiss()
                 }
             case .remoteControl(let name):
+                if let antigravity = headlessSession as? AntigravitySession {
+                    guard !antigravity.hasExited else { return }
+                    let remote = antigravity.remoteControl
+                    Task { await remote.setEnabled(!remote.isAvailableForRemoteAccess, name: name) }
+                    return
+                }
                 if tab.reconnectsRemoteControlOnResume(session: headlessSession) {
                     tab.cancelRemoteControlOnResume()
                     return

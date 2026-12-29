@@ -47,8 +47,13 @@ struct TaskRemoteControlToggle: View {
         (session as? CodexSession)?.effectiveRemoteControl
     }
 
+    private var antigravityRemote: AntigravityRemoteControl? {
+        (session as? AntigravitySession)?.remoteControl
+    }
+
     private var isOn: Bool {
         if let codexRemote { return codexRemote.isAvailableForRemoteAccess }
+        if let antigravityRemote { return antigravityRemote.isAvailableForRemoteAccess }
         return reconnectsOnResume || session?.isRemotelyControlled == true
     }
 
@@ -57,6 +62,8 @@ struct TaskRemoteControlToggle: View {
             if !enabled { tab.cancelRemoteControlOnResume() }
         } else if let codexRemote {
             Task { await codexRemote.setEnabled(enabled) }
+        } else if let antigravityRemote {
+            Task { await antigravityRemote.setEnabled(enabled) }
         } else {
             (session as? HeadlessSession)?.setRemoteControl(enabled: enabled)
         }
@@ -75,6 +82,7 @@ struct TaskRemoteControlToggle: View {
             .disabled(
                 (!reconnectsOnResume && (session == nil || session?.hasExited == true))
                     || codexRemote?.operation == .disabling
+                    || antigravityRemote?.operation == .disabling
             )
     }
 }

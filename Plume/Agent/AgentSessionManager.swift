@@ -119,14 +119,16 @@ final class AgentSessionManager {
         codexThreadClaims.removeAll()
     }
 
-    /// Claude publishes individual conversations; Codex publishes one shared
-    /// server. Keep one stable representative tab per server in Stay Awake.
+    /// Claude publishes individual conversations; Codex and Antigravity publish
+    /// a shared host. Keep one stable representative tab per host in Stay Awake.
     var remoteControlledTabs: [(taskID: UUID, tabID: UUID)] {
-        var codexHosts = Set<ObjectIdentifier>()
+        var sharedHosts = Set<ObjectIdentifier>()
         return sessions.values.sorted { $0.tabID.uuidString < $1.tabID.uuidString }.compactMap { session in
             guard session.isRemotelyControlled else { return nil }
             if let codex = session as? CodexSession,
-               !codexHosts.insert(ObjectIdentifier(codex.remoteControl)).inserted { return nil }
+               !sharedHosts.insert(ObjectIdentifier(codex.remoteControl)).inserted { return nil }
+            if let antigravity = session as? AntigravitySession,
+               !sharedHosts.insert(ObjectIdentifier(antigravity.remoteControl)).inserted { return nil }
             return (session.taskID, session.tabID)
         }
     }

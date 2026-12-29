@@ -188,12 +188,22 @@ struct KeepAwakePanel: View {
             : "Allow sleep below \(settings.keepAwakeBatteryCutoffPercent)%"
     }
 
+    /// Host-wide Remote Control reasons name the provider rather than whichever
+    /// representative tab happened to sort first.
+    static func remoteControlHostTitle(for session: (any AgentSession)?) -> String? {
+        if session is CodexSession { return "Codex Remote Control" }
+        if session is AntigravitySession { return "Antigravity Remote Control" }
+        return nil
+    }
+
     /// Falls back to the task's title, because a tab only has one once its
     /// agent has named the conversation.
     private func title(for reason: KeepAwakeReason) -> String {
         if reason.kind == .remoteControl,
-           AgentSessionManager.shared.existingSession(for: reason.tabID) is CodexSession {
-            return "Codex Remote Control"
+           let hostTitle = Self.remoteControlHostTitle(
+               for: AgentSessionManager.shared.existingSession(for: reason.tabID)
+           ) {
+            return hostTitle
         }
         if let tabTitle = TitleStore.shared.title(forTab: reason.tabID), !tabTitle.isEmpty {
             return tabTitle

@@ -179,6 +179,52 @@ Antigravity account quota is polled out-of-band via `agy usage --json` in `Antig
 - **Persistence & refill**: persisted as `AntigravityQuotaSnapshot` under `UserDefaults` key `antigravityQuotaSnapshot`. On launch restore, windows whose reset time (or elapsed window length) has passed zero out (`usedPercent: 0, resetsAt: nil`) via `QuotaFreshness.hasRefilled`.
 - **UI**: `AntigravityQuotaStrip` renders active windows (`usedPercent > 0`) in the sidebar footer (`SidebarAntigravityQuotaRow`) and in Antigravity chat tabs' statusline strip (wide + stacked layouts and `StatuslineUsagePopover`, including credits/plan summary). With no window in use but credits reported (`showsCreditsOnly`), the sidebar row and the wide statusline show a dash that opens the credits, plan and upgrade link (`AntigravityCreditsDash`).
 
+## Remote Control (`agy remote-control`)
+
+`agy acp` has no per-session remote control flag; Antigravity Remote Control is host-wide and controlled out-of-band via `agy remote-control` in `AntigravityRemoteControl` (`Plume/Agent/Antigravity/AntigravityRemoteControl.swift`).
+
+- **Lifecycle (`--session`)**: `agy remote-control start --session [--name <name>]` registers and starts a login-scoped daemon on this Mac. It stays running until explicitly stopped (`agy remote-control stop`) or macOS logs out — closing Plume or an Antigravity tab does not stop it. `AntigravityRemoteControl.shared` is shared by every `AntigravitySession` (deduplicated to one representative tab in `AgentSessionManager.remoteControlledTabs` for Stay Awake) and calls `refreshIfNeeded()` (throttled to 5 seconds) after handshake completes. Under unit tests using the default live backend (`QuotaPersistence.sharedDefaults() == nil`), automatic startup refresh is disabled so tests never spawn live `agy`.
+- **Commands**:
+  - `agy remote-control status` — reads daemon status, instance name, and numbered connected/paired devices.
+  - `agy remote-control start --session [--name <name>]` — starts the login-scoped daemon, then confirms authoritative state via `status`.
+  - `agy remote-control stop` — stops and unregisters the daemon; the controller clears its pairing state, device list, and account-availability flags, then confirms via `status` (falling back to `.disabled` on clean stop), while the daemon retains its assigned instance name across restarts.
+  - `agy remote-control pair --no-qr` — generates a one-time pairing link/code (Business accounts).
+  - `agy remote-control unpair <number>` — unpairs a device by its 1-based number from `status` (Business accounts), then refreshes `status` so remaining numbering stays accurate.
+- **Execution**: `LiveAntigravityRemoteControlBackend` runs `agy remote-control <args...>` off the main actor via `ChildProcess.run` (`/bin/sh -c` with `LoginShellCommand.wrap("exec ...")`, `newProcessGroup: true`, `killsGroupOnExit: false`, 15-second timeout), so a started daemon survives clean exit while timeout or cancellation kills the entire process group, and stdout, stderr, and exit code are captured together so non-zero exits surface the CLI's real error text.
+- **Parser rules (`AntigravityRemoteControlParser`)**:
+  - Strips ANSI escape codes and ignores glog/Go warning lines (e.g. `W1228 08:09:00.123456 12345 admin_settings.go:42] ...`) across status, pairing, and error extraction.
+  - Parses `Daemon status:` (`not running`/`stopped`/`off` -> `.disabled`, `starting`/`connecting` -> `.connecting`, `running`/`active`/`online`/`connected` -> `.connected`, `error`/`failed` -> `.errored`), `Instance name:` (ignoring placeholders like `"not assigned yet; the daemon generates one on its first start."`), and numbered devices in `1. Name (Detail)`, `1) Name - Detail`, and `[1] Name — Detail` forms.
+  - Parses `--no-qr` pairing output for URL, labeled or standalone pairing code, and optional expiry text (returning `nil` if neither URL nor code is present).
+  - Recognizes Business-only account errors (`isBusinessOnlyError`) so personal accounts degrade calmly in `AntigravityRemoteControlPanel` instead of showing an alarming red error.
+- **UI**: `AntigravityRemoteControlNotice` (5s toast, errors retained), `AntigravityRemoteControlPanel` (mirrors `CodexRemoteControlPanel` with QR code, copy link/code, device list, and personal vs. Business guidance), `RemoteControlRow`, `TaskRemoteControlToggle`, `RemoteControlEndpoint`, and `/rc [name]` via `PlumeSlashCommand` + `ChatComposer`.
+
+### Stateful `#if DEBUG` Remote Control fake (`FakeAntigravityRemoteControl.swift`)
+
+Enabled whenever `PLUME_AGY_RC_FAKE` **or** `PLUME_ACP_FAKE` is set (defaulting to `default` when only `PLUME_ACP_FAKE` is set, so driving Antigravity against the ACP fake never touches the real daemon). Backed by pure value-type `FakeAntigravityRemoteControlServer` inside actor-isolated `FakeAntigravityRemoteControlBackend`, with deterministic instance name (`macbook-fake-1`) and counter-based pairing codes (`AGY-FAKE-0001`, `AGY-FAKE-0002`, …).
+
+| Scenario (`PLUME_AGY_RC_FAKE`) | Starting state |
+|---|---|
+| `default` (or `1`) | Stopped; connects with 1 paired device (`1. Pixel 9 Pro (Connected)`); Business pairing enabled. |
+| `connected` | Already running (`macbook-fake-1`) with 2 paired devices (`1. Pixel 9 Pro (Connected)`, `2. iPad Air (Idle)`). |
+| `empty` | Stopped; connects with 0 paired devices; Business pairing enabled. |
+| `personal` | Stopped; connects cleanly; `pair` and `unpair` refuse with Business-only error text. |
+| `error` | Stopped; `start` fails with authentication error text. |
+
+Knobs: `PLUME_AGY_RC_FAKE_FAIL=<subcommand>[,...]` (`start`, `stop`, `status`, `pair`, `unpair`) and `PLUME_AGY_RC_FAKE_DELAY_MS=<ms>`. External start, stop, and device-paired transitions are exercised via `FakeAntigravityRemoteControlBackend`'s simulation helpers in unit tests (matching `FakeAntigravityUsage`, with no `#if DEBUG` UI menu items).
+
+Launch example:
+```sh
+env -u CLAUDE_CODE_CHILD_SESSION -u CLAUDECODE open -g -n "$APP" \
+  --env PLUME_APP_SUPPORT=/tmp/plume-ag-rc-fake \
+  --env PLUME_CONTROL_SOCKET=/tmp/plume-ag-rc-fake.sock \
+  --env PLUME_ACP_FAKE=default \
+  --env PLUME_AGY_RC_FAKE=default
+```
+
+**Adding a scenario**: add a case to `FakeAntigravityRemoteControlScenario` and its starting state in `FakeAntigravityRemoteControlServer.make(scenario:failingSubcommands:)` (`Plume/Agent/Antigravity/Fake/FakeAntigravityRemoteControl.swift`), add coverage in `PlumeTests/AntigravityRemoteControlTests.swift`, and list it in the table above.
+
+**Error & output provenance**: the stopped `status` shape (`Daemon status: not running` / `Instance name: not assigned yet; the daemon generates one on its first start.`) and Go warning line prefix (`W... admin_settings.go:...`) match observed `agy remote-control status` output. Exact running device-list formatting, `--no-qr` pairing output text, and failure strings (`"Device pairing is only available for Business accounts."`, `"Failed to register remote-control daemon: authentication required."`) are **approximations** until captured from a live Business/personal `agy` run.
+
 ---
 
 ## Stateful `#if DEBUG` fake backend

@@ -31,6 +31,8 @@ struct RemoteControlToast: View, ThemedView {
             .plumeID(AccessibilityID.remoteControlToast)
         } else if let codex = AgentSessionManager.shared.existingSession(for: tabID) as? CodexSession {
             CodexRemoteControlNotice(remote: codex.effectiveRemoteControl)
+        } else if let antigravity = AgentSessionManager.shared.existingSession(for: tabID) as? AntigravitySession {
+            AntigravityRemoteControlNotice(remote: antigravity.remoteControl)
         }
     }
 
