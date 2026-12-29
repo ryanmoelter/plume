@@ -429,6 +429,27 @@ struct ChatTabView: View, ThemedView {
         (headlessSession as? AntigravitySession).flatMap { $0.hasExited ? nil : $0 }
     }
 
+    static func antigravityFolderRowsInput(
+        session: AntigravitySession,
+        workingDirectory: String?,
+        added: [String]
+    ) -> FolderRowsInput {
+        let usesApplied = session.isRestartPending
+            || session.isRestarting
+            || !session.isReady
+            || AdditionalDirectories.needsRestart(
+                launched: session.appliedAdditionalDirectories,
+                stored: added,
+                launchDirectory: session.launchDirectory
+            )
+        return FolderRowsInput(
+            workingDirectory: workingDirectory,
+            launchDirectory: session.launchDirectory,
+            added: added,
+            launched: usesApplied ? session.appliedAdditionalDirectories : nil
+        )
+    }
+
     private var folderRowsInput: FolderRowsInput {
         if let codex = headlessSession as? CodexSession, !codex.hasExited {
             return FolderRowsInput(
@@ -438,12 +459,11 @@ struct ChatTabView: View, ThemedView {
                 launched: codex.hasPendingAdditionalDirectories ? codex.appliedAdditionalDirectories : nil
             )
         }
-        if let antigravity = liveAntigravitySession {
-            return FolderRowsInput(
+        if let antigravity = headlessSession as? AntigravitySession {
+            return Self.antigravityFolderRowsInput(
+                session: antigravity,
                 workingDirectory: gitDirectory,
-                launchDirectory: antigravity.launchDirectory,
-                added: tab.additionalDirectories,
-                launched: antigravity.isRestartPending ? antigravity.launchAdditionalDirectories : nil
+                added: tab.additionalDirectories
             )
         }
         let live = liveClaudeSession
@@ -1807,10 +1827,22 @@ struct ChatTabView: View, ThemedView {
                 VStack(spacing: dimensions.panelContentInset) {
                     RestartRefusalToast(tabID: tab.id)
                         .listItemPadding(vertical: false)
-                    emptyStateComposer(isComposerEnabled: isComposerEnabled)
+                    VStack(spacing: 0) {
+                        QueuedMessageStack(
+                            items: queuedMessageItems,
+                            maxHeight: QueuedMessageStack.maxHeight(
+                                inChatOfHeight: chatHeight, composerHeight: composerHeight
+                            ),
+                            bottomSpacing: dimensions.panelContentInset
+                        )
+                        .listItemPadding(bleed: true, vertical: false)
+                        emptyStateComposer(isComposerEnabled: isComposerEnabled)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
+                    }
                 }
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { chatHeight = $0 }
     }
 
     private func emptyStateComposer(isComposerEnabled: Bool) -> some View {
@@ -1827,6 +1859,9 @@ struct ChatTabView: View, ThemedView {
                     isVisible: isVisible,
                     isFocused: isFocused,
                     hasContentAbove: progress != nil,
+                    editQueuedMessageIndex: $editQueuedMessageIndex,
+                    withdrawnMessageToEdit: $withdrawnMessageToEdit,
+                    sendNowRequested: $sendNowRequested,
                     onLaunch: { [pendingFirstMessages, tabID = tab.id] in
                         pendingFirstMessages.set(OptimisticFirstMessage(text: $0), forTab: tabID)
                     }

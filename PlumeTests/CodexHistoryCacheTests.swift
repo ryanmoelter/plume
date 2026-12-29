@@ -113,6 +113,24 @@ struct CodexHistoryCacheTests {
         #expect(try #require(size) <= limits.maximumFileBytes)
     }
 
+    @Test(.hangGuard) func anOversizedNewestEntryIsSkippedWithoutEmptyingOlderHistory() async throws {
+        let directory = try directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let tabID = UUID()
+        var limits = CodexHistoryCache.Limits()
+        limits.maximumFileBytes = 1_000
+        let cache = CodexHistoryCache(directory: directory, debounce: .neverInATest, limits: limits)
+        let kept = entry("kept", text: "older reply")
+        let huge = entry("huge", text: String(repeating: "z", count: 2_000))
+        let snapshot = CodexHistoryCache.Snapshot(threadID: "thread", entries: [kept, huge])
+
+        await cache.schedule(tabID: tabID, snapshot: snapshot)
+        await cache.flush(tabID: tabID)
+
+        let loaded = try #require(await cache.load(tabID: tabID, threadID: "thread"))
+        #expect(loaded.entries == [kept])
+    }
+
     @Test func directoryBudgetEvictsOldCacheFilesButKeepsOtherFiles() async throws {
         let directory = try directory()
         defer { try? FileManager.default.removeItem(at: directory) }

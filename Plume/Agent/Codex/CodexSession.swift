@@ -923,13 +923,41 @@ final class CodexSession: AgentSession, SideQuestionSession {
         // queued before the proposal arrived.
         if message.parts.areAskedFor { planProposal = nil }
         guard isReady, let threadID = sessionID, !isWorking, pendingCompact == nil, pendingTurnStartSequence == nil else {
-            queue.append(message)
+            if queuePaused, !isWorking, !hasExited {
+                queuePaused = false
+                queue.insert(message, at: 0)
+            } else {
+                queue.append(message)
+            }
             if hasPendingParentBrief, workingSince == nil { workingSince = .now }
             return .queued
         }
         queuePaused = false
         send(message, threadID: threadID)
         return .sent
+    }
+
+    /// Queue pause and merge state carried across a refresh, captured before
+    /// `stop()` marks the previous session exited.
+    struct QueueState {
+        let queuePaused: Bool
+        let sendsQueueAsOneTurn: Bool
+    }
+
+    func capturedQueueState() -> QueueState {
+        QueueState(
+            queuePaused: queuePaused && !hasExited,
+            sendsQueueAsOneTurn: sendsQueueAsOneTurn
+        )
+    }
+
+    func inheritQueueState(_ state: QueueState) {
+        queuePaused = state.queuePaused
+        sendsQueueAsOneTurn = state.sendsQueueAsOneTurn
+    }
+
+    func inheritQueueState(from previous: CodexSession) {
+        inheritQueueState(previous.capturedQueueState())
     }
 
     /// Adds text to the active turn. Failure is reported to the caller so

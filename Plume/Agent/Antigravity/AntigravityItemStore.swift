@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 
@@ -58,6 +59,70 @@ final class AntigravityItemStore {
             var entry = self
             entry.isLive = false
             return entry
+        }
+
+        /// Content-stable identifier used by unread persistence so replaying
+        /// the same final entry with a different sequence number (for example
+        /// when `session/load` omits thoughts or plans) preserves the unread
+        /// mark across relaunches.
+        var unreadToken: String {
+            switch kind {
+            case .toolCall(let snapshot):
+                return "tool:\(snapshot.id)"
+            case .assistantText(let text, let images):
+                var hasher = SHA256()
+                Self.feed("assistant", into: &hasher)
+                Self.feed(Self.normalizedTokenText(text), into: &hasher)
+                for image in images {
+                    Self.feed("image", into: &hasher)
+                    Self.feed(image.mediaType, into: &hasher)
+                }
+                return "assistant:\(Self.hexDigest(hasher.finalize()))"
+            case .user(let blocks):
+                var hasher = SHA256()
+                Self.feed("user", into: &hasher)
+                for block in blocks {
+                    switch block {
+                    case .markdown(let text):
+                        Self.feed("markdown", into: &hasher)
+                        Self.feed(Self.normalizedTokenText(text), into: &hasher)
+                    case .image(let image):
+                        Self.feed("image", into: &hasher)
+                        Self.feed(image.mediaType, into: &hasher)
+                    }
+                }
+                return "user:\(Self.hexDigest(hasher.finalize()))"
+            case .thought(let text):
+                var hasher = SHA256()
+                Self.feed("thought", into: &hasher)
+                Self.feed(Self.normalizedTokenText(text), into: &hasher)
+                return "thought:\(Self.hexDigest(hasher.finalize()))"
+            case .plan(let entries):
+                var hasher = SHA256()
+                Self.feed("plan", into: &hasher)
+                for item in entries {
+                    Self.feed(Self.normalizedTokenText(item.content), into: &hasher)
+                    Self.feed(item.status, into: &hasher)
+                    Self.feed(item.priority ?? "", into: &hasher)
+                }
+                return "plan:\(Self.hexDigest(hasher.finalize()))"
+            }
+        }
+
+        private static func normalizedTokenText(_ text: String) -> String {
+            text.replacingOccurrences(of: "\r\n", with: "\n")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        private static func feed(_ string: String, into hasher: inout SHA256) {
+            let bytes = Array(string.utf8)
+            var length = UInt64(bytes.count).bigEndian
+            withUnsafeBytes(of: &length) { hasher.update(bufferPointer: $0) }
+            hasher.update(data: bytes)
+        }
+
+        private static func hexDigest(_ digest: SHA256.Digest) -> String {
+            digest.map { String(format: "%02x", $0) }.joined()
         }
 
         /// What the user wrote here, if nothing answered it. An image the
@@ -209,7 +274,7 @@ final class AntigravityItemStore {
     @ObservationIgnored private var pendingCacheOps: [UUID: CacheOp] = [:]
     @ObservationIgnored private var cacheWriteTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored var onLatestItemChanged: ((UUID, String?) -> Void)?
-    @ObservationIgnored private var reportedLatestItems: [UUID: String?] = [:]
+    @ObservationIgnored private var reportedLatestItems: [UUID: (entryID: String?, token: String?)] = [:]
 
     init(cache: AntigravityHistoryCache? = nil) {
         self.cache = cache
@@ -495,11 +560,22 @@ final class AntigravityItemStore {
     }
 
     private func reportLatestItem(tabID: UUID) {
-        guard tabs[tabID]?.state != nil else { return }
-        let latest = latestItemID(forTab: tabID)
-        if let reported = reportedLatestItems[tabID], reported == latest { return }
-        reportedLatestItems[tabID] = latest
-        onLatestItemChanged?(tabID, latest)
+        guard let state = tabs[tabID]?.state else { return }
+        let lastEntry = state.order.last.flatMap { state.entries[$0] }
+        let entryID = lastEntry?.id
+        if let reported = reportedLatestItems[tabID],
+           let entryID,
+           reported.entryID == entryID,
+           lastEntry?.isLive == true {
+            return
+        }
+        let token = lastEntry?.unreadToken
+        if let reported = reportedLatestItems[tabID], reported.token == token {
+            reportedLatestItems[tabID] = (entryID: entryID, token: token)
+            return
+        }
+        reportedLatestItems[tabID] = (entryID: entryID, token: token)
+        onLatestItemChanged?(tabID, token)
     }
 
     private func bumpContentRevision(forTab tabID: UUID) {
@@ -541,6 +617,11 @@ final class AntigravityItemStore {
 
     func latestItemID(forTab tabID: UUID) -> String? {
         tabs[tabID]?.state?.order.last
+    }
+
+    func latestUnreadToken(forTab tabID: UUID) -> String? {
+        guard let state = tabs[tabID]?.state, let lastID = state.order.last else { return nil }
+        return state.entries[lastID]?.unreadToken
     }
 
     func toolCall(forTab tabID: UUID, id toolCallID: String) -> ToolCallSnapshot? {

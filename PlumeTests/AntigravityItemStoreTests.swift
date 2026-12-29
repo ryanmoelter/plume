@@ -949,7 +949,7 @@ struct AntigravityItemStoreTests {
         #expect(transcript.messages[1].blocks == [.markdown("Cached answer")])
         #expect(transcript.messages.allSatisfy { !$0.isLive })
         #expect(transcript.planFilePath == planPath)
-        #expect(latestEvents == [transcript.messages.last?.id])
+        #expect(latestEvents == [restored.latestUnreadToken(forTab: tabID)])
 
         // Appending a new turn after session/resume must not collide with restored IDs.
         restored.historyHydrated(tabID: tabID)
@@ -1348,5 +1348,65 @@ struct AntigravityItemStoreTests {
         #expect(TaskStore.newChatDeletesHistory(of: tab))
         tab.provider = .claudeCode
         #expect(!TaskStore.newChatDeletesHistory(of: tab))
+    }
+
+    @Test func latestUnreadTokenSurvivesSequenceRenumberingAndChangesOnNewReply() throws {
+        let store = AntigravityItemStore()
+        let tabID = UUID()
+        var latestEvents: [String?] = []
+        store.onLatestItemChanged = { id, token in
+            if id == tabID { latestEvents.append(token) }
+        }
+
+        // Turn 1: user + thought + streamed assistant reply -> assistant-3.
+        store.recordUserMessage(tabID: tabID, blocks: [.text("Hello")])
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("agent_thought_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("Thinking...")])
+        ]))
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("agent_message_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("Final ")])
+        ]))
+        let countAfterFirstChunk = latestEvents.count
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("agent_message_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("answer.")])
+        ]))
+        // Streaming chunks for the same live entry do not re-emit onLatestItemChanged.
+        #expect(latestEvents.count == countAfterFirstChunk)
+
+        store.finishAssistantTurn(tabID: tabID)
+        let settledToken = try #require(store.latestUnreadToken(forTab: tabID))
+        #expect(latestEvents.last == settledToken)
+        #expect(store.latestItemID(forTab: tabID) == "assistant-3")
+
+        // Replay omits the thought so the identical reply renumbers to assistant-2.
+        let countBeforeReplay = latestEvents.count
+        store.beginReplay(tabID: tabID)
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("user_message_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("Hello")])
+        ]))
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("agent_message_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("Final answer.")])
+        ]))
+        store.commitReplay(tabID: tabID)
+        store.finishAssistantTurn(tabID: tabID)
+
+        #expect(store.latestItemID(forTab: tabID) == "assistant-2")
+        #expect(store.latestUnreadToken(forTab: tabID) == settledToken)
+        #expect(latestEvents.count == countBeforeReplay)
+
+        // A genuinely new reply changes the unread token.
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("agent_message_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("Follow-up answer.")])
+        ]))
+        store.finishAssistantTurn(tabID: tabID)
+        let newerToken = try #require(store.latestUnreadToken(forTab: tabID))
+        #expect(newerToken != settledToken)
+        #expect(latestEvents.last == newerToken)
     }
 }

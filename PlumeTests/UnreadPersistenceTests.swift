@@ -230,21 +230,23 @@ struct UnreadPersistenceTests {
         #expect(stale.unreadMessageID == nil)
     }
 
-    @Test func anAntigravityMarkIsConfirmedFromItsCachedHistory() async {
+    @Test(.hangGuard) func anAntigravityMarkIsConfirmedFromItsCachedHistory() async {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let cache = AntigravityHistoryCache(directory: directory)
         let kept = chatTab(provider: .antigravity)
         let stale = chatTab(provider: .antigravity)
+        let userEntry = AntigravityItemStore.Entry(id: "user-1", kind: .user(blocks: [.markdown("Hi")]), isLive: false)
+        let assistantEntry = AntigravityItemStore.Entry(id: "assistant-2", kind: .assistantText(text: "Hello", images: []), isLive: false)
         for tab in [kept, stale] {
             tab.agentSessionID = "sess_1"
             await cache.schedule(tabID: tab.id, snapshot: .init(sessionID: "sess_1", entries: [
-                AntigravityItemStore.Entry(id: "user-1", kind: .user(blocks: [.markdown("Hi")]), isLive: false),
-                AntigravityItemStore.Entry(id: "assistant-2", kind: .assistantText(text: "Hello", images: []), isLive: false),
+                userEntry,
+                assistantEntry,
             ]))
         }
-        kept.unreadMessageID = "assistant-2"
-        stale.unreadMessageID = "user-1"
+        kept.unreadMessageID = assistantEntry.unreadToken
+        stale.unreadMessageID = userEntry.unreadToken
         let tabs = [kept.id: kept, stale.id: stale]
         let store = UnreadStore()
         let persistence = persistence(store, antigravityCache: cache)
@@ -253,19 +255,104 @@ struct UnreadPersistenceTests {
         for read in persistence.restore([kept, stale]) { await read.value }
 
         #expect(store.isUnread(tabID: kept.id))
-        #expect(kept.unreadMessageID == "assistant-2")
+        #expect(kept.unreadMessageID == assistantEntry.unreadToken)
         #expect(!store.isUnread(tabID: stale.id))
         #expect(stale.unreadMessageID == nil)
     }
 
-    @Test func anAntigravityMarkSetBeforeItsChatMountsStoresItsCachedLatestItem() async {
+    @Test(.hangGuard) func anAntigravityMarkSurvivesRelaunchWhenReplayRenumbersTheSameReply() async {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = AntigravityHistoryCache(directory: directory, debounce: .neverInATest)
+
+        // First launch: user + thought + assistant reply (assistant-3), marked unread.
+        let chat = chatTab(provider: .antigravity)
+        chat.agentSessionID = "sess_1"
+        let firstItems = AntigravityItemStore(cache: cache)
+        let firstUnread = UnreadStore()
+        UnreadPersistence(
+            unread: firstUnread,
+            transcripts: TranscriptStore(debounce: .milliseconds(10)),
+            codexItems: CodexItemStore(),
+            antigravityItems: firstItems,
+            codexCache: nil,
+            antigravityCache: cache
+        ).install { $0 == chat.id ? chat : nil }
+
+        firstItems.bind(tabID: chat.id, sessionID: "sess_1")
+        firstItems.recordUserMessage(tabID: chat.id, blocks: [.text("Hi")])
+        firstItems.applySessionUpdate(tabID: chat.id, update: .object([
+            "sessionUpdate": .string("agent_thought_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("Internal thought")])
+        ]))
+        firstItems.applySessionUpdate(tabID: chat.id, update: .object([
+            "sessionUpdate": .string("agent_message_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("Same final reply")])
+        ]))
+        firstItems.finishAssistantTurn(tabID: chat.id)
+        firstUnread.markUnread([chat.id])
+        let storedToken = chat.unreadMessageID
+        #expect(storedToken != nil)
+        await firstItems.flush(tabID: chat.id)
+
+        // Relaunch: cache confirms unread mark, then session/load omits the thought
+        // so the reply is renumbered assistant-3 -> assistant-2.
+        let relaunchedItems = AntigravityItemStore(cache: cache)
+        let relaunchedUnread = UnreadStore()
+        let relaunchedPersistence = UnreadPersistence(
+            unread: relaunchedUnread,
+            transcripts: TranscriptStore(debounce: .milliseconds(10)),
+            codexItems: CodexItemStore(),
+            antigravityItems: relaunchedItems,
+            codexCache: nil,
+            antigravityCache: cache
+        )
+        relaunchedPersistence.install { $0 == chat.id ? chat : nil }
+        for read in relaunchedPersistence.restore([chat]) { await read.value }
+        #expect(relaunchedUnread.isUnread(tabID: chat.id))
+
+        relaunchedItems.beginReplay(tabID: chat.id)
+        relaunchedItems.applySessionUpdate(tabID: chat.id, update: .object([
+            "sessionUpdate": .string("user_message_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("Hi")])
+        ]))
+        relaunchedItems.applySessionUpdate(tabID: chat.id, update: .object([
+            "sessionUpdate": .string("agent_message_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("Same final reply")])
+        ]))
+        relaunchedItems.commitReplay(tabID: chat.id)
+        relaunchedItems.finishAssistantTurn(tabID: chat.id)
+
+        #expect(relaunchedItems.latestItemID(forTab: chat.id) == "assistant-2")
+        #expect(relaunchedUnread.isUnread(tabID: chat.id))
+        #expect(chat.unreadMessageID == storedToken)
+
+        // When a genuinely newer reply arrives later on replay, the restored mark drops.
+        relaunchedItems.beginReplay(tabID: chat.id)
+        relaunchedItems.applySessionUpdate(tabID: chat.id, update: .object([
+            "sessionUpdate": .string("user_message_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("Hi")])
+        ]))
+        relaunchedItems.applySessionUpdate(tabID: chat.id, update: .object([
+            "sessionUpdate": .string("agent_message_chunk"),
+            "content": .object(["type": .string("text"), "text": .string("A brand new reply")])
+        ]))
+        relaunchedItems.commitReplay(tabID: chat.id)
+        relaunchedItems.finishAssistantTurn(tabID: chat.id)
+
+        #expect(!relaunchedUnread.isUnread(tabID: chat.id))
+        #expect(chat.unreadMessageID == nil)
+    }
+
+    @Test(.hangGuard) func anAntigravityMarkSetBeforeItsChatMountsStoresItsCachedLatestItem() async {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let cache = AntigravityHistoryCache(directory: directory)
         let chat = chatTab(provider: .antigravity)
         chat.agentSessionID = "sess_1"
+        let assistantEntry = AntigravityItemStore.Entry(id: "assistant-2", kind: .assistantText(text: "Hello", images: []), isLive: false)
         await cache.schedule(tabID: chat.id, snapshot: .init(sessionID: "sess_1", entries: [
-            AntigravityItemStore.Entry(id: "assistant-2", kind: .assistantText(text: "Hello", images: []), isLive: false),
+            assistantEntry,
         ]))
         let store = UnreadStore()
         persistence(store, antigravityCache: cache).install { $0 == chat.id ? chat : nil }
@@ -281,7 +368,7 @@ struct UnreadPersistenceTests {
             store.markUnread([chat.id])
         }
 
-        #expect(chat.unreadMessageID == "assistant-2")
+        #expect(chat.unreadMessageID == assistantEntry.unreadToken)
     }
 
     @Test func aStoredMarkOnATerminalTabIsDiscarded() {
