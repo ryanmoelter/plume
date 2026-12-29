@@ -14,9 +14,9 @@ struct ChatListInputs: Equatable {
     /// Room the rows leave beside them at the list's trailing edge, for the
     /// pinned info pane. Rows lay out in what is left.
     var sideReserve: CGFloat = 0
-    /// The width changes every frame, as in a live resize.
-    var isSplitOpening = false
     var animate = true
+    /// Insets settle immediately while a pane resize snapshot covers the list.
+    var animateInsets = true
     /// The room the floating composer covers, plus the padding below the
     /// last message.
     var trailingInset: CGFloat = 0
@@ -391,6 +391,7 @@ final class ChatListController: NSObject {
     private static let leadingInsetID = "plume.leading.inset"
     private static let dockID = "plume.trailing.dock"
     private static let insetEaseKey = "plume.trailingInset"
+    private static let columnSlidePrefix = "plume.columnSlide."
     /// Prefixes a row's id to key the ease of the gap above it.
     private static let gapEasePrefix = "plume.gap/"
     private static func gapEaseID(_ key: String) -> String? {
@@ -591,14 +592,21 @@ final class ChatListController: NSObject {
             }
         }
         restorePendingPosition()
-        if new.trailingInset != old.trailingInset {
-            if new.animate, model.viewportHeight > 0, documentView.window != nil {
+        let stopsInsetMotion = old.animateInsets && !new.animateInsets
+        if stopsInsetMotion, let layer = documentView.layer {
+            for key in layer.animationKeys() ?? [] where key.hasPrefix(Self.columnSlidePrefix) {
+                layer.removeAnimation(forKey: key)
+            }
+        }
+        if new.trailingInset != old.trailingInset || stopsInsetMotion {
+            if new.animate, new.animateInsets, model.viewportHeight > 0, documentView.window != nil {
                 animator.ease(Self.insetEaseKey, from: model.trailingInset, to: new.trailingInset, duration: 0.2)
             } else {
+                animator.cancelEase(Self.insetEaseKey)
                 model.trailingInset = new.trailingInset
             }
         }
-        if new.sideReserve != old.sideReserve, new.animate, !new.isSplitOpening, !reducesMotion, documentView.window != nil {
+        if new.sideReserve != old.sideReserve, new.animate, new.animateInsets, !reducesMotion, documentView.window != nil {
             slideFromPreviousColumn(by: (new.sideReserve - old.sideReserve) / 2)
         }
         if new.animate != old.animate {
@@ -1443,7 +1451,7 @@ final class ChatListController: NSObject {
         animation.toValue = 0
         animation.duration = 0.22
         animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        layer.add(animation, forKey: "plume.columnSlide.\(UUID().uuidString)")
+        layer.add(animation, forKey: Self.columnSlidePrefix + UUID().uuidString)
     }
 
     private func tick(at now: TimeInterval) {
@@ -2444,7 +2452,7 @@ final class ChatListController: NSObject {
         return measured
     }
 
-    var isInLiveResize: Bool { liveResizeOverride ?? (documentView.inLiveResize || inputs.isSplitOpening) }
+    var isInLiveResize: Bool { liveResizeOverride ?? documentView.inLiveResize }
     /// Stands in for the window's live resize in a test.
     var liveResizeOverride: Bool?
 

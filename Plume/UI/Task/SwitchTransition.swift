@@ -219,9 +219,9 @@ final class TabEntrance {
         withTransaction(transaction) { offsets[tabID] = offset }
     }
 
-    func settle(_ tabID: UUID, duration: CFTimeInterval) {
+    func settle(_ tabID: UUID, duration: CFTimeInterval, delay: CFTimeInterval = 0) {
         guard offsets[tabID] != nil else { return }
-        withAnimation(SwitchEasing.entry.animation(duration: duration)) { offsets[tabID] = nil }
+        withAnimation(SwitchEasing.entry.animation(duration: duration).delay(delay)) { offsets[tabID] = nil }
     }
 
     func reset() {
@@ -268,11 +268,11 @@ final class SwitchTransitionController {
         return controller
     }
 
-    /// The tabs a switch to `task` reveals: every pane's shown tab.
+    /// Only wait for tabs that will mount their content.
     static func readinessTargets(of task: WorkTask?) -> [ContentReadiness.Target] {
         guard let task else { return [] }
         let panes = task.panes
-        let shown = Set(task.paneTabIDs(in: panes))
+        let shown = Set(TabVisibility.onScreen(task.paneTabIDs(in: panes), maximizedPane: TaskStore.maximizedPane(in: task)))
         return panes.joined().filter { shown.contains($0.id) }.compactMap(ContentReadiness.Target.init)
     }
 
@@ -285,6 +285,7 @@ final class SwitchTransitionController {
     private weak var contentAnchor: NSView?
     private var ledger = SwitchTransitionLedger()
     private var overlay: SwitchOverlayView?
+    private weak var paneResize: PaneResize?
     private var enteringTabIDs: [UUID] = []
     /// Whether the incoming task's content grows in when it is revealed.
     private var entersByScale = false
@@ -315,10 +316,54 @@ final class SwitchTransitionController {
         if contentAnchor === anchor { contentAnchor = nil }
     }
 
+    func coverPanes(for resize: PaneResize, plan: PaneResizePlan) -> SwitchOverlayView? {
+        guard SwitchTransitionStyle.isEnabled, !isTaskSwitchPending, frozen == nil,
+              let contentView = window?.contentView, let stripHost, let contentAnchor,
+              let strip = Self.visibleRect(of: stripHost, in: contentView),
+              let content = Self.visibleRect(of: contentAnchor, in: contentView)
+        else { return nil }
+        let rect = strip.union(content)
+        guard let snapshot = SwitchSnapshot.capture(rect, of: contentView) else { return nil }
+        if overlay != nil { cancel() }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let bands = plan.slices(in: rect.size, stripHeight: strip.height).map { SwitchBand(rect: $0, hasBackdrop: false) }
+        let cover = install(snapshot: snapshot, bands: bands, frame: rect, covering: [rect], in: contentView)
+        cover.layer?.masksToBounds = true
+        if !plan.handsOffTab, plan.hasDepartingPane, let departing = cover.snapshotLayers.dropFirst().first {
+            let backdrop = plan.snapshotOffset != 0 ? cover.layer : departing.superlayer
+            backdrop?.backgroundColor = Self.backdropColor(for: contentView)
+        }
+        CATransaction.commit()
+        CATransaction.flush()
+        paneResize = resize
+        return cover
+    }
+
+    func revealRestoredPane(_ rect: CGRect, under cover: SwitchOverlayView, motion: PaneResizeMotion, grows: Bool) {
+        guard let contentView = window?.contentView else { return }
+        let backdrop = CALayer()
+        backdrop.frame = rect
+        backdrop.backgroundColor = Self.backdropColor(for: contentView)
+        cover.layer?.insertSublayer(backdrop, at: 0)
+        motion.fade(backdrop)
+        // Scaling the whole column would also move the adjacent Review pane.
+        guard grows, let detailAnchor, detailAnchor.bounds.width <= cover.bounds.width + 1 else { return }
+        cover.growCenter = cover.convert(CGPoint(x: rect.midX, y: rect.midY), to: contentView)
+        _ = growDetailColumn(under: cover, from: SwitchTransitionStyle.taskScale, duration: motion.duration)
+    }
+
+    func endPaneResize(_ resize: PaneResize) {
+        guard paneResize === resize else { return }
+        paneResize = nil
+        removeGrow()
+    }
+
     // MARK: Task switch
 
     func beginTaskSwitch(revealing targets: [ContentReadiness.Target]) {
         guard SwitchTransitionStyle.isEnabled else { return }
+        paneResize?.cancel()
         guard let anchor = detailAnchor, let contentView = window?.contentView,
               let rect = Self.visibleRect(of: anchor, in: contentView)
         else { return cancel() }
@@ -491,6 +536,9 @@ final class SwitchTransitionController {
     /// selection is expected to change.
     func freezeTabContent(anchor: NSView, areas: [CGRect]) {
         guard SwitchTransitionStyle.isEnabled, !isTaskSwitchPending else { return }
+        // A split writes the selection after its snapshot is already in place.
+        guard paneResize?.isPreparing != true else { return }
+        paneResize?.cancel()
         #if DEBUG
         SwitchLatencyProbe.mark("frozen")
         #endif
@@ -811,7 +859,7 @@ final class SwitchTransitionController {
         return rect.width >= 1 && rect.height >= 1 ? rect.integral : nil
     }
 
-    private static func backdropColor(for view: NSView) -> CGColor {
+    static func backdropColor(for view: NSView) -> CGColor {
         let scheme: ColorScheme = view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .dark : .light
         if let color = ThemeChrome.background(for: scheme) { return NSColor(color).cgColor }
         var cg = NSColor.windowBackgroundColor.cgColor
@@ -823,7 +871,7 @@ final class SwitchTransitionController {
 
     private static let growKey = "plume.switch.grow"
 
-    fileprivate static func fade(from: Any, to: Any, duration: CFTimeInterval) -> CABasicAnimation {
+    static func fade(from: Any, to: Any, duration: CFTimeInterval) -> CABasicAnimation {
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = from
         fade.toValue = to
@@ -876,7 +924,7 @@ final class SwitchTransitionController {
         return CATransform3DConcat(transform, CATransform3DMakeTranslation(dx, dy, 0))
     }
 
-    private static func transform(from: CATransform3D, to: CATransform3D, duration: CFTimeInterval, curve: SwitchEasing.Curve) -> CABasicAnimation {
+    static func transform(from: CATransform3D, to: CATransform3D, duration: CFTimeInterval, curve: SwitchEasing.Curve) -> CABasicAnimation {
         let move = CABasicAnimation(keyPath: "transform")
         move.fromValue = NSValue(caTransform3D: from)
         move.toValue = NSValue(caTransform3D: to)
@@ -1025,6 +1073,27 @@ final class SwitchOverlayView: NSView {
     }
 
     private var snapshot: CGImage?
+
+    /// The focus bar follows the pane edge independently of the content
+    /// anchor. Cover the captured bar before any slice moves or shrinks.
+    func isolatePanePictures(in root: CALayer, replacingBarAt y: CGFloat?) -> CALayer {
+        let pictures = CALayer()
+        pictures.frame = root.bounds
+        pictures.backgroundColor = root.backgroundColor
+        root.backgroundColor = nil
+        root.addSublayer(pictures)
+        for image in snapshotLayers {
+            guard let clip = image.superlayer else { continue }
+            pictures.addSublayer(clip)
+            if let y, y < clip.frame.maxY, y + PaneFocusBar.height > clip.frame.minY {
+                let patch = CALayer()
+                patch.frame = CGRect(x: 0, y: y - clip.frame.minY, width: image.bounds.width, height: PaneFocusBar.height)
+                patch.backgroundColor = SwitchTransitionController.backdropColor(for: self)
+                image.addSublayer(patch)
+            }
+        }
+        return pictures
+    }
 
     func configure(snapshot: CGImage, bands: [SwitchBand], backdrop: CGColor) {
         guard let root = layer else { return }
@@ -1177,11 +1246,13 @@ struct SwitchStripHost<Content: View>: NSViewRepresentable {
 struct TabSwitchTransitionAnchor: NSViewRepresentable {
     let task: WorkTask
     let layout: SplitLayout
+    let prepareRestore: () -> Void
 
     func makeNSView(context: Context) -> AnchorView { AnchorView() }
 
     func updateNSView(_ nsView: AnchorView, context: Context) {
         nsView.paneXRanges = layout.panes.map { ($0.x, $0.width) }
+        nsView.prepareRestore = layout.maximizedPane == nil ? nil : prepareRestore
         nsView.observe(task)
     }
 
@@ -1191,6 +1262,7 @@ struct TabSwitchTransitionAnchor: NSViewRepresentable {
 
     final class AnchorView: NSView {
         var paneXRanges: [(x: CGFloat, width: CGFloat)] = []
+        var prepareRestore: (() -> Void)?
         private weak var task: WorkTask?
         private var trackingToken = 0
         private var before: [UUID] = []
@@ -1265,7 +1337,10 @@ struct TabSwitchTransitionAnchor: NSViewRepresentable {
                 if let window, let selecting = TaskStore.selectionInProgress, selecting.tabID != task?.selectedTabID {
                     SwitchKeyGuard.forWindow(window).begin(contentArea: self)
                 }
-                if selectionMayChangeShownTabs(), let controller {
+                // Selecting a hidden tab restores the split before changing selection.
+                if let task, let prepareRestore, TaskStore.maximizedPane(in: task) == nil {
+                    prepareRestore()
+                } else if selectionMayChangeShownTabs(), let controller {
                     controller.freezeTabContent(anchor: self, areas: expectedChangedAreas())
                     freezingController = controller
                     beginPredictedSwitch(in: controller)

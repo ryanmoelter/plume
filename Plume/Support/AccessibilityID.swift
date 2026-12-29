@@ -245,6 +245,7 @@ enum AccessibilityID {
 
     /// One per pane, labelled like `newTabButton`.
     static let tabStrip = "tab-strip"
+    static let maximizePaneButton = "maximize-pane-button"
     static let tabChip = "tab-chip"
     static let tabChipClose = "tab-chip-close"
     static let tabChipProviderIcon = "tab-chip-provider-icon"

@@ -39,6 +39,20 @@ struct ComposerHeightTests {
         }
     }
 
+    @Test func theAnimatedFieldExtendsPastBothTextEdges() async throws {
+        let harness = try await Harness("Draft")
+        defer { harness.close() }
+        let overlay = try #require(ViewFinder.first(ComposerFieldEdgeView.self, in: harness.content))
+        let clipFrame = harness.content.convert(harness.clip.bounds, from: harness.clip)
+        let overlayFrame = harness.content.convert(overlay.bounds, from: overlay)
+        let padding = try #require(harness.view.textContainer?.lineFragmentPadding)
+
+        #expect(abs(clipFrame.minX - overlayFrame.minX) < 0.5)
+        #expect(abs(clipFrame.maxX - overlayFrame.maxX) < 0.5)
+        #expect(abs(clipFrame.minX + padding) < 0.5)
+        #expect(abs(clipFrame.maxX - padding - harness.content.bounds.width) < 0.5)
+    }
+
     // MARK: - One line to two
 
     @Test func typingOntoASecondLineKeepsTheFirstLineInPlace() async throws {

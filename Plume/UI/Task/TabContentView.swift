@@ -18,7 +18,8 @@ struct TabContentView: View {
     let layout: SplitLayout
     let committedLayout: SplitLayout
     let dividerDrag: SplitDividerDrag?
-    var opening: SplitOpening.Frame?
+    var showsFocusBar = true
+    var isResizing = false
     var onDividerDragBegan: () -> Void = {}
     @Environment(\.colorScheme) private var colorScheme
 
@@ -83,10 +84,15 @@ struct TabContentView: View {
         return task.tabs.first { $0.id == id }
     }
 
+    /// The live divider can be hidden or still moving into place.
+    func dropSide(at x: CGFloat) -> TaskStore.SplitSide {
+        committedLayout.side(forX: x)
+    }
+
     /// Previews where the tab would show: a new pane beside this one, or the
     /// end of the strip of the pane under it.
     private func previewSplit(_ item: SidebarDragItem, at location: CGPoint) -> Bool {
-        let side = layout.side(forX: location.x)
+        let side = dropSide(at: location.x)
         guard let draggedTab, TaskStore.canOpenInSplit(draggedTab, side: side, in: task) else {
             clearSplitPreview()
             return false
@@ -118,7 +124,7 @@ struct TabContentView: View {
     }
 
     private func dropInSplit(_ item: SidebarDragItem, at location: CGPoint, imageCenter: CGPoint?) -> Bool {
-        let side = layout.side(forX: location.x)
+        let side = dropSide(at: location.x)
         guard case .tab(let id) = item, let tab = task.tabs.first(where: { $0.id == id }),
               TaskStore.canOpenInSplit(tab, side: side, in: task)
         else { return false }
@@ -137,20 +143,17 @@ struct TabContentView: View {
         let placement = (isVisible ? layout : committedLayout).pane(tab.paneIndex)
         let isFocused = isVisible && TabVisibility.isFocused(tabID: tab.id, selectedTabID: task.selectedTabID)
         let isUnfocusedPane = layout.isSplit && isVisible && !isFocused
-        let step = isVisible ? openingStep(forPane: tab.paneIndex) : nil
-        let takesFinalWidth = SplitOpening.takesFinalWidthAtOnce(kind: tab.kind, transport: tab.transport)
-        let width = step != nil && takesFinalWidth ? step?.finalWidth : placement?.width
         return tabContent(for: tab, isVisible: isVisible, isFocused: isFocused)
-            .environment(\.splitOpeningStep, step)
+            .environment(\.paneResizeWidth, isVisible && isResizing ? placement?.width : nil)
             .modifier(TabEntranceOffset(tabID: tab.id))
-            .frame(width: width ?? size.width, height: size.height)
+            .frame(width: placement?.width ?? size.width, height: size.height)
             .clipped()
             .paneAnchored()
             .overlay(alignment: .top) {
-                if layout.isSplit, isFocused {
+                if layout.isSplit, isFocused, showsFocusBar {
                     Rectangle()
-                        .fill(.tint.opacity(0.7))
-                        .frame(height: 2)
+                        .fill(.tint.opacity(PaneFocusBar.opacity))
+                        .frame(height: PaneFocusBar.height)
                         .allowsHitTesting(false)
                 }
             }
@@ -174,13 +177,6 @@ struct TabContentView: View {
             .plumeControlsHidden(!isVisible)
     }
 
-    private func openingStep(forPane pane: Int) -> SplitOpeningStep? {
-        guard let opening, opening.narrowingPane == pane,
-              let final = committedLayout.pane(pane)?.width
-        else { return nil }
-        return SplitOpeningStep(startWidth: committedLayout.width, finalWidth: final, progress: opening.progress)
-    }
-
     private func gripXRange(for placement: SplitLayout.Pane?) -> ClosedRange<CGFloat>? {
         guard let placement, let dividerX = layout.dividerX else { return nil }
         let center = dividerX - placement.x
@@ -188,8 +184,7 @@ struct TabContentView: View {
     }
 
     private func dropHighlight(side: TaskStore.SplitSide, size: CGSize) -> some View {
-        // Where the divider settles: an opening's starts at the pane's edge.
-        let split = committedLayout.dividerX ?? (size.width / 2).rounded()
+        let split = committedLayout.dropBoundary
         let x = side == .left ? 0 : split
         let width = side == .left ? split : size.width - split
         return RoundedRectangle(cornerRadius: CornerRadius.medium)

@@ -14,6 +14,7 @@ struct TabStripView: View {
     /// The tab each pane shows.
     let shown: Set<UUID>
     let showsAgentProviders: Bool
+    let toggleMaximize: () -> Void
 
     @Query(sort: \WorkTask.orderIndex) private var allTasks: [WorkTask]
 
@@ -126,7 +127,22 @@ struct TabStripView: View {
                 newTabMenu(paneLabel: paneLabel)
             }
 
-            Spacer()
+            Spacer(minLength: 0)
+
+            if let paneLabel {
+                let maximized = TaskStore.maximizedPane(in: task) == pane
+                let title = maximized ? "Restore Split" : "Maximize Pane"
+                Button(action: toggleMaximize) {
+                    Image(systemName: maximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help(title)
+                .accessibilityLabel(title)
+                .plumeID(AccessibilityID.maximizePaneButton, label: paneLabel, value: title, invoke: toggleMaximize)
+            }
         }
         .padding(.horizontal, Spacing.xs)
         .padding(.vertical, Spacing.xs)

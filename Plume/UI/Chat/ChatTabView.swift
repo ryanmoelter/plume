@@ -14,7 +14,7 @@ struct ChatTabView: View, ThemedView {
     @Environment(\.theme) var theme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.splitOpeningStep) private var splitOpeningStep
+    @Environment(\.paneResizeWidth) private var paneResizeWidth
     @Environment(\.modelContext) private var modelContext
     @Environment(\.contentReadinessOwner) private var readinessOwner
     @State private var settings = AppSettings.shared
@@ -1140,6 +1140,7 @@ struct ChatTabView: View, ThemedView {
     private func composerPanel(transcript: Transcript) -> some View {
         let isDocked = planPresentation.hiddenForm == .dockBar
         let progress = composerProgress(paneShowsSteps: infoPaneShowsProgressSteps)
+        let animatesProgress = paneResizeWidth == nil && !reduceMotion
         return VStack(spacing: 0) {
             if hasPlan, isDocked {
                 planDockBar(path: planFilePath)
@@ -1165,7 +1166,7 @@ struct ChatTabView: View, ThemedView {
             Divider()
             statuslineFooter(transcript: transcript)
         }
-        .animation(reduceMotion ? nil : InfoPaneLayout.sectionAnimation, value: progress != nil)
+        .animation(animatesProgress ? InfoPaneLayout.sectionAnimation : nil, value: progress != nil)
         .glassEffect(planGlass, in: .rect(cornerRadius: dimensions.panelCornerRadius))
         .composerPanelColumn()
         .padding(.bottom, dimensions.panelInset)
@@ -1581,8 +1582,8 @@ struct ChatTabView: View, ThemedView {
     /// is nothing on disk to read them from yet.
     private func conversationView(messages: [ChatMessage], linearLinks: [LinkedLinearIssue]) -> some View {
         let transcript = transcript ?? Transcript()
-        let geometry = splitOpeningStep.map(sideInfoPaneGeometry(during:)) ?? sideInfoPaneGeometry
-        let isSplitOpening = splitOpeningStep != nil
+        let geometry = sideInfoPaneGeometry(width: paneResizeWidth ?? conversationWidth.observed)
+        let animatesReserve = paneResizeWidth == nil && !reduceMotion
         return ChatMessageList(
             messages: messages,
             status: status,
@@ -1593,7 +1594,6 @@ struct ChatTabView: View, ThemedView {
             onOpenPlan: hasPlan ? { openPlan() } : nil,
             topInset: geometry.chatTopInset,
             trailingReserve: geometry.chatTrailingReserve,
-            isSplitOpening: isSplitOpening,
             topTrailingReserve: geometry.isPinned ? 0 : collapsedInfoPaneSize.width + geometry.trailingInset,
             sidePane: sideInfoPane(geometry: geometry, linearLinks: linearLinks),
             stage: surfaceStage,
@@ -1615,19 +1615,17 @@ struct ChatTabView: View, ThemedView {
             if surfaceStage.mountsComposer {
                 bottomChrome(transcript: transcript)
                     .padding(.trailing, reserve)
-                    .animation(isSplitOpening || reduceMotion ? nil : .easeOut(duration: 0.22), value: reserve)
+                    .animation(animatesReserve ? .easeOut(duration: 0.22) : nil, value: reserve)
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-            let redraws = !sideInfoPaneGeometry(width: width)
+            let redraws = paneResizeWidth == nil && !sideInfoPaneGeometry(width: width)
                 .drawsSame(as: sideInfoPaneGeometry(width: conversationWidth.value))
             conversationWidth.update(width, redraws: redraws)
             Self.lastConversationWidth = width
         }
-        // Held while a split opens, so both ends of the reserve are decided
-        // from the form the pane had before it.
-        .onChange(of: isSplitOpening ? nil : geometry.isPinned) { _, isPinned in
-            guard let isPinned, conversationWidth.value > 0, settings.infoPaneState == .expanded else { return }
+        .onChange(of: geometry.isPinned) { _, isPinned in
+            guard (paneResizeWidth ?? conversationWidth.value) > 0, settings.infoPaneState == .expanded else { return }
             setShowsInfoPaneBeside(isPinned)
         }
     }
@@ -1642,24 +1640,6 @@ struct ChatTabView: View, ThemedView {
     private func pinInfoPane() {
         setShowsInfoPaneBeside(true)
         settings.infoPaneState = .expanded
-    }
-
-    private var sideInfoPaneGeometry: InfoPaneLayout.SideGeometry {
-        sideInfoPaneGeometry(width: conversationWidth.observed)
-    }
-
-    /// Decided for the width the pane settles at, so the info pane changes
-    /// form once. A pane that closes does so along with the split.
-    private func sideInfoPaneGeometry(during step: SplitOpeningStep) -> InfoPaneLayout.SideGeometry {
-        var geometry = sideInfoPaneGeometry(width: step.finalWidth)
-        let start = sideInfoPaneGeometry(width: step.startWidth)
-        geometry.chatTrailingReserve = start.chatTrailingReserve
-            + (geometry.chatTrailingReserve - start.chatTrailingReserve) * step.progress
-        if start.isPinned, !geometry.isPinned {
-            geometry.paneWidth = start.paneWidth
-            geometry.openness = 1 - step.progress
-        }
-        return geometry
     }
 
     private func sideInfoPaneGeometry(width: CGFloat) -> InfoPaneLayout.SideGeometry {
@@ -1689,7 +1669,7 @@ struct ChatTabView: View, ThemedView {
             facts: infoPaneFacts(linearLinks: linearLinks),
             glass: planGlass,
             geometry: geometry,
-            maxPaneWidth: { sideInfoPaneGeometry(width: conversationWidth.value).maxPaneWidth },
+            maxPaneWidth: { sideInfoPaneGeometry(width: paneResizeWidth ?? conversationWidth.value).maxPaneWidth },
             bottomInset: floatingPanelHeight,
             onCollapsedSize: { size in
                 collapsedInfoPaneSize = size

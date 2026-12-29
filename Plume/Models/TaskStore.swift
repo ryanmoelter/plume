@@ -1,4 +1,6 @@
+import Combine
 import Foundation
+import Observation
 import SwiftData
 import SwiftUI // Array.move(fromOffsets:toOffset:)
 
@@ -432,6 +434,9 @@ enum TaskStore {
     /// pane's selected tab cannot drift out of step with it. Selecting a tab
     /// focuses its pane.
     static func selectTab(_ tab: TaskTab, in task: WorkTask) {
+        if let pane = maximizedPane(in: task), pane != tab.paneIndex {
+            maximizedPanes.byTask[task.id] = nil
+        }
         let outer = selectionInProgress
         selectionInProgress = (ObjectIdentifier(task), tab.id)
         defer { selectionInProgress = outer }
@@ -504,9 +509,41 @@ enum TaskStore {
 
     // MARK: - Split
 
+    struct PaneSelection: Equatable {
+        let taskID: UUID
+        var shown: [UUID]
+    }
+
+    struct SplitChange {
+        let selection: PaneSelection
+        let retainedPane: Int?
+    }
+
+    static let splitWillChange = PassthroughSubject<SplitChange, Never>()
+
     enum SplitSide: Equatable {
         case left
         case right
+    }
+
+    @Observable fileprivate final class MaximizedPanes {
+        var byTask: [UUID: Int] = [:]
+    }
+
+    private static let maximizedPanes = MaximizedPanes()
+
+    static func maximizedPane(in task: WorkTask) -> Int? {
+        maximizedPanes.byTask[task.id]
+    }
+
+    static func toggleMaximizePane(_ pane: Int, in task: WorkTask) {
+        guard task.isSplit, let tab = shownTab(inPane: pane, of: task), tab.paneIndex == pane else { return }
+        if maximizedPane(in: task) == pane {
+            maximizedPanes.byTask[task.id] = nil
+        } else {
+            selectTab(tab, in: task)
+            maximizedPanes.byTask[task.id] = pane
+        }
     }
 
     /// Whether `tab` can move out into a new pane: only while unsplit, and
@@ -548,7 +585,7 @@ enum TaskStore {
         let moved = take(subtree(of: tab, in: panes[source].tabs).map(\.id), from: &panes[source])
         let pane = PaneState(tabs: moved, shown: tab.id)
         if side == .left { panes.insert(pane, at: 0) } else { panes.append(pane) }
-        commit(panes, to: task, focusing: tab.id)
+        commit(panes, to: task, focusing: tab.id, retaining: side == .right ? 0 : 1)
         selectTab(tab, in: task)
     }
 
@@ -783,7 +820,7 @@ enum TaskStore {
     /// leaves focus alone.
     static func moveTab(_ tab: TaskTab, toPane pane: Int, at position: Int? = nil, in task: WorkTask) {
         guard let (panes, isReorder) = rearranged(task, moving: tab, toPane: pane, at: position) else { return }
-        commit(panes, to: task, focusing: isReorder ? task.selectedTabID : tab.id)
+        commit(panes, to: task, focusing: isReorder ? task.selectedTabID : tab.id, retaining: pane)
         if !isReorder { selectTab(tab, in: task) }
     }
 
@@ -898,10 +935,18 @@ enum TaskStore {
     }
 
     /// Writes `panes` back: drops empty ones, numbers the rest densely, and
-    /// sets `focus` as the selected tab. Reads nothing from `task.tabs`, so a
-    /// tab on its way out can still be listed there.
-    private static func commit(_ panes: [PaneState], to task: WorkTask, focusing focus: UUID?) {
+    /// sets `focus` as the selected tab. A tab on its way out can still be
+    /// listed in `task.tabs` until the caller finishes detaching it.
+    private static func commit(_ panes: [PaneState], to task: WorkTask, focusing focus: UUID?, retaining pane: Int? = nil) {
         let kept = panes.filter { !$0.tabs.isEmpty }
+        if kept.count != task.paneCount, !kept.isEmpty {
+            let selection = PaneSelection(taskID: task.id, shown: kept.compactMap(\.shown))
+            splitWillChange.send(SplitChange(selection: selection, retainedPane: pane))
+        }
+        if let pane = maximizedPane(in: task),
+           kept.count < 2 || !kept.indices.contains(pane) || !kept[pane].tabs.contains(where: { $0.id == focus }) {
+            maximizedPanes.byTask[task.id] = nil
+        }
         for (paneIndex, pane) in kept.enumerated() {
             for (orderIndex, tab) in pane.tabs.enumerated() {
                 if tab.paneIndex != paneIndex { tab.paneIndex = paneIndex }
@@ -1199,6 +1244,7 @@ enum TaskStore {
     /// parent is in another task closes as `closeTab` closes it; a parent
     /// closing with it drops its notes anyway.
     private static func forgetTabs(of task: WorkTask, capturingHistory: Bool = true) {
+        maximizedPanes.byTask[task.id] = nil
         for tab in task.tabs {
             if let parent = openParent(of: tab), parent.task?.id != task.id {
                 ChildSessionCoordinator.shared.childClosing(tab)
@@ -1285,6 +1331,8 @@ enum TaskStore {
             }
             group.tasks = []
             reindex(ungrouped.sorted { $0.orderIndex < $1.orderIndex } + moving)
+        } else {
+            for task in group.tasks { maximizedPanes.byTask[task.id] = nil }
         }
         context.delete(group)
     }
@@ -1293,6 +1341,9 @@ enum TaskStore {
     static func closeTab(_ tab: TaskTab, in context: ModelContext) {
         guard !tab.isPinned else { return }
         ChildSessionCoordinator.shared.childClosing(tab)
+        // Let the window capture a closing pane before its surface goes away.
+        let wasFocused = tab.task?.selectedTabID == tab.id
+        let focus = tab.task.flatMap { detach([tab], from: $0) }
         forgetTab(tab, capturingHistory: false)
         terminalHistory.deleteHistory(tabID: tab.id)
         ChildSessionIndex.shared.forget(tab)
@@ -1304,8 +1355,6 @@ enum TaskStore {
         if task.lastFocusedAgentTabID == tab.id {
             task.lastFocusedAgentTabID = remaining.first { $0.kind == .agent }?.id
         }
-        let wasFocused = task.selectedTabID == tab.id
-        let focus = detach([tab], from: task)
         if wasFocused, let next = remaining.first(where: { $0.id == focus }), next.kind == .agent {
             task.lastFocusedAgentTabID = next.id
         }

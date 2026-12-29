@@ -5,11 +5,15 @@ import Foundation
 /// Every tab of the selected task stays mounted so its terminal keeps
 /// running, so "mounted" says nothing about visibility and each tab has to be
 /// told. On screen and focused differ only while the task is split: both
-/// panes render, but only the focused one takes first responder. Only the
-/// tab clause appears here: a task that isn't selected is unmounted entirely,
+/// panes render unless one is maximized. Only the focused pane takes first
+/// responder. A task that isn't selected is unmounted entirely,
 /// and an unmounted view has no window, which already stops it rendering.
-/// Mounting several tasks at once would need that second clause added.
 enum TabVisibility {
+    static func onScreen(_ shown: [UUID], maximizedPane: Int?) -> [UUID] {
+        guard let pane = maximizedPane, shown.indices.contains(pane) else { return shown }
+        return [shown[pane]]
+    }
+
     static func isOnScreen(tabID: UUID, paneTabIDs: [UUID]) -> Bool {
         paneTabIDs.contains(tabID)
     }
