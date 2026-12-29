@@ -10,6 +10,9 @@ struct TaskDetailView: View {
     /// Held here so the strips follow the drag along with the content.
     @State private var dividerDrag = SplitDividerDrag()
     @State private var splitOpening = SplitOpening()
+    @State private var paneResize = PaneResize()
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appearsActive) private var appearsActive
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var openingOwner = UUID()
     /// The task whose tab content is mounted. A switch changes the strip
@@ -30,6 +33,7 @@ struct TaskDetailView: View {
             }
         }
         .background(WindowProbe { window in
+            paneResize.controller = SwitchTransitionController.controller(for: window)
             PullRequestOpening.shared.setWindow(window, for: openingOwner)
             IssueTabOpening.shared.setWindow(window, for: openingOwner)
             FileTabOpening.shared.setWindow(window, for: openingOwner)
@@ -47,6 +51,7 @@ struct TaskDetailView: View {
         }
         .onAppear { if contentTask == nil { mountContent(of: task) } }
         .onDisappear {
+            paneResize.cancel()
             ContentReadiness.shared.setContent(nil, mountedBy: readinessOwner)
             ContentReadiness.shared.setWindow(nil, for: readinessOwner)
             contentRequest.taskID = nil
@@ -121,15 +126,17 @@ struct TaskDetailView: View {
             let maximized = TaskStore.maximizedPane(in: task)
             let committed = layout(panes: panes.count, fraction: task.splitFraction, width: proxy.size.width)
             let drag = dividerDrag.taskID == task.id ? dividerDrag : nil
-            let shownByPane = SplitOpening.Panes(
-                taskID: task.id,
-                shown: panes.compactMap { pane in pane.first { shown.contains($0.id) }?.id }
-            )
+            let shownTabs = panes.compactMap { pane in pane.first { shown.contains($0.id) } }
+            let shownByPane = SplitOpening.Panes(taskID: task.id, shown: shownTabs.map(\.id))
             let opening = maximized == nil ? splitOpening.frame(for: shownByPane, reduceMotion: reduceMotion) : nil
             let dragged = (drag?.rawFraction.map { layout(panes: panes.count, fraction: $0, width: proxy.size.width) } ?? committed)
                 .movingDivider(by: drag?.offset ?? 0)
             let live = opening.map { dragged.opening(narrowingPane: $0.narrowingPane, progress: $0.progress) }
                 ?? dragged.maximizing(maximized)
+            let current = PaneResizePlan.State(
+                panes: shownByPane, layout: committed.maximizing(maximized), height: proxy.size.height,
+                chatTabIDs: shownTabs.filter { ContentReadiness.Target.kind(of: $0) == .chat }.map(\.id)
+            )
             VStack(spacing: 0) {
                 SwitchStripHost {
                     VStack(spacing: 0) {
@@ -147,7 +154,11 @@ struct TaskDetailView: View {
                                     tabs: panes.indices.contains(pane) ? panes[pane] : [],
                                     shown: Set(shown),
                                     showsAgentProviders: showsAgentProviders
-                                )
+                                ) {
+                                    let target = committed.maximizing(maximized == pane ? nil : pane)
+                                    paneResize.prepare(from: current, to: target, reduceMotion: reduceMotion)
+                                    TaskStore.toggleMaximizePane(pane, in: task)
+                                }
                                 .frame(width: live.panes[pane].width)
                             }
                         }
@@ -175,7 +186,11 @@ struct TaskDetailView: View {
                             committedLayout: outgoing?.layout ?? committed,
                             dividerDrag: isOutgoing ? nil : dividerDrag,
                             opening: isOutgoing ? nil : opening,
-                            onDividerDragBegan: splitOpening.stop
+                            showsFocusBar: !paneResize.isRestoringFocusBar,
+                            onDividerDragBegan: {
+                                splitOpening.stop()
+                                paneResize.cancel()
+                            }
                         )
                         .clipShape(Rectangle().inset(by: opening == nil ? -proxy.size.width : 0))
                         .environment(\.contentReadinessOwner, readinessOwner)
@@ -183,11 +198,20 @@ struct TaskDetailView: View {
                         Color.clear
                     }
                 }
-                .background { TabSwitchTransitionAnchor(task: task, layout: live) }
+                .background {
+                    TabSwitchTransitionAnchor(task: task, layout: live) {
+                        paneResize.prepare(from: current, to: committed, reduceMotion: reduceMotion)
+                    }
+                }
                 .overlay { MarkdownOpenPaletteHost(task: task) }
             }
             .onChange(of: shownByPane, initial: true) { _, panes in
                 splitOpening.update(panes, reduceMotion: reduceMotion)
+            }
+            .onChange(of: current) { old, new in
+                if old.layout.isSplit && maximized != nil { splitOpening.stop() }
+                paneResize.update(from: old, to: new, task: task, reduceMotion: reduceMotion,
+                                  tint: ThemeChrome.accent(for: colorScheme, isActive: appearsActive))
             }
         }
     }

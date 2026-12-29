@@ -19,6 +19,7 @@ struct TabContentView: View {
     let committedLayout: SplitLayout
     let dividerDrag: SplitDividerDrag?
     var opening: SplitOpening.Frame?
+    var showsFocusBar = true
     var onDividerDragBegan: () -> Void = {}
     @Environment(\.colorScheme) private var colorScheme
 
@@ -152,10 +153,10 @@ struct TabContentView: View {
             .clipped()
             .paneAnchored()
             .overlay(alignment: .top) {
-                if layout.isSplit, isFocused {
+                if layout.isSplit, isFocused, showsFocusBar {
                     Rectangle()
-                        .fill(.tint.opacity(0.7))
-                        .frame(height: 2)
+                        .fill(.tint.opacity(PaneFocusBar.opacity))
+                        .frame(height: PaneFocusBar.height)
                         .allowsHitTesting(false)
                 }
             }
