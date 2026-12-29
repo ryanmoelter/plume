@@ -202,6 +202,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = C6A1E5FB30464813003EAFC1 /* Build configuration list for PBXNativeTarget "Plume" */;
 			buildPhases = (
+				PL0000000000000000783 /* Name Debug Build */,
 				C6A1E5D430464812003EAFC1 /* Sources */,
 				C6A1E5D530464812003EAFC1 /* Frameworks */,
 				C6A1E5D630464812003EAFC1 /* Resources */,
@@ -401,6 +402,33 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		PL0000000000000000783 /* Name Debug Build */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/scripts/name-debug-build.sh",
+				"$(SRCROOT)/Configuration/Info.plist",
+				"$(SRCROOT)/.git",
+				"$(SRCROOT)/.git/HEAD",
+			);
+			name = "Name Debug Build";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/Info-Debug.plist",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"$SRCROOT/scripts/name-debug-build.sh\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		C6A1E5D430464812003EAFC1 /* Sources */ = {
@@ -603,7 +631,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = Configuration/Info.plist;
+				INFOPLIST_FILE = "$(DERIVED_FILE_DIR)/Info-Debug.plist";
 				PLUME_BUILD_SOURCE_ROOT = "$(SRCROOT)";
 				PLUME_DISPLAY_NAME = "Plume α";
 				LD_RUNPATH_SEARCH_PATHS = (
