@@ -173,13 +173,16 @@ struct PullRequestChip: View {
     /// its glyphs without a transition.
     var changeKey: AnyHashable? = nil
 
+    @Environment(\.raisesSidebarText) private var isRaised
+
     var body: some View {
+        let textStyle = emphasis.raised(isRaised).textHierarchy
         let glyphs = PullRequestChipContent.glyphs(for: state, forge: forge, checkRollup: checkRollup)
             .filter { showsNumber || $0.text == nil }
         HStack(spacing: Spacing.xxs) {
             if let forge, forge.markImageName != nil, !glyphs.isEmpty {
                 ForgeMarkCell(forge: forge)
-                    .foregroundStyle(emphasis.textHierarchy)
+                    .foregroundStyle(textStyle)
                     // The mark's weight hangs below its centre, so centred on
                     // the number's cap height it still reads low.
                     .offset(y: -fontSize / 20)
@@ -194,7 +197,7 @@ struct PullRequestChip: View {
                             .alignmentGuide(VerticalAlignment.center) { [capHeight] in
                                 $0[.firstTextBaseline] - capHeight / 2
                             }
-                            .foregroundStyle(emphasis.textHierarchy)
+                            .foregroundStyle(textStyle)
                     } else {
                         PullRequestGlyphImage(glyph: glyph, emphasis: emphasis, changeKey: changeKey)
                             .fontWeight(symbolWeight)
@@ -222,6 +225,7 @@ struct PullRequestGlyphImage: View {
     var changeKey: AnyHashable? = nil
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.raisesSidebarText) private var isRaised
 
     var body: some View {
         IconTransition(glyph, key: changeKey, isSymbol: { $0.symbol != nil }) { glyph in
@@ -240,7 +244,7 @@ struct PullRequestGlyphImage: View {
         case .attention: AnyShapeStyle(ChatRole.warning(for: colorScheme))
         case .conflict: AnyShapeStyle(ChatRole.conflict(for: colorScheme))
         case .merged: AnyShapeStyle(ChatRole.merged(for: colorScheme))
-        case .neutral: AnyShapeStyle((glyph.isDim ? Emphasis.subtle : emphasis).textHierarchy)
+        case .neutral: AnyShapeStyle((glyph.isDim ? .subtle : emphasis.raised(isRaised)).textHierarchy)
         }
     }
 }

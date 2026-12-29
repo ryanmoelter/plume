@@ -64,7 +64,7 @@ struct RequestChipContent: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .fontWeight(model.isCurrent && boldsCurrent ? .semibold : nil)
-                .emphasis(model.isCurrent ? .primary : .secondary)
+                .sidebarEmphasis(model.isCurrent ? .primary : .secondary)
             if let summary = model.summary {
                 ForEach(PullRequestRowContent.trailing(summary), id: \.role) { PullRequestGlyphImage(glyph: $0, emphasis: glyphEmphasis) }
             }
@@ -271,7 +271,7 @@ struct IssueChipContent: View {
             glyph
             Text(verbatim: issue.identifier)
                 .lineLimit(1)
-                .emphasis(.secondary)
+                .sidebarEmphasis(.secondary)
         }
     }
 

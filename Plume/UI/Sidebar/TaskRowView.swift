@@ -609,7 +609,7 @@ struct TaskRowView: View {
     private func detachedChildMarker(label: String) -> some View {
         Image(systemName: "arrow.turn.down.right")
             .imageScale(.small)
-            .emphasis(.secondary)
+            .sidebarEmphasis(.secondary)
             .help("Started by a session that is elsewhere")
             .plumeID(AccessibilityID.taskAgentChildMarker, label: label, value: "detached")
     }
@@ -621,7 +621,7 @@ struct TaskRowView: View {
         FadeWipeText(starter.text, key: key) {
             Text($0)
                 .font(.caption)
-                .emphasis(.secondary)
+                .sidebarEmphasis(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
@@ -633,7 +633,7 @@ struct TaskRowView: View {
         Image(systemName: "iphone")
             .font(font)
             .imageScale(.small)
-            .emphasis(.secondary)
+            .sidebarEmphasis(.secondary)
             .help("Holds \(summary)")
             .plumeID(AccessibilityID.taskDeviceLeaseBadge, label: label, value: summary)
     }
@@ -761,6 +761,7 @@ struct TaskRowView: View {
             .sidebarStackMember(look.stack, hasChipRow: line.hasChipRow, spacing: Self.lineSpacing) { offset in
                 lineIDs.indices.contains(index + offset) ? lineIDs[index + offset] : ""
             }
+            .environment(\.raisesSidebarText, groups.isEmphasized(index))
             .animation(AgentGroupBar.fade, value: groups.isEmphasized(index))
             .agentGroupMember(groups.nesting[index])
             .sidebarSelectionWashMember(groups.isWashed(index), group: groups.washed)
@@ -923,13 +924,12 @@ struct TaskRowView: View {
         icons: ProjectLineIcons?,
         groups: AgentGroupState
     ) -> some View {
-        let emphasis: Emphasis = groups.isEmphasized(index) ? .primary : .secondary
         switch line {
         case .text(let text):
             FadeWipeText(text, key: wipeKey) {
                 Text($0)
                     .font(.caption)
-                    .emphasis(.secondary)
+                    .sidebarEmphasis(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -947,7 +947,7 @@ struct TaskRowView: View {
                 FadeWipeText(name, key: wipeKey) {
                     Text($0)
                         .font(.caption)
-                        .emphasis(emphasis)
+                        .sidebarEmphasis(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -974,17 +974,17 @@ struct TaskRowView: View {
                     Image(systemName: "tree")
                         .font(.caption)
                         .imageScale(.small)
-                        .emphasis(emphasis)
+                        .sidebarEmphasis(.secondary)
                 }
                 FadeWipeText(branch, key: wipeKey) {
                     Text($0)
                         .font(.caption)
-                        .emphasis(emphasis)
+                        .sidebarEmphasis(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
                 if let companion {
-                    PullRequestChip(state: companion, emphasis: emphasis, forge: ForgeKind.none, symbolWeight: .bold, changeKey: wipeKey)
+                    PullRequestChip(state: companion, emphasis: .secondary, forge: ForgeKind.none, symbolWeight: .bold, changeKey: wipeKey)
                 }
             }
             .plumeID(

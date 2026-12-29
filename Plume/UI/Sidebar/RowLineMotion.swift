@@ -140,8 +140,8 @@ extension View {
     }
 
     /// Eases a text's emphasis alone. Its place follows whatever moves it.
-    func emphasis(_ emphasis: Emphasis, animation: Animation) -> some View {
-        self.emphasis(emphasis)
+    func sidebarEmphasis(_ emphasis: Emphasis, animation: Animation) -> some View {
+        sidebarEmphasis(emphasis)
             .animation(animation, value: emphasis)
             .geometryGroup()
     }

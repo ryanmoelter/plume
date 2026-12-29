@@ -811,6 +811,17 @@ struct TaskRowAgentLinesTests {
         #expect(TaskRowView.agentTitleEmphasis(status: .notStarted, isEmphasized: true) == .primary)
     }
 
+    @Test func hoverRaisesOnlyDimmedText() {
+        for level in Emphasis.allCases {
+            #expect(level.raised(false) == level)
+        }
+        #expect(Emphasis.secondary.raised(true) == .primary)
+        #expect(Emphasis.subtle.raised(true) == .primary)
+        for level in [Emphasis.primary, .disabled, .divider, .backgroundTint] {
+            #expect(level.raised(true) == level)
+        }
+    }
+
     @Test func aOneAgentRowHasNoGroups() {
         let lines: [TaskRowDetails.Line] = [.project("Plume"), .branch("main"), .linkOverflow(1)]
         #expect(TaskRowDetails.agentGroupNesting(lines) == [[], [], []])

@@ -38,7 +38,7 @@ private struct FoldingChips<Item: Identifiable, Chip: View>: View {
             }
             ForEach(Array(items.indices), id: \.self) { index in
                 Text(verbatim: "+\(index + 1)")
-                    .emphasis(.subtle)
+                    .sidebarEmphasis(.subtle)
                     .chipRowPart(.overflow(index + 1))
             }
         }
@@ -225,7 +225,7 @@ struct LinkedLineTitle: View {
     var body: some View {
         FadeWipeText(title, key: key) {
             Text($0)
-                .emphasis(isCurrent ? .primary : .secondary, animation: RowLineMotion.highlight(isCurrent: isCurrent, change: change))
+                .sidebarEmphasis(isCurrent ? .primary : .secondary, animation: RowLineMotion.highlight(isCurrent: isCurrent, change: change))
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
@@ -270,7 +270,7 @@ struct LinkOverflowLine: View {
             EmptyView()
         } content: {
             Text("+\(count) more")
-                .emphasis(.secondary)
+                .sidebarEmphasis(.secondary)
                 .fixedSize()
         }
         .plumeID(AccessibilityID.taskLinkOverflowLine, value: "\(count)")

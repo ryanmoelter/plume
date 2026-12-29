@@ -64,7 +64,7 @@ struct TaskActivityRow: View, ThemedView {
                         // neighbours.
                         Image(systemName: StatusSymbol.subagents.filled)
                             .imageScale(.small)
-                            .emphasis(.secondary)
+                            .sidebarEmphasis(.secondary)
                         ForEach(rows) { row in
                             StatusBadge(status: row.status)
                                 .imageScale(.small)
@@ -76,7 +76,7 @@ struct TaskActivityRow: View, ThemedView {
                 if !background.isEmpty {
                     BackgroundWorkCountGlyphs(count: background, symbol: \.filled, spacing: Spacing.xs)
                         .imageScale(.small)
-                        .emphasis(.secondary)
+                        .sidebarEmphasis(.secondary)
                 }
             }
             // These symbols carry little ink at this size — the working
