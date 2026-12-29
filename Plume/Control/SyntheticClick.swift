@@ -89,10 +89,10 @@ enum SyntheticClick {
     private static func deliver(
         _ down: NSEvent, at point: NSPoint, in window: NSWindow, mouseUp: Int, then followUps: [FollowUp]
     ) async -> Bool {
+        installWindowHook()
         let watch = MouseUpWatch(eventNumber: mouseUp)
         defer { watch.stop() }
         if let view = viewRefusingFirstMouse(at: point, in: window, for: down) {
-            installWindowHook()
             directDeliveries[down.eventNumber] = DirectDelivery(view: view)
         }
         let runner = FollowUpRunner(followUps)
@@ -174,28 +174,63 @@ enum SyntheticClick {
         }
     }
 
+    /// The event numbers posted and not handled yet.
+    private static var postedNumbers: Set<Int> = []
+
+    /// The modifiers of the posted event a window is handling.
+    private static var handledModifiers: NSEvent.ModifierFlags?
+
+    /// `NSTextView` reads the keyboard's modifiers instead of the event's, so
+    /// a Shift the user holds while typing elsewhere would extend a posted
+    /// click's selection, and the click's own Shift would do nothing.
+    private static func installModifiersHook() {
+        guard let method = class_getClassMethod(NSEvent.self, #selector(getter: NSEvent.modifierFlags)) else { return }
+        typealias ModifierFlags = @convention(c) (AnyObject, Selector) -> UInt
+        let original = unsafeBitCast(method_getImplementation(method), to: ModifierFlags.self)
+        let replacement: @convention(block) (AnyObject) -> UInt = { target in
+            let handled = Thread.isMainThread ? MainActor.assumeIsolated { handledModifiers } : nil
+            return handled?.rawValue ?? original(target, #selector(getter: NSEvent.modifierFlags))
+        }
+        method_setImplementation(method, imp_implementationWithBlock(replacement))
+    }
+
     /// Routes `NSWindow.sendEvent(_:)` through `beginDelivery` first. A
     /// window spends a mouse-down on a view that refuses first mouse making
     /// itself key, which a never-active instance's window never becomes.
     static func installWindowHook() {
         guard !isHookInstalled else { return }
         isHookInstalled = true
+        installModifiersHook()
         let selector = #selector(NSWindow.sendEvent(_:))
         guard let method = class_getInstanceMethod(NSWindow.self, selector) else { return }
         typealias SendEvent = @convention(c) (NSWindow, Selector, NSEvent) -> Void
         let original = unsafeBitCast(method_getImplementation(method), to: SendEvent.self)
         let replacement: @convention(block) (NSWindow, NSEvent) -> Void = { window, event in
-            let delivering = MainActor.assumeIsolated { beginDelivery(event, in: window) }
-            original(window, selector, event)
-            if delivering { MainActor.assumeIsolated { finishDelivery() } }
+            MainActor.assumeIsolated {
+                let outerModifiers = handledModifiers
+                handledModifiers = takePosted(event) ? event.modifierFlags : nil
+                defer { handledModifiers = outerModifiers }
+                let delivering = beginDelivery(event, in: window)
+                original(window, selector, event)
+                if delivering { finishDelivery() }
+            }
         }
         method_setImplementation(method, imp_implementationWithBlock(replacement))
     }
 
     private static var isHookInstalled = false
 
+    /// Whether this type posted `event`, true only the first time.
+    private static func takePosted(_ event: NSEvent) -> Bool {
+        switch event.type {
+        case .leftMouseDown, .leftMouseDragged, .leftMouseUp: postedNumbers.remove(event.eventNumber) != nil
+        default: false
+        }
+    }
+
     private static func takeEventNumber() -> Int {
         nextEventNumber += 1
+        postedNumbers.insert(nextEventNumber)
         return nextEventNumber
     }
 

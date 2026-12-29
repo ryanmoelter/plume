@@ -151,6 +151,25 @@ struct ControlInputTests {
         }
     }
 
+    /// A text view reads the keyboard's modifiers, not the event's, so a click
+    /// has to supply its own or it picks up whatever the user is holding down.
+    @Test func aTextViewSeesTheClicksOwnModifiers() async throws {
+        let (window, textView) = makeScrolledTextView()
+        defer { window.close() }
+        try await Task.sleep(for: .milliseconds(100))
+        textView.setSelectedRange(NSRange(location: 0, length: 0))
+        let hit = try #require(TextSpanLocator.locate("needle 3", occurrence: 0, in: [textView]))
+        let mouseUps = MouseUpCounter(window: window)
+        defer { mouseUps.stop() }
+
+        await SyntheticClick.perform(at: CGPoint(x: hit.rectInWindow.midX, y: hit.rectInWindow.midY), in: window, modifiers: .shift)
+        await eventually { mouseUps.count == 1 }
+
+        let needle = (textView.string as NSString).range(of: "needle 3")
+        #expect(textView.selectedRange().location == 0)
+        #expect(NSLocationInRange(textView.selectedRange().length, needle))
+    }
+
     @Test func spansScrolledOutOfViewReportNotVisibleWithoutRevealing() async throws {
         let (window, textView) = makeScrolledTextView()
         defer { window.close() }
