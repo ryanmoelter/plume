@@ -4,6 +4,7 @@ import Testing
 @testable import Plume
 
 @MainActor
+@Suite(.hangGuard)
 struct PlumeMCPHTTPBridgeTests {
     private final class RecordedCalls {
         var calls: [PlumeMCPServer.ToolCall] = []
@@ -374,15 +375,13 @@ struct PlumeMCPHTTPBridgeTests {
     /// and a retry would add a second one.
     @Test func aClientThatDisconnectsCancelsItsCall() async throws {
         let started = AsyncStream<Void>.makeStream()
-        let ended = AsyncStream<Bool>.makeStream()
-        let giveUp = Task { try await Task.sleep(for: .seconds(20)); ended.continuation.yield(false) }
-        defer { giveUp.cancel() }
+        let cancelled = AsyncStream<Void>.makeStream()
         let (bridge, port, authorization) = try await limitedBridge(
             readDeadline: Self.never,
             callTool: { _ in
                 started.continuation.yield()
                 try? await Self.never()
-                ended.continuation.yield(true)
+                cancelled.continuation.yield()
                 return .success("too late")
             }
         )
@@ -393,9 +392,6 @@ struct PlumeMCPHTTPBridgeTests {
 
         client = nil
 
-        for await wasCancelled in ended.stream {
-            #expect(wasCancelled)
-            break
-        }
+        for await _ in cancelled.stream { break }
     }
 }
