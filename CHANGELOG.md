@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.23.0-beta.4 (58)
+
+- Maximize a split pane
+- Smooth out transitions when opening/closing split panes and dragging tabs between panes
+- Show buttons to answer Codex's async questions
+- Suggest a provider to use with `plume quota`, based on usage and time until reset
+- Ask before agents reach past their own permissions
+  - Ask you before an agent starts a child session with more permissions than it
+  - Hold messages to an agent that can act without asking until you next send one to it
+- Better Antigravity support (beta)
+  - Remote Control: connect to Antigravity on your Mac from another device
+  - Start new chats in Auto mode, in Settings > Agents
+  - Keep unread marks across restarts
+  - Keep queued messages paused after you press Stop (Codex too)
+- Make keeping your Mac awake with the lid closed more reliable
+  - Fix it sometimes showing as unavailable while it was working
+  - Fix uninstalling the sleep helper sometimes leaving your Mac unable to sleep
+- Polish the sidebar and spacing across the app
+  - Even out spacing and rounded corners
+  - Show the provider beside each subagent's model in the info pane and chat
+  - Highlight all of an agent's details on hover in the sidebar
+  - Mark your normal limit on Claude's quota bars during usage promotions
+- Terminal Claude tabs start in the tab's mode, model and effort
+  - Keep a mode you change in the terminal
+- Indent a new list item when the one above has items under it
+- Misc fixes
+  - Fix the sidebar flashing when you select a different agent within a task
+  - Fix the text cursor being cut off at the composer's edges
+  - Fix Codex chats stuck on "Waiting on subagents"
+  - Fix unsent review comments being lost when a chat relaunches
+  - Fix git status staying out of date after quick changes
+  - Respect Manual as your Claude Code default mode
+  - Wait until a remote device's reservation has really ended, and let you retry if it hasn't
+  - Refuse to import a cmux workspace whose conversation is gone
+  - Fix search needing a relaunch to recover from a damaged index
+
 ## 0.23.0-beta.3 (57)
 
 - Improve drag and drop experience
