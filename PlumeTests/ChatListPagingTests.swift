@@ -54,6 +54,17 @@ struct ChatListPagingTests {
         #expect(offset(of: controller) == 0)
     }
 
+    /// Up to 40 points short of the bottom still counts as there.
+    @Test(arguments: [(39, true), (41, false)] as [(CGFloat, Bool)])
+    func scrollingShortOfTheBottomFollowsOnlyWithinTheTolerance(distance: CGFloat, follows: Bool) {
+        let (controller, window) = makeList()
+        defer { close(controller, window) }
+        controller.scrollView.contentView.scroll(to: NSPoint(x: 0, y: bottom(of: controller) - distance))
+        layOut(controller)
+
+        #expect((controller.readingPosition == .bottom) == follows, "\(controller.readingPosition)")
+    }
+
     private func makeList() -> (ChatListController, NSWindow) {
         let controller = ChatListController()
         controller.readingPositions = ChatReadingPositions()

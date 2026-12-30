@@ -1,13 +1,55 @@
 import Foundation
 
-/// What `plume quota` prints: the app's last reading of the account's Claude
-/// quota. Nothing here is fetched for the request, so `heardAt` says how old
-/// the reading is.
 nonisolated struct QuotaReport: Codable, Equatable, Sendable {
     struct Window: Codable, Equatable, Sendable {
-        /// 0–100.
+        var label: String?
         var percentUsed: Int
         var resetsAt: Date?
+        var percentElapsed: Int?
+        var heardAt: Date?
+        var isStale: Bool?
+        var windowLength: TimeInterval?
+        var nearlyFull: Bool?
+        var resetsSoon: Bool?
+
+        var isNearlyFull: Bool { (95..<100).contains(percentUsed) }
+
+        func resetFractionRemaining(now: Date) -> Double? {
+            guard let resetsAt, resetsAt > now, let percentElapsed, (90...100).contains(percentElapsed) else { return nil }
+            let remaining = resetsAt.timeIntervalSince(now)
+            guard remaining <= 3600 else { return nil }
+            if let windowLength, windowLength > 0 {
+                let interval = min(windowLength / 10, 3600)
+                return remaining <= interval ? remaining / interval : nil
+            }
+            // Older apps send only a rounded percentage and a reset date.
+            return max(Double(100 - percentElapsed) / 10, remaining / 3600)
+        }
+
+        func isFresh(date: Date?, stale: Bool?, now: Date) -> Bool {
+            guard isStale != true, heardAt != nil || stale != true, let heard = heardAt ?? date else { return false }
+            return (0...1800).contains(now.timeIntervalSince(heard))
+        }
+
+        func annotated(date: Date?, stale: Bool?, now: Date) -> Self {
+            var copy = self
+            let current = isFresh(date: date, stale: stale, now: now) && (resetsAt.map { $0 > now } ?? false)
+            copy.nearlyFull = current && isNearlyFull
+            copy.resetsSoon = current && resetFractionRemaining(now: now) != nil
+            return copy
+        }
+    }
+
+    struct Provider: Codable, Equatable, Sendable {
+        var available: Bool
+        var heardAt: Date?
+        var isStale: Bool?
+        var windows: [Window]
+        var remainingCredits: Int64?
+
+        mutating func annotate(now: Date) {
+            windows = windows.map { $0.annotated(date: heardAt, stale: isStale, now: now) }
+        }
     }
 
     struct Credit: Codable, Equatable, Sendable {
@@ -17,10 +59,10 @@ nonisolated struct QuotaReport: Codable, Equatable, Sendable {
         var currency: String?
         var resetsAt: Date?
         var heardAt: Date?
+        var isStale: Bool?
     }
 
-    /// False when the app has heard nothing yet, in which case every other
-    /// value is empty.
+    // Older tools decode Claude directly from the top level.
     var available: Bool
     /// When the newest reading arrived.
     var heardAt: Date?
@@ -31,31 +73,86 @@ nonisolated struct QuotaReport: Codable, Equatable, Sendable {
     var fable: Window?
     var isUsingOverage: Bool
     var credit: Credit?
+    var claudeInstalled: Bool?
+    var claudeLimitHit: Bool?
+    var claudeWindowMissing: Bool?
+    var isStale: Bool?
+    var codex: Provider?
+    var antigravity: Provider?
+    var suggestion: QuotaSuggestion?
 
     static let empty = QuotaReport(available: false, isUsingOverage: false)
 
-    func jsonData() throws -> Data {
+    func jsonData(now: Date = Date()) throws -> Data {
+        var report = annotated(now: now)
+        report.suggestion = QuotaSuggestion.evaluate(self, now: now)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes]
         encoder.dateEncodingStrategy = .iso8601
-        return try encoder.encode(self)
+        return try encoder.encode(report)
+    }
+
+    private func annotated(now: Date) -> Self {
+        var report = self
+        let date = windowsHeardAt ?? heardAt
+        report.fiveHour = fiveHour?.annotated(date: date, stale: isStale, now: now)
+        report.sevenDay = sevenDay?.annotated(date: date, stale: isStale, now: now)
+        report.fable = fable?.annotated(date: date, stale: isStale, now: now)
+        report.codex?.annotate(now: now)
+        report.antigravity?.annotate(now: now)
+        return report
     }
 
     func text(now: Date = Date(), timeZone: TimeZone = .current) -> String {
-        guard available, let heardAt else {
-            return "No Claude quota reading yet: Plume has not heard from Claude since it launched."
+        let report = annotated(now: now)
+        var sections: [String] = []
+        if claudeInstalled != false {
+            var lines = ["Claude:"]
+            if !available { lines.append("Quota unknown (no reading).") }
+            for (label, window) in [("5h", report.fiveHour), ("7d", report.sevenDay), ("Fable 7d", report.fable)] {
+                guard let window else { continue }
+                lines.append(Self.windowLine(window, label: label, date: windowsHeardAt ?? heardAt,
+                                             stale: isStale, now: now, timeZone: timeZone))
+            }
+            if isUsingOverage { lines.append("Using overage: yes") }
+            if let credit, credit.usedCents != nil || credit.limitCents != nil {
+                lines.append(Self.creditLine(credit, now: now, timeZone: timeZone))
+            }
+            sections.append(lines.joined(separator: "\n"))
         }
-        let windowsHeardAt = windowsHeardAt ?? heardAt
-        var lines = ["Claude quota, windows last heard \(Self.duration(now.timeIntervalSince(windowsHeardAt))) ago"]
-        for (label, window) in [("5h", fiveHour), ("7d", sevenDay), ("Fable 7d", fable)] {
-            guard let window else { continue }
-            lines.append("\(label): \(window.percentUsed)% used\(Self.resetSuffix(window.resetsAt, now: now, timeZone: timeZone))")
+        for (name, provider) in [("Codex", report.codex), ("Antigravity", report.antigravity)] {
+            guard let provider else { continue }
+            var lines = [name == "Antigravity" ? "Antigravity (beta, not recommended yet):" : "Codex:"]
+            if !provider.available { lines.append("Quota unknown (no reading).") }
+            for window in provider.windows {
+                lines.append(Self.windowLine(window, label: window.label ?? name, date: provider.heardAt,
+                                             stale: provider.isStale, now: now, timeZone: timeZone))
+            }
+            if let credits = provider.remainingCredits { lines.append("Credits remaining: \(credits)") }
+            sections.append(lines.joined(separator: "\n"))
         }
-        if isUsingOverage { lines.append("Using overage: yes") }
-        if let credit, credit.usedCents != nil || credit.limitCents != nil {
-            lines.append(Self.creditLine(credit, now: now, timeZone: timeZone))
+        if sections.isEmpty { sections.append("No provider CLIs installed.") }
+        sections.append(QuotaSuggestion.evaluate(self, now: now).line)
+        return sections.joined(separator: "\n\n")
+    }
+
+    private static func windowLine(_ window: Window, label: String, date: Date?, stale: Bool?,
+                                   now: Date, timeZone: TimeZone) -> String {
+        let name = label.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        var line = "\(name): \(window.percentUsed)% used"
+        if window.nearlyFull == true { line += " (nearly full)" }
+        if window.percentUsed == 100 { line += " (full)" }
+        if let elapsed = window.percentElapsed { line += ", \(elapsed)% elapsed" }
+        if window.resetsSoon == true { line += " (resets soon)" }
+        line += resetSuffix(window.resetsAt, now: now, timeZone: timeZone, relative: false)
+        if !window.isFresh(date: date, stale: stale, now: now) {
+            if let heard = window.heardAt ?? date, heard <= now {
+                line += ", heard \(duration(now.timeIntervalSince(heard))) ago (stale)"
+            } else {
+                line += " (unknown)"
+            }
         }
-        return lines.joined(separator: "\n")
+        return line
     }
 
     private static func creditLine(_ credit: Credit, now: Date, timeZone: TimeZone) -> String {
@@ -73,8 +170,13 @@ nonisolated struct QuotaReport: Codable, Equatable, Sendable {
         case (nil, nil): break
         }
         if let remaining = credit.remainingCents { line += ", \(money(remaining)) left" }
-        line += resetSuffix(credit.resetsAt, now: now, timeZone: timeZone)
-        if let heardAt = credit.heardAt { line += " (heard \(duration(now.timeIntervalSince(heardAt))) ago)" }
+        line += resetSuffix(credit.resetsAt, now: now, timeZone: timeZone, relative: false)
+        if let heardAt = credit.heardAt {
+            let stale = credit.isStale == true ? ", stale" : ""
+            line += " (heard \(duration(now.timeIntervalSince(heardAt))) ago\(stale))"
+        } else if credit.isStale == true {
+            line += " (stale)"
+        }
         return line
     }
 
@@ -87,14 +189,18 @@ nonisolated struct QuotaReport: Codable, Equatable, Sendable {
         return probe.maximumFractionDigits
     }
 
-    static func resetSuffix(_ resetsAt: Date?, now: Date, timeZone: TimeZone) -> String {
+    static func resetSuffix(_ resetsAt: Date?, now: Date, timeZone: TimeZone, relative: Bool = true) -> String {
         guard let resetsAt else { return "" }
         guard resetsAt > now else { return ", reset time has passed" }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = timeZone
-        formatter.dateFormat = "EEE h:mm a"
-        return ", resets in \(duration(resetsAt.timeIntervalSince(now))) (\(formatter.string(from: resetsAt)))"
+        if relative {
+            formatter.dateFormat = "EEE h:mm a"
+            return ", resets in \(duration(resetsAt.timeIntervalSince(now))) (\(formatter.string(from: resetsAt)))"
+        }
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return ", resets \(formatter.string(from: resetsAt))"
     }
 
     /// The two largest whole units: `2h 15m`, `3d 4h`, `5m`.

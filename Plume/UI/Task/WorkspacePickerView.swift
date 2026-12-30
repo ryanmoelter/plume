@@ -134,7 +134,7 @@ struct WorkspacePickerView: View, ThemedView {
     /// that gives way when the row runs out of room, since it's the only
     /// thing here with room to lose without going illegible.
     private var chipRow: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Spacing.xs) {
             folderChip
                 .fixedSize()
             if tab.repoPath != nil {
@@ -170,10 +170,10 @@ struct WorkspacePickerView: View, ThemedView {
     /// and its dropdowns take it — the path, the branch and the resume line are
     /// metadata about the choice rather than part of the sentence.
     private var inlineSentence: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Spacing.xxxs) {
             Text("Start a conversation in")
                 .emphasis(.secondary)
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
                 inlineFolderMenu
                 if hasRepository {
                     inlineSubfolderMenu
@@ -199,7 +199,7 @@ struct WorkspacePickerView: View, ThemedView {
                 inlineWorktreeMenu
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, dimensions.inlineGlyphLeading)
-                HStack(spacing: 4) {
+                HStack(spacing: Spacing.xxs) {
                     Text("on")
                     // Distinct from the worktree's tree: this names the branch
                     // that worktree has out, not the worktree itself.
@@ -325,7 +325,7 @@ struct WorkspacePickerView: View, ThemedView {
     /// The label carries the sentence's full weight while the words around it
     /// step back: what you can change is what the eye should land on.
     private func inlineLabel(_ title: String, glyph: MenuLabelGlyph, isControl: Bool = true) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Spacing.xxs) {
             glyph.view
                 .imageScale(.medium)
                 .layoutPriority(1)
@@ -440,7 +440,7 @@ struct WorkspacePickerView: View, ThemedView {
     /// Truncation comes from `chip`'s own `lineLimit(1)`.
     @ViewBuilder
     private var branchGroup: some View {
-        let group = HStack(spacing: 4) {
+        let group = HStack(spacing: Spacing.xxs) {
             worktreeChip
             branchMarkers
             Spacer(minLength: 0)

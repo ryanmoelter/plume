@@ -57,6 +57,98 @@ struct CLIServerTests {
         return fd
     }
 
+    private struct ToolRun {
+        var connected = false
+        var line: Data?
+        var exitStatus: Int32 = 0
+        var standardError = ""
+    }
+
+    /// Runs `process` and takes the line it sends to `listener`, then closes the
+    /// connection without a reply, which ends the tool.
+    nonisolated private static func run(_ process: Process, listeningOn listener: Int32) throws -> ToolRun {
+        let standardError = Pipe()
+        process.standardError = standardError
+        try process.run()
+
+        var run = ToolRun()
+        var hasExited = false
+        while !run.connected, !hasExited {
+            // Read before polling, so a connection made just before the exit still counts.
+            hasExited = !process.isRunning
+            var ready = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
+            guard poll(&ready, 1, 50) > 0 else { continue }
+            let connection = accept(listener, nil, nil)
+            guard connection >= 0 else { continue }
+            defer { close(connection) }
+            run.connected = true
+            run.line = try CLISocket.readLine(from: connection)
+        }
+
+        run.standardError = String(decoding: standardError.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        run.exitStatus = process.terminationStatus
+        return run
+    }
+
+    /// Runs the tool the app embeds, as an agent's shell does. The tool gives up
+    /// on a reply after 30 seconds, and `CLIServer` can wait longer than that for
+    /// the main queue, so a listener on its own queue takes the request.
+    @Test func theToolSendsItsTabsSecret() async throws {
+        let tool = try #require(CommandLineHelper.bundledURL)
+        let path = temporarySocketPath()
+        try FileManager.default.createDirectory(
+            atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true
+        )
+        defer { removeDirectory(of: path) }
+        let listener = try bindWithoutListening(at: path)
+        defer { close(listener) }
+        try #require(listen(listener, 1) == 0)
+
+        let tabID = UUID()
+        let run = try await withCheckedThrowingContinuation { (done: CheckedContinuation<ToolRun, Error>) in
+            DispatchQueue(label: "CLIServerTests.tool").async {
+                let process = Process()
+                process.executableURL = tool
+                process.arguments = ["agent", "message", "Ben", "Hi"]
+                process.environment = [
+                    CLISocket.pathEnvironmentKey: path, CLISocket.tabIDEnvironmentKey: tabID.uuidString,
+                    CLISocket.tabSecretEnvironmentKey: "the secret"
+                ]
+                done.resume(with: Result { try Self.run(process, listeningOn: listener) })
+            }
+        }
+
+        let line = try #require(
+            run.line,
+            "The tool \(run.connected ? "connected but sent no request" : "never connected"). It exited with status \(run.exitStatus) and printed: \(run.standardError)"
+        )
+        let request = try CLILineCodec.decode(CLIRequest.self, from: line)
+        #expect(request == .messageAgent(.init(tabID: tabID, to: "Ben", text: "Hi", quiet: false, secret: "the secret")))
+    }
+
+    /// JSON has no NaN, so a response holding one can't be encoded.
+    @Test func aResponseThatCannotBeEncodedStillAnswers() async throws {
+        let server = CLIServer(handler: { _ in
+            var quota = QuotaReport(available: true, isUsingOverage: false)
+            quota.heardAt = Date(timeIntervalSinceReferenceDate: .nan)
+            var response = CLIResponse.success
+            response.quota = quota
+            return response
+        })
+        let path = temporarySocketPath()
+        try server.start(path: path)
+        defer {
+            server.stop()
+            removeDirectory(of: path)
+        }
+
+        let response = try await send(.quota, to: path)
+
+        #expect(!response.ok)
+        #expect(response.error != nil)
+    }
+
     @Test func dispatchesARequestToTheHandler() async throws {
         var received: [CLIRequest] = []
         let tabID = UUID()

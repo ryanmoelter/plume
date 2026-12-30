@@ -8,10 +8,15 @@ import Testing
         let tab = TaskTab(kind: .agent, orderIndex: 0)
         let state = ComposerSettings(session: nil, tab: tab,
             defaults: .init(permissionMode: .auto, effort: .medium, model: .opus))
+        let suite = "ModelMenuTests.\(UUID().uuidString)"
+        let settings = AppSettings(defaults: try #require(ScratchDefaults.make(suiteName: suite)))
+        defer { ScratchDefaults.remove(suite) }
+        for provider in installed { settings.dismissMissingProvider(provider) }
         var opened: [URL] = []
-        let menu = ModelMenu.make(state: state, installed: installed, openURL: { opened.append($0) }) { _ in
+        let menu = ModelMenu.make(state: state, installed: installed, settings: settings, openURL: { opened.append($0) }) { _ in
             Issue.record("Missing CLI must not offer a custom model")
         }
+        #expect(settings.dismissedMissingProviders.isEmpty)
         for (provider, model, download) in [
             (AgentProviderKind.claudeCode, "Opus", "Download Claude Code…"),
             (.codex, "Astra", "Download Codex…"),
@@ -34,7 +39,12 @@ import Testing
         let tab = TaskTab(kind: .agent, orderIndex: 0)
         let state = ComposerSettings(session: nil, tab: tab,
             defaults: .init(permissionMode: .auto, effort: .medium, model: .opus))
-        let menu = ModelMenu.make(state: state, installed: Set(AgentProviderKind.allCases)) { _ in }
+        let suite = "ModelMenuTests.\(UUID().uuidString)"
+        let settings = AppSettings(defaults: try #require(ScratchDefaults.make(suiteName: suite)))
+        defer { ScratchDefaults.remove(suite) }
+        settings.dismissMissingProvider(.codex)
+        let menu = ModelMenu.make(state: state, installed: Set(AgentProviderKind.allCases), settings: settings) { _ in }
+        #expect(settings.dismissedMissingProviders.isEmpty)
         let headers = menu.items.filter(\.isSectionHeader)
         #expect(headers.map(\.title) == ["Claude", "Codex (Beta)", "Antigravity (Beta)"])
         for header in headers {

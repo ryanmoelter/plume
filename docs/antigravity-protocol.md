@@ -85,7 +85,7 @@ When a tool requires approval, the server sends a `session/request_permission` r
 - Antigravity `/plan` also writes plan markdown artifacts directly via `write_file` / `edit_file` (or `kind: "edit"`) into `<appDataDir>/brain/<conversation-id>/<plan_name>.md` (typically `~/.gemini/antigravity-cli/brain/<sessionID>/*.md`). `AntigravityItemStore` detects these tool calls and records `Transcript.planFilePath` (and `AntigravitySession` mirrors it to `latestPlanFilePath`) when the path is a `.md` file directly under `.../brain/<conversation-id>/` (excluding `scratch/`, `.system_generated/`, hidden files, and `walkthrough.md`) and either `ArtifactMetadata` has `RequestFeedback == true` or `UserFacing == true`, or (when metadata is absent, as on `edit_file` or stripped updates) the filename contains `plan` (case-insensitive) or matches the already-tracked `planFilePath`.
 - When `AntigravitySession` opens or resumes a session and no `planFilePath` has been detected from tool calls, it runs an off-main-actor fallback scan of `<brainBaseDirectory>/<sessionID>/` (defaulting to `~/.gemini/antigravity-cli/brain`), ignoring directories, hidden files, non-`.md` files, and `walkthrough.md`, preferring filenames containing `plan` (case-insensitive) and breaking ties by most recent modification date, and publishes the result into `AntigravityItemStore` and `latestPlanFilePath` without overwriting any tool-detected path.
 - `AntigravitySession` records `latestPlanMarkdown` and `latestPlanFilePath`, sets `supportsPlanApproval = true`, and `ChatTabView` displays the plan in the info pane, plan dock bar, and `PlanDocumentView` (even without a file on disk for inline proposals).
-- `approvePlan(_:)` resolves with the first allowing option and transitions out of `plan` mode to the previous non-plan mode (defaulting to the first available non-plan mode). `approvePlan(_:feedback:)` also submits trimmed feedback as a follow-up user turn.
+- `approvePlan(_:)` resolves with the first allowing option and transitions out of `plan` mode to the previous non-plan mode (defaulting to the first available non-plan mode). A mode the launch or the user asked for while connecting is the previous one, if the server advertises it. `approvePlan(_:feedback:)` also submits trimmed feedback as a follow-up user turn.
 - Denying a plan resolves with the first rejecting option; if a non-empty rejection reason is supplied via `PlanResolution.denialMessage(reason:)`, the feedback is queued as a follow-up user turn (`"Revise the proposed plan with this feedback:\n\n<reason>"`).
 
 ### Interactive Questions (`elicitation/create`)
@@ -105,7 +105,7 @@ Model (`category: "model"`), mode (`category: "mode"`), and thought level (`cate
 - Static fallback lineup (`AgentModel.antigravitySelectable` / `AgentProviderKind.antigravity.efforts`):
   - Models: `gemini-4-neon` ("Gemini Neon"), `gemini-4-carbon` ("Gemini Carbon"), `gemini-helium` ("Gemini Helium"), `gemini-4-hydrogen` ("Gemini Hydrogen")
   - Thought levels: `low`, `medium`, `high`, `xhigh`
-  - Modes: `default` ("Default"), `accept-edits` ("Accept Edits"), `plan` ("Plan")
+  - Modes, in the order `agy acp` 1.6.4 advertises them: `default` ("Default"), `accept-edits` ("Accept Edits"), `auto` ("Auto"), `plan` ("Plan"). A launch in a mode the server doesn't advertise keeps the server's current mode.
 - Pre-launch discovery (`AntigravityCatalogStore`):
   - Before a tab launches a session, `ComposerSettings.refreshModels(installed:)` runs `AntigravityCatalogStore.shared.refresh(in:)` in parallel with Claude and Codex discovery.
   - `AntigravityCatalogStore` deduplicates concurrent probes per working directory (`pending[directory]`), spawns an ephemeral probe client (`ACPClient.makeProbeClient()`) with a 3-second timeout, runs `initialize` + `session/new` (`{cwd, mcpServers: []}`), parses `AntigravityCatalog(configuration:)`, and caches the result per directory while preserving any prior valid catalog on transient failures.
@@ -155,7 +155,8 @@ Work that outlives an Antigravity turn is tracked per tab by `AntigravityBackgro
 Antigravity supports full Claude ↔ Codex ↔ Antigravity child sessions (`AgentProviderKind.antigravity.supportsChildSessions == true`, `supportsFork == false`).
 
 - **HTTP bridge (`Plume/Agent/Antigravity/PlumeMCPHTTPBridge.swift`)**: because `agy acp` advertises `mcpCapabilities.http: true`, each real Antigravity launch with an attached `PlumeMCPServer` starts a loopback-only (`127.0.0.1`, ephemeral port `0`) Streamable HTTP/1.1 MCP server exposing `/mcp`.
-  - Every instance generates a 256-bit random `Bearer` token (`SecRandomCopyBytes`, hex-encoded), checked with constant-time comparison (`401 Unauthorized` on missing/wrong header or scheme).
+  - Every instance generates a 256-bit random `Bearer` token (`SecRandomCopyBytes`, hex-encoded), checked with constant-time comparison (`401 Unauthorized` on missing/wrong header or scheme). The check runs once the headers arrive, before the body is read.
+  - Any local process can connect, so a connection has 10 seconds to send its request and at most 64 that sent the token may be open (`PlumeMCPHTTPBridge.Limits`); past either limit the bridge closes it without an answer. Connections that haven't sent the token count apart: a new one past 16 closes the oldest, so idle connections can't lock out the agent's calls. Once a request has arrived nothing times it out, because an offer or an approval waits on the user. If the client closes its side of the connection first, even only its sending half, the bridge cancels the call, which takes the approval down.
   - Handles `POST /mcp` (`200 OK` JSON-RPC reply or `202 Accepted` for notifications; `400` on invalid JSON; `413` above 4 MB body limit for `Content-Length` or `Transfer-Encoding: chunked`), `DELETE /mcp` (`200 OK`), and `GET /mcp` (`405 Method Not Allowed` with `Allow: POST, DELETE`). Other paths return `404 Not Found`.
   - `acpServerConfig()` emits `{type: "http", name: "plume", url: "http://127.0.0.1:<port>/mcp", headers: [{name: "Authorization", value: "Bearer <token>"}]}`.
 - **Eager loading**: `ACPRPC.sessionNewParams`, `sessionLoadParams`, and `sessionResumeParams` accept `eagerMcpServers: [String]`, setting `_meta.antigravity.eagerMcpServers` (while preserving `_meta.antigravity.systemPrompt.append` on `session/new`). When `PlumeMCPServer` is created with `eagerForAntigravity: true`, every tool returned by `tools/list` includes `_meta["antigravity/alwaysLoad"] = true`. `tools/call` takes its tool use id from `_meta` (`claudecode/toolUseId` or `toolCallId`) and never invents one: an `offer` with no id is refused, since no transcript row could draw its card.
@@ -177,6 +178,52 @@ Antigravity account quota is polled out-of-band via `agy usage --json` in `Antig
   - Optional `credits` carries `remaining_credits`, optional `plan_name`, and optional `upgrade_uri`.
 - **Persistence & refill**: persisted as `AntigravityQuotaSnapshot` under `UserDefaults` key `antigravityQuotaSnapshot`. On launch restore, windows whose reset time (or elapsed window length) has passed zero out (`usedPercent: 0, resetsAt: nil`) via `QuotaFreshness.hasRefilled`.
 - **UI**: `AntigravityQuotaStrip` renders active windows (`usedPercent > 0`) in the sidebar footer (`SidebarAntigravityQuotaRow`) and in Antigravity chat tabs' statusline strip (wide + stacked layouts and `StatuslineUsagePopover`, including credits/plan summary). With no window in use but credits reported (`showsCreditsOnly`), the sidebar row and the wide statusline show a dash that opens the credits, plan and upgrade link (`AntigravityCreditsDash`).
+
+## Remote Control (`agy remote-control`)
+
+`agy acp` has no per-session remote control flag; Antigravity Remote Control is host-wide and controlled out-of-band via `agy remote-control` in `AntigravityRemoteControl` (`Plume/Agent/Antigravity/AntigravityRemoteControl.swift`).
+
+- **Lifecycle (`--session`)**: `agy remote-control start --session [--name <name>]` registers and starts a login-scoped daemon on this Mac. It stays running until explicitly stopped (`agy remote-control stop`) or macOS logs out — closing Plume or an Antigravity tab does not stop it. `AntigravityRemoteControl.shared` is shared by every `AntigravitySession` (deduplicated to one representative tab in `AgentSessionManager.remoteControlledTabs` for Stay Awake) and calls `refreshIfNeeded()` (throttled to 5 seconds) after handshake completes. Under unit tests using the default live backend (`QuotaPersistence.sharedDefaults() == nil`), automatic startup refresh is disabled so tests never spawn live `agy`.
+- **Commands**:
+  - `agy remote-control status` — reads daemon status, instance name, and numbered connected/paired devices.
+  - `agy remote-control start --session [--name <name>]` — starts the login-scoped daemon, then confirms authoritative state via `status`.
+  - `agy remote-control stop` — stops and unregisters the daemon; the controller clears its pairing state, device list, and account-availability flags, then confirms via `status` (falling back to `.disabled` on clean stop), while the daemon retains its assigned instance name across restarts.
+  - `agy remote-control pair --no-qr` — generates a one-time pairing link/code (Business accounts).
+  - `agy remote-control unpair <number>` — unpairs a device by its 1-based number from `status` (Business accounts), then refreshes `status` so remaining numbering stays accurate.
+- **Execution**: `LiveAntigravityRemoteControlBackend` runs `agy remote-control <args...>` off the main actor via `ChildProcess.run` (`/bin/sh -c` with `LoginShellCommand.wrap("exec ...")`, `newProcessGroup: true`, `killsGroupOnExit: false`, 15-second timeout), so a started daemon survives clean exit while timeout or cancellation kills the entire process group, and stdout, stderr, and exit code are captured together so non-zero exits surface the CLI's real error text.
+- **Parser rules (`AntigravityRemoteControlParser`)**:
+  - Strips ANSI escape codes and ignores glog/Go warning lines (e.g. `W1228 08:09:00.123456 12345 admin_settings.go:42] ...`) across status, pairing, and error extraction.
+  - Parses `Daemon status:` (`not running`/`stopped`/`off` -> `.disabled`, `starting`/`connecting` -> `.connecting`, `running`/`active`/`online`/`connected` -> `.connected`, `error`/`failed` -> `.errored`), `Instance name:` (ignoring placeholders like `"not assigned yet; the daemon generates one on its first start."`), and numbered devices in `1. Name (Detail)`, `1) Name - Detail`, and `[1] Name — Detail` forms.
+  - Parses `--no-qr` pairing output for URL, labeled or standalone pairing code, and optional expiry text (returning `nil` if neither URL nor code is present).
+  - Recognizes Business-only account errors (`isBusinessOnlyError`) so personal accounts degrade calmly in `AntigravityRemoteControlPanel` instead of showing an alarming red error.
+- **UI**: `AntigravityRemoteControlNotice` (5s toast, errors retained), `AntigravityRemoteControlPanel` (mirrors `CodexRemoteControlPanel` with QR code, copy link/code, device list, and personal vs. Business guidance), `RemoteControlRow`, `TaskRemoteControlToggle`, `RemoteControlEndpoint`, and `/rc [name]` via `PlumeSlashCommand` + `ChatComposer`.
+
+### Stateful `#if DEBUG` Remote Control fake (`FakeAntigravityRemoteControl.swift`)
+
+Enabled whenever `PLUME_AGY_RC_FAKE` **or** `PLUME_ACP_FAKE` is set (defaulting to `default` when only `PLUME_ACP_FAKE` is set, so driving Antigravity against the ACP fake never touches the real daemon). Backed by pure value-type `FakeAntigravityRemoteControlServer` inside actor-isolated `FakeAntigravityRemoteControlBackend`, with deterministic instance name (`macbook-fake-1`) and counter-based pairing codes (`AGY-FAKE-0001`, `AGY-FAKE-0002`, …).
+
+| Scenario (`PLUME_AGY_RC_FAKE`) | Starting state |
+|---|---|
+| `default` (or `1`) | Stopped; connects with 1 paired device (`1. Pixel 9 Pro (Connected)`); Business pairing enabled. |
+| `connected` | Already running (`macbook-fake-1`) with 2 paired devices (`1. Pixel 9 Pro (Connected)`, `2. iPad Air (Idle)`). |
+| `empty` | Stopped; connects with 0 paired devices; Business pairing enabled. |
+| `personal` | Stopped; connects cleanly; `pair` and `unpair` refuse with Business-only error text. |
+| `error` | Stopped; `start` fails with authentication error text. |
+
+Knobs: `PLUME_AGY_RC_FAKE_FAIL=<subcommand>[,...]` (`start`, `stop`, `status`, `pair`, `unpair`) and `PLUME_AGY_RC_FAKE_DELAY_MS=<ms>`. External start, stop, and device-paired transitions are exercised via `FakeAntigravityRemoteControlBackend`'s simulation helpers in unit tests (matching `FakeAntigravityUsage`, with no `#if DEBUG` UI menu items).
+
+Launch example:
+```sh
+env -u CLAUDE_CODE_CHILD_SESSION -u CLAUDECODE open -g -n "$APP" \
+  --env PLUME_APP_SUPPORT=/tmp/plume-ag-rc-fake \
+  --env PLUME_CONTROL_SOCKET=/tmp/plume-ag-rc-fake.sock \
+  --env PLUME_ACP_FAKE=default \
+  --env PLUME_AGY_RC_FAKE=default
+```
+
+**Adding a scenario**: add a case to `FakeAntigravityRemoteControlScenario` and its starting state in `FakeAntigravityRemoteControlServer.make(scenario:failingSubcommands:)` (`Plume/Agent/Antigravity/Fake/FakeAntigravityRemoteControl.swift`), add coverage in `PlumeTests/AntigravityRemoteControlTests.swift`, and list it in the table above.
+
+**Error & output provenance**: the stopped `status` shape (`Daemon status: not running` / `Instance name: not assigned yet; the daemon generates one on its first start.`) and Go warning line prefix (`W... admin_settings.go:...`) match observed `agy remote-control status` output. Exact running device-list formatting, `--no-qr` pairing output text, and failure strings (`"Device pairing is only available for Business accounts."`, `"Failed to register remote-control daemon: authentication required."`) are **approximations** until captured from a live Business/personal `agy` run.
 
 ---
 

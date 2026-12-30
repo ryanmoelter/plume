@@ -124,6 +124,8 @@ nonisolated final class FakeWorktreeGit: WorktreeGit {
     private(set) var added: [AddedWorktree] = []
     private(set) var fetched: [String] = []
     private(set) var removed: [String] = []
+    /// The removals that asked git to discard uncommitted changes.
+    private(set) var forceRemoved: [String] = []
     private(set) var stashes: [(path: String, sha: String)] = []
     private(set) var restoredStashes: [(path: String, sha: String)] = []
 
@@ -185,6 +187,7 @@ nonisolated final class FakeWorktreeGit: WorktreeGit {
     func worktreeRemove(path: String, force: Bool) throws {
         if unremovablePaths.contains(path) { throw CLIFailure(nil, code: 128) }
         removed.append(path)
+        if force { forceRemoved.append(path) }
     }
     func branchDelete(_ branch: String, force: Bool) throws {
         if undeletableBranches.contains(branch) { throw CLIFailure(nil, code: 1) }

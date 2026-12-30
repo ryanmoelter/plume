@@ -420,8 +420,9 @@ struct MarkdownDocumentTests {
 
         var save: Task<Void, Error>?
         let release = await holdWrite(1, of: document) { save = Task { try await document.save() } }
-        let reload = Task { await document.reload() }
-        try await Task.sleep(for: .milliseconds(100))
+        let reload = Task.immediate { await document.reload() }
+        // A reload that didn't wait for the save would have read the file by now.
+        await document.checkDisk()
         release()
         try await save?.value
         await reload.value
@@ -467,7 +468,7 @@ struct MarkdownDocumentTests {
         (width: 400.0, inset: 24.0),
     ])
     func theColumnIsCenteredAndCapped(width: CGFloat, inset: CGFloat) {
-        #expect(MarkdownEditorTextView.inset(forWidth: width) == NSSize(width: inset, height: 20))
+        #expect(MarkdownEditorTextView.inset(forWidth: width) == NSSize(width: inset, height: 24))
     }
 
     @Test func aKeptSelectionIsClampedToTheNewText() {

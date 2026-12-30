@@ -28,6 +28,8 @@ final class CLICommandHandler {
     nonisolated struct Checkout: Sendable {
         var facts: CheckoutFacts
         var branch: String?
+        /// Nil unless `wt` created it.
+        var origin: WorktreeOrigin?
     }
 
     /// Most recently registered last.
@@ -106,9 +108,11 @@ final class CLICommandHandler {
         return showing ?? windows.lazy.compactMap { $0.window() }.first
     }
 
-    var quotaSnapshot: @MainActor () -> QuotaSnapshot? = {
-        let snapshot = QuotaStore.shared.snapshot
-        return AppSettings.shared.readsClaudeUsage ? snapshot : snapshot?.withoutEndpointReadings()
+    var quotaSnapshot: @MainActor () -> QuotaReport = {
+        QuotaReport(
+            sources: QuotaWatchSources(), installed: AgentCLIAvailability.shared.providers,
+            readsClaudeUsage: AppSettings.shared.readsClaudeUsage, now: .now
+        )
     }
 
     var notify: (_ tabID: UUID, _ title: String, _ body: String) -> Bool = { tabID, title, body in
@@ -118,7 +122,8 @@ final class CLICommandHandler {
     var inspectCheckout: @Sendable (String) async -> Checkout? = { path in
         guard let facts = await GitService.shared.checkoutFacts(containing: path) else { return nil }
         let branch = await GitService.shared.currentBranch(in: path)
-        return Checkout(facts: facts, branch: branch == "HEAD" ? nil : branch)
+        let origin = await Task.detached { WorktreeOrigin.read(at: facts.checkoutRoot) }.value
+        return Checkout(facts: facts, branch: branch == "HEAD" ? nil : branch, origin: origin)
     }
 
     /// Lets an issue on a team the catalog hasn't seen resolve, as linking from the info pane does.
@@ -136,7 +141,7 @@ final class CLICommandHandler {
             return response
         case .quota:
             var response = CLIResponse.success
-            response.quota = QuotaReport(quotaSnapshot())
+            response.quota = quotaSnapshot()
             return response
         case .notify(let params):
             guard notify(params.tabID, params.title, params.body) else {
@@ -329,11 +334,12 @@ final class CLICommandHandler {
         return .success
     }
 
-    /// A device tab with no device and no reservation starting, else a new one in the pane
+    /// A device tab with no device and no reservation starting or ending, else a new one in the pane
     /// opposite the caller, behind the selection.
     private func emptyDeviceTab(in task: WorkTask, besideTab callerTabID: UUID, context: ModelContext) -> (tab: TaskTab, created: Bool) {
         let empty = task.orderedTabs.first { tab in
             tab.kind == .device && tab.deviceTarget == nil && !deviceSessions.canEndReservation(for: tab.id)
+                && !deviceSessions.isEndingReservation(for: tab.id)
                 && !deviceLeases.isClaiming(deviceTab: tab.id)
         }
         if let empty { return (empty, false) }
@@ -808,16 +814,17 @@ final class CLICommandHandler {
     }
 
     /// `wt` made the worktree at `path`, the root of `checkout`, for a tab of
-    /// `task`, so the task owns it. An older `wt` sends neither flag, and the
-    /// main checkout is never owned.
+    /// `task`, so the task owns it. The request's flags claim that, and the
+    /// worktree's own `WorktreeOrigin` has to confirm it. An older `wt` sends
+    /// neither flag, and the main checkout is never owned.
     static func recordCreatedWorktree(
         at path: String, checkout: Checkout, in task: WorkTask, worktree: Bool?, branch: Bool?
     ) {
-        guard checkout.facts.isWorktree, worktree == true else { return }
+        guard checkout.facts.isWorktree, worktree == true, let origin = checkout.origin else { return }
         task.recordOwnedWorktree(OwnedWorktree(
             path: path,
             repoPath: checkout.facts.repositoryDirectory,
-            branch: branch == true ? checkout.branch : nil
+            branch: branch == true && checkout.branch == origin.createdBranch ? checkout.branch : nil
         ))
     }
 

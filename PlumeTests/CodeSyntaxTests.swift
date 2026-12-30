@@ -159,10 +159,8 @@ struct CodeSyntaxTests {
     }
 
     @Test func adjacentSpansOfOneRoleMerge() {
-        // Two comment lines separated only by the newline they each stop at
-        // stay distinct; the same role touching end-to-start merges.
-        let spans = CodeSyntax.spans(for: "let let", language: "swift")
-        #expect(spans.count == 2)
+        #expect(CodeSyntax.spans(for: "/* a *//* b */", language: "swift").map(\.range) == [0 ..< 14])
+        #expect(CodeSyntax.spans(for: "/* a */ /* b */", language: "swift").count == 2)
     }
 
     /// Multi-byte text must not shift the offsets, since the spans index

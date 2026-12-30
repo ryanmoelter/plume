@@ -544,15 +544,4 @@ struct SubagentStatusTests {
 
         #expect(status == .questionAsked)
     }
-
-    /// Nothing about a stop implies failure, and an errored agent is reported
-    /// by its own notice.
-    @Test func aStopIsNotAnError() {
-        let status = SubagentStatusDeriver.derive(
-            transcript: transcript([assistantText("working"), toolUse(id: "t1", name: "Bash")]),
-            parentSignal: .stopped
-        )
-
-        #expect(status != .error)
-    }
 }

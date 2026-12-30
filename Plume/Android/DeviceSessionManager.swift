@@ -101,6 +101,10 @@ final class DeviceSessionManager {
         sessions[tabID]?.canEndReservation ?? false
     }
 
+    func isEndingReservation(for tabID: UUID) -> Bool {
+        sessions[tabID]?.isEndingReservation ?? false
+    }
+
     func shutDownEmulator(for tabID: UUID) {
         sessions[tabID]?.shutDownEmulator()
     }

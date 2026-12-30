@@ -63,6 +63,7 @@ nonisolated enum LoginShellCommand {
     ) -> [String: String] {
         var environment = sharedPlumeEnvironment(socketPath: socketPath, bundleID: bundleID)
         environment[CLISocket.tabIDEnvironmentKey] = tabID.uuidString
+        environment[CLISocket.tabSecretEnvironmentKey] = CLITabSecret.secret(for: tabID, holder: isSubagent ? .subagent : .tab)
         environment[CLISocket.taskIDEnvironmentKey] = taskID?.uuidString
         if isSubagent { environment[CLISocket.subagentEnvironmentKey] = "1" }
         return environment
@@ -74,6 +75,7 @@ nonisolated enum LoginShellCommand {
     static let instanceKeys = [
         CLISocket.pathEnvironmentKey,
         CLISocket.tabIDEnvironmentKey,
+        CLISocket.tabSecretEnvironmentKey,
         CLISocket.taskIDEnvironmentKey,
         CLISocket.subagentEnvironmentKey,
         UserDefaultsProjectSettingsSource.bundleIDEnvironmentKey,
@@ -121,8 +123,11 @@ nonisolated enum LoginShellCommand {
 
     /// Renders argv as one login-shell command line, quoting each argument so
     /// spaces and JSON punctuation survive the trip through the shell.
-    static func wrap(arguments: [String]) -> String {
-        wrap(arguments.map(shellQuoted).joined(separator: " "))
+    static func wrap(
+        arguments: [String],
+        shell: String? = ProcessInfo.processInfo.environment["SHELL"]
+    ) -> String {
+        wrap(arguments.map(shellQuoted).joined(separator: " "), shell: shell)
     }
 
     /// Builds `<shell> -lc '<command>'` — a login shell that is *not*

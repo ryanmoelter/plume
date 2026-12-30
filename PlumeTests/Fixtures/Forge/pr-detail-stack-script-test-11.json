@@ -11,9 +11,9 @@
         },
         "author" : {
           "__typename" : "User",
-          "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
-          "login" : "ryanmoelter",
-          "name" : "Ryan Moelter"
+          "avatarUrl" : "https://example.com/avatars/sample-owner.png",
+          "login" : "sampleowner",
+          "name" : "Sample Owner"
         },
         "baseRefName" : "main",
         "baseRefOid" : "ca4cf4a05a7aa4ded7a6ef9b99e48b7bc3ca79a2",
@@ -33,7 +33,7 @@
         "headRefName" : "plume-review-live",
         "headRefOid" : "0459cf0efd6104600bbad7bd5e17df791f1ff057",
         "headRepositoryOwner" : {
-          "login" : "ryanmoelter"
+          "login" : "sampleowner"
         },
         "id" : "PR_kwDOTPs-Cc8AAAABSh3Vfw",
         "isCrossRepository" : false,
@@ -82,9 +82,9 @@
                   {
                     "author" : {
                       "__typename" : "User",
-                      "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
-                      "login" : "ryanmoelter",
-                      "name" : "Ryan Moelter"
+                      "avatarUrl" : "https://example.com/avatars/sample-owner.png",
+                      "login" : "sampleowner",
+                      "name" : "Sample Owner"
                     },
                     "body" : "A single-line thread.",
                     "createdAt" : "2026-11-28T08:48:19Z",
@@ -95,7 +95,7 @@
                     "pullRequestReview" : {
                       "id" : "PRR_kwDOTPs-Cc8AAAABa2YqdA"
                     },
-                    "url" : "https://github.com/ryanmoelter/stack-script-test/pull/11#discussion_r4726263238",
+                    "url" : "https://github.com/sampleowner/stack-script-test/pull/11#discussion_r4726263238",
                     "viewerDidAuthor" : true
                   }
                 ]
@@ -119,9 +119,9 @@
                   {
                     "author" : {
                       "__typename" : "User",
-                      "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
-                      "login" : "ryanmoelter",
-                      "name" : "Ryan Moelter"
+                      "avatarUrl" : "https://example.com/avatars/sample-owner.png",
+                      "login" : "sampleowner",
+                      "name" : "Sample Owner"
                     },
                     "body" : "A multi-line thread over lines 5 to 7.",
                     "createdAt" : "2026-11-28T08:48:19Z",
@@ -132,7 +132,7 @@
                     "pullRequestReview" : {
                       "id" : "PRR_kwDOTPs-Cc8AAAABa2YqdA"
                     },
-                    "url" : "https://github.com/ryanmoelter/stack-script-test/pull/11#discussion_r4726263246",
+                    "url" : "https://github.com/sampleowner/stack-script-test/pull/11#discussion_r4726263246",
                     "viewerDidAuthor" : true
                   }
                 ]
@@ -156,9 +156,9 @@
                   {
                     "author" : {
                       "__typename" : "User",
-                      "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
-                      "login" : "ryanmoelter",
-                      "name" : "Ryan Moelter"
+                      "avatarUrl" : "https://example.com/avatars/sample-owner.png",
+                      "login" : "sampleowner",
+                      "name" : "Sample Owner"
                     },
                     "body" : "A single-line thread.",
                     "createdAt" : "2026-11-28T08:49:11Z",
@@ -169,7 +169,7 @@
                     "pullRequestReview" : {
                       "id" : "PRR_kwDOTPs-Cc8AAAABa2Y5XA"
                     },
-                    "url" : "https://github.com/ryanmoelter/stack-script-test/pull/11#discussion_r4726267468",
+                    "url" : "https://github.com/sampleowner/stack-script-test/pull/11#discussion_r4726267468",
                     "viewerDidAuthor" : true
                   }
                 ]
@@ -193,9 +193,9 @@
                   {
                     "author" : {
                       "__typename" : "User",
-                      "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
-                      "login" : "ryanmoelter",
-                      "name" : "Ryan Moelter"
+                      "avatarUrl" : "https://example.com/avatars/sample-owner.png",
+                      "login" : "sampleowner",
+                      "name" : "Sample Owner"
                     },
                     "body" : "A multi-line thread over lines 5 to 7.",
                     "createdAt" : "2026-11-28T08:49:11Z",
@@ -206,7 +206,7 @@
                     "pullRequestReview" : {
                       "id" : "PRR_kwDOTPs-Cc8AAAABa2Y5XA"
                     },
-                    "url" : "https://github.com/ryanmoelter/stack-script-test/pull/11#discussion_r4726267472",
+                    "url" : "https://github.com/sampleowner/stack-script-test/pull/11#discussion_r4726267472",
                     "viewerDidAuthor" : true
                   }
                 ]
@@ -230,9 +230,9 @@
                   {
                     "author" : {
                       "__typename" : "User",
-                      "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
-                      "login" : "ryanmoelter",
-                      "name" : "Ryan Moelter"
+                      "avatarUrl" : "https://example.com/avatars/sample-owner.png",
+                      "login" : "sampleowner",
+                      "name" : "Sample Owner"
                     },
                     "body" : "A single-line thread.",
                     "createdAt" : "2026-11-28T08:50:18Z",
@@ -243,15 +243,15 @@
                     "pullRequestReview" : {
                       "id" : "PRR_kwDOTPs-Cc8AAAABa2ZOgw"
                     },
-                    "url" : "https://github.com/ryanmoelter/stack-script-test/pull/11#discussion_r4726271439",
+                    "url" : "https://github.com/sampleowner/stack-script-test/pull/11#discussion_r4726271439",
                     "viewerDidAuthor" : true
                   },
                   {
                     "author" : {
                       "__typename" : "User",
-                      "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
-                      "login" : "ryanmoelter",
-                      "name" : "Ryan Moelter"
+                      "avatarUrl" : "https://example.com/avatars/sample-owner.png",
+                      "login" : "sampleowner",
+                      "name" : "Sample Owner"
                     },
                     "body" : "A reply.",
                     "createdAt" : "2026-11-28T08:50:21Z",
@@ -262,7 +262,7 @@
                     "pullRequestReview" : {
                       "id" : "PRR_kwDOTPs-Cc8AAAABa2ZPRw"
                     },
-                    "url" : "https://github.com/ryanmoelter/stack-script-test/pull/11#discussion_r4726271630",
+                    "url" : "https://github.com/sampleowner/stack-script-test/pull/11#discussion_r4726271630",
                     "viewerDidAuthor" : true
                   }
                 ]
@@ -286,9 +286,9 @@
                   {
                     "author" : {
                       "__typename" : "User",
-                      "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
-                      "login" : "ryanmoelter",
-                      "name" : "Ryan Moelter"
+                      "avatarUrl" : "https://example.com/avatars/sample-owner.png",
+                      "login" : "sampleowner",
+                      "name" : "Sample Owner"
                     },
                     "body" : "A multi-line thread over lines 5 to 7.",
                     "createdAt" : "2026-11-28T08:50:18Z",
@@ -299,7 +299,7 @@
                     "pullRequestReview" : {
                       "id" : "PRR_kwDOTPs-Cc8AAAABa2ZOgw"
                     },
-                    "url" : "https://github.com/ryanmoelter/stack-script-test/pull/11#discussion_r4726271443",
+                    "url" : "https://github.com/sampleowner/stack-script-test/pull/11#discussion_r4726271443",
                     "viewerDidAuthor" : true
                   }
                 ]
@@ -331,12 +331,12 @@
               "commit" : {
                 "abbreviatedOid" : "0459cf0",
                 "author" : {
-                  "name" : "Ryan Moelter",
+                  "name" : "Sample Owner",
                   "user" : {
                     "__typename" : "User",
-                    "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
-                    "login" : "ryanmoelter",
-                    "name" : "Ryan Moelter"
+                    "avatarUrl" : "https://example.com/avatars/sample-owner.png",
+                    "login" : "sampleowner",
+                    "name" : "Sample Owner"
                   }
                 },
                 "committedDate" : "2026-11-28T08:46:42Z",
@@ -350,9 +350,9 @@
               "__typename" : "PullRequestReview",
               "author" : {
                 "__typename" : "User",
-                "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
-                "login" : "ryanmoelter",
-                "name" : "Ryan Moelter"
+                "avatarUrl" : "https://example.com/avatars/sample-owner.png",
+                "login" : "sampleowner",
+                "name" : "Sample Owner"
               },
               "body" : "Live check: a review with two threads.",
               "createdAt" : "2026-11-28T08:48:19Z",
@@ -365,9 +365,9 @@
               "__typename" : "PullRequestReview",
               "author" : {
                 "__typename" : "User",
-                "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
-                "login" : "ryanmoelter",
-                "name" : "Ryan Moelter"
+                "avatarUrl" : "https://example.com/avatars/sample-owner.png",
+                "login" : "sampleowner",
+                "name" : "Sample Owner"
               },
               "body" : "Live check: a review with two threads.",
               "createdAt" : "2026-11-28T08:49:11Z",
@@ -380,9 +380,9 @@
               "__typename" : "PullRequestReview",
               "author" : {
                 "__typename" : "User",
-                "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
-                "login" : "ryanmoelter",
-                "name" : "Ryan Moelter"
+                "avatarUrl" : "https://example.com/avatars/sample-owner.png",
+                "login" : "sampleowner",
+                "name" : "Sample Owner"
               },
               "body" : "Live check: a review with two threads.",
               "createdAt" : "2026-11-28T08:50:18Z",
@@ -395,25 +395,25 @@
               "__typename" : "IssueComment",
               "author" : {
                 "__typename" : "User",
-                "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
-                "login" : "ryanmoelter",
-                "name" : "Ryan Moelter"
+                "avatarUrl" : "https://example.com/avatars/sample-owner.png",
+                "login" : "sampleowner",
+                "name" : "Sample Owner"
               },
               "body" : "Live check: a conversation comment.",
               "createdAt" : "2026-11-28T08:50:30Z",
               "databaseId" : 7236846087,
               "id" : "IC_kwDOTPs-Cc8AAAABr1mCBw",
               "isMinimized" : false,
-              "url" : "https://github.com/ryanmoelter/stack-script-test/pull/11#issuecomment-7236846087",
+              "url" : "https://github.com/sampleowner/stack-script-test/pull/11#issuecomment-7236846087",
               "viewerDidAuthor" : true
             },
             {
               "__typename" : "LabeledEvent",
               "actor" : {
                 "__typename" : "User",
-                "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
-                "login" : "ryanmoelter",
-                "name" : "Ryan Moelter"
+                "avatarUrl" : "https://example.com/avatars/sample-owner.png",
+                "login" : "sampleowner",
+                "name" : "Sample Owner"
               },
               "createdAt" : "2026-11-28T08:50:33Z",
               "id" : "LE_lADOTPs-Cc8AAAABjRfbr88AAAAIvZYduQ",
@@ -428,9 +428,9 @@
               "__typename" : "LabeledEvent",
               "actor" : {
                 "__typename" : "User",
-                "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
-                "login" : "ryanmoelter",
-                "name" : "Ryan Moelter"
+                "avatarUrl" : "https://example.com/avatars/sample-owner.png",
+                "login" : "sampleowner",
+                "name" : "Sample Owner"
               },
               "createdAt" : "2026-11-28T08:50:33Z",
               "id" : "LE_lADOTPs-Cc8AAAABjRfbr88AAAAIvZYd3g",
@@ -445,9 +445,9 @@
               "__typename" : "LabeledEvent",
               "actor" : {
                 "__typename" : "User",
-                "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
-                "login" : "ryanmoelter",
-                "name" : "Ryan Moelter"
+                "avatarUrl" : "https://example.com/avatars/sample-owner.png",
+                "login" : "sampleowner",
+                "name" : "Sample Owner"
               },
               "createdAt" : "2026-11-28T08:50:35Z",
               "id" : "LE_lADOTPs-Cc8AAAABjRfbr88AAAAIvZYk7w",
@@ -462,9 +462,9 @@
               "__typename" : "UnlabeledEvent",
               "actor" : {
                 "__typename" : "User",
-                "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
-                "login" : "ryanmoelter",
-                "name" : "Ryan Moelter"
+                "avatarUrl" : "https://example.com/avatars/sample-owner.png",
+                "login" : "sampleowner",
+                "name" : "Sample Owner"
               },
               "createdAt" : "2026-11-28T08:50:37Z",
               "id" : "UNLE_lADOTPs-Cc8AAAABjRfbr88AAAAIvZYpEg",
@@ -479,13 +479,13 @@
               "__typename" : "AssignedEvent",
               "actor" : {
                 "__typename" : "User",
-                "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
-                "login" : "ryanmoelter",
-                "name" : "Ryan Moelter"
+                "avatarUrl" : "https://example.com/avatars/sample-owner.png",
+                "login" : "sampleowner",
+                "name" : "Sample Owner"
               },
               "assignee" : {
                 "__typename" : "User",
-                "login" : "ryanmoelter"
+                "login" : "sampleowner"
               },
               "createdAt" : "2026-11-28T08:50:41Z",
               "id" : "AE_lADOTPs-Cc8AAAABjRfbr88AAAAIvZY00g"
@@ -494,13 +494,13 @@
               "__typename" : "UnassignedEvent",
               "actor" : {
                 "__typename" : "User",
-                "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
-                "login" : "ryanmoelter",
-                "name" : "Ryan Moelter"
+                "avatarUrl" : "https://example.com/avatars/sample-owner.png",
+                "login" : "sampleowner",
+                "name" : "Sample Owner"
               },
               "assignee" : {
                 "__typename" : "User",
-                "login" : "ryanmoelter"
+                "login" : "sampleowner"
               },
               "createdAt" : "2026-11-28T08:50:44Z",
               "id" : "UNE_lADOTPs-Cc8AAAABjRfbr88AAAAIvZY9Lw"
@@ -513,7 +513,7 @@
         },
         "title" : "Review tab live check",
         "updatedAt" : "2026-11-28T08:50:44Z",
-        "url" : "https://github.com/ryanmoelter/stack-script-test/pull/11",
+        "url" : "https://github.com/sampleowner/stack-script-test/pull/11",
         "viewerCanAssign" : true,
         "viewerCanClose" : true,
         "viewerCanLabel" : true,
@@ -527,7 +527,7 @@
       "viewerPermission" : "ADMIN"
     },
     "viewer" : {
-      "login" : "ryanmoelter"
+      "login" : "sampleowner"
     }
   }
 }

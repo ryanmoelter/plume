@@ -6,7 +6,7 @@ struct AgentMissingDirectoryView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: Spacing.s) {
             Spacer()
 
             Image(systemName: "questionmark.folder")

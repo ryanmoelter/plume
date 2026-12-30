@@ -46,7 +46,7 @@ struct PullRequestLine<Chips: View>: View {
                 LinkedLineTitle(title: title, key: titleKey, isCurrent: look.isCurrent)
             }
             Text(verbatim: numberLabel)
-                .emphasis(look.referenceEmphasis(hasTitle: summary?.title != nil), animation: AgentGroupBar.fade)
+                .sidebarEmphasis(look.referenceEmphasis(hasTitle: summary?.title != nil), animation: AgentGroupBar.fade)
                 .lineLimit(1)
                 .fixedSize()
             if let summary {
@@ -69,9 +69,9 @@ struct PullRequestLine<Chips: View>: View {
     @ViewBuilder
     private func forgeMark(_ forge: ForgeKind?) -> some View {
         if let name = forge?.markImageName {
-            CircleSizedMark(imageName: name).emphasis(.secondary)
+            CircleSizedMark(imageName: name).sidebarEmphasis(.secondary)
         } else {
-            Image(systemName: "arrow.triangle.pull").emphasis(.secondary)
+            Image(systemName: "arrow.triangle.pull").sidebarEmphasis(.secondary)
         }
     }
 

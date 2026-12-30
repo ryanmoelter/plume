@@ -26,10 +26,10 @@ nonisolated struct ReviewImageLayout: Equatable, Sendable {
     /// Halves narrower than this stack instead.
     static let minHalfWidth: CGFloat = 240
     static let noteHeight: CGFloat = 72
-    static let margin: CGFloat = 16
-    static let gap: CGFloat = 16
-    static let captionGap: CGFloat = 6
-    private static let verticalPadding: CGFloat = 12
+    static let margin: CGFloat = Spacing.base
+    static let gap: CGFloat = Spacing.base
+    static let captionGap: CGFloat = Spacing.xs
+    private static let verticalPadding: CGFloat = Spacing.s
 
     let slots: [Slot]
     let height: CGFloat

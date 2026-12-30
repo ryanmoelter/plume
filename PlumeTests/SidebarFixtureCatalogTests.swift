@@ -8,8 +8,8 @@ import Testing
 struct SidebarFixtureCatalogTests {
     @Test func everyPullRequestFetchStateCaseIsCovered() {
         #expect(
-            SidebarFixtureCatalog.coveredPullRequestFetchStateCases
-                == SidebarFixtureCatalog.allPullRequestFetchStateCaseNames
+            SidebarFixtureCatalog.coveredPullRequestFetchStates
+                == Set(SidebarFixtureCatalog.PullRequestFetchStateCase.allCases)
         )
     }
 

@@ -77,21 +77,23 @@ struct ChatListResizeTests {
         #expect(abs(clip.bounds.maxY - controller.documentView.frame.height) < 1)
     }
 
-    @Test func aSplitOpeningLaysOutOnlyTheRowsOnScreen() throws {
-        let (controller, window) = makeList(width: 400)
+    @Test func aCoveredResizeLaysOutTheNewColumnAndClearsTheComposer() throws {
+        let (controller, window) = makeList(width: 800, scrollsToTop: false)
         defer { close(controller, window) }
-        let below = try #require(controller.realizedIDs.first { id in
-            (controller.hostFrame(of: id)?.minY ?? 0) > viewportHeight
-        })
-
-        controller.update(ChatListInputs(pieces: pieces, isSplitOpening: true, animate: false))
-        resize(window, controller, to: 300)
-        #expect(controller.hostFrame(of: "m/0")?.width == 300)
-        #expect(controller.hostFrame(of: below)?.width == 400)
-
-        controller.update(ChatListInputs(pieces: pieces, animate: false))
+        controller.reducesMotionOverride = false
+        controller.update(ChatListInputs(pieces: pieces, sideReserve: 290, animate: false))
         layOut(controller)
-        #expect(controller.hostFrame(of: below)?.width == 300)
+
+        let width: CGFloat = 360
+        let composerHeight: CGFloat = 160
+        controller.update(ChatListInputs(pieces: pieces, animateInsets: false, trailingInset: composerHeight))
+        resize(window, controller, to: width)
+
+        let last = try #require(controller.layoutFrame(of: "m/199"))
+        #expect(controller.hostFrame(of: "m/199")?.width == width)
+        #expect(abs(controller.scrollView.contentView.bounds.maxY - last.maxY - composerHeight) < 1)
+        let layer = try #require(controller.documentView.layer)
+        #expect(layer.animationKeys()?.contains { $0.hasPrefix("plume.columnSlide.") } != true)
     }
 
     private var pieces: [ChatPiece] {

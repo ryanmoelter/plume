@@ -1,4 +1,5 @@
 import Foundation
+import QuartzCore
 import SwiftUI
 import Testing
 @testable import Plume
@@ -88,12 +89,6 @@ struct SidebarPartialWashTests {
         #expect(abs(composed(row, part) - full) < 1e-12)
     }
 
-    @Test func inactiveRowTakesTheLargerShare() {
-        #expect(SidebarPartialWash.rowShare(isActive: true) == 1.0 / 3)
-        #expect(SidebarPartialWash.rowShare(isActive: false) == 0.45)
-        #expect(abs(SidebarPartialWash.rowAlpha(full: 0.10, isActive: false) - 0.045) < 1e-12)
-    }
-
     /// 0.15 over 0.05: 1 − 0.85 / 0.95.
     @Test func partAlphaForTheLightAccentWash() {
         #expect(abs(SidebarPartialWash.partAlpha(full: 0.15, row: 0.05) - 0.105263) < 1e-6)
@@ -119,5 +114,47 @@ struct SidebarPartialWashTests {
     @Test func reducedMotionShortensTheToneFade() {
         let fade = SidebarPartialWash.rowToneFade(wasDimmed: true, isDimmed: false, sameRow: true, reducesMotion: true)
         #expect(fade == SidebarWashTiming.fadeOut(reducesMotion: true))
+    }
+}
+
+/// A frame drawn before a wash animation begins shows where it starts. The
+/// layer's own values are the final ones, and would flash for that frame.
+@MainActor
+struct SidebarWashAnimationTests {
+    private let color = CGColor(gray: 0.5, alpha: 0.5)
+    private let row = UUID()
+
+    /// Each wash layer's animations.
+    private func animations(in view: SidebarWashView) -> [[CAAnimation]] {
+        (view.layer?.sublayers ?? []).map { layer in
+            (layer.animationKeys() ?? []).compactMap(layer.animation(forKey:))
+        }
+    }
+
+    @Test func movingWashHoldsBothLayersAtTheirStart() {
+        let view = SidebarWashView()
+        for group in [1, 2] {
+            view.show(
+                (SidebarWashID(row: row, group: group), CGRect(x: 0, y: group * 20, width: 100, height: 20)),
+                color: color, holdsSelection: true
+            )
+        }
+        let animations = animations(in: view)
+        #expect(animations.count == 2)
+        #expect(animations.allSatisfy { !$0.isEmpty })
+        #expect(animations.joined().allSatisfy { $0.fillMode == .backwards })
+    }
+
+    @Test func changingToneHoldsItsStart() {
+        let view = SidebarWashView()
+        for alpha in [0.5, 0.2] {
+            view.show(
+                (SidebarWashID(row: row), CGRect(x: 0, y: 0, width: 100, height: 20)),
+                color: color.copy(alpha: alpha), holdsSelection: true, colorFade: 0.1
+            )
+        }
+        let animations = animations(in: view)
+        #expect(animations.map(\.count) == [1])
+        #expect(animations.joined().allSatisfy { $0.fillMode == .backwards })
     }
 }

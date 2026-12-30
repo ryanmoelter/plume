@@ -39,6 +39,13 @@ struct WaitingAgentMessageTests {
             == [.whenAgentIsFree, .whenAgentIsFree])
     }
 
+    @Test func aMessageThatNeedsTheUserWaitsForThemWhateverElseWaits() {
+        var needsUser = message("n")
+        needsUser.needsUser = true
+        #expect(policy(held: [needsUser], waking: [message("w")]).waitingMessages.map(\.timing)
+            == [.withNextMessage, .whenAgentIsFree])
+    }
+
     /// A report waits for the other children, and a child's message doesn't.
     @Test func aChildsReportWaitsLongerThanItsMessage() {
         let report = Note(childID: UUID(), text: "report", waitingID: UUID())
@@ -64,9 +71,9 @@ struct WaitingAgentMessageTests {
         #expect(policy.userWillSend().all.map(\.text) == ["h"])
     }
 
-    @Test func aPlansAnswerCarriesEveryMessage() {
+    @Test func aWaitingPlanHoldsEveryMessage() {
         for message in policy(held: [message("h")], waking: [message("w")]).waitingMessages {
-            #expect(message.timing(awaitingPlanAnswer: true) == .withPlanAnswer)
+            #expect(message.timing(awaitingPlanAnswer: true) == .withPlanFeedback)
             #expect(message.timing(awaitingPlanAnswer: false) == .whenAgentIsFree)
         }
     }
@@ -76,7 +83,7 @@ struct WaitingAgentMessageTests {
             (.whenAgentIsFree, "Sends when the agent is free"),
             (.whenChildSessionsAreFree, "Sends when the agent and its child sessions are free"),
             (.withNextMessage, "Sends with your next message"),
-            (.withPlanAnswer, "Sends with your answer to the plan")
+            (.withPlanFeedback, "Sends with your next message or plan feedback")
         ]
         for (timing, caption) in captions { #expect(timing.caption == caption) }
     }
@@ -162,7 +169,7 @@ struct WaitingAgentMessageTests {
         #expect(try chip(message("h")).symbol == "envelope")
         #expect(try chip(message("h")).control.value == "held")
         #expect(try chip(message("h"), awaitingPlanAnswer: true).control.value == "held for plan")
-        #expect(try chip(message("h"), awaitingPlanAnswer: true).state.caption == "Sends with your answer to the plan")
+        #expect(try chip(message("h"), awaitingPlanAnswer: true).state.caption == "Sends with your next message or plan feedback")
         let waiting = try #require(policy(waking: [message("w")]).waitingMessages.first)
         let chip = QueuedMessageItem(waiting, awaitingPlanAnswer: false) {}
         #expect(chip.symbol == "clock")

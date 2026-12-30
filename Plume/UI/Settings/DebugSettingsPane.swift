@@ -16,6 +16,11 @@ struct DebugSettingsPane: View {
                 }
                 .plumeID(AccessibilityID.settingsSeedFixturesButton)
                 .help("Seed a \"\(SidebarFixtures.groupName)\" group covering every sidebar state")
+                Button("Seed agent cards") {
+                    AgentCardFixtures.seed(in: context)
+                }
+                .plumeID(AccessibilityID.settingsSeedAgentCardsButton)
+                .help("Add a \"\(AgentCardFixtures.taskTitle)\" task with permission, question and plan cards, a side question and a subagent")
                 Button("Remove fixtures") {
                     SidebarFixtures.remove(in: context, existingGroups: groups)
                 }

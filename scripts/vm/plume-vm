@@ -410,7 +410,7 @@ cmd_grant_fda() {
 
 In Plume, open a device tab and click Show on $VM_KEY under macOS VMs. Then, in the guest's
 System Settings ▸ Privacy & Security ▸ Full Disk Access:
-  1. Turn on Plume α, the debug build. If it isn't listed, click +, press ⌘⇧G, enter ~/PlumeVM/Plume.app, and click Open.
+  1. Turn on Plume α, the debug build; its name may end with a branch slug. If it isn't listed, click +, press ⌘⇧G, enter ~/PlumeVM/Plume.app, and click Open.
   2. When macOS asks for the password of "Managed by Tart", enter: admin
   3. If asked to quit and reopen it, click Later.
 Waiting up to 15 minutes for the grant...

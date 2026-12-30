@@ -37,11 +37,15 @@ struct ClaudeCodeSettingsResolverTests {
         #expect(ClaudeCodeSettingsResolver.resolvedDefaultPermissionMode(settingsPath: path) == nil)
     }
 
-    @Test func unrecognizedModeResolvesToNil() {
-        let path = writeFixture("""
-        { "permissions": { "defaultMode": "dontAsk" } }
-        """)
-        #expect(ClaudeCodeSettingsResolver.resolvedDefaultPermissionMode(settingsPath: path) == nil)
+    @Test func theSettingsFilesNameForManualResolvesToManual() {
+        let path = writeFixture(#"{ "permissions": { "defaultMode": "default" } }"#)
+        #expect(ClaudeCodeSettingsResolver.resolvedDefaultPermissionMode(settingsPath: path) == .manual)
+    }
+
+    /// Nil would launch in Accept Edits, looser than `dontAsk`.
+    @Test func unrecognizedModeResolvesToManual() {
+        let path = writeFixture(#"{ "permissions": { "defaultMode": "dontAsk" } }"#)
+        #expect(ClaudeCodeSettingsResolver.resolvedDefaultPermissionMode(settingsPath: path) == .manual)
     }
 
     private func resolvedModel(shared: String?) -> AgentModel? {

@@ -1,6 +1,7 @@
 import Testing
 import Foundation
 import SwiftData
+import Synchronization
 @testable import Plume
 
 @MainActor
@@ -148,7 +149,8 @@ struct TranscriptStoreTests {
         write(userLine("From first"), to: firstPath)
         write(userLine("From second") + userLine("Also second"), to: secondPath)
 
-        let store = TranscriptStore(debounce: .milliseconds(10))
+        let changesSeen = Mutex(0)
+        let store = TranscriptStore(debounce: .milliseconds(10), sleep: { _ in changesSeen.withLock { $0 += 1 } })
         let tab = UUID()
         store.watch(tabID: tab, transcriptPath: firstPath.path)
         await waitUntil(store) { store.transcript(forTab: tab)?.messages.count == 1 }
@@ -158,18 +160,29 @@ struct TranscriptStoreTests {
         await waitUntil(store) { store.transcript(forTab: tab)?.messages.count == 2 }
         #expect(store.transcript(forTab: tab)?.messages.count == 2)
 
-        // The old file changing must not resurrect the old watch. Waiting out
-        // a real interval is safe here because the assertion is an absence —
-        // a slower machine only gives the stale watch more room to misfire.
-        append(userLine("Ignored"), to: firstPath)
-        try? await Task.sleep(for: .milliseconds(200))
+        // Another watch of the old file reports each change. Once it has
+        // reported a second one, a leaked watch has seen the first.
+        for _ in 0..<2 {
+            let watcher = await withCheckedContinuation { continuation in
+                var watcher: FileWatcher?
+                watcher = FileWatcher(url: firstPath, createsFile: false) {
+                    guard let reported = watcher else { return }
+                    watcher = nil
+                    continuation.resume(returning: reported)
+                }
+                watcher?.start()
+                append(userLine("Ignored"), to: firstPath)
+            }
+            watcher.stop()
+        }
+        #expect(changesSeen.withLock { $0 } == 0)
         #expect(store.transcript(forTab: tab)?.messages.count == 2)
     }
 
     /// `watch` is called again on every hook event for a tab. Re-reading on
     /// those calls bypassed the debounce and kept a core busy re-parsing a
     /// file nothing had written to.
-    @Test func rewatchingTheSamePathDoesNotReparse() async {
+    @Test func rewatchingTheSamePathDoesNotStartAnotherRead() async {
         let dir = makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let url = dir.appending(path: "session.jsonl")
@@ -177,22 +190,16 @@ struct TranscriptStoreTests {
 
         let store = TranscriptStore(debounce: .milliseconds(50))
         let tab = UUID()
+        var readStarts = 0
+        store.didStartRead = { _ in readStarts += 1 }
         store.watch(tabID: tab, transcriptPath: url.path)
         await waitUntil(store) { store.transcript(forTab: tab)?.messages.count == 1 }
-        #expect(store.transcript(forTab: tab)?.messages.count == 1)
+        #expect(readStarts == 1)
 
-        // Change the file behind the store's back, then re-watch the same
-        // path. A re-parse here would pick the new line up immediately.
-        write(userLine("first") + "\n" + userLine("second"), to: url)
-        for _ in 0..<20 {
-            store.watch(tabID: tab, transcriptPath: url.path)
-        }
-        #expect(
-            store.transcript(forTab: tab)?.messages.count == 1,
-            "re-watching the same path re-parsed instead of leaving it to the watcher"
-        )
+        store.watch(tabID: tab, transcriptPath: url.path)
+        #expect(readStarts == 1, "re-watching the same path should leave reads to the watcher")
 
-        // The watcher still delivers it, on the debounce.
+        append(userLine("second"), to: url)
         await waitUntil(store) { store.transcript(forTab: tab)?.messages.count == 2 }
         #expect(store.transcript(forTab: tab)?.messages.count == 2)
     }

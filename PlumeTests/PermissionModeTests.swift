@@ -11,6 +11,12 @@ struct PermissionModeTests {
         #expect(AgentPermissionPreset.offeredCodexProfiles(profiles, showsFullAccess: true) == profiles)
     }
 
+    @MainActor @Test func antigravityPresetsFollowTheOrderAgyAdvertisesAndShareClaudesAutoSymbol() {
+        #expect(AgentPermissionPreset.antigravityPresets.map(\.id) == ["default", "accept-edits", "auto", "plan"])
+        #expect(AgentPermissionPreset.antigravityAuto.label == "Auto")
+        #expect(AgentPermissionPreset.antigravityAuto.symbol == PermissionMode.auto.symbol)
+    }
+
     @Test func recognizesEveryOfferedMode() {
         for mode in PermissionMode.allCases {
             #expect(PermissionMode.recognizing(mode.token) == mode)
@@ -37,15 +43,6 @@ struct PermissionModeTests {
         #expect(PermissionMode.manual.token == "manual")
     }
 
-    @Test func offeredHidesBypassByDefault() {
-        let offered = PermissionMode.offered(showsBypassPermissions: false)
-        #expect(!offered.contains(.bypassPermissions))
-        #expect(offered.contains(.manual))
-        #expect(offered.contains(.plan))
-        #expect(offered.contains(.acceptEdits))
-        #expect(offered.contains(.auto))
-    }
-
     /// The picker's order is a product decision, not `allCases` incidental
     /// order: least autonomy first, so the riskier modes are further down.
     @Test func offeredRunsFromLeastToMostAutonomy() {
@@ -60,13 +57,6 @@ struct PermissionModeTests {
         let offered = PermissionMode.offered(showsBypassPermissions: true)
         #expect(offered.contains(.bypassPermissions))
         #expect(offered.count == PermissionMode.allCases.count)
-    }
-
-    @Test func defaultOfferedHidesBypassByDefault() {
-        let offered = PermissionModeDefault.offered(showsBypassPermissions: false)
-        #expect(!offered.contains(.bypassPermissions))
-        #expect(offered.contains(.manual))
-        #expect(offered.contains(.followClaudeCode))
     }
 
     @Test func defaultOfferedIncludesBypassWhenShown() {

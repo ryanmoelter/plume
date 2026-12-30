@@ -19,6 +19,7 @@ struct ComposerSettings {
     /// has a value — the same resolution the launch performs.
     struct Defaults {
         var permissionMode: PermissionMode?
+        var terminalPermissionMode: PermissionMode?
         var effort: AgentEffort
         var model: AgentModel?
         var followsClaudeCode = false
@@ -36,6 +37,11 @@ struct ComposerSettings {
                     tab: nil,
                     task: task?.permissionMode,
                     appDefault: settings.resolvedDefaultPermissionMode
+                ),
+                terminalPermissionMode: AgentLauncher.resolvedPermissionMode(
+                    tab: nil,
+                    task: task?.permissionMode,
+                    appDefault: settings.terminalDefaultPermissionMode
                 ),
                 effort: settings.defaultEffort,
                 model: pinned ?? configuredID.flatMap(AgentModel.recognizing),
@@ -127,7 +133,8 @@ struct ComposerSettings {
     }
 
     var permissionMode: PermissionMode? {
-        session.map(\.permissionMode) ?? tab.permissionMode ?? defaults.permissionMode
+        session.map(\.permissionMode) ?? tab.permissionMode
+            ?? (tab.transport == .terminal ? defaults.terminalPermissionMode : defaults.permissionMode)
     }
 
     var tabID: UUID { tab.id }
@@ -432,7 +439,11 @@ struct ComposerSettings {
         if defaults.followsClaudeCode, let headless = session as? HeadlessSession {
             headless.setDefaultModel(token: claudeStartingModel?.token ?? "default")
         } else if let session, let fallback = defaultModel {
-            session.setModel(fallback)
+            if let headless = session as? HeadlessSession {
+                headless.setModel(fallback, isUserChosen: false)
+            } else {
+                session.setModel(fallback)
+            }
         }
     }
 

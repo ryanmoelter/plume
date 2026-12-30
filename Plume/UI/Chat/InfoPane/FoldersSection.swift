@@ -101,7 +101,7 @@ struct FoldersSection: View, ThemedView {
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
-            Spacer(minLength: 4)
+            Spacer(minLength: Spacing.xxs)
             if canEdit { addCue }
         }
         Group {
@@ -194,7 +194,7 @@ struct FoldersSection: View, ThemedView {
             Text(restart.note)
                 .lineLimit(2)
                 .emphasis(.subtle)
-            Spacer(minLength: 4)
+            Spacer(minLength: Spacing.xxs)
             if restart.canRestartNow {
                 Button("Restart Now", action: actions.restartNow)
                     .buttonStyle(.plain)
@@ -251,7 +251,7 @@ private struct FolderRowView: View, ThemedView {
                         .fixedSize()
                         .emphasis(.subtle)
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: Spacing.xxs)
                 Image(systemName: "ellipsis")
                     .frame(width: InfoPaneLayout.iconColumnWidth)
                     .foregroundStyle(theme.colors.selection)

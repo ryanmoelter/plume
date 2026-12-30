@@ -32,10 +32,12 @@ nonisolated enum ClaudeCLILocator {
     /// for aliases and functions too, and needs no binary on the bare PATH
     /// the probe starts from.
     private static func probe(commandName: String) -> Bool? {
-        let command = LoginShellCommand.wrap("command -v \(shellQuoted(commandName))")
+        let lookup = "command -v \(shellQuoted(commandName))"
+        let command = TestHost.isRunning ? lookup : LoginShellCommand.wrap(lookup)
         guard let result = try? ChildProcess.run(
             executable: "/bin/sh",
             arguments: ["-c", "\(command) >/dev/null 2>&1"],
+            environment: TestHost.isRunning ? ["PATH": "/dev/null"] : nil,
             timeout: .seconds(15)
         ), !result.timedOut, result.status >= 0 else { return nil }
         return result.status == 0

@@ -14,7 +14,7 @@ private struct SidebarChipStyle: ViewModifier, ThemedView {
 
     func body(content: Content) -> some View {
         content
-            .padding(.horizontal, 4)
+            .padding(.horizontal, Spacing.xxs)
             .animation(RowLineMotion.highlight(isCurrent: isCurrent, change: change)) {
                 $0.background(isCurrent ? colors.currentItemTint : colors.surfaceTint, in: .capsule)
             }
@@ -38,7 +38,7 @@ private struct FoldingChips<Item: Identifiable, Chip: View>: View {
             }
             ForEach(Array(items.indices), id: \.self) { index in
                 Text(verbatim: "+\(index + 1)")
-                    .emphasis(.subtle)
+                    .sidebarEmphasis(.subtle)
                     .chipRowPart(.overflow(index + 1))
             }
         }
@@ -149,7 +149,7 @@ struct LinkedLine<Glyph: View, Content: View, Chips: View>: View, ThemedView {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static var markReach: CGFloat { 7 }
-    private static var spacing: CGFloat { 4 }
+    private static var spacing: CGFloat { Spacing.xxs }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -225,7 +225,7 @@ struct LinkedLineTitle: View {
     var body: some View {
         FadeWipeText(title, key: key) {
             Text($0)
-                .emphasis(isCurrent ? .primary : .secondary, animation: RowLineMotion.highlight(isCurrent: isCurrent, change: change))
+                .sidebarEmphasis(isCurrent ? .primary : .secondary, animation: RowLineMotion.highlight(isCurrent: isCurrent, change: change))
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
@@ -270,7 +270,7 @@ struct LinkOverflowLine: View {
             EmptyView()
         } content: {
             Text("+\(count) more")
-                .emphasis(.secondary)
+                .sidebarEmphasis(.secondary)
                 .fixedSize()
         }
         .plumeID(AccessibilityID.taskLinkOverflowLine, value: "\(count)")

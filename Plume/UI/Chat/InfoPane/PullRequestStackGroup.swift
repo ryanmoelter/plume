@@ -318,7 +318,7 @@ struct PullRequestStackGroup: View, ThemedView {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .emphasis(.subtle)
-                Spacer(minLength: 4)
+                Spacer(minLength: Spacing.xxs)
             }
             .padding(.vertical, InfoPaneLayout.rowVerticalPadding)
             .contentShape(Rectangle())
@@ -455,7 +455,7 @@ struct PullRequestStackGroup: View, ThemedView {
                 StackNode(graphRow: graphRow) {
                     Image(systemName: "ellipsis").foregroundStyle(colors.selection)
                 }
-                HStack(spacing: 4) {
+                HStack(spacing: Spacing.xxs) {
                     Text("\(rows.count) more")
                     if needsRestack {
                         Image(systemName: StackGraphLayout.restackSymbol)
@@ -463,7 +463,7 @@ struct PullRequestStackGroup: View, ThemedView {
                     }
                 }
                 .emphasis(.subtle)
-                Spacer(minLength: 4)
+                Spacer(minLength: Spacing.xxs)
                 LinkOpenIcon()
                     .frame(width: InfoPaneLayout.iconColumnWidth)
                     .hidden()
@@ -485,7 +485,7 @@ struct PullRequestStackGroup: View, ThemedView {
                 }
                 Text("Hide \(rows.count)")
                     .emphasis(.subtle)
-                Spacer(minLength: 4)
+                Spacer(minLength: Spacing.xxs)
             }
         }
         .buttonStyle(InfoPaneRowButtonStyle())
@@ -827,8 +827,8 @@ private struct StackBranchRow: View {
     private func content(opens: Bool) -> some View {
         HStack(alignment: .stackRowFirstLine, spacing: InfoPaneLayout.columnSpacing) {
             StackNode(graphRow: graphRow) { glyph }
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: Spacing.xxxs) {
+                HStack(spacing: Spacing.xxs) {
                     Text(title)
                         .lineLimit(1)
                         .truncationMode(title == row.name ? .middle : .tail)
@@ -849,7 +849,7 @@ private struct StackBranchRow: View {
                         .emphasis(.disabled)
                 }
             }
-            Spacer(minLength: 4)
+            Spacer(minLength: Spacing.xxs)
             LinkOpenIcon()
                 .frame(width: InfoPaneLayout.iconColumnWidth)
                 .opacity(opens ? 1 : 0)

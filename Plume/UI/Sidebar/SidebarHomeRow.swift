@@ -18,22 +18,22 @@ struct SidebarHomeRow: View {
 
     var body: some View {
         let count = needsYouCount
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.xs) {
             SidebarIconTitle(
                 icon: Image(systemName: "house").imageScale(.large),
                 iconMinWidth: SidebarMetrics.taskIconMinWidth,
-                spacing: 5
+                spacing: Spacing.xxs
             ) {
                 Text("Home")
             }
-            Spacer(minLength: 4)
+            Spacer(minLength: Spacing.xxs)
             if count > 0 {
                 Text(count, format: .number)
                     .font(.caption.weight(.semibold))
                     .monospacedDigit()
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
+                    .padding(.horizontal, Spacing.xs)
+                    .padding(.vertical, Spacing.xxxs)
                     .background(Capsule().fill(ChatRole.attention(for: colorScheme)))
                     .help(Self.countDescription(count))
             }

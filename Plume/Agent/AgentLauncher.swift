@@ -43,13 +43,14 @@ enum AgentLauncher {
         tabModeRaw: String?,
         resumeSessionID: String?,
         isChildSession: Bool = false,
+        isUnusedSession: Bool = false,
         appDefault: AgentPermissionPreset
     ) -> String? {
         if let raw = tabModeRaw, !raw.isEmpty {
             return raw
         }
         let hasResumeID = resumeSessionID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-        guard !hasResumeID else { return nil }
+        guard !hasResumeID || isUnusedSession else { return nil }
         return isChildSession ? AgentPermissionPreset.antigravityDefault.id : appDefault.id
     }
 
@@ -92,7 +93,10 @@ enum AgentLauncher {
                 sessionID: sessionID, isOpening: isOpening, preflight: preflight
             )
         case (.claudeCode, .terminal):
-            launchClaudeTerminal(message: text.isEmpty ? nil : text, task: task, tab: tab, resumeSessionID: resumeSessionID)
+            launchClaudeTerminal(
+                message: text.isEmpty ? nil : text, task: task, tab: tab, resumeSessionID: resumeSessionID,
+                preflight: preflight
+            )
         case (.codex, .headless):
             launchCodexHeadless(blocks: normalized, task: task, tab: tab, resumeSessionID: resumeSessionID)
         case (.codex, .terminal):
@@ -112,14 +116,21 @@ enum AgentLauncher {
     ///
     /// What the user wrote and no transcript will hold goes into the tab's
     /// draft, which shows once the tab is headless again.
-    static func switchTransport(task: WorkTask, tab: TaskTab) {
+    static func switchTransport(task: WorkTask, tab: TaskTab, preflight: ClaudePreflight = .live) {
         let newTransport = AgentTabMenu.targetTransport(switchingFrom: tab.transport)
         switch tab.transport {
         case .headless:
             saveUnsentMessages(of: tab)
+            if let claude = AgentSessionManager.shared.existingSession(for: tab.id) as? HeadlessSession {
+                persistLiveSettings(
+                    of: claude, to: tab, settings: preflight.settings,
+                    inheritedMode: preflight.settings.terminalDefaultPermissionMode
+                )
+            }
             AgentSessionManager.shared.closeSession(for: tab.id)
         case .terminal:
             SurfaceManager.shared.closeSession(for: tab.id)
+            saveUnresolvedTerminalMode(of: tab, settings: preflight.settings)
         }
         tab.transport = newTransport
         if newTransport == .terminal {
@@ -131,7 +142,20 @@ enum AgentLauncher {
                 tab.titleSource = .transcript
             }
         }
-        launch(message: nil, task: task, tab: tab, resumeSessionID: tab.agentSessionID)
+        launch(blocks: [], task: task, tab: tab, resumeSessionID: tab.agentSessionID, preflight: preflight)
+    }
+
+    /// With no mode anywhere, the terminal CLI got no flag and started in
+    /// Manual, where a headless launch would fall back to Accept Edits.
+    private static func saveUnresolvedTerminalMode(of tab: TaskTab, settings: AppSettings) {
+        guard tab.provider == .claudeCode,
+              resolvedPermissionMode(
+                  tab: tab.permissionMode,
+                  task: tab.task?.permissionMode,
+                  appDefault: settings.resolvedDefaultPermissionMode
+              ) == nil
+        else { return }
+        tab.permissionMode = .manual
     }
 
     static func saveUnsentMessages(of tab: TaskTab) {
@@ -143,13 +167,15 @@ enum AgentLauncher {
     /// resuming the same conversation, so the CLI rereads its settings,
     /// skills and MCP servers. A running session that couldn't start again
     /// keeps running, and says why.
-    static func refresh(task: WorkTask, tab: TaskTab) {
+    static func refresh(task: WorkTask, tab: TaskTab, preflight: ClaudePreflight = .live) {
         switch (tab.provider, tab.transport) {
         case (.claudeCode, .headless):
             let running = AgentSessionManager.shared.existingSession(for: tab.id) as? HeadlessSession
-            switch restartHeadless(task: task, tab: tab) {
+            switch restartHeadless(
+                task: task, tab: tab, isTrusted: preflight.isTrusted, isCLIAvailable: preflight.isCLIAvailable
+            ) {
             case .restarting: break
-            case .nothingToResume: relaunchHeadless(task: task, tab: tab)
+            case .nothingToResume: relaunchHeadless(task: task, tab: tab, preflight: preflight)
             case .refused(let refusal): running?.refuseRestart(refusal)
             }
         case (.antigravity, .headless):
@@ -163,7 +189,7 @@ enum AgentLauncher {
             relaunchHeadless(task: task, tab: tab)
         case (_, .terminal):
             SurfaceManager.shared.closeSession(for: tab.id)
-            launch(message: nil, task: task, tab: tab, resumeSessionID: tab.agentSessionID)
+            launch(blocks: [], task: task, tab: tab, resumeSessionID: tab.agentSessionID, preflight: preflight)
         }
     }
 
@@ -184,11 +210,22 @@ enum AgentLauncher {
         preflight: ClaudePreflight = .live
     ) -> (any AgentSession)? {
         let previous = AgentSessionManager.shared.existingSession(for: tab.id)
+        if let antigravity = previous as? AntigravitySession,
+           !antigravity.hasExited,
+           antigravity.isReady,
+           !antigravity.agentCapabilities.loadSession,
+           !antigravity.agentCapabilities.supportsResume,
+           !antigravity.isConversationUnused {
+            antigravity.refuseRestart(.cannotReopenConversation)
+            return antigravity
+        }
         if previous?.startFailure?.remedy == .installCLI {
             ClaudeCLILocator.invalidate()
         }
         let queued = queue(of: previous)
         guard !requiresEmptyQueue || queued.isEmpty else { return nil }
+        let antigravityState = (previous as? AntigravitySession)?.capturedInheritedState()
+        let codexQueueState = (previous as? CodexSession)?.capturedQueueState()
         if let previous = previous as? HeadlessSession {
             persistLiveSettings(of: previous, to: tab)
             previous.carryTurnRecoveryToRelaunch()
@@ -205,7 +242,15 @@ enum AgentLauncher {
                 keepsCutOffTurn: (previous as? HeadlessSession)?.neverLaunched == true
             )
         }
-        let resumed = resume(task: task, tab: tab, inheriting: previous, queued: queued, returning: unsent) {
+        let resumed = resume(
+            task: task,
+            tab: tab,
+            inheriting: previous,
+            antigravityState: antigravityState,
+            codexQueueState: codexQueueState,
+            queued: queued,
+            returning: unsent
+        ) {
             if let unstarted = (previous as? HeadlessSession)?.unstartedLaunch, !hasTranscript(tab) {
                 launch(
                     blocks: [], task: task, tab: tab, resumeSessionID: unstarted.resumeSessionID,
@@ -240,13 +285,14 @@ enum AgentLauncher {
             return
         }
         let opensChat = session.holdsOpeningMessage
+        let isUserWritten = draft.hasContent || queue(of: session).contains(where: \.parts.areUserWritten)
         var messages: [[UserContentBlock]] = []
         while !session.queuedMessages.isEmpty {
             if let queued = session.removeQueuedMessage(at: 0, .undelivered) { messages.append(queued) }
         }
         let merged = (messages + [draft]).mergedIntoOneTurn
         guard !merged.isEmpty else { return }
-        let message = QueuedMessage(parts: [.user(merged)], opensChat: opensChat)
+        let message = QueuedMessage(parts: [isUserWritten ? .user(merged) : .plume(merged)], opensChat: opensChat)
         let resumed = relaunchHeadless(task: task, tab: tab, returning: merged, preflight: preflight)
         if let codex = resumed as? CodexSession {
             codex.submit(message)
@@ -343,6 +389,7 @@ enum AgentLauncher {
             else { return }
             _ = AgentSessionManager.shared.detachSession(for: tab.id)
             previous.onRemoteControlIntentChanged = nil
+            previous.onModelReverted = nil
             resume(task: tab.task ?? task, tab: tab, inheriting: previous, queued: previous.queue)
             ChildSessionCoordinator.shared.childRestarted(tab)
         }
@@ -363,6 +410,12 @@ enum AgentLauncher {
             return .refused(.missingFolder(path: workingDirectory))
         }
         guard let sessionID = tab.agentSessionID, !sessionID.isEmpty else { return .nothingToResume }
+        if previous.isReady
+            && !previous.agentCapabilities.loadSession
+            && !previous.agentCapabilities.supportsResume
+            && !previous.isConversationUnused {
+            return .refused(.cannotReopenConversation)
+        }
         let exiting = previous.stopForRestart()
         Task { [weak tab] in
             await exiting?.waitUntilExited()
@@ -372,8 +425,7 @@ enum AgentLauncher {
             else { return }
             _ = AgentSessionManager.shared.detachSession(for: tab.id)
             let task = tab.task ?? task
-            let resumed = resume(task: task, tab: tab, inheriting: previous, queued: previous.queue)
-            (resumed as? AntigravitySession)?.inheritQueueState(from: previous)
+            _ = resume(task: task, tab: tab, inheriting: previous, queued: previous.queue)
             ChildSessionCoordinator.shared.childRestarted(tab)
         }
         return .restarting
@@ -393,6 +445,8 @@ enum AgentLauncher {
         task: WorkTask,
         tab: TaskTab,
         inheriting previous: (any AgentSession)?,
+        antigravityState: AntigravitySession.InheritedState? = nil,
+        codexQueueState: CodexSession.QueueState? = nil,
         queued: [QueuedMessage],
         returning unsent: [UserContentBlock] = [],
         launching: (() -> Void)? = nil
@@ -403,6 +457,7 @@ enum AgentLauncher {
             launch(message: nil, task: task, tab: tab, resumeSessionID: tab.agentSessionID)
         }
         let resumed = AgentSessionManager.shared.existingSession(for: tab.id)
+        if let previous { resumed?.queueWithdrawals = previous.queueWithdrawals }
         if let previous = previous as? HeadlessSession, let resumed = resumed as? HeadlessSession {
             resumed.inherit(from: previous)
         }
@@ -410,11 +465,21 @@ enum AgentLauncher {
             hand(queued, to: resumed)
         } else if let resumed = resumed as? CodexSession {
             for message in queued { resumed.submit(message) }
+            if let codexQueueState {
+                resumed.inheritQueueState(codexQueueState)
+            } else if let previous = previous as? CodexSession {
+                resumed.inheritQueueState(from: previous)
+            }
         } else if let resumed = resumed as? AntigravitySession {
             if resumed.hasExited {
                 resumed.requeue(queued)
             } else {
                 for message in queued { resumed.submit(message) }
+            }
+            if let antigravityState {
+                resumed.inherit(antigravityState)
+            } else if let previous = previous as? AntigravitySession {
+                resumed.inheritQueueState(from: previous)
             }
         } else if let resumed {
             for message in queued { resumed.submit(blocks: message.display) }
@@ -439,19 +504,25 @@ enum AgentLauncher {
     /// What the session changed on its own, such as leaving plan mode, is
     /// otherwise saved only by a mounted chat view, and the resume reads the tab.
     ///
-    /// A mode or model the tab only inherited stays unset, so the tab keeps
-    /// following the default rather than pinning today's value.
-    static func persistLiveSettings(of session: HeadlessSession, to tab: TaskTab) {
+    /// A model the tab only inherited stays unset, so the tab keeps following
+    /// the default rather than pinning today's value.
+    static func persistLiveSettings(
+        of session: HeadlessSession, to tab: TaskTab, settings: AppSettings = .shared
+    ) {
+        persistLiveSettings(
+            of: session, to: tab, settings: settings, inheritedMode: settings.resolvedDefaultPermissionMode
+        )
+    }
+
+    /// `inheritedMode` is what the next launch passes for a tab with no mode.
+    private static func persistLiveSettings(
+        of session: HeadlessSession, to tab: TaskTab, settings: AppSettings, inheritedMode: PermissionMode?
+    ) {
         if let sessionID = session.sessionID, !sessionID.isEmpty, tab.agentSessionID == nil {
             recordSessionID(sessionID, on: tab)
         }
-        if let mode = session.permissionMode, tab.permissionMode != mode {
-            let inherited = resolvedPermissionMode(
-                tab: tab.permissionMode,
-                task: tab.task?.permissionMode,
-                appDefault: AppSettings.shared.resolvedDefaultPermissionMode
-            )
-            if tab.permissionMode != nil || mode != inherited { tab.permissionMode = mode }
+        if let mode = session.permissionMode {
+            recordLiveMode(mode, on: tab, appDefault: inheritedMode)
         }
         if tab.isModelUserChosen { persistChosenModel(of: session, to: tab) }
         persistEffort(of: session, to: tab)
@@ -461,6 +532,27 @@ enum AgentLauncher {
             tab.remoteControlIntent = .on
             tab.remoteControlName = session.remoteControlName
         }
+    }
+
+    /// Keeps a terminal tab's mode current with what its TUI reports, so a
+    /// relaunch doesn't undo a change made there. A headless tab hears its
+    /// mode from the session instead.
+    static func recordReportedPermissionMode(
+        _ reported: String, on tab: TaskTab, settings: AppSettings = .shared
+    ) {
+        guard tab.provider == .claudeCode, tab.transport == .terminal,
+              let mode = PermissionMode.recognizing(reported)
+        else { return }
+        recordLiveMode(mode, on: tab, appDefault: settings.terminalDefaultPermissionMode)
+    }
+
+    /// An inherited mode stays unset, so the tab keeps following the default
+    /// rather than pinning today's value.
+    private static func recordLiveMode(_ mode: PermissionMode, on tab: TaskTab, appDefault: PermissionMode?) {
+        let current = resolvedPermissionMode(
+            tab: tab.permissionMode, task: tab.task?.permissionMode, appDefault: appDefault
+        )
+        if mode != current { tab.permissionMode = mode }
     }
 
     /// The effort a session started at never replaces the user's pick.
@@ -501,17 +593,27 @@ enum AgentLauncher {
         }
     }
 
+    /// The composer saves a pick on the tab before the CLI answers, so a
+    /// refusal has to take it back or the next launch asks for it again.
+    static func keepRefusedModels(of session: HeadlessSession, outOf tab: TaskTab) {
+        session.onModelReverted = { [weak tab] accepted in
+            guard let tab else { return }
+            tab.modelRaw = accepted.isUserChosen ? accepted.requestedID : accepted.model?.id
+            tab.isModelUserChosen = accepted.isUserChosen
+        }
+    }
+
     /// Records a headless session's id with the transcript it writes, which
     /// the chat watches.
-    static func recordSessionID(_ sessionID: String, on tab: TaskTab) {
+    static func recordSessionID(
+        _ sessionID: String, on tab: TaskTab,
+        transcriptPath: (String, String) -> String = { SessionJSONLReader.resolvedTranscriptPath(workingDirectory: $0, sessionID: $1) }
+    ) {
         tab.agentSessionID = sessionID
         // Only Claude Code keeps a transcript on disk; Codex serves its
         // history over the protocol, so a Codex tab has no path to derive.
         guard tab.provider == .claudeCode, let workingDirectory = TabDirectoryStore.shared.directory(for: tab) else { return }
-        tab.sessionJSONLPath = SessionJSONLReader.resolvedTranscriptPath(
-            workingDirectory: workingDirectory,
-            sessionID: sessionID
-        )
+        tab.sessionJSONLPath = transcriptPath(workingDirectory, sessionID)
     }
 
     private static func launchClaudeHeadless(
@@ -536,12 +638,11 @@ enum AgentLauncher {
         }
         let isResuming = resumeSessionID != nil && fork == nil && !blocks.hasContent
         let launch = ClaudeLaunch(resumeSessionID: resumeSessionID, fork: fork, sessionID: sessionID)
-        let effort = ComposerSettings(
-            session: nil, tab: tab, defaults: .resolved(task: task, settings: preflight.settings)
-        ).claudeLaunchEffort
+        let effort = claudeLaunchEffort(task: task, tab: tab, settings: preflight.settings)
         let refuse = { (fail: (HeadlessSession) -> Void) in
             refuseClaudeLaunch(
-                launch, effort: effort, holding: blocks, task: task, tab: tab, isResuming: isResuming, fail: fail
+                launch, effort: effort, holding: blocks, task: task, tab: tab, isResuming: isResuming,
+                preflight: preflight, fail: fail
             )
         }
 
@@ -608,7 +709,7 @@ enum AgentLauncher {
             ),
             resumeSessionID: resumeSessionID,
             settingsPath: settingsPath,
-            model: tab.model ?? preflight.settings.defaultClaudeModel.pinnedModel,
+            model: claudeLaunchModel(of: tab, settings: preflight.settings),
             isModelExplicitlyChosen: tab.isModelUserChosen,
             effort: effort,
             environment: HeadlessCommand.environment
@@ -630,6 +731,7 @@ enum AgentLauncher {
             AdditionalDirectoryStore.grant(paths, to: tab)
         }
         session.declinedDirectories = { [weak tab] in tab?.removedAdditionalDirectories ?? [] }
+        keepRefusedModels(of: session, outOf: tab)
         session.onRemoteControlIntentChanged = { [weak tab] intent, name in
             tab?.recordRemoteControlIntent(intent, name: name)
         }
@@ -651,7 +753,7 @@ enum AgentLauncher {
                 break
             }
         }
-        attachTurnRecovery(to: session, tab: tab, isResuming: isResuming)
+        attachTurnRecovery(to: session, tab: tab, isResuming: isResuming, preflight: preflight)
         if blocks.hasContent {
             session.submit(QueuedMessage(parts: [.user(blocks)], opensChat: true))
         }
@@ -666,6 +768,7 @@ enum AgentLauncher {
         task: WorkTask,
         tab: TaskTab,
         isResuming: Bool,
+        preflight: ClaudePreflight,
         fail: (HeadlessSession) -> Void
     ) {
         guard let session = AgentSessionManager.shared.session(
@@ -677,7 +780,7 @@ enum AgentLauncher {
         ChildSessionCoordinator.shared.attach(to: session, task: task, tab: tab)
         session.launch = launch
         fail(session)
-        attachTurnRecovery(to: session, tab: tab, isResuming: isResuming)
+        attachTurnRecovery(to: session, tab: tab, isResuming: isResuming, preflight: preflight)
         if blocks.hasContent { session.requeue([QueuedMessage(parts: [.user(blocks)], opensChat: true)]) }
     }
 
@@ -700,11 +803,16 @@ enum AgentLauncher {
 
     /// A session that failed to launch needs this too: it can inherit a
     /// banner whose Continue has to relaunch the tab.
-    private static func attachTurnRecovery(to session: HeadlessSession, tab: TaskTab, isResuming: Bool) {
+    private static func attachTurnRecovery(
+        to session: HeadlessSession, tab: TaskTab, isResuming: Bool, preflight: ClaudePreflight
+    ) {
         if tab.isPlumeSubagent {
             session.turnRecovery.isEnabled = false
         } else {
-            TurnCutOff.attach(to: session, tab: tab, isResuming: isResuming)
+            TurnCutOff.attach(to: session, tab: tab, isResuming: isResuming) { tab in
+                guard let task = tab.task else { return }
+                relaunchHeadless(task: task, tab: tab, preflight: preflight)
+            }
         }
     }
 
@@ -889,10 +997,14 @@ enum AgentLauncher {
 
         ChildSessionCoordinator.shared.attach(to: session, tab: tab)
 
+        let isUnusedSession = resumeSessionID != nil
+            && tab.unusedAgentSessionID != nil
+            && tab.unusedAgentSessionID == resumeSessionID
         let resolvedModeID = Self.resolvedAntigravityModeID(
             tabModeRaw: tab.permissionModeRaw,
             resumeSessionID: resumeSessionID,
             isChildSession: tab.isChildSession,
+            isUnusedSession: isUnusedSession,
             appDefault: AppSettings.shared.defaultAntigravityModePreset
         )
 
@@ -920,7 +1032,7 @@ enum AgentLauncher {
                 tab.unusedAgentSessionID = nil
                 // A crash before the next autosave would leave a used
                 // conversation open to replacement.
-                try? tab.modelContext?.save()
+                tab.modelContext?.saveOrLog("a conversation's first use")
             },
             onMessagesNotSaved: { [weak tab] written in
                 guard let tab, tab.isSessionOpen else { return }
@@ -929,15 +1041,26 @@ enum AgentLauncher {
         )
     }
 
+    private static func claudeLaunchModel(of tab: TaskTab, settings: AppSettings) -> AgentModel? {
+        tab.model ?? settings.defaultClaudeModel.pinnedModel
+    }
+
+    private static func claudeLaunchEffort(task: WorkTask, tab: TaskTab, settings: AppSettings) -> AgentEffort {
+        ComposerSettings(
+            session: nil, tab: tab, defaults: .resolved(task: task, settings: settings)
+        ).claudeLaunchEffort
+    }
+
     private static func launchClaudeTerminal(
         message: String?,
         task: WorkTask,
         tab: TaskTab,
-        resumeSessionID: String?
+        resumeSessionID: String?,
+        preflight: ClaudePreflight
     ) {
         // Instrumentation is best-effort: if the settings file cannot be
         // written, `claude` still launches, just without status reporting.
-        let settingsPath = try? HookSettingsWriter.write().path
+        let settingsPath = preflight.hookSettingsPath()
         if settingsPath == nil {
             Log.agent.error("Could not write hook settings; launching uninstrumented")
         }
@@ -945,14 +1068,21 @@ enum AgentLauncher {
         let workingDirectory = claudeLaunchDirectory(for: tab, resumeSessionID: resumeSessionID)
         let provider = ClaudeCodeProvider(
             settingsPath: settingsPath,
-            additionalDirectories: AdditionalDirectories.list(tab.additionalDirectories, excluding: workingDirectory)
+            additionalDirectories: AdditionalDirectories.list(tab.additionalDirectories, excluding: workingDirectory),
+            model: claudeLaunchModel(of: tab, settings: preflight.settings),
+            isModelExplicitlyChosen: tab.isModelUserChosen,
+            effort: claudeLaunchEffort(task: task, tab: tab, settings: preflight.settings)
         )
         let launch = provider.launchCommand(
             firstMessage: message,
             resumeSessionID: resumeSessionID,
             taskID: settingsPath == nil ? nil : task.id,
             tabID: settingsPath == nil ? nil : tab.id,
-            permissionMode: (task.permissionMode ?? AppSettings.shared.resolvedDefaultPermissionMode)?.token
+            permissionMode: resolvedPermissionMode(
+                tab: tab.permissionMode,
+                task: task.permissionMode,
+                appDefault: preflight.settings.terminalDefaultPermissionMode
+            )?.token
         )
 
         if settingsPath != nil {
@@ -960,9 +1090,9 @@ enum AgentLauncher {
         }
         StatusEngine.shared.register(tabID: tab.id, taskID: task.id, status: .working)
 
-        SurfaceManager.shared.session(
-            for: tab.id,
-            options: TerminalSurfaceOptions(
+        preflight.openTerminal(
+            tab.id,
+            TerminalSurfaceOptions(
                 workingDirectory: workingDirectory,
                 envVars: launch.environment
                     .merging(LoginShellCommand.plumeEnvironment(taskID: task.id, tabID: tab.id)) { current, _ in current },
@@ -1005,6 +1135,10 @@ struct ClaudePreflight {
     var isCLIAvailable: () -> Bool
     var settings: AppSettings = .shared
     var spawn: HeadlessSession.Spawn = HeadlessSession.spawnAgent
+    var hookSettingsPath: () -> String? = { try? HookSettingsWriter.write().path }
+    var openTerminal: (UUID, TerminalSurfaceOptions) -> Void = { tabID, options in
+        _ = SurfaceManager.shared.session(for: tabID, options: options)
+    }
 
     static let live = ClaudePreflight(
         isTrusted: { ClaudeTrustStore.isTrusted($0) },

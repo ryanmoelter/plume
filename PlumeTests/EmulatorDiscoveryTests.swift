@@ -46,13 +46,10 @@ struct EmulatorDiscoveryTests {
     @Test func runningDirectoriesHonorXDGAndDedupe() {
         let dirs = EmulatorScanner.runningDirectories(environment: ["XDG_RUNTIME_DIR": "/run/user/1"])
         #expect(dirs.map(\.path).contains("/run/user/1/avd/running"))
-        #expect(Set(dirs.map(\.path)).count == dirs.count)
-    }
+        #expect(dirs.count == 3)
 
-    @MainActor @Test func refreshPublishesRunningList() async throws {
-        let directory = try makeDirectory(files: [:])
-        let discovery = EmulatorDiscovery(directories: [directory])
-        await discovery.refresh()
-        #expect(discovery.running.isEmpty)
+        let shared = EmulatorScanner.runningDirectories(environment: ["XDG_RUNTIME_DIR": NSTemporaryDirectory()])
+        #expect(shared.count == 2)
+        #expect(Set(shared.map(\.path)).count == 2)
     }
 }

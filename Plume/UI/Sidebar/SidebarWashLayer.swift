@@ -301,6 +301,9 @@ final class SidebarWashView: NSView {
         animation.toValue = to
         animation.duration = duration
         animation.timingFunction = curve
+        // The render server can draw a frame timed before the animation
+        // begins, which would otherwise show the layer's final value.
+        animation.fillMode = .backwards
         return animation
     }
 }

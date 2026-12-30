@@ -65,7 +65,7 @@ nonisolated enum FileImageZoomMath {
     static let maximum: CGFloat = 8
     static let step: CGFloat = 2.squareRoot()
     /// The gap a fitted image keeps from its tab's edges.
-    static let padding: CGFloat = 24
+    static let padding: CGFloat = Spacing.l
 
     /// The zoom at which the whole image shows, never above its natural size.
     static func fit(_ image: CGSize, in viewport: CGSize) -> CGFloat {

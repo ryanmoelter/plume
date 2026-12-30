@@ -1,4 +1,6 @@
+import Combine
 import Foundation
+import Observation
 import SwiftData
 import SwiftUI // Array.move(fromOffsets:toOffset:)
 
@@ -34,6 +36,7 @@ enum TaskStore {
         group: TaskGroup? = nil,
         siblings: [WorkTask],
         defaultsToRecentFolder: Bool = false,
+        recentFolders: UserDefaults = .standard,
         inheritingFrom: WorkTask? = nil,
         firstTab kind: TabKind = .agent,
         placement: Placement = .top
@@ -46,7 +49,7 @@ enum TaskStore {
            case let inherited = directories.currentWorkspace(of: source),
            let folder = inherited.directory {
             tab.workspace = .directory(folder, repoPath: inherited.repoPath, branchName: inherited.branchName)
-        } else if defaultsToRecentFolder, let folder = RecentFolders.mostRecent() {
+        } else if defaultsToRecentFolder, let folder = RecentFolders.mostRecent(in: recentFolders) {
             tab.workspace = .directory(folder)
             // Filled in once `git` answers: creating a task must not wait on
             // a subprocess, and nothing reads `repoPath` before then.
@@ -431,6 +434,9 @@ enum TaskStore {
     /// pane's selected tab cannot drift out of step with it. Selecting a tab
     /// focuses its pane.
     static func selectTab(_ tab: TaskTab, in task: WorkTask) {
+        if let pane = maximizedPane(in: task), pane != tab.paneIndex {
+            maximizedPanes.byTask[task.id] = nil
+        }
         let outer = selectionInProgress
         selectionInProgress = (ObjectIdentifier(task), tab.id)
         defer { selectionInProgress = outer }
@@ -503,9 +509,41 @@ enum TaskStore {
 
     // MARK: - Split
 
+    struct PaneSelection: Equatable {
+        let taskID: UUID
+        var shown: [UUID]
+    }
+
+    struct SplitChange {
+        let selection: PaneSelection
+        let retainedPane: Int?
+    }
+
+    static let splitWillChange = PassthroughSubject<SplitChange, Never>()
+
     enum SplitSide: Equatable {
         case left
         case right
+    }
+
+    @Observable fileprivate final class MaximizedPanes {
+        var byTask: [UUID: Int] = [:]
+    }
+
+    private static let maximizedPanes = MaximizedPanes()
+
+    static func maximizedPane(in task: WorkTask) -> Int? {
+        maximizedPanes.byTask[task.id]
+    }
+
+    static func toggleMaximizePane(_ pane: Int, in task: WorkTask) {
+        guard task.isSplit, let tab = shownTab(inPane: pane, of: task), tab.paneIndex == pane else { return }
+        if maximizedPane(in: task) == pane {
+            maximizedPanes.byTask[task.id] = nil
+        } else {
+            selectTab(tab, in: task)
+            maximizedPanes.byTask[task.id] = pane
+        }
     }
 
     /// Whether `tab` can move out into a new pane: only while unsplit, and
@@ -547,7 +585,7 @@ enum TaskStore {
         let moved = take(subtree(of: tab, in: panes[source].tabs).map(\.id), from: &panes[source])
         let pane = PaneState(tabs: moved, shown: tab.id)
         if side == .left { panes.insert(pane, at: 0) } else { panes.append(pane) }
-        commit(panes, to: task, focusing: tab.id)
+        commit(panes, to: task, focusing: tab.id, retaining: side == .right ? 0 : 1)
         selectTab(tab, in: task)
     }
 
@@ -751,14 +789,21 @@ enum TaskStore {
     /// any VM lease it owns stays its own.
     static func showVM(slot: Int, in tab: TaskTab) {
         if tab.kind == .device { DeviceSessionManager.shared.closeSession(for: tab.id) }
+        forgetDevice(of: tab)
         tab.kind = .vm
         tab.vmSlot = slot
     }
 
     /// Turns a VM tab back into a device tab with no device, which shows the device picker.
     static func showDevicePicker(in tab: TaskTab) {
+        forgetDevice(of: tab)
         tab.kind = .device
         tab.vmSlot = 0
+    }
+
+    private static func forgetDevice(of tab: TaskTab) {
+        guard tab.deviceTarget != nil else { return }
+        tab.setDevice(nil, displayName: nil)
     }
 
     /// Read from the store rather than from open windows, so a lease outlives a closed window.
@@ -775,7 +820,7 @@ enum TaskStore {
     /// leaves focus alone.
     static func moveTab(_ tab: TaskTab, toPane pane: Int, at position: Int? = nil, in task: WorkTask) {
         guard let (panes, isReorder) = rearranged(task, moving: tab, toPane: pane, at: position) else { return }
-        commit(panes, to: task, focusing: isReorder ? task.selectedTabID : tab.id)
+        commit(panes, to: task, focusing: isReorder ? task.selectedTabID : tab.id, retaining: pane)
         if !isReorder { selectTab(tab, in: task) }
     }
 
@@ -890,10 +935,18 @@ enum TaskStore {
     }
 
     /// Writes `panes` back: drops empty ones, numbers the rest densely, and
-    /// sets `focus` as the selected tab. Reads nothing from `task.tabs`, so a
-    /// tab on its way out can still be listed there.
-    private static func commit(_ panes: [PaneState], to task: WorkTask, focusing focus: UUID?) {
+    /// sets `focus` as the selected tab. A tab on its way out can still be
+    /// listed in `task.tabs` until the caller finishes detaching it.
+    private static func commit(_ panes: [PaneState], to task: WorkTask, focusing focus: UUID?, retaining pane: Int? = nil) {
         let kept = panes.filter { !$0.tabs.isEmpty }
+        if kept.count != task.paneCount, !kept.isEmpty {
+            let selection = PaneSelection(taskID: task.id, shown: kept.compactMap(\.shown))
+            splitWillChange.send(SplitChange(selection: selection, retainedPane: pane))
+        }
+        if let pane = maximizedPane(in: task),
+           kept.count < 2 || !kept.indices.contains(pane) || !kept[pane].tabs.contains(where: { $0.id == focus }) {
+            maximizedPanes.byTask[task.id] = nil
+        }
         for (paneIndex, pane) in kept.enumerated() {
             for (orderIndex, tab) in pane.tabs.enumerated() {
                 if tab.paneIndex != paneIndex { tab.paneIndex = paneIndex }
@@ -1107,7 +1160,7 @@ enum TaskStore {
         forgetTabs(of: task, capturingHistory: false)
         for tab in task.tabs {
             ChildSessionIndex.shared.forget(tab)
-            TerminalHistoryStore.shared.deleteHistory(tabID: tab.id)
+            terminalHistory.deleteHistory(tabID: tab.id)
         }
         // The row that took these watches is going away with the task, and a
         // deleted row is not guaranteed to run its own teardown. Another
@@ -1143,23 +1196,27 @@ enum TaskStore {
     ///
     /// `finish` runs after every worktree is removed (or when there are none),
     /// and is where the caller actually deletes or archives the task. Each
-    /// worktree removed leaves `ownedWorktrees`, so an archived task never
-    /// offers it again.
+    /// worktree removed leaves `ownedWorktrees`, even when git keeps its
+    /// branch, so the task never offers it again.
+    ///
+    /// Returns the removal, or nil when there was nothing to remove.
+    @discardableResult
     static func removeWorktreesThenFinish(
         _ worktrees: [WorktreeRemovalTarget],
         of task: WorkTask,
         deleteBranch: Bool,
         in context: ModelContext,
-        onError: @escaping (String) -> Void,
+        onError: @escaping (any Error) -> Void,
         finish: @escaping () -> Void
-    ) {
+    ) -> Task<Void, Never>? {
         guard !worktrees.isEmpty else {
             finish()
-            return
+            return nil
         }
         forgetTabs(of: task)
-        Task {
+        return Task {
             for worktree in worktrees {
+                let removed = OwnedWorktree(path: worktree.path, repoPath: worktree.repository, branch: nil)
                 do {
                     try await GitService.shared.removeWorktree(
                         repository: worktree.repository,
@@ -1171,10 +1228,12 @@ enum TaskStore {
                     // The task stays, so its tabs keep the marks the teardown
                     // above cleared from memory.
                     UnreadPersistence().restoreTerminalMarks(task.tabs)
-                    onError(error.localizedDescription)
+                    if error is WorkspaceProvisioner.BranchDeletionError {
+                        task.ownedWorktrees.removeAll { removed.contains($0.path) }
+                    }
+                    onError(error)
                     return
                 }
-                let removed = OwnedWorktree(path: worktree.path, repoPath: worktree.repository, branch: nil)
                 task.ownedWorktrees.removeAll { removed.contains($0.path) }
             }
             finish()
@@ -1185,6 +1244,7 @@ enum TaskStore {
     /// parent is in another task closes as `closeTab` closes it; a parent
     /// closing with it drops its notes anyway.
     private static func forgetTabs(of task: WorkTask, capturingHistory: Bool = true) {
+        maximizedPanes.byTask[task.id] = nil
         for tab in task.tabs {
             if let parent = openParent(of: tab), parent.task?.id != task.id {
                 ChildSessionCoordinator.shared.childClosing(tab)
@@ -1192,6 +1252,9 @@ enum TaskStore {
             forgetTab(tab, capturingHistory: capturingHistory)
         }
     }
+
+    /// A test swaps in a store that writes, since the shared one doesn't in the test host.
+    static var terminalHistory = TerminalHistoryStore.shared
 
     /// Everything a tab leaves outside SwiftData: its live sessions and every
     /// in-memory store keyed by tab id. Closing one tab, archiving its task and
@@ -1204,7 +1267,7 @@ enum TaskStore {
     static func forgetTab(_ tab: TaskTab, capturingHistory: Bool = true) {
         let tabID = tab.id
         if capturingHistory {
-            TerminalHistoryStore.shared.captureBeforeClosing(SurfaceManager.shared.existingSession(for: tabID))
+            terminalHistory.captureBeforeClosing(SurfaceManager.shared.existingSession(for: tabID))
         }
         if let taskID = tab.task?.id ?? StatusEngine.shared.taskID(forTab: tabID) {
             StatusEngine.shared.forget(tabID: tabID, taskID: taskID)
@@ -1258,13 +1321,18 @@ enum TaskStore {
         FileMediaStore.shared.forget(tabID: tabID)
     }
 
-    /// Deleting a group would cascade to its tasks, so move them to Ungrouped first.
+    /// Deleting a group would cascade to its tasks, so move them to the end of Ungrouped first.
     static func deleteGroup(_ group: TaskGroup, in context: ModelContext, keepingTasks: Bool = true) {
         if keepingTasks {
-            for task in group.tasks {
+            let ungrouped = listed((try? context.fetch(FetchDescriptor<WorkTask>())) ?? []).filter { $0.group == nil }
+            let moving = group.tasks.sorted { $0.orderIndex < $1.orderIndex }
+            for task in moving {
                 task.group = nil
             }
             group.tasks = []
+            reindex(ungrouped.sorted { $0.orderIndex < $1.orderIndex } + moving)
+        } else {
+            for task in group.tasks { maximizedPanes.byTask[task.id] = nil }
         }
         context.delete(group)
     }
@@ -1273,8 +1341,11 @@ enum TaskStore {
     static func closeTab(_ tab: TaskTab, in context: ModelContext) {
         guard !tab.isPinned else { return }
         ChildSessionCoordinator.shared.childClosing(tab)
+        // Let the window capture a closing pane before its surface goes away.
+        let wasFocused = tab.task?.selectedTabID == tab.id
+        let focus = tab.task.flatMap { detach([tab], from: $0) }
         forgetTab(tab, capturingHistory: false)
-        TerminalHistoryStore.shared.deleteHistory(tabID: tab.id)
+        terminalHistory.deleteHistory(tabID: tab.id)
         ChildSessionIndex.shared.forget(tab)
         guard let task = tab.task else {
             context.delete(tab)
@@ -1284,8 +1355,6 @@ enum TaskStore {
         if task.lastFocusedAgentTabID == tab.id {
             task.lastFocusedAgentTabID = remaining.first { $0.kind == .agent }?.id
         }
-        let wasFocused = task.selectedTabID == tab.id
-        let focus = detach([tab], from: task)
         if wasFocused, let next = remaining.first(where: { $0.id == focus }), next.kind == .agent {
             task.lastFocusedAgentTabID = next.id
         }

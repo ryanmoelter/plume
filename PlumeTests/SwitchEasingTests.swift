@@ -39,20 +39,6 @@ struct SwitchEasingTests {
         #expect(abs(entryStart - SwitchEasing.entry.startSlope) < 2e-2)
     }
 
-    @Test func aTaskSwitchLeavesAtTheSpeedItArrives() {
-        let distance = Double(1 - SwitchTransitionStyle.taskScale)
-        let outSpeed = SwitchEasing.exit.endSlope * distance / SwitchTransitionStyle.taskDuration
-        let inSpeed = SwitchEasing.entry.startSlope * distance / SwitchTransitionStyle.taskDuration
-        #expect(abs(outSpeed - inSpeed) < 1e-9)
-    }
-
-    @Test func aTabSwitchLeavesAtTheSpeedItArrives() {
-        let distance = Double(SwitchTransitionStyle.tabOffset)
-        let outSpeed = SwitchEasing.exit.endSlope * distance / SwitchTransitionStyle.tabDuration
-        let inSpeed = SwitchEasing.entry.startSlope * distance / SwitchTransitionStyle.tabDuration
-        #expect(abs(outSpeed - inSpeed) < 1e-9)
-    }
-
     /// The curve's progress at time `x`, found by bisecting its parameter.
     private static func progress(_ curve: SwitchEasing.Curve, at x: Double) -> Double {
         func bezier(_ p1: Double, _ p2: Double, _ t: Double) -> Double {

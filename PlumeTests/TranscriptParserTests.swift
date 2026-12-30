@@ -507,6 +507,27 @@ struct TranscriptParserForkTests {
         Data(lines.joined(separator: "\n").utf8)
     }
 
+    /// Runs on a cooperative thread, whose 512 KB stack a recursive walk of
+    /// either branch would overflow.
+    @Test func aForkWithDeepBranchesParses() async {
+        let depth = 10_000
+        func branch(_ name: String) -> [String] {
+            (0..<depth).map { index in
+                let parent = index == 0 ? "root" : "\(name)\(index - 1)"
+                return #"{"type":"user","uuid":"\#(name)\#(index)","parentUuid":"\#(parent)","isSidechain":false,"message":{"role":"user","content":"\#(name)"}}"#
+            }
+        }
+        let root = #"{"type":"user","uuid":"root","isSidechain":false,"message":{"role":"user","content":"hello"}}"#
+        let lines = data([root] + branch("old") + branch("live"))
+
+        let transcript = await Task.detached { TranscriptParser.parse(lines) }.value
+
+        #expect(transcript.forkPoints == ["root"])
+        #expect(transcript.abandonedBranches["root"]?.count == depth)
+        #expect(transcript.messages.count == depth + 1)
+        #expect(transcript.messages.last?.id == "live\(depth - 1)")
+    }
+
     @Test func anAttachmentSharingAParentDoesNotRegisterAsAFork() {
         let transcript = TranscriptParser.parse(data([
             #"{"type":"user","uuid":"p1","isSidechain":false,"message":{"role":"user","content":"hello"}}"#,

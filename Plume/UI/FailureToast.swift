@@ -13,7 +13,7 @@ struct FailureToast: View, ThemedView {
 
     var body: some View {
         Button(action: dismiss) {
-            HStack(spacing: 6) {
+            HStack(spacing: Spacing.xxs) {
                 Image(systemName: "exclamationmark.triangle")
                     .imageScale(.small)
                 Text(text)
@@ -23,8 +23,8 @@ struct FailureToast: View, ThemedView {
             }
             .font(typography.caption.font)
             .foregroundStyle(colors.danger)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
+            .padding(.horizontal, Spacing.s)
+            .padding(.vertical, Spacing.xxs)
             .modifier(Backing(isOpaque: isOpaque, colors: colors))
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -38,7 +38,7 @@ private struct Backing: ViewModifier {
     let isOpaque: Bool
     let colors: Palette
     /// A one-line toast is a capsule at this radius.
-    private let shape = RoundedRectangle(cornerRadius: 13)
+    private let shape = RoundedRectangle(cornerRadius: CornerRadius.large)
 
     func body(content: Content) -> some View {
         if isOpaque {

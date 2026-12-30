@@ -32,10 +32,27 @@ enum RemoteControlStatus: Equatable {
         }
     }
 
+    init(antigravity remote: AntigravityRemoteControl) {
+        // Pairing/unpair failures do not turn off a live host.
+        if remote.status == .connected {
+            self = .on
+        } else if remote.status == .connecting || remote.operation == .enabling {
+            self = .connecting
+        } else if let error = remote.operationError {
+            self = .failed(error)
+        } else if remote.status == .errored {
+            self = .failed("Antigravity could not establish remote access")
+        } else {
+            self = .off
+        }
+    }
+
     /// Nil for a session that has no Remote Control at all.
     init?(session: any AgentSession) {
         if let codex = session as? CodexSession {
             self.init(codex: codex.effectiveRemoteControl)
+        } else if let antigravity = session as? AntigravitySession {
+            self.init(antigravity: antigravity.remoteControl)
         } else if let claude = session as? HeadlessSession {
             self.init(claude: claude.remoteControl)
         } else {
@@ -79,9 +96,14 @@ struct RemoteControlRow: View, ThemedView {
     let session: any AgentSession
     var childTabIDs: [UUID] = []
     @State private var showsCodexDetails = false
+    @State private var showsAntigravityDetails = false
 
     private var codexRemote: CodexRemoteControl? {
         (session as? CodexSession)?.effectiveRemoteControl
+    }
+
+    private var antigravityRemote: AntigravityRemoteControl? {
+        (session as? AntigravitySession)?.remoteControl
     }
 
     /// The tab of an exited Claude Code session whose next launch turns
@@ -101,6 +123,7 @@ struct RemoteControlRow: View, ThemedView {
 
     private var isEnabled: Bool {
         if let remote = codexRemote { return remote.isAvailableForRemoteAccess }
+        if let remote = antigravityRemote { return remote.isAvailableForRemoteAccess }
         switch status {
         case .on, .connecting, .reconnectsOnResume: return true
         case .off, .failed: return false
@@ -133,12 +156,15 @@ struct RemoteControlRow: View, ThemedView {
             .sheet(isPresented: $showsCodexDetails) {
             if let remote = codexRemote { CodexRemoteControlPanel(remote: remote) }
         }
+            .sheet(isPresented: $showsAntigravityDetails) {
+            if let remote = antigravityRemote { AntigravityRemoteControlPanel(remote: remote) }
+        }
     }
 
     private var menu: some View {
         Menu {
             Button(isEnabled ? "Disconnect Remote Control" : "Connect Remote Control", action: toggle)
-                .disabled(codexRemote?.operation == .disabling)
+                .disabled(codexRemote?.operation == .disabling || antigravityRemote?.operation == .disabling)
             if !childEndpoints.isEmpty {
                 Button(action: toggleChildren) {
                     Text(childrenTitle)
@@ -147,6 +173,8 @@ struct RemoteControlRow: View, ThemedView {
             }
             if codexRemote != nil {
                 Button("Pair and Manage Devices…") { showsCodexDetails = true }
+            } else if antigravityRemote != nil {
+                Button("Pair and Manage Devices…") { showsAntigravityDetails = true }
             } else if let claude = session as? HeadlessSession,
                       case .connected(let link) = claude.remoteControl,
                       let url = link.shareableURL {
@@ -168,7 +196,7 @@ struct RemoteControlRow: View, ThemedView {
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: Spacing.xxs)
                 Image(systemName: "ellipsis")
                     .foregroundStyle(colors.selection)
                     .frame(width: InfoPaneLayout.iconColumnWidth)
@@ -180,7 +208,7 @@ struct RemoteControlRow: View, ThemedView {
         .accessibilityLabel("Remote Control")
         .accessibilityValue(status.accessibilityValue)
         .plumeID(AccessibilityID.infoPaneRemoteControlMenu, value: status.accessibilityValue,
-                 invoke: codexRemote == nil ? nil : { showsCodexDetails = true })
+                 invoke: codexRemote != nil ? { showsCodexDetails = true } : antigravityRemote != nil ? { showsAntigravityDetails = true } : nil)
     }
 
     private func toggle() { toggle(to: !isEnabled) }
@@ -190,6 +218,9 @@ struct RemoteControlRow: View, ThemedView {
             if !enabled { tab.cancelRemoteControlOnResume() }
         } else if let remote = codexRemote {
             if enabled { showsCodexDetails = true }
+            Task { await remote.setEnabled(enabled) }
+        } else if let remote = antigravityRemote {
+            if enabled { showsAntigravityDetails = true }
             Task { await remote.setEnabled(enabled) }
         } else if let claude = session as? HeadlessSession {
             claude.setRemoteControl(enabled: enabled)
@@ -209,14 +240,18 @@ struct RemoteControlRow: View, ThemedView {
         case .on:
             codexRemote != nil
                 ? "Remote Control is on — manage this Codex host and paired devices"
-                : "Remote Control is on — this session is on claude.ai/code"
+                : antigravityRemote != nil
+                    ? "Remote Control is on — manage this Antigravity host and connected devices"
+                    : "Remote Control is on — this session is on claude.ai/code"
         case .connecting: "Connecting to Remote Control…"
         case .reconnectsOnResume: "Remote Control turns back on with this session's next message"
         case .failed(let message): "Remote Control failed: \(message)"
         case .off:
             codexRemote != nil
                 ? "Remote Control — pair a device with this Codex host"
-                : "Remote Control — drive this session from your phone or claude.ai/code"
+                : antigravityRemote != nil
+                    ? "Remote Control — connect this Antigravity host for remote access"
+                    : "Remote Control — drive this session from your phone or claude.ai/code"
         }
     }
 }

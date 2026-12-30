@@ -48,17 +48,6 @@ struct TaskRowDetailsTests {
         #expect(lines == [.project("fix-login"), .branch("main", isWorktree: false, accompaniedBy: nil)])
     }
 
-    @Test func linesFollowDirectoryThenBranchOrder() {
-        let lines = TaskRowDetails.lines(groups: [group("/Users/me/Plume", branch: "ryanm/fix-login")])
-        #expect(lines == [.project("Plume"), .branch("ryanm/fix-login", accompaniedBy: nil)])
-    }
-
-    /// The trailing badge already says it, so no status takes a line.
-    @Test(arguments: TaskStatus.allCases)
-    func theAgentStatusNeverTakesALine(status: TaskStatus) {
-        #expect(TaskRowDetails.lines(groups: [group(nil)]).isEmpty)
-    }
-
     /// An unconfigured task should collapse to nothing rather than show gaps.
     @Test func absentValuesProduceNoLines() {
         #expect(TaskRowDetails.lines(groups: [group(nil)]).isEmpty)
@@ -232,17 +221,12 @@ struct TaskRowAgentTabFilterTests {
         let terminal = TaskTab(kind: .terminal, orderIndex: 1, task: task)
         task.tabs = [agent, terminal]
 
-        let store = TabDirectoryStore()
+        let store = TabDirectoryStore.shared
         store.setDirectory("/Users/me/Plume", forTab: agent.id)
         store.setDirectory("/tmp/wandered", forTab: terminal.id)
+        defer { [agent, terminal].forEach { store.forget(tabID: $0.id) } }
 
-        let directories = TaskRowDetails.distinctDirectories(
-            agentTabDirectories: task.orderedTabs
-                .filter { $0.kind == .agent }
-                .map { store.directory(for: $0) },
-            fallbackDirectory: nil
-        )
-        #expect(directories == ["/Users/me/Plume"])
+        #expect(task.agentTabDirectories(of: task.orderedTabs) == ["/Users/me/Plume"])
     }
 }
 
@@ -318,9 +302,10 @@ struct DirectoryWatchRefcountTests {
         perform(["/a"])
         perform(["/a", "/b"])
         perform(["/b"])
-        #expect(store.state(for: "/a") == nil)
+        #expect(store.watchedDirectories == ["/b"])
         perform([])
         #expect(watched == DirectoryWatchSet())
+        #expect(store.watchedDirectories.isEmpty)
         store.reset()
     }
 
@@ -824,6 +809,17 @@ struct TaskRowAgentLinesTests {
         #expect(TaskRowView.agentTitleEmphasis(status: .awaitingReply, isEmphasized: false) == .primary)
         #expect(TaskRowView.agentTitleEmphasis(status: .notStarted, isEmphasized: false) == .secondary)
         #expect(TaskRowView.agentTitleEmphasis(status: .notStarted, isEmphasized: true) == .primary)
+    }
+
+    @Test func hoverRaisesOnlyDimmedText() {
+        for level in Emphasis.allCases {
+            #expect(level.raised(false) == level)
+        }
+        #expect(Emphasis.secondary.raised(true) == .primary)
+        #expect(Emphasis.subtle.raised(true) == .primary)
+        for level in [Emphasis.primary, .disabled, .divider, .backgroundTint] {
+            #expect(level.raised(true) == level)
+        }
     }
 
     @Test func aOneAgentRowHasNoGroups() {

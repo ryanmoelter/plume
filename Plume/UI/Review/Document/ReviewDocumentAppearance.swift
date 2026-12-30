@@ -104,7 +104,7 @@ struct ReviewDocumentMetrics: Equatable {
     static let markerWidth: CGFloat = 16
     static let gutterWidth = (numberWidth + 4) * 2 + markerWidth
     static let splitGutterWidth = numberWidth + 4 + markerWidth
-    static let textInset: CGFloat = 8
+    static let textInset: CGFloat = Spacing.xs
     static let headerHeight: CGFloat = 34
     static let messageHeight: CGFloat = 44
     static let defaultCommentHeight: CGFloat = 90

@@ -145,9 +145,17 @@ enum AdditionalDirectoryStore {
                 antigravity.cancelPendingRestart()
                 return
             }
-            antigravity.restartWhenIdle { [weak tab] in
+            antigravity.restartWhenIdle { [weak tab, weak antigravity] in
                 guard let tab, let task = tab.task else { return false }
-                return AgentLauncher.restartHeadless(task: task, tab: tab) == .restarting
+                switch AgentLauncher.restartHeadless(task: task, tab: tab) {
+                case .restarting:
+                    return true
+                case .nothingToResume:
+                    return false
+                case .refused(let refusal):
+                    antigravity?.refuseRestart(refusal)
+                    return false
+                }
             }
             return
         }

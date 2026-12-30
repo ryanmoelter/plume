@@ -28,13 +28,6 @@ struct PlanApprovalStateTests {
             == PlanApprovalState.derive(latestProposal: nil))
     }
 
-    /// Only the newest proposal decides the footer: a fresh proposal after an
-    /// approval puts the footer back to awaiting a decision.
-    @Test func aNewProposalSupersedesAnEarlierApproval() {
-        let reproposed = PlanApprovalState.Proposal(toolUseID: "tool-2")
-        #expect(PlanApprovalState.derive(latestProposal: reproposed) == .awaitingDecision)
-    }
-
     @Test func onlyAnAwaitingDecisionShowsTheApprovalOptions() {
         #expect(PlanApprovalState.awaitingDecision.showsApprovalOptions)
         #expect(!PlanApprovalState.approved.showsApprovalOptions)

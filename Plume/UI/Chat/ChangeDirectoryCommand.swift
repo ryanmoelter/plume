@@ -139,7 +139,7 @@ final class ChangeDirectoryCommand {
             self.pending = nil
             follow(pending.tab, to: cwd)
             pending.tab.recordMove(to: cwd, sessionID: sessionID ?? pending.tab.agentSessionID)
-            try? pending.tab.modelContext?.save()
+            pending.tab.modelContext?.saveOrLog("a tab's move")
         case .needsTrust(let directory, let trustRoot):
             trustTarget = trustRoot
             prompt = .needsTrust(directory: directory, isTrusting: false, failure: nil)
@@ -189,7 +189,7 @@ final class ChangeDirectoryCommand {
                   tab.modelContext != nil, !tab.isDeleted,
                   TabDirectoryStore.shared.directory(for: tab) == path else { return }
             tab.adopt(checkout)
-            try? tab.modelContext?.save()
+            tab.modelContext?.saveOrLog("a moved tab's checkout")
         }
     }
 
@@ -219,7 +219,7 @@ struct ChangeDirectoryPromptRow: View, ThemedView {
     var body: some View {
         switch command.prompt {
         case .error(let message, _):
-            HStack(spacing: 4) {
+            HStack(spacing: Spacing.xxs) {
                 Image(systemName: "exclamationmark.triangle")
                 Text(message)
                     .lineLimit(2)
@@ -244,8 +244,8 @@ struct ChangeDirectoryPromptRow: View, ThemedView {
         let question = isTooBroad
             ? "Plume won't trust a folder this broad. Answer Claude Code's prompt in a terminal tab instead."
             : "Claude Code doesn't trust \((target as NSString).abbreviatingWithTildeInPath) yet."
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
+        return VStack(alignment: .leading, spacing: Spacing.xs) {
+            HStack(spacing: Spacing.xs) {
                 Image(systemName: "folder.badge.questionmark")
                     .emphasis(.secondary)
                 Text(question)

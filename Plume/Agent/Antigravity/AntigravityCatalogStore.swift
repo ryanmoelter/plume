@@ -129,13 +129,13 @@ final class AntigravityCatalogStore {
     private var directoryCatalogs: [String: AntigravityCatalog] = [:]
     @ObservationIgnored private var pending: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var failedProbes: [String: Date] = [:]
-    @ObservationIgnored private let clientFactory: @MainActor () -> ACPClient
+    @ObservationIgnored private let clientFactory: @MainActor () -> ACPClient?
     @ObservationIgnored private let probeDeadline: @MainActor () async throws -> Void
     @ObservationIgnored private let failureCooldown: TimeInterval
     @ObservationIgnored private let now: () -> Date
 
     init(
-        clientFactory: @escaping @MainActor () -> ACPClient = { .makeProbeClient() },
+        clientFactory: @escaping @MainActor () -> ACPClient? = { .makeProbeClient() },
         probeDeadline: @escaping @MainActor () async throws -> Void = { try await Task.sleep(for: .seconds(3)) },
         failureCooldown: TimeInterval = 45,
         now: @escaping () -> Date = Date.init
@@ -306,7 +306,7 @@ final class AntigravityCatalogStore {
     }
 
     private func probeCatalog(in directory: String) async -> AntigravityCatalog? {
-        let client = clientFactory()
+        guard let client = clientFactory() else { return nil }
         let timeoutTask = Task { @MainActor [probeDeadline] in
             do {
                 try await probeDeadline()

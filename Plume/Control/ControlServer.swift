@@ -8,6 +8,10 @@ import OSLog
 /// per instance, named by pid under `AppPaths.controlDirectory`; the path is
 /// logged under the `control` category at launch.
 ///
+/// Only the user who runs Plume may connect: the socket is mode 0600, and every
+/// accepted peer's uid is checked with `getpeereid`, since an override can put
+/// the socket in a shared directory.
+///
 /// Requests on one connection run in order — a click takes 150 ms, and a
 /// driver that sends two expects the second to see the first's effect.
 @MainActor
@@ -15,13 +19,15 @@ final class ControlServer {
     static let shared = ControlServer(backend: InProcessControlBackend())
 
     private let backend: any ControlBackend
+    private let allowedUID: uid_t
     private var listenFD: Int32 = -1
     private var acceptSource: DispatchSourceRead?
     private var connections: [Int32: ControlConnection] = [:]
     private(set) var socketPath: String?
 
-    init(backend: any ControlBackend) {
+    init(backend: any ControlBackend, allowedUID: uid_t = getuid()) {
         self.backend = backend
+        self.allowedUID = allowedUID
     }
 
     /// `PLUME_CONTROL=0` opts out. The test host has no bundle identifier and
@@ -66,13 +72,14 @@ final class ControlServer {
             close(fd)
             throw ControlError.io("bind \(path): \(message)")
         }
+        // Before `listen`, so no one can connect while the umask's mode stands.
+        chmod(path, 0o600)
         guard listen(fd, 8) == 0 else {
             let message = Self.errnoText
             close(fd)
             unlink(path)
             throw ControlError.io("listen: \(message)")
         }
-        chmod(path, 0o600)
         _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
 
         listenFD = fd
@@ -135,6 +142,13 @@ final class ControlServer {
         while true {
             let fd = accept(listenFD, nil, nil)
             if fd < 0 { return }
+            var uid: uid_t = 0
+            var gid: gid_t = 0
+            guard getpeereid(fd, &uid, &gid) == 0, uid == allowedUID else {
+                Log.control.error("control socket refused a peer with uid \(uid, privacy: .public)")
+                close(fd)
+                continue
+            }
             var noSigpipe: Int32 = 1
             setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigpipe, socklen_t(MemoryLayout<Int32>.size))
             _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)

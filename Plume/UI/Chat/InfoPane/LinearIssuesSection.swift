@@ -266,7 +266,7 @@ struct IssueRow: View, ThemedView {
         Button(action: activate) {
             HStack(alignment: .top, spacing: InfoPaneLayout.columnSpacing) {
                 if let graphRow { StackNode(graphRow: graphRow) { icon } } else { InfoPaneIcon { icon } }
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Spacing.xxxs) {
                     FadeWipeText(issue.title ?? issue.identifier) {
                         Text($0)
                             .lineLimit(1)
@@ -276,7 +276,7 @@ struct IssueRow: View, ThemedView {
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { titleHeight = $0 }
                     detailLine
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: Spacing.xxs)
                 LinkOpenIcon()
                     .frame(width: InfoPaneLayout.iconColumnWidth)
                     .opacity(opensIssue ? 1 : 0)
@@ -449,7 +449,7 @@ struct OverlaidControlWash: ViewModifier, ThemedView {
         content
             .padding(Self.inset)
             .contentShape(.rect)
-            .background(isHovering ? colors.surfaceTint : Color.clear, in: .rect(cornerRadius: 4))
+            .background(isHovering ? colors.surfaceTint : Color.clear, in: .rect(cornerRadius: CornerRadius.small))
     }
 }
 
@@ -464,8 +464,8 @@ private struct LinkIssuePopover: View, ThemedView {
     @FocusState private var fieldFocused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+            HStack(spacing: Spacing.xs) {
                 TextField("PLUME-123 or issue URL", text: $text)
                     .textFieldStyle(.roundedBorder)
                     .focused($fieldFocused)
@@ -483,7 +483,7 @@ private struct LinkIssuePopover: View, ThemedView {
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(12)
+        .padding(Spacing.s)
         .onAppear { fieldFocused = true }
         .onChange(of: text) { showsError = false }
     }

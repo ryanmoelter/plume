@@ -1377,13 +1377,12 @@ struct ChatTurnCollapseTests {
     /// Expanding mid-stream puts a1's prose back ahead of the reveal; a jump
     /// shows it whole rather than revealing it again.
     @Test func expandingALiveTurnMidStreamDoesNotReplayItsProse() throws {
-        guard AppSettings.shared.animateCharacterReveal else { return }
         var messages = [
             message("u1", .user, [.markdown("Go")], at: 0),
             message("a1", .assistant, [.thinking("hm"), .markdown("Looking."), toolCall("t1", result: "ok")], at: 1),
             message("a2", .assistant, [.markdown("Partial")], at: 2, stop: endTurn, isLive: true)
         ]
-        let model = ChatRevealModel()
+        let model = ChatRevealModel(animatesReveal: { true })
         model.screensDidWake()
         let collapsed = ChatTurnCollapse.Policy()
         model.update(targets: ChatReveal.targets(of: messages, pieces: pieces(messages, status: .working, policy: collapsed)))
@@ -1616,10 +1615,9 @@ struct ChatTurnCollapseTests {
     /// still revealing.
     @Test(arguments: [false, true])
     func aGroupThatSettlesMidRevealStaysOnScreen(isExpanded: Bool) throws {
-        guard AppSettings.shared.animateCharacterReveal else { return }
         let user = message("u1", .user, [.markdown("Fix it")], at: 0)
         let policy = ChatTurnCollapse.Policy(groupOverrides: ["u1": ["a1/1/group": isExpanded]])
-        let model = ChatRevealModel()
+        let model = ChatRevealModel(animatesReveal: { true })
         model.screensDidWake()
         func update(_ messages: [ChatMessage]) -> [ChatPiece] {
             let pieces = pieces(messages, status: .working, policy: policy)
@@ -1652,8 +1650,7 @@ struct ChatTurnCollapseTests {
     }
 
     @Test func aRebasedRevealPicksUpFromItsNewPosition() {
-        guard AppSettings.shared.animateCharacterReveal else { return }
-        let model = ChatRevealModel()
+        let model = ChatRevealModel(animatesReveal: { true })
         model.screensDidWake()
         model.update(targets: [("m", 0)])
         model.update(targets: [("m", 200)])
@@ -1668,8 +1665,7 @@ struct ChatTurnCollapseTests {
     /// The final reply a finished turn uncovers reveals rather than settling,
     /// since the message showed nothing before.
     @Test func aReplyUncoveredAtTheEndReveals() {
-        guard AppSettings.shared.animateCharacterReveal else { return }
-        let model = ChatRevealModel()
+        let model = ChatRevealModel(animatesReveal: { true })
         model.screensDidWake()
         model.update(targets: [("m", 0)])
         model.update(targets: [("m", 0)])

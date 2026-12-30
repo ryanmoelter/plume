@@ -11,6 +11,7 @@ import SwiftUI
 struct ChatMessageList<SidePane: View>: View, ThemedView {
     @Environment(\.theme) var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.paneResizeWidth) private var paneResizeWidth
 
     let messages: [ChatMessage]
     let status: TaskStatus
@@ -34,8 +35,6 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     /// Room the pinned side pane takes off the list's trailing edge; the
     /// rows lay out in what is left.
     var trailingReserve: CGFloat = 0
-    /// The pane is narrowing into a split, one width per frame.
-    var isSplitOpening = false
     /// How far in from the trailing edge the collapsed side pane reaches,
     /// along the top. Zero while the pane is pinned.
     var topTrailingReserve: CGFloat = 0
@@ -167,6 +166,10 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     @Environment(\.paneFocus) private var paneFocus
     @Environment(\.contentReadinessOwner) private var readinessOwner
 
+    private var reserveAnimation: Animation? {
+        paneResizeWidth != nil || reduceMotion ? nil : .easeOut(duration: 0.22)
+    }
+
     /// The minimap overlays the list rather than taking a column beside it, so
     /// the list gets the whole viewport and centers its columns in the same
     /// span the composer centers in. Anything the minimap covers is the
@@ -205,7 +208,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
                         columnReserve: trailingReserve,
                         previewGlass: panelGlass
                     )
-                    .animation(isSplitOpening || reduceMotion ? nil : .easeOut(duration: 0.22), value: trailingReserve)
+                    .animation(reserveAnimation, value: trailingReserve)
                     .transition(.opacity)
                 }
             }
@@ -220,8 +223,8 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
                 readinessOwner: readinessOwner,
                 leadingInset: topInset,
                 sideReserve: trailingReserve,
-                isSplitOpening: isSplitOpening,
                 animate: settings.animateChatMotion,
+                animateInsets: paneResizeWidth == nil,
                 trailingInset: bottomPadding + floatingPanelHeight,
                 chatFontSize: chatFontSize,
                 workStartedAt: liveTurnStartedAt ?? tabID.flatMap { StatusEngine.shared.workStarted(forTab: $0) },
@@ -285,7 +288,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
                 jumpToBottom(animated: true)
             }
             .padding(.trailing, trailingReserve)
-            .animation(isSplitOpening || reduceMotion ? nil : .easeOut(duration: 0.22), value: trailingReserve)
+            .animation(reserveAnimation, value: trailingReserve)
         }
     }
 
@@ -657,7 +660,7 @@ private struct ChatJumpToBottomButton: View {
         }
         .buttonStyle(.plain)
         .glassEffect(.regular, in: .circle)
-        .padding(.bottom, bottomInset + 12)
+        .padding(.bottom, bottomInset + Spacing.s)
         .help("Jump to the newest message")
         .plumeID(AccessibilityID.chatJumpToBottomButton, value: visibility.isDetached ? "shown" : "hidden", invoke: action)
         .opacity(visibility.isDetached ? 1 : 0)

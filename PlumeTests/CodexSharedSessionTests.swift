@@ -98,9 +98,10 @@ struct CodexSharedSessionTests {
         var approvals: [Bool] = []
         codex.childSessionTools = CodexChildSessionTools(role: .parent) { call, approved in
             calls.append(call)
-            approvals.append(approved)
+            approvals.append(approved != nil)
             return .success("Passed to the coordinator")
         }
+        codex.childSessionTools?.startTerms = { _ in .init(child: .init(.manual), parent: .init(.manual)) }
         codex.start(
             workingDirectory: "/parent", resumeThreadID: nil, model: nil,
             childNotesDirectories: ["/notes/parent"], environment: [:]

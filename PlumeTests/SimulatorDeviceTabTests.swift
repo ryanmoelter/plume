@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import os
 import Testing
 
 @testable import Plume
@@ -668,17 +669,19 @@ struct SimulatorGuestCapsLockTests {
 
     @Test func toggleOperationsNeverInterleave() async {
         let capsLock = SimulatorGuestCapsLock()
+        let running = OSAllocatedUnfairLock(initialState: (now: 0, most: 0))
         await withTaskGroup(of: Void.self) { group in
             for _ in 0..<200 {
                 group.addTask {
                     capsLock.withState(udid: "A1B2", boot: nil) { isOn in
-                        let before = isOn
+                        running.withLock { $0 = ($0.now + 1, max($0.most, $0.now + 1)) }
                         usleep(50)
-                        isOn = !before
+                        isOn.toggle()
+                        running.withLock { $0.now -= 1 }
                     }
                 }
             }
         }
-        #expect(!capsLock.withState(udid: "A1B2", boot: nil) { $0 })
+        #expect(running.withLock { $0.most } == 1)
     }
 }

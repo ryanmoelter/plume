@@ -10,15 +10,15 @@ import SwiftUI
 /// the agent asking — which shows as the accent hue, and nothing else.
 enum DecisionCard {
     /// The gap between a card's stacked sections.
-    static let sectionSpacing: CGFloat = 10
+    static let sectionSpacing: CGFloat = Spacing.s
     /// The gap between lines within one section.
-    static let rowSpacing: CGFloat = 6
-    static let cornerRadius: CGFloat = 10
-    static let padding: CGFloat = 12
+    static let rowSpacing: CGFloat = Spacing.xs
+    static let cornerRadius: CGFloat = CornerRadius.large
+    static let padding: CGFloat = Spacing.s
     /// Inset and radius for a box nested inside a card — an option row, the
     /// input-field scroller, a text field.
-    static let nestedRadius: CGFloat = 6
-    static let nestedPadding: CGFloat = 8
+    static let nestedRadius: CGFloat = CornerRadius.medium
+    static let nestedPadding: CGFloat = Spacing.xs
     /// The composer editor's own inset above and below its text, when it
     /// serves as a decision field. The field's `nestedPadding` already spaces
     /// it, so the main composer's roomier inset would double that.
@@ -86,6 +86,24 @@ private struct DecisionFieldModifier: ViewModifier, ThemedView {
                         lineWidth: isAccented ? 1.5 : 1
                     )
             }
+    }
+}
+
+/// What to weigh before answering a card.
+struct DecisionCardCaution: View, ThemedView {
+    @Environment(\.theme) var theme
+
+    let text: String
+
+    var body: some View {
+        Label {
+            Text(text)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle").foregroundStyle(colors.warning)
+        }
+        .font(typography.caption.font)
+        .fixedSize(horizontal: false, vertical: true)
+        .chatTextColumn()
     }
 }
 

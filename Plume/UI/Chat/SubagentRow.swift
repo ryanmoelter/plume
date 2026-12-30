@@ -17,6 +17,7 @@ struct SubagentRow: View, ThemedView {
     /// Separate in the chat, so a driver can tell its row from the info pane's.
     let controlID: String
     let lineAnimation: Animation
+    let showsProviderIcon: Bool
 
     typealias Columns = StatusRowColumns
 
@@ -27,6 +28,7 @@ struct SubagentRow: View, ThemedView {
         columns: Columns = Columns(),
         controlID: String = AccessibilityID.subagentRow,
         lineAnimation: Animation = StatusRowMotion.middleLine,
+        showsProviderIcon: Bool = false,
         onOpen: @escaping () -> Void
     ) {
         self.subagent = subagent
@@ -34,6 +36,7 @@ struct SubagentRow: View, ThemedView {
         self.tabID = tabID
         self.controlID = controlID
         self.lineAnimation = lineAnimation
+        self.showsProviderIcon = showsProviderIcon
         self.onOpen = onOpen
         self.onOverride = { override in
             switch subagent.provider {
@@ -65,6 +68,7 @@ struct SubagentRow: View, ThemedView {
             StatusRow(
                 title: title,
                 caption: captionLine(SubagentCaption(subagent: subagent, now: context.date)),
+                captionProvider: showsProviderIcon ? subagent.provider : nil,
                 columns: columns,
                 onOpen: onOpen,
                 middleLine: pacer.displayed(at: context.date).map { AnyView(activityLine($0)) },
@@ -123,14 +127,14 @@ struct SubagentRow: View, ThemedView {
 /// column can line the row up with it.
 struct StatusRowColumns {
     var badgeWidth: CGFloat = 12
-    var spacing: CGFloat = 8
+    var spacing: CGFloat = Spacing.xs
     var leadingWashInset: CGFloat = StatusRowColumns.washInset
     var trailingWashInset: CGFloat = StatusRowColumns.washInset
-    var washCornerRadius: CGFloat = 6
+    var washCornerRadius: CGFloat = CornerRadius.medium
 
     /// How far the hover wash reaches past the badge and the chevron.
-    static let washInset: CGFloat = 8
-    static let verticalPadding: CGFloat = 5
+    static let washInset: CGFloat = Spacing.xs
+    static let verticalPadding: CGFloat = Spacing.rowEdge
 
     /// The badge in the info pane's icon column, under its section's icon.
     static let infoPane = StatusRowColumns(
@@ -150,6 +154,7 @@ struct StatusRow<Badge: View>: View, ThemedView {
 
     let title: String
     let caption: Text
+    var captionProvider: AgentProviderKind?
     let columns: StatusRowColumns
     var changeKey: AnyHashable?
     let onOpen: (() -> Void)?
@@ -180,7 +185,7 @@ struct StatusRow<Badge: View>: View, ThemedView {
         HStack(alignment: .firstTextBaseline, spacing: columns.spacing) {
             badge
                 .frame(width: columns.badgeWidth, alignment: .center)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: Spacing.xxxs) {
                 FadeWipeText(title, key: changeKey) {
                     Text($0)
                         .lineLimit(1)
@@ -194,12 +199,17 @@ struct StatusRow<Badge: View>: View, ThemedView {
                 }
                 // Rendered even while empty, so a row keeps its height as
                 // the facts arrive on the next read.
-                caption
-                    .font(typography.caption.font)
-                    .emphasis(.subtle)
-                    .lineLimit(1)
+                HStack(spacing: Spacing.xs) {
+                    if let captionProvider {
+                        AgentProviderIcon(provider: captionProvider, size: 12)
+                    }
+                    caption
+                }
+                .font(typography.caption.font)
+                .emphasis(.subtle)
+                .lineLimit(1)
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: Spacing.xs)
             if let detail {
                 detail
                     .font(typography.caption.font)

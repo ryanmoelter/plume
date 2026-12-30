@@ -101,8 +101,15 @@ struct CodexSessionTests {
         #expect(session.startFailure == nil)
     }
 
-    @Test func initializeOptsIntoTheExperimentalThreadAPI() {
-        #expect(CodexSession.initializeCapabilities["experimentalApi"] == .bool(true))
+    @Test func initializeOptsIntoTheExperimentalThreadAPI() async throws {
+        let (session, _, sent) = makeSession()
+        defer { session.stop() }
+        session.start(workingDirectory: nil, resumeThreadID: nil, model: nil, environment: [:])
+
+        try await waitUntil { !sent().isEmpty }
+        let request = try #require(decodedObject(sent()[0]))
+        #expect(request["method"] == .string("initialize"))
+        #expect(request["params"]?["capabilities"]?["experimentalApi"] == .bool(true))
     }
 
     @Test func aThreadNotificationCannotChooseTheSessionsIdentity() {
@@ -958,6 +965,12 @@ struct CodexSessionTests {
             }
         }
 
+        func addSender() throws -> (TaskTab, AgentMessaging) {
+            let task = TaskStore.createTask(in: context, title: "Sender", siblings: [])
+            try context.save()
+            return (try #require(task.tabs.first), AgentMessaging(context: context, coordinator: coordinator))
+        }
+
         func forget() {
             _ = AgentSessionManager.shared.detachSession(for: tab.id)
             coordinator.tabForgotten(tab.id)
@@ -1321,11 +1334,137 @@ struct CodexSessionTests {
         #expect(!agent.session.isWorking)
         #expect(agent.session.planProposal != nil)
 
-        try await waitUntil { agent.session.implementPlan() }
+        try await waitUntil { agent.session.implementPlan(feedback: "Keep the old API") }
         try await waitUntil { requests("turn/start", agent).count == 2 }
         let answer = try #require(requests("turn/start", agent).last)
-        #expect(answer.contains("quota_alert") && answer.contains("Implement the proposed plan."))
+        #expect(answer.contains("quota_alert") && answer.contains("Keep the old API"))
         #expect(agent.session.planProposal == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func aReceiptPromisesATurnAfterThePlanOnlyToAMessageThatWakes(isQuiet: Bool) async throws {
+        let agent = try NotedAgent()
+        defer { agent.forget() }
+        _ = try await startedTurn(agent.session, client: agent.client, sent: agent.sent)
+        agent.session.setPermissionProfile(.codexWorkspace)
+        try agent.receive("item/completed", Self.plan)
+        agent.finishTurn()
+        let (sender, messaging) = try agent.addSender()
+
+        let receipt = try messaging.send(
+            .init(tabID: sender.id, to: agent.tab.id.uuidString, text: "Schema is final", quiet: isQuiet), by: .agent
+        ).get()
+        #expect(receipt.delivery == .held && receipt.needsUser == nil)
+        #expect(receipt.holdReason == (isQuiet ? .quiet : .planAwaitsAnswer))
+    }
+
+    @Test(arguments: [true, false], ["", "Keep the old API"])
+    func onlyTypedFeedbackOnAPlanCarriesHeldNotes(approves: Bool, feedback: String) async throws {
+        let agent = try NotedAgent()
+        defer { agent.forget() }
+        _ = try await startedTurn(agent.session, client: agent.client, sent: agent.sent)
+        try agent.receive("item/completed", Self.plan)
+        agent.finishTurn()
+        #expect(agent.coordinator.deliver(Self.alertNote, to: agent.tab, wakes: false) == .heldForUser)
+
+        try await waitUntil {
+            approves ? agent.session.implementPlan(feedback: feedback) : agent.session.requestPlanChanges(feedback)
+        }
+        try await waitUntil { requests("turn/start", agent).count == 2 }
+        #expect(requests("turn/start", agent).last?.contains("quota_alert") == !feedback.isEmpty)
+        #expect((agent.session.userMessagePreamble?() != nil) == feedback.isEmpty)
+    }
+
+    @Test(arguments: ["Blue", "Teal"])
+    func onlyATypedAnswerToAQuestionCarriesHeldNotes(answer: String) async throws {
+        let agent = try NotedAgent()
+        defer { agent.forget() }
+        _ = try await startedTurn(agent.session, client: agent.client, sent: agent.sent)
+        try agent.receive("item/completed", [
+            "id": .string("question"), "type": .string("agentMessage"), "text": .string("Which color?"),
+            "questions": .array([.object(["title": .string("Which color?"), "options": .array([.string("Blue"), .string("Green")])])])
+        ])
+        agent.finishTurn()
+        #expect(agent.coordinator.deliver(Self.alertNote, to: agent.tab, wakes: false) == .heldForUser)
+
+        let question = try #require(agent.session.asyncQuestions.first)
+        try await waitUntil { agent.session.canAnswerAsyncQuestion(question) }
+        agent.session.answerAsyncQuestion(question, answers: [question.questions[0].id: answer])
+        try await waitUntil { requests("turn/start", agent).count == 2 }
+        let isTyped = answer == "Teal"
+        #expect(requests("turn/start", agent).last?.contains(answer) == true)
+        #expect(requests("turn/start", agent).last?.contains("quota_alert") == isTyped)
+        #expect((agent.session.userMessagePreamble?() != nil) == !isTyped)
+    }
+
+    @Test func pickingAnOptionEndsAnInterrupt() async throws {
+        let agent = try NotedAgent()
+        defer { agent.forget() }
+        _ = try await startedTurn(agent.session, client: agent.client, sent: agent.sent)
+        try agent.receive("item/completed", [
+            "id": .string("question"), "type": .string("agentMessage"), "text": .string("Which color?"),
+            "questions": .array([.object(["title": .string("Which color?"), "options": .array([.string("Blue")])])])
+        ])
+        agent.session.setPermissionProfile(.codexWorkspace)
+        agent.session.submit(text: "Carry on")
+        agent.finishTurn()
+        try await waitUntil { requests("turn/start", agent).count == 2 }
+        // The access is known once Plume has read the answer.
+        try answerTurnStart(agent, id: "turn-2")
+        agent.startTurn("turn-2")
+        // An interrupted turn takes its own questions with it, not older ones.
+        let question = try #require(agent.session.asyncQuestions.first)
+        try await waitUntil { RecipientAccess(of: agent.tab) == .limited }
+        agent.finishTurn("interrupted", id: "turn-2")
+        #expect(agent.coordinator.deliver(Self.alertNote, to: agent.tab, wakes: true) == .heldForUser)
+
+        try await waitUntil { agent.session.canAnswerAsyncQuestion(question) }
+        agent.session.answerAsyncQuestion(question, answers: [question.questions[0].id: "Blue"])
+        try await waitUntil { requests("turn/start", agent).count == 3 }
+        let pick = try #require(requests("turn/start", agent).last)
+        #expect(pick.contains("Blue") && !pick.contains("quota_alert"))
+        try answerTurnStart(agent, id: "turn-3")
+        agent.startTurn("turn-3")
+        try await waitUntil { RecipientAccess(of: agent.tab) == .limited }
+
+        agent.finishTurn(id: "turn-3")
+        try #require(agent.session.isWorking)
+        try await waitUntil { requests("turn/start", agent).count == 4 }
+        #expect(requests("turn/start", agent).last?.contains("quota_alert") == true)
+    }
+
+    /// Plume can't tell the access of an agent whose `turn/start` Codex
+    /// hasn't answered.
+    @Test func aQueuedParentsMessageDoesNotHoldALimitedAgentsNotes() async throws {
+        let agent = try NotedAgent()
+        defer { agent.forget() }
+        _ = try await startedTurn(agent.session, client: agent.client, sent: agent.sent)
+        agent.session.setPermissionProfile(.codexWorkspace)
+        agent.session.submit(text: "Carry on")
+        agent.finishTurn()
+        try await waitUntil { requests("turn/start", agent).count == 2 }
+        try answerTurnStart(agent, id: "turn-2")
+        agent.startTurn("turn-2")
+        try await waitUntil { RecipientAccess(of: agent.tab) == .limited }
+        agent.session.submit(QueuedMessage(parts: [.host(HostMessage(
+            display: [.text("Rebase first")], wire: [.text("Rebase first")], origin: .fromParent(text: "Rebase first")
+        ))]))
+        var note = ChildSessionWakePolicy.Note(childID: nil, text: "Schema is final", kind: .fromOutside)
+        note.isFromLimitedSender = true
+        #expect(agent.coordinator.deliver(note, to: agent.tab, wakes: true) == .queued)
+
+        agent.finishTurn(id: "turn-2")
+        #expect(RecipientAccess(of: agent.tab) == .unknown)
+        try await waitUntil { requests("turn/start", agent).count == 3 }
+        #expect(requests("turn/start", agent).last?.contains("Rebase first") == true)
+        try answerTurnStart(agent, id: "turn-3")
+        agent.startTurn("turn-3")
+        try await waitUntil { RecipientAccess(of: agent.tab) == .limited }
+
+        agent.finishTurn(id: "turn-3")
+        try #require(agent.session.isWorking)
+        try await waitUntil { requests("turn/start", agent).count == 4 }
+        #expect(requests("turn/start", agent).last?.contains("Schema is final") == true)
     }
 
     /// The relaunch learns of the plan only once it has read the history.
@@ -1387,6 +1526,118 @@ struct CodexSessionTests {
         #expect(!session.implementPlan())
         #expect(session.planProposal != nil)
         #expect(session.queuedMessages.isEmpty)
+    }
+
+    @Test func stopThenRefreshConversationKeepsPausedQueuePausedAndNewMessageUnpauses() async throws {
+        let context = ModelContext(try ModelContainer(
+            for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),
+            configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
+        ))
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let tab = try #require(task.tabs.first)
+        tab.provider = .codex
+        tab.transport = .headless
+        tab.agentSessionID = "th-refresh"
+
+        let previousFactory = CodexAppServerClient.debugClientFactory
+        var turnStartTextsByClient: [ObjectIdentifier: [String]] = [:]
+        var lastCreatedClient: CodexAppServerClient?
+        var holdHandshake = false
+        var resumeHandshake: (() -> Void)?
+
+        CodexAppServerClient.debugClientFactory = {
+            var clientBox: CodexAppServerClient?
+            let client = CodexAppServerClient { line in
+                guard let request = try? JSONDecoder().decode(JSONValue.self, from: Data(line.utf8)),
+                      let id = request["id"],
+                      let method = request["method"]?.stringValue
+                else { return true }
+                @MainActor func respond(_ result: JSONValue) {
+                    let encoded = try! JSONEncoder().encode(JSONValue.object(["id": id, "result": result]))
+                    clientBox?.receive(String(decoding: encoded, as: UTF8.self))
+                }
+                switch method {
+                case "initialize":
+                    respond(.object([:]))
+                case "thread/resume", "thread/start":
+                    let payload: JSONValue = .object([
+                        "thread": .object(["id": .string("th-refresh"), "turns": .array([])]),
+                        "runtimeWorkspaceRoots": .array([])
+                    ])
+                    if holdHandshake {
+                        resumeHandshake = { respond(payload) }
+                    } else {
+                        respond(payload)
+                    }
+                case "turn/start":
+                    if let client = clientBox,
+                       let text = request["params"]?["input"]?.arrayValue?.first?["text"]?.stringValue {
+                        turnStartTextsByClient[ObjectIdentifier(client), default: []].append(text)
+                    }
+                    let count = clientBox.map { turnStartTextsByClient[ObjectIdentifier($0), default: []].count } ?? 1
+                    respond(.object(["turn": .object(["id": .string("turn-\(count)")])]))
+                case "turn/interrupt":
+                    respond(.object([:]))
+                    clientBox?.receive(#"{"method":"turn/completed","params":{"threadId":"th-refresh","turn":{"id":"turn-1","status":"interrupted"}}}"#)
+                default:
+                    respond(.object(["data": .array([])]))
+                }
+                return true
+            }
+            clientBox = client
+            lastCreatedClient = client
+            return client
+        }
+        defer {
+            CodexAppServerClient.debugClientFactory = previousFactory
+            AgentSessionManager.shared.closeSession(for: tab.id)
+            CodexItemStore.shared.forget(tabID: tab.id)
+            CodexSubagentStore.shared.forget(tabID: tab.id)
+            StatusEngine.shared.forget(tabID: tab.id, taskID: task.id)
+        }
+
+        AgentLauncher.launch(blocks: [], task: task, tab: tab, resumeSessionID: "th-refresh")
+        let first = try #require(AgentSessionManager.shared.existingSession(for: tab.id) as? CodexSession)
+        let firstClientID = ObjectIdentifier(try #require(lastCreatedClient))
+        try await waitUntil { first.sessionID == "th-refresh" && !first.isLoadingHistory }
+
+        // Start a turn, queue a message, then Stop -> queue is paused.
+        first.submit(text: "Running turn")
+        try await waitUntil {
+            first.isWorking && turnStartTextsByClient[firstClientID] == ["Running turn"]
+        }
+        first.submit(text: "Paused message")
+        first.interrupt()
+        try await waitUntil { !first.isWorking }
+        #expect(first.queuedMessages == [[.text("Paused message")]])
+
+        // Refresh Conversation: the new session keeps the paused queue paused after connecting.
+        AgentLauncher.refresh(task: task, tab: tab)
+        let second = try #require(AgentSessionManager.shared.existingSession(for: tab.id) as? CodexSession)
+        let secondClientID = ObjectIdentifier(try #require(lastCreatedClient))
+        #expect(second !== first)
+        try await waitUntil { second.sessionID == "th-refresh" && !second.isLoadingHistory }
+        for _ in 0..<10 { await Task.yield() }
+        #expect(!second.isWorking)
+        #expect(second.queuedMessages == [[.text("Paused message")]])
+        #expect(turnStartTextsByClient[secondClientID, default: []].isEmpty)
+
+        // Refresh again while handshake is held: submitting a new message before ready unpauses and goes first.
+        holdHandshake = true
+        AgentLauncher.refresh(task: task, tab: tab)
+        let third = try #require(AgentSessionManager.shared.existingSession(for: tab.id) as? CodexSession)
+        let thirdClientID = ObjectIdentifier(try #require(lastCreatedClient))
+        #expect(third !== second)
+        try await waitUntil { resumeHandshake != nil }
+        third.submit(text: "Fresh message")
+        #expect(third.queuedMessages == [[.text("Fresh message")], [.text("Paused message")]])
+        resumeHandshake?()
+        try await waitUntil {
+            third.sessionID == "th-refresh"
+                && !third.isLoadingHistory
+                && turnStartTextsByClient[thirdClientID] == ["Fresh message"]
+        }
+        #expect(third.queuedMessages == [[.text("Paused message")]])
     }
 
     private func answer(

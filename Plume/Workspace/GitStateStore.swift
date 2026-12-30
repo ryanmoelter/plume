@@ -46,11 +46,33 @@ final class GitStateStore {
     /// Seeded states, for directories that have no repository on disk — a
     /// real `git` call there fails and would clear the fixture's branch.
     @ObservationIgnored private var fixtureStates: [String: GitState] = [:]
-#endif
-    @ObservationIgnored private var pending: [String: Task<Void, Never>] = [:]
-    @ObservationIgnored private var inFlight: Set<String> = []
 
-    init() {}
+    var watchedDirectories: Set<String> { Set(watches.keys) }
+#endif
+    /// Cancels each directory's debounced refresh.
+    @ObservationIgnored private var pending: [String: Task<Void, Error>] = [:]
+    @ObservationIgnored private var inFlight: [String: Task<Void, Never>] = [:]
+    /// Directories to read once more when their read in flight ends.
+    @ObservationIgnored private var askedAgain: Set<String> = []
+
+    @ObservationIgnored private let readState: @MainActor (String) async -> GitState?
+    @ObservationIgnored private let sleep: @MainActor (Duration) async -> Void
+    @ObservationIgnored private let polls: Bool
+    @ObservationIgnored var makeWatcher: (URL, @escaping () -> Void) -> FileWatcher? = {
+        FileWatcher(url: $0, onChange: $1)
+    }
+
+    init(
+        readState: (@MainActor (String) async -> GitState?)? = nil,
+        polls: Bool = true,
+        sleep: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+    ) {
+        self.readState = readState ?? { await GitService.shared.state(in: $0) }
+        self.polls = polls
+        self.sleep = sleep
+    }
+
+    func isWatching(_ directory: String) -> Bool { watches[directory] != nil }
 
     func state(for directory: String?) -> GitState? {
         guard let directory else { return nil }
@@ -121,16 +143,16 @@ final class GitStateStore {
             // Debounced: an agent working in the repo writes to `.git` — index,
             // lock files, refs, logs — many times a second, and each write would
             // otherwise spawn its own `git status`.
-            let watcher = FileWatcher(url: gitDirectory) { [weak self] in
+            let watcher = makeWatcher(gitDirectory) { [weak self] in
                 Task { @MainActor in self?.scheduleRefresh(directory) }
             }
-            watcher.start()
+            watcher?.start()
             watches[directory]?.watcher = watcher
         }
     }
 
     private func startPollingIfNeeded() {
-        guard pollTimer == nil else { return }
+        guard polls, pollTimer == nil else { return }
         pollTimer = Timer.scheduledTimer(withTimeInterval: Self.pollInterval, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refreshAll() }
         }
@@ -140,13 +162,17 @@ final class GitStateStore {
         for directory in watches.keys { refresh(directory) }
     }
 
-    private func scheduleRefresh(_ directory: String) {
+    @discardableResult
+    func scheduleRefresh(_ directory: String) -> Task<Void, Error> {
         pending[directory]?.cancel()
-        pending[directory] = Task { [debounce = Self.debounce] in
-            try? await Task.sleep(for: debounce)
-            guard !Task.isCancelled else { return }
+        let task = Task<Void, Error> { [weak self, sleep] in
+            await sleep(Self.debounce)
+            try Task.checkCancellation()
+            guard let self, watches[directory] != nil else { return }
             refresh(directory)
         }
+        pending[directory] = task
+        return task
     }
 
     /// Runs `git` on `GitService`, then publishes on the main actor.
@@ -156,15 +182,22 @@ final class GitStateStore {
 #endif
         // One `git` process per directory at a time. Without this a slow
         // repository would queue a subprocess per event behind the debounce.
-        guard !inFlight.contains(directory) else { return }
-        inFlight.insert(directory)
-        Task {
-            let state = await GitService.shared.state(in: directory)
-            inFlight.remove(directory)
+        // The read in flight may predate the change being reported.
+        guard inFlight[directory] == nil else {
+            askedAgain.insert(directory)
+            return
+        }
+        inFlight[directory] = Task {
+            let state = await readState(directory)
+            inFlight[directory] = nil
+            let readAgain = askedAgain.remove(directory) != nil
             guard watches[directory] != nil else { return }
             publish(state, for: directory)
+            if readAgain { refresh(directory) }
         }
     }
+
+    func refreshInProgress(_ directory: String) -> Task<Void, Never>? { inFlight[directory] }
 
     /// The `.git` watcher fires on every write inside `.git`, and an agent
     /// working in the repo makes many that leave the answer unchanged.
@@ -207,6 +240,7 @@ final class GitStateStore {
         for task in pending.values { task.cancel() }
         pending.removeAll()
         inFlight.removeAll()
+        askedAgain.removeAll()
         watches.removeAll()
         states.removeAll()
         lastKnownBranches.removeAll()

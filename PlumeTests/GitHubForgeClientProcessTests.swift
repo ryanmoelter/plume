@@ -33,35 +33,32 @@ struct GitHubForgeClientProcessTests {
         #expect(stdout.hasSuffix("git"))
     }
 
-    /// `-m` puts the command in a process group led by the child, which is
-    /// what `kill(-pid)` needs.
-    @Test func theCommandLeadsItsOwnProcessGroup() throws {
-        let (process, output) = launch("echo $$")
-        try process.run()
-        let stdout = read(output)
-        process.waitUntilExit()
-        #expect(Int32(stdout) == process.processIdentifier)
-    }
-
     /// Killing only the process leaves `gh` holding the pipe's write end, so
     /// the read blocks for as long as the command would have taken and the
     /// deadline buys nothing. The group kill is what actually bounds it.
-    @Test func aHungCommandIsBoundedByItsDeadline() async throws {
+    @Test func aHungCommandIsKilledAtItsDeadline() async throws {
         let gate = CommandGate()
         defer { gate.remove() }
-        let (process, output) = launch(gate.command)
-        let exited = Self.exitStream(of: process)
-        try process.run()
-        var lines = output.fileHandleForReading.bytes.lines.makeAsyncIterator()
-        #expect(try await lines.next() == "running")
+        let scheduler = ManualTimeoutScheduler()
+        let task = Task {
+            try await GHCommand.run(
+                command: ["/bin/sh", "-c", gate.script], in: NSTemporaryDirectory(), timeout: .seconds(10), scheduler: scheduler
+            )
+        }
+        await gate.waitUntilRunning()
+        await scheduler.waitUntilScheduled()
+        scheduler.advance(by: .seconds(9))
+        #expect(scheduler.pendingCount == 1)
+        scheduler.advance(by: .seconds(1))
 
-        #expect(kill(-process.processIdentifier, SIGKILL) == 0)
-        try await gate.readToEnd(&lines)
-        for await _ in exited { break }
-        process.waitUntilExit()
-
+        let error = await withTaskCancellationHandler {
+            await #expect(throws: ForgeError.self) { try await task.value }
+        } onCancel: {
+            gate.open()
+        }
+        #expect(error?.kind == .timedOut)
         #expect(!gate.isOpen, "the kill did not reach the command")
-        #expect(process.terminationReason == .uncaughtSignal)
+        #expect(!runningProcesses().contains(gate.marker))
     }
 
     @Test func cancellingTheTaskKillsTheCommand() async throws {
@@ -79,28 +76,6 @@ struct GitHubForgeClientProcessTests {
             gate.open()
         }
         #expect(!gate.isOpen, "the kill did not reach the command")
-    }
-
-    @Test func aHungCommandLeavesNoSurvivor() async throws {
-        let gate = CommandGate()
-        defer { gate.remove() }
-        let (process, output) = launch(gate.command)
-        let exited = Self.exitStream(of: process)
-        try process.run()
-        var lines = output.fileHandleForReading.bytes.lines.makeAsyncIterator()
-        #expect(try await lines.next() == "running")
-
-        kill(-process.processIdentifier, SIGKILL)
-        try await gate.readToEnd(&lines)
-        for await _ in exited { break }
-
-        #expect(runningProcesses().contains(gate.marker) == false)
-    }
-
-    private static func exitStream(of process: Process) -> AsyncStream<Void> {
-        let (stream, continuation) = AsyncStream.makeStream(of: Void.self)
-        process.terminationHandler = { _ in continuation.yield() }
-        return stream
     }
 
     private func runningProcesses() -> String {
@@ -135,11 +110,8 @@ struct GitHubForgeClientProcessTests {
         }
 
         var script: String {
-            "echo running; touch '\(running)'; while [ ! -e '\(release)' ] && [ -d '\(directory.path)' ]; do sleep 0.05; done # \(marker)"
+            "touch '\(running)'; while [ ! -e '\(release)' ] && [ -d '\(directory.path)' ]; do sleep 0.05; done # \(marker)"
         }
-
-        /// `script` in the form `launch` takes, which prepends `exec`.
-        var command: String { "/bin/sh -c \(shellQuoted(script))" }
 
         var isOpen: Bool { FileManager.default.fileExists(atPath: release) }
 
@@ -155,16 +127,6 @@ struct GitHubForgeClientProcessTests {
             } onCancel: {
                 open()
             }
-        }
-
-        func readToEnd(_ lines: inout AsyncLineSequence<FileHandle.AsyncBytes>.AsyncIterator) async throws {
-            var iterator = lines
-            try await withTaskCancellationHandler {
-                while try await iterator.next() != nil {}
-            } onCancel: {
-                open()
-            }
-            lines = iterator
         }
 
         func remove() {

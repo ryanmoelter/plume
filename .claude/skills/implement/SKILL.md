@@ -31,7 +31,6 @@ Every sub-agent prompt carries:
 - The worktree's absolute path, and the rule to confine all reads, edits and commands to it. The one exception is the media folder, `~/Library/Caches/Plume-agent-media/PLUME-<n>/`.
 - Never run `git stash`; the stash stack is shared by every worktree.
 - Run builds and tests in the foreground, never through a background watcher.
-- Report any commit made with `--no-gpg-sign`.
 - The `distress-call` command exists; use it rather than guess on a decision only the user can make.
 - No screenshots unless the prompt asks for one. The step 4 verifier's media capture always asks.
 - For a visible change: the path `docs/ux-guidelines.md` and the points chosen at intake.
@@ -78,13 +77,13 @@ Once the user is happy, run one more fresh reviewer over the whole diff. If iter
 
 ## 6. Land
 
-Only after the user approves. First reorganize the branch into individually reviewable commits, per the Commits section of `CLAUDE.md`. The tree must not change, so earlier test and review results still stand. Then check signatures — `git log --format='%G? %h %s' <base>..HEAD | grep -v '^G'` must print nothing — and re-sign any offender while it is still one branch deep. Then take the first path that applies:
+Only after the user approves. First reorganize the branch into individually reviewable commits, per the Commits section of `CLAUDE.md`. The tree must not change, so earlier test and review results still stand. Commits stay unsigned until path 1 or 3 below. Then take the first path that applies:
 
-1. **PR, only when the user asks for one.** Use the `open-pr` skill. The issue stays In Progress.
+1. **PR, only when the user asks for one.** Run `scripts/sign-commits.sh <base>` first, then use the `open-pr` skill. Sign again before pushing later commits to it. The issue stays In Progress.
 2. **Release agent, if one is live.** Run `ListAgents` and look for a session named like `Release <version>`; ask if more than one could be it. Rebase onto its release branch if needed and re-test. Then `SendMessage` it a hand-off:
    - The issue identifier and title, and that the user approved it.
    - Branch, worktree path, commit SHAs, and the base it sits on.
-   - Signing state, and verification results: build, tests, review rounds.
+   - Verification results: build, tests, review rounds.
    - The UX review result: findings fixed, findings left open, or skipped because the change isn't visible.
    - Known unrelated failures, verbatim.
    - Changelog bullets in the `CHANGELOG.md` voice.
@@ -94,12 +93,12 @@ Only after the user approves. First reorganize the branch into individually revi
    Wait for its reply that the branch landed before cleaning up. The release agent moves the issue to In Review on the release branch and to Done only after confirming the change has merged into `main`.
 
    If this session is a child session of the release coordinator, send the hand-off with `mcp__plume__send_message` to `"parent"` instead of `ListAgents` and `SendMessage`. After its reply, skip step 7's worktree removal; the coordinator removes the worktree.
-3. **Otherwise, merge into `main`.** Rebase onto `main` and re-run the tests. Then, in the primary checkout, confirm it is on `main` and clean — if it is not, stop and ask, because another agent may own it. Run `git merge --no-ff -S <branch>`, push, and confirm `git rev-list --count main...origin/main` is 0. Mark the issue Done through `roadmap`; the user's approval of the merge is the confirmation.
+3. **Otherwise, merge into `main`.** Rebase onto `main`, re-run the tests, and run `scripts/sign-commits.sh`. Then, in the primary checkout, confirm it is on `main` and clean — if it is not, stop and ask, because another agent may own it. Run `git merge --no-ff -S <branch>`, check that `git log --format='%G? %h %s' origin/main..main | grep -v '^G'` prints nothing, push, and confirm `git rev-list --count main...origin/main` is 0. Mark the issue Done through `roadmap`; the user's approval of the merge is the confirmation.
 
 ## 7. Clean up
 
 - `ExitWorktree` with `action: keep`, then `plume wt delete <name>`.
-- Delete the branch once its content has landed: `git diff <branch>..<target> --stat` must be empty. A re-signed cherry-pick reads as unmerged to `git branch --merged`.
+- Delete the branch once its content has landed: `git diff <branch>..<target> --stat` must be empty. A cherry-pick, or a branch signed after it was cut, reads as unmerged to `git branch --merged`.
 - Remove the worktree's debug data, `~/Library/Application Support/Plume.debug-<worktreeName>/`.
 - Remove the worktree's DerivedData. Quit its debug app first (only the PID from `pgrep -f "^<app>/Contents/MacOS/Plume"`). The folder is the `~/Library/Developer/Xcode/DerivedData/Plume-*` whose `info.plist` has `WorkspacePath` equal to `<worktree>/Plume.xcodeproj`; read it with `/usr/libexec/PlistBuddy -c 'Print :WorkspacePath' <dir>/info.plist`. Delete only an exact match, never the primary checkout's.
 - Run `scripts/clean-test-defaults.sh --delete`. It removes the throwaway defaults plists that test runs leave in `~/Library/Preferences`, and skips any newer than an hour, so it is safe while other agents run tests.

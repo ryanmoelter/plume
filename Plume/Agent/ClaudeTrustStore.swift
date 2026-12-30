@@ -55,18 +55,26 @@ nonisolated enum ClaudeTrustStore {
     /// user declined stays untrusted even inside a trusted parent. A missing
     /// file, no entry anywhere up the chain, or malformed JSON all read as
     /// untrusted — each means the real answer is unknown.
+    ///
+    /// The CLI works in the folder `path` resolves to, so an entry counts only
+    /// when that folder is inside the one the entry resolves to. Otherwise a
+    /// symlink in a trusted repository would carry its trust anywhere.
     static func isTrusted(_ path: String, claudeJSONPath: String = defaultPath) -> Bool {
         guard let data = FileManager.default.contents(atPath: claudeJSONPath) else { return false }
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
         guard let projects = root["projects"] as? [String: Any] else { return false }
 
-        for candidate in selfAndAncestors(of: path) {
+        let folder = resolved(path)
+        var answers: [String: Bool] = [:]
+        for candidate in selfAndAncestors(of: path) + ancestors(ofResolved: folder) {
             guard let entry = projects[candidate] as? [String: Any],
                   let accepted = entry["hasTrustDialogAccepted"] as? Bool
             else { continue }
-            return accepted
+            // Two spellings of one folder can disagree. The user accepted it
+            // under one, so it stays trusted.
+            answers[resolved(candidate), default: false] = accepted || answers[resolved(candidate)] == true
         }
-        return false
+        return ancestors(ofResolved: folder).lazy.compactMap { answers[$0] }.first ?? false
     }
 
     /// Whether trusting `path` would cover far more than one project, in
@@ -182,6 +190,32 @@ nonisolated enum ClaudeTrustStore {
         defer { free(resolved) }
         let real = String(cString: resolved)
         return real == standardized ? [standardized] : [standardized, real]
+    }
+
+    /// `path` with every symlink followed, `/private` kept. A part that
+    /// doesn't exist yet stays as spelled.
+    private static func resolved(_ path: String) -> String {
+        var existing = URL(fileURLWithPath: path).standardizedFileURL.path
+        var missing: [String] = []
+        while existing != "/" {
+            if let real = realpath(existing, nil) {
+                defer { free(real) }
+                return ([String(cString: real)] + missing.reversed()).joined(separator: "/")
+            }
+            missing.append((existing as NSString).lastPathComponent)
+            existing = (existing as NSString).deletingLastPathComponent
+        }
+        return "/" + missing.reversed().joined(separator: "/")
+    }
+
+    /// `selfAndAncestors` without `standardizedFileURL`, which strips the
+    /// `/private` a resolved path needs.
+    private static func ancestors(ofResolved path: String) -> [String] {
+        var result = [path]
+        while let last = result.last, last != "/" {
+            result.append((last as NSString).deletingLastPathComponent)
+        }
+        return result
     }
 
     private struct FileIdentity: Equatable {

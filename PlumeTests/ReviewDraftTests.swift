@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import os
 import SwiftUI
 import Testing
 @testable import Plume
@@ -18,8 +19,11 @@ struct ReviewDraftTests {
         let before = host.sizeThatFits(in: bounds).height
 
         model.updateComment(id, body: Array(repeating: "A long saved body.", count: 20).joined(separator: "\n"))
-        try await Task.sleep(for: .milliseconds(50))
-        let after = host.sizeThatFits(in: bounds).height
+        var after = before
+        for _ in 0..<500 where after <= before {
+            try await Task.sleep(for: .milliseconds(5))
+            after = host.sizeThatFits(in: bounds).height
+        }
         #expect(after > before, "\(before) → \(after)")
     }
 
@@ -30,14 +34,14 @@ struct ReviewDraftTests {
         let model = ReviewModel(source: .workingTree("/tmp"), key: key, draftStore: store)
         let unsaved = try #require(model.addComment(path: "a.txt", lines: [line]))
         model.setEditingText("typed, not saved", for: unsaved)
-        try await Task.sleep(for: .milliseconds(100))
+        // Landing the drafts schedules the last save, which the flush waits for.
+        await model.drafts.loaded()
         await store.flush()
         #expect(await store.load(key: key).isEmpty)
 
         let saved = try #require(model.addComment(path: "a.txt", lines: [line]))
         model.setEditingText("saved", for: saved)
         model.saveEditing(saved)
-        try await Task.sleep(for: .milliseconds(100))
         await store.flush()
         #expect(await store.load(key: key).map(\.body) == ["saved"])
     }
@@ -47,7 +51,7 @@ struct ReviewDraftTests {
         model.setEditingText("sent", for: sent)
         model.saveEditing(sent)
         let blocks: [UserContentBlock] = [.text(ReviewCommentBatch.message(model.writtenComments))]
-        let batch = ReviewModel.SentBatch(tabID: UUID(), blocks: blocks, commentIDs: [sent])
+        let batch = ReviewModel.SentBatch(tabID: UUID(), queueID: UUID(), blocks: blocks, commentIDs: [sent])
         model.markQueued(batch)
         let later = try #require(model.addComment(path: "a.txt", lines: [line]))
         model.setEditingText("written while queued", for: later)
@@ -106,5 +110,37 @@ struct ReviewDraftTests {
         store.flushNow()
         #expect(FileManager.default.fileExists(atPath: store.file(forKey: "quit").path))
         #expect(await store.load(key: "quit") == [comment])
+    }
+
+    /// The first save is past its delay when the second one comes, too late
+    /// to cancel, and reaches the disk last.
+    @Test(.hangGuard, arguments: [true, false])
+    func aSaveHeldUpNeverReplacesALaterOne(quitting: Bool) async {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "review-drafts-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let isFirst = OSAllocatedUnfairLock(initialState: true)
+        let (held, holding) = AsyncStream<Void>.makeStream()
+        let (released, releasing) = AsyncStream<Void>.makeStream()
+        let store = ReviewDraftStore(directory: directory, writeDelay: .zero) {
+            guard isFirst.withLock({ first in
+                defer { first = false }
+                return first
+            }) else { return }
+            holding.finish()
+            // The later save cancels this task, which must not end the hold.
+            await Task.detached { for await _ in released {} }.value
+        }
+        let old = ReviewComment(path: "a.txt", side: .new, lines: 1...1, quote: ["one"], body: "old")
+        var new = old
+        new.body = "new"
+
+        let first = store.save([old], key: "a")
+        for await _ in held {}
+        let second = store.save([new], key: "a")
+        if quitting { store.flushNow() } else { await second.value }
+        releasing.finish()
+        await first.value
+
+        #expect(await store.load(key: "a") == [new])
     }
 }

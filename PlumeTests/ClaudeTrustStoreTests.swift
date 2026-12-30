@@ -77,6 +77,53 @@ struct ClaudeTrustStoreTests {
         #expect(!ClaudeTrustStore.isTrusted("/Users/ryan/repo-other", claudeJSONPath: path))
     }
 
+    /// Scratch folders under `/private/tmp`, which `/tmp` links to.
+    private func withScratch(_ body: (_ spelled: String, _ real: String) throws -> Void) throws {
+        let name = "plume-trust-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: "/private/tmp/\(name)", withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: "/private/tmp/\(name)") }
+        try body("/tmp/\(name)", "/private/tmp/\(name)")
+    }
+
+    private func isTrusted(_ folder: String, given projects: [String: Bool]) throws -> Bool {
+        let entries = projects.mapValues { ["hasTrustDialogAccepted": $0] }
+        let data = try JSONSerialization.data(withJSONObject: ["projects": entries])
+        let path = writeFixture(String(decoding: data, as: UTF8.self))
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        return ClaudeTrustStore.isTrusted(folder, claudeJSONPath: path)
+    }
+
+    @Test func aSymlinkInATrustedRepositoryDoesNotTrustWhereItPoints() throws {
+        try withScratch { spelled, scratch in
+            for folder in ["repo/inside", "elsewhere/sub"] {
+                try FileManager.default.createDirectory(atPath: "\(scratch)/\(folder)", withIntermediateDirectories: true)
+            }
+            try FileManager.default.createSymbolicLink(atPath: "\(scratch)/repo/out", withDestinationPath: "\(scratch)/elsewhere")
+            try FileManager.default.createSymbolicLink(atPath: "\(scratch)/repo/in", withDestinationPath: "\(scratch)/repo/inside")
+            let repo = ["\(scratch)/repo": true]
+
+            #expect(try !isTrusted("\(scratch)/repo/out", given: repo))
+            #expect(try !isTrusted("\(scratch)/repo/out/sub", given: repo))
+            #expect(try isTrusted("\(scratch)/repo/in", given: repo))
+            #expect(try isTrusted("\(scratch)/repo/out", given: ["\(spelled)/repo/out": true]))
+            #expect(try isTrusted("\(scratch)/repo/out/sub", given: ["\(scratch)/elsewhere": true]))
+            #expect(try !isTrusted("\(scratch)/repo/in", given: ["\(scratch)/repo": true, "\(scratch)/repo/inside": false]))
+        }
+    }
+
+    @Test func aFolderReachedThroughASymlinkedAncestorIsTrustedUnderEitherSpelling() throws {
+        try withScratch { spelled, real in
+            try FileManager.default.createDirectory(atPath: "\(real)/sub", withIntermediateDirectories: true)
+            for folder in [spelled, "\(spelled)/sub", "\(spelled)/not-made-yet"] {
+                #expect(try isTrusted(folder, given: [spelled: true]))
+                #expect(try isTrusted(folder, given: [real: true]))
+            }
+            #expect(try isTrusted("\(spelled)/sub", given: ["/tmp": true]))
+            // `claude -p` records a refusal under the resolved path unasked.
+            #expect(try isTrusted(spelled, given: [spelled: true, real: false]))
+        }
+    }
+
     @Test func selfAndAncestorsRunsNearestFirstAndEndsAtRoot() {
         #expect(ClaudeTrustStore.selfAndAncestors(of: "/a/b/c") == ["/a/b/c", "/a/b", "/a", "/"])
     }

@@ -121,8 +121,24 @@ final class UpdateController: NSObject {
         checkAutomatically()
     }
 
+    #if DEBUG
+    private static let isDebugBuild = true
+    #else
+    private static let isDebugBuild = false
+    #endif
+
     private var feedURLOverride: String? {
-        guard let value = UserDefaults.standard.string(forKey: Self.feedURLOverrideKey), !value.isEmpty else {
+        Self.feedURLOverride(in: .standard, isDebugBuild: Self.isDebugBuild)
+    }
+
+    /// Never nil when `bundled` is set: Sparkle answers a nil from its
+    /// delegate with the `SUFeedURL` user default, which anyone can write.
+    static func feedURL(in defaults: UserDefaults, bundled: String?, isDebugBuild: Bool) -> String? {
+        feedURLOverride(in: defaults, isDebugBuild: isDebugBuild) ?? bundled
+    }
+
+    static func feedURLOverride(in defaults: UserDefaults, isDebugBuild: Bool) -> String? {
+        guard isDebugBuild, let value = defaults.string(forKey: feedURLOverrideKey), !value.isEmpty else {
             return nil
         }
         return value
@@ -224,7 +240,11 @@ extension UpdateController {
 
 extension UpdateController: SPUUpdaterDelegate {
     func feedURLString(for updater: SPUUpdater) -> String? {
-        feedURLOverride
+        Self.feedURL(
+            in: .standard,
+            bundled: Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String,
+            isDebugBuild: Self.isDebugBuild
+        )
     }
 
     func allowedChannels(for updater: SPUUpdater) -> Set<String> {

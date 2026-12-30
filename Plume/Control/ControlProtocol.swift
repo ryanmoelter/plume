@@ -579,6 +579,10 @@ nonisolated struct InjectUsageParams: Decodable, Equatable {
     /// limit resets with its window.
     var limitResetsInMinutes: Double?
 
+    var promoMultiplier: Double?
+    var promoStartedHoursAgo: Double?
+    var promoEndsInHours: Double?
+
     static let limitTypes: Set<String> = ["five_hour", "seven_day"]
     static let noLimit = "none"
 
@@ -586,7 +590,7 @@ nonisolated struct InjectUsageParams: Decodable, Equatable {
     var hasReadings: Bool {
         fable != nil || creditUsed != nil || creditLimit != nil || creditBalance != nil
             || isUsingOverage != nil || clearWindows == true
-            || fiveHour != nil || sevenDay != nil || limitHit != nil
+            || fiveHour != nil || sevenDay != nil || limitHit != nil || promoMultiplier != nil
     }
 
     /// The provider the readings are for.
@@ -601,12 +605,19 @@ nonisolated struct InjectUsageParams: Decodable, Equatable {
     private var hasClaudeOnlyParams: Bool {
         fable != nil || fableResetsInHours != nil || creditUsed != nil || creditLimit != nil || creditBalance != nil
             || creditResetsInDays != nil || isUsingOverage != nil || alwaysShow != nil || limitHit != nil
-            || limitResetsInMinutes != nil
+            || limitResetsInMinutes != nil || promoMultiplier != nil || promoStartedHoursAgo != nil || promoEndsInHours != nil
     }
 
     func validate() throws {
         if try providerKind() != .claudeCode, hasClaudeOnlyParams {
             throw ControlError.badParams("only fiveHour, sevenDay, their reset times and clearWindows apply to \(provider ?? "")")
+        }
+        if promoMultiplier != nil || promoStartedHoursAgo != nil || promoEndsInHours != nil {
+            guard let promoMultiplier, promoMultiplier.isFinite, promoMultiplier > 1,
+                  let ago = promoStartedHoursAgo, let remaining = promoEndsInHours,
+                  (ago * 3600).isFinite, (remaining * 3600).isFinite, -ago < remaining else {
+                throw ControlError.badParams("a promotion needs promoMultiplier > 1 and both hour offsets with start before end")
+            }
         }
         for (name, utilization) in [("fable", fable), ("fiveHour", fiveHour), ("sevenDay", sevenDay)] {
             if let utilization, !(0...1).contains(utilization) {
@@ -1358,6 +1369,9 @@ nonisolated struct HierarchyResult: Codable, Equatable {
 /// seconds, like the stream's `resetsAt`. `shows` names what the sidebar row
 /// draws besides its meters: `fable`, `credit`.
 nonisolated struct InjectUsageResult: Codable, Equatable {
+    var promoMultiplier: Double?
+    var promoStartsAt: Double?
+    var promoEndsAt: Double?
     var fable: Double?
     var fiveHour: Double?
     var fiveHourResetsAt: Double?

@@ -55,7 +55,7 @@ struct GhosttyShellIntegrationContractTests {
         #expect(output.text.contains("PROBE:1:1:\(zdotdir.path)"))
     }
 
-    @Test(.enabled(if: FileManager.default.isExecutableFile(atPath: homebrewBash)))
+    @Test(.enabled(if: FileManager.default.isExecutableFile(atPath: homebrewBash), "needs Homebrew's bash"))
     func bashLoadsTheIntegrationAfterReplaying() throws {
         let output = try run(
             shell: Self.homebrewBash,
@@ -77,7 +77,7 @@ struct GhosttyShellIntegrationContractTests {
         #expect(output.text.contains("PROBE:1:unset"))
     }
 
-    @Test(.enabled(if: FileManager.default.isExecutableFile(atPath: homebrewBash)))
+    @Test(.enabled(if: FileManager.default.isExecutableFile(atPath: homebrewBash), "needs Homebrew's bash"))
     func bashLoadsOnceWhenGhosttyAlreadyInjected() throws {
         let output = try run(
             shell: Self.homebrewBash,

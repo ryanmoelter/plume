@@ -23,17 +23,17 @@ struct LinearIssueLine: View {
                 LinkedLineTitle(title: issue.title, key: identifier, isCurrent: look.isCurrent)
             }
             Text(identifier)
-                .emphasis(look.referenceEmphasis(hasTitle: state?.issue != nil), animation: AgentGroupBar.fade)
+                .sidebarEmphasis(look.referenceEmphasis(hasTitle: state?.issue != nil), animation: AgentGroupBar.fade)
                 .lineLimit(1)
                 .fixedSize()
             if state?.issue == nil, let word = TaskRowDetails.linearStatusWord(state) {
                 Text(word)
-                    .emphasis(.subtle)
+                    .sidebarEmphasis(.subtle)
                     .lineLimit(1)
             }
             if case .stale(_, let reason) = state {
                 Image(systemName: "exclamationmark.circle")
-                    .emphasis(.secondary)
+                    .sidebarEmphasis(.secondary)
                     .help(reason)
             }
         }

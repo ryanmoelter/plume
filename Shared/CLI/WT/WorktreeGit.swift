@@ -285,9 +285,11 @@ nonisolated final class ProcessWorktreeGit: WorktreeGit {
             : repoGit("worktree", "add", path, branch)
         if fatal {
             try visibleFatal(arguments)
-            return true
+        } else if !visibleOK(arguments) {
+            return false
         }
-        return visibleOK(arguments)
+        WorktreeOrigin(createdBranch: new ? branch : nil).record(at: path)
+        return true
     }
 
     func worktreeRemove(path: String, force: Bool) throws {

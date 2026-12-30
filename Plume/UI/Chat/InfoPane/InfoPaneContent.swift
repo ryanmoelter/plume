@@ -70,9 +70,9 @@ struct InfoPaneContent: View, ThemedView {
         .environment(\.infoPaneRowWash, .paneWidth)
         .overlay {
             if isFolderDropTargeted {
-                RoundedRectangle(cornerRadius: 8)
+                RoundedRectangle(cornerRadius: CornerRadius.medium)
                     .strokeBorder(colors.selection, lineWidth: 2)
-                    .padding(-6)
+                    .padding(-Spacing.xs)
             }
         }
         .onDrop(
@@ -236,7 +236,7 @@ struct InfoPaneContent: View, ThemedView {
             } accessory: {
                 InfoPaneHeaderCount(count: facts.subagentCount)
                 if !isExpanded, !facts.liveSubagents.isEmpty {
-                    HStack(spacing: 4) {
+                    HStack(spacing: Spacing.xxs) {
                         StatusGlyphs(glyphs: facts.allLiveSubagents.map(StatusGlyphs.Glyph.init))
                         NestedTaskGlyphs(tasks: facts.allNestedBackgroundTasks, countEmphasis: .subtle)
                     }
@@ -386,7 +386,7 @@ struct InfoPaneContent: View, ThemedView {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .emphasis(parent == nil ? .primary : .secondary)
-                Spacer(minLength: 4)
+                Spacer(minLength: Spacing.xxs)
                 ElapsedLabel(since: entry.startedAt)
                     .emphasis(.subtle)
             }
@@ -421,7 +421,7 @@ struct InfoPaneContent: View, ThemedView {
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: Spacing.xxs)
                 Image(systemName: "chevron.right")
                     .foregroundStyle(colors.selection)
             }
@@ -470,7 +470,7 @@ struct InfoPaneContent: View, ThemedView {
                 Text(title)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                Spacer(minLength: 4)
+                Spacer(minLength: Spacing.xxs)
                 LinkOpenIcon(opensInPlume: ChatLinkOpener.opensInWebTab(artifact.url))
             }
         }
@@ -490,7 +490,7 @@ struct InfoPaneContent: View, ThemedView {
                 Text("Side chats")
                 Text("\(facts.sideChatCount)")
                     .emphasis(.subtle)
-                Spacer(minLength: 4)
+                Spacer(minLength: Spacing.xxs)
                 Image(systemName: "chevron.right")
                     .foregroundStyle(colors.selection)
             }
@@ -516,7 +516,7 @@ struct InfoPaneContent: View, ThemedView {
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: Spacing.xxs)
                 Group {
                     if let ahead = branch.ahead, ahead > 0 { Text("↑\(ahead)") }
                     if let behind = branch.behind, behind > 0 { Text("↓\(behind)") }
@@ -578,7 +578,7 @@ struct InfoPaneCollapsedIcons: View, ThemedView {
 
     var body: some View {
         let sections = facts.collapsedSections
-        HStack(spacing: 10) {
+        HStack(spacing: Spacing.xs) {
             if sections.isEmpty {
                 Image(systemName: InfoPaneLayout.symbol)
                     .emphasis(.secondary)
@@ -594,21 +594,21 @@ struct InfoPaneCollapsedIcons: View, ThemedView {
     private func icon(for section: InfoPaneSection) -> some View {
         switch section {
         case .childSessions:
-            HStack(spacing: 4) {
+            HStack(spacing: Spacing.xxs) {
                 Image(systemName: "arrow.turn.down.right")
                     .emphasis(.secondary)
                     .help("Sessions this conversation started")
                 StatusGlyphs(glyphs: facts.childSessions.map(StatusGlyphs.Glyph.init))
             }
         case .subagents:
-            HStack(spacing: 4) {
+            HStack(spacing: Spacing.xxs) {
                 Image(systemName: StatusSymbol.subagents.name)
                     .emphasis(.secondary)
                 StatusGlyphs(glyphs: facts.allLiveSubagents.map(StatusGlyphs.Glyph.init))
                 NestedTaskGlyphs(tasks: facts.allNestedBackgroundTasks)
             }
         case .workflows:
-            HStack(spacing: 4) {
+            HStack(spacing: Spacing.xxs) {
                 Image(systemName: StatusSymbol.workflow.name)
                     .emphasis(.secondary)
                 StatusGlyphs(glyphs: facts.workflows.filter { !$0.isFinished }.map(StatusGlyphs.Glyph.init))
@@ -624,7 +624,7 @@ struct InfoPaneCollapsedIcons: View, ThemedView {
             Image(systemName: StatusSymbol.plan.name)
                 .emphasis(.secondary)
         case .artifacts:
-            HStack(spacing: 2) {
+            HStack(spacing: Spacing.xxxs) {
                 Image(systemName: ArtifactSymbol.outline)
                 Text("\(facts.artifacts.count)")
             }
@@ -668,7 +668,7 @@ struct InfoPaneCollapsedIcons: View, ThemedView {
     }
 
     private var linearIcon: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: Spacing.xxxs) {
             LinearLogo()
             Text("\(facts.linear?.workingCount ?? 0)")
         }
@@ -715,7 +715,7 @@ private struct StatusGlyphs: View, ThemedView {
     private static let limit = 6
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Spacing.xxs) {
             ForEach(glyphs.prefix(Self.limit)) { glyph in
                 StatusBadge(status: glyph.status, isUnread: glyph.isUnread, scalesDotWithFont: true, showsRestingGlyph: glyph.showsRestingGlyph)
                     .imageScale(.small)
@@ -784,7 +784,7 @@ struct InfoPaneRowButtonStyle: ButtonStyle {
                 : showsWash ? colors.surfaceTint : Color.clear
             configuration.label
                 .padding(.horizontal, wash.inset)
-                .padding(.vertical, InfoPaneLayout.rowVerticalPadding)
+                .padding(.vertical, wash.verticalInset)
                 .contentShape(.rect(cornerRadius: wash.cornerRadius))
                 .background(fill, in: .rect(cornerRadius: wash.cornerRadius))
                 .plumeHover { isHovering = $0 }
@@ -808,6 +808,7 @@ private struct InfoPaneSubagentRow: View {
             tabID: tabID,
             columns: .infoPane(wash: wash),
             lineAnimation: InfoPaneLayout.sectionAnimation,
+            showsProviderIcon: true,
             onOpen: onOpen
         )
         .padding(.horizontal, -wash.inset)
@@ -876,12 +877,13 @@ extension StatusRowColumns {
 }
 
 /// How far a clickable row's hover wash and click target reach past its
-/// content on each side.
+/// content.
 struct InfoPaneRowWash {
     var inset: CGFloat
+    var verticalInset = InfoPaneLayout.rowVerticalPadding
     var cornerRadius: CGFloat
 
-    static let rounded = InfoPaneRowWash(inset: SubagentRow.Columns.washInset, cornerRadius: 6)
+    static let rounded = InfoPaneRowWash(inset: SubagentRow.Columns.washInset, cornerRadius: CornerRadius.medium)
     /// Spans the pane edge to edge, across the brackets in its padding, which
     /// draw over the wash. The pane's own corners round it, so it has none.
     static let paneWidth = InfoPaneRowWash(inset: InfoPaneLayout.panePadding, cornerRadius: 0)

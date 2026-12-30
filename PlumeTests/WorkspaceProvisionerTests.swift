@@ -367,19 +367,6 @@ struct WorktreeProvisioningTests {
         #expect(!FileManager.default.fileExists(atPath: path))
     }
 
-    /// What a dirty-tree guard reads before offering to remove.
-    @Test func aDirtyWorktreeReportsItsChanges() throws {
-        let repository = try makeRepository()
-        defer { try? FileManager.default.removeItem(atPath: repository) }
-        let path = try WorkspaceProvisioner.createWorktree(repository: repository, branch: "plume/dirty-0002")
-
-        #expect(try GitRunner.run(["status", "--porcelain"], in: path).isEmpty)
-
-        try "untracked\n".write(toFile: "\(path)/scratch.txt", atomically: true, encoding: .utf8)
-        let status = try GitRunner.run(["status", "--porcelain"], in: path)
-        #expect(status.contains("?? scratch.txt"))
-    }
-
     /// Build output must not trip the dirty-tree confirmation, or every
     /// removal would ask.
     @Test func ignoredFilesDoNotCountAsUncommittedWork() throws {

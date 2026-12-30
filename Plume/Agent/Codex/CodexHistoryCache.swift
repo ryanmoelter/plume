@@ -146,7 +146,7 @@ actor CodexHistoryCache {
     /// Never truncate markdown or a tool payload into invalid partial data.
     private func bounded(_ snapshot: Snapshot) -> (snapshot: Snapshot, data: Data)? {
         guard snapshot.version == Snapshot.currentVersion, !snapshot.threadID.isEmpty else { return nil }
-        let entries = Array(snapshot.entries.suffix(max(0, limits.maximumEntries)))
+        var entries = Array(snapshot.entries.suffix(max(0, limits.maximumEntries)))
         let budget = max(0, min(limits.maximumFileBytes, limits.maximumTotalBytes))
         let encoder = JSONEncoder()
         func encode(_ count: Int) -> (snapshot: Snapshot, data: Data)? {
@@ -156,6 +156,7 @@ actor CodexHistoryCache {
         }
         if let entire = encode(entries.count) { return entire }
         guard var best = encode(0) else { return nil }
+        entries = Self.fitting(entries, into: budget - best.data.count, encoder: encoder)
         var low = 0, high = entries.count
         while low < high {
             let count = (low + high + 1) / 2
@@ -167,6 +168,24 @@ actor CodexHistoryCache {
             }
         }
         return best
+    }
+
+    /// Keeps the newest entries that fit `budget`, skipping any single entry
+    /// too large to fit alone so an oversized newest item does not drop older
+    /// history.
+    private static func fitting(
+        _ entries: [Entry], into budget: Int, encoder: JSONEncoder
+    ) -> [Entry] {
+        var kept: [Entry] = []
+        var total = 0
+        for entry in entries.reversed() {
+            guard let size = try? encoder.encode(entry).count, size <= budget else { continue }
+            let added = kept.isEmpty ? size : size + 1
+            guard kept.isEmpty || total + added <= budget else { break }
+            total += added
+            kept.append(entry)
+        }
+        return kept.reversed()
     }
 
     private func trimDirectory(keeping newest: URL) {

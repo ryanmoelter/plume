@@ -23,6 +23,8 @@ struct PendingPermission: Identifiable, Equatable {
     var codexElicitation: CodexElicitationRequest? = nil
     /// The raw configured name of the MCP server `toolName` belongs to.
     var mcpServerName: String? = nil
+    /// What the prompt for a child session's start shows, which allowing it approves.
+    var startTerms: ChildSessionPermissions.Terms? = nil
 
     static func == (lhs: PendingPermission, rhs: PendingPermission) -> Bool { lhs.id == rhs.id }
 }
@@ -72,7 +74,7 @@ protocol SideQuestionSession {
 /// streaming text, and quota pushed as events.
 @MainActor
 @Observable
-final class HeadlessSession: AgentSession, SideQuestionSession {
+final class HeadlessSession: AgentSession, SideQuestionSession, StartApprovalAsking {
     let tabID: UUID
     var taskID: UUID
 
@@ -96,6 +98,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// no way to add or remove one mid-session, so a changed list takes a
     /// restart.
     private(set) var launchAdditionalDirectories: [String] = []
+    /// Handed the selection the picker returned to after the CLI refused one.
+    @ObservationIgnored var onModelReverted: ((ModelRequests.Selection) -> Void)?
     /// Handed the folders `init` reports beyond the launch list, which the
     /// tab adopts as its own. The process already reaches them, so they join
     /// `launchAdditionalDirectories` too and need no restart.
@@ -295,9 +299,9 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// Set optimistically when the host asks for a change, then corrected
     /// from whatever the stream reports — `init` for `model`/`permissionMode`,
     /// which round-trip through a real control request, and a refused
-    /// `set_permission_mode` reply for `permissionMode`. There is no
-    /// `set_effort` control request (`docs/headless-protocol.md`), so
-    /// `effort` is never corrected; it only ever reflects what this host sent.
+    /// `set_model` or `set_permission_mode` reply. No control request
+    /// sets effort (`docs/headless-protocol.md`), so `effort` is never
+    /// corrected; it only ever reflects what this host sent.
     private(set) var permissionMode: PermissionMode?
     private(set) var model: AgentModel?
     private(set) var modelCatalog: ClaudeModelCatalog?
@@ -327,7 +331,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
 
     var queuedMessages: [[UserContentBlock]] { queue.map(\.display) }
     var queuedMessageIDs: [UUID] { queue.map(\.id) }
-    private(set) var withdrawnQueuedMessages: [[UserContentBlock]] = []
+    var queueWithdrawals = QueueWithdrawals()
 
     /// Messages written into the running turn that the CLI has not put in
     /// front of the model yet. It does that at the turn's next API request,
@@ -359,6 +363,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// some slash commands.
     @ObservationIgnored var sentSettleGrace: Duration = .seconds(2)
     @ObservationIgnored private var retiringSentIDs: Set<String> = []
+    @ObservationIgnored private var retiringFirstMessage = false
     @ObservationIgnored private(set) var sentRetirement: Task<Void, Never>?
 
     /// Claude Code proposes plans through `ExitPlanMode`.
@@ -370,6 +375,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     private var processGeneration = 0
     private var pendingControlRequests: [String: PendingControlRequest] = [:]
     private var permissionModeRequests = PermissionModeRequests()
+    private var modelRequests = ModelRequests()
     private var nextRequestNumber = 0
 
     /// Decides when to ask the CLI to name this conversation.
@@ -404,9 +410,10 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// Plume's own MCP tools, served over the control plane. Set before
     /// `start`, because the `initialize` request names the server.
     @ObservationIgnored var mcpServer: PlumeMCPServer?
-    /// Tool use ids of `start_session` calls the user allowed from the
-    /// permission prompt, until the coordinator takes them.
-    @ObservationIgnored private var userApprovedStarts: Set<String> = []
+    /// What the user allowed from the permission prompt, by the tool use id of
+    /// the `start_session` call, until the coordinator takes it.
+    @ObservationIgnored private var userApprovedStarts: [String: ChildSessionPermissions.Terms] = [:]
+    @ObservationIgnored private let startApprovals = StartApprovals()
     /// Told at the end of every turn, once the session has moved on to
     /// whatever comes next.
     @ObservationIgnored var onTurnFinished: ((AgentTurnOutcome) -> Void)?
@@ -414,8 +421,11 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// in front. A withdrawn message hands it back through
     /// `onHostMessagesReturned`.
     @ObservationIgnored var userMessagePreamble: (() -> HostMessage?)?
+    /// Read in its place for a turn that holds no word of the user's, such as
+    /// the message that resumes a stopped turn with no user there.
+    @ObservationIgnored var recoveryPreamble: (() -> HostMessage?)?
     /// Preambles already taken for a message that never reached the CLI,
-    /// which the next one carries instead.
+    /// which the next one the user writes carries instead.
     @ObservationIgnored private var unsentPreamble: [HostMessage] = []
     /// Handed host messages the user took off the queue or withdrew, which
     /// never reach the composer.
@@ -498,7 +508,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             reportStatus(.awaitingReply, notifiable: false)
         }
         turnRecovery.send = { [weak self] text in
-            self?.submit(QueuedMessage(parts: [.user([.text(text)])], isRecoveryContinue: true))
+            self?.submit(QueuedMessage(parts: [.plume([.text(text)])], isRecoveryContinue: true))
         }
     }
 
@@ -586,6 +596,9 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         if let model { self.model = model }
         requestedModelID = model?.id
         followsDefaultModel = false
+        modelRequests.confirm(ModelRequests.Selection(
+            model: self.model, requestedID: model?.id, isUserChosen: model != nil && isModelExplicitlyChosen
+        ))
         if let launchEffort { effort = launchEffort }
         let arguments = HeadlessCommand.arguments(
             resumeSessionID: resumeSessionID,
@@ -604,7 +617,10 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         let handler = AgentProcess(
             label: "claude",
             onLine: { [weak self] line in
-                guard let message = StreamJSONDecoder.decode(line: line) else { return }
+                guard let message = StreamJSONDecoder.decode(line: line) else {
+                    Log.agent.error("Undecodable claude line: \(StreamJSONDecoder.undecodableSummary(of: line), privacy: .public)")
+                    return
+                }
                 Task { @MainActor in self?.handle(message) }
             },
             onExit: { [weak self] status, errorLine in
@@ -639,10 +655,14 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     private func sendInitialize() {
         let requestID = nextRequestID()
         pendingControlRequests[requestID] = .initialize
-        send(StreamJSONEncoder.initialize(
+        guard send(StreamJSONEncoder.initialize(
             requestID: requestID,
             sdkMcpServers: mcpServer.map { [$0.name] } ?? []
-        ))
+        )) else {
+            pendingControlRequests[requestID] = nil
+            Log.agent.error("Could not send initialize for tab \(self.tabID, privacy: .public)")
+            return
+        }
     }
 
     /// The running agent's pid, or nil when this session has none.
@@ -699,7 +719,11 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         clearPendingRestart()
         if markingExited && !carriesTurnRecovery { turnRecovery.clear() } else { turnRecovery.suspend() }
         mcpServer?.cancelAllCalls()
-        if detachingIntent { onRemoteControlIntentChanged = nil }
+        startApprovals.withdrawAll()
+        if detachingIntent {
+            onRemoteControlIntentChanged = nil
+            onModelReverted = nil
+        }
         let closing = process
         process = nil
         processGeneration += 1
@@ -796,16 +820,20 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         guard turn.userBlocks != nil,
               !turn.body.plainText.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/")
         else { return turn }
+        guard turn.parts.areUserWritten else {
+            turn.preamble = [recoveryPreamble?()].compactMap(\.self).filter { $0.wire.hasContent }
+            return turn
+        }
         // Always asked, so the host learns the user is sending and newer notes ride along.
-        turn.preamble = (unsentPreamble + [userMessagePreamble?()].compactMap { $0 }).filter { $0.wire.hasContent }
+        turn.preamble = (unsentPreamble + [userMessagePreamble?()].compactMap(\.self)).filter { $0.wire.hasContent }
         unsentPreamble = []
         return turn
     }
 
     /// Puts a turn the CLI never took back in the queue, as one message.
-    /// Its host messages keep their wire form and marker, and the preamble
-    /// waits for the next message the user sends.
-    private func requeue(_ turn: OutgoingTurn, atFront: Bool) {
+    /// Its host messages keep their wire form and marker. `sent` is the turn
+    /// as the CLI was sent it, when some of its parts went elsewhere.
+    private func requeue(_ turn: OutgoingTurn, atFront: Bool, sentAs sent: OutgoingTurn? = nil) {
         let message = QueuedMessage(
             parts: turn.parts, isRecoveryContinue: turn.isRecoveryContinue,
             isSettingsCommand: turn.isSettingsCommand, opensChat: turn.opensChat
@@ -815,12 +843,19 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         } else {
             queue.append(message)
         }
-        restorePreamble(of: turn)
         onHostMessagesParked?(turn.preamble + turn.hosts)
+        restorePreamble(of: sent ?? turn)
     }
 
+    /// The preamble of a turn the user wrote waits for the next one they
+    /// write. No other turn reads `unsentPreamble`, so theirs go back to the
+    /// host.
     private func restorePreamble(of turn: OutgoingTurn) {
-        unsentPreamble = turn.preamble + unsentPreamble
+        if turn.parts.areUserWritten {
+            unsentPreamble = turn.preamble + unsentPreamble
+        } else {
+            returnToHost(turn.preamble, .undelivered)
+        }
     }
 
     /// Host messages queued or sent into a turn that the CLI has not taken in.
@@ -861,7 +896,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         var returned: [QueuedMessage] = []
         var unreturnable: [UnansweredLine] = []
         for line in unread.reversed() {
-            guard var turn = line.turn, !turn.isSettingsCommand else { continue }
+            guard let sent = line.turn, !sent.isSettingsCommand else { continue }
+            var turn = sent
             if turn.isRecoveryContinue, !wasInterrupted {
                 hostMessagesToContinue = line.continuing
             } else if hasStarted || wasInterrupted, let message = turn.userMessage {
@@ -872,12 +908,12 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
                 }
                 turn = turn.withoutUserParts
                 guard !turn.parts.isEmpty else {
-                    restorePreamble(of: turn)
                     onHostMessagesParked?(turn.preamble)
+                    restorePreamble(of: sent)
                     continue
                 }
             }
-            requeue(turn, atFront: true)
+            requeue(turn, atFront: true, sentAs: sent)
         }
         unanswered += unreturnable
         if wasInterrupted { returnToHost(queue.takeUnasked(), .undelivered) }
@@ -986,7 +1022,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     func removeQueuedMessage(at index: Int, _ reason: HostMessageReturn) -> [UserContentBlock]? {
         guard queue.indices.contains(index) else { return nil }
         let removed = queue.remove(at: index)
-        withdrawnQueuedMessages.append(removed.display)
+        queueWithdrawals.record(removed.display, reason)
         returnToHost(removed.parts.hosts, reason)
         return removed.parts.userBlocks
     }
@@ -1127,9 +1163,12 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// Retires the messages the ended turn carried once the transcript has
     /// had `sentSettleGrace` to show them. A message sent after this call
     /// belongs to a later turn and waits for that one's end.
-    private func retireSentMessagesAfterGrace() {
+    private func retireSentMessagesAfterGrace(retiringFirstMessage retireFirst: Bool) {
         retiringSentIDs.formUnion(sentMessages.map(\.id))
-        guard !retiringSentIDs.isEmpty else { return }
+        if retireFirst, PendingFirstMessageStore.shared.message(forTab: tabID) != nil {
+            retiringFirstMessage = true
+        }
+        guard !retiringSentIDs.isEmpty || retiringFirstMessage else { return }
         sentRetirement?.cancel()
         sentRetirement = Task { [weak self, grace = sentSettleGrace] in
             try? await Task.sleep(for: grace)
@@ -1140,6 +1179,12 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             self.retiringSentIDs = []
             if self.sentMessages.contains(where: { retiring.contains($0.id) }) {
                 self.sentMessages.removeAll { retiring.contains($0.id) }
+            }
+            if self.retiringFirstMessage {
+                self.retiringFirstMessage = false
+                if self.startFailure == nil {
+                    PendingFirstMessageStore.shared.forget(tabID: self.tabID)
+                }
             }
         }
     }
@@ -1152,6 +1197,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         sentRetirement?.cancel()
         sentRetirement = nil
         retiringSentIDs = []
+        retiringFirstMessage = false
         if !sentMessages.isEmpty { sentMessages = [] }
     }
 
@@ -1299,6 +1345,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// Between turns it stops background subagents instead. The CLI answers
     /// that with no `result`, since no turn was running to end.
     func interrupt() {
+        startApprovals.withdrawAll()
         if isWorking {
             wasInterrupted = true
             stopDeliveringHostMessages()
@@ -1518,20 +1565,35 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     }
 
     func setModel(_ newModel: AgentModel) {
+        setModel(newModel, isUserChosen: true)
+    }
+
+    func setModel(_ newModel: AgentModel, isUserChosen: Bool) {
         model = newModel
         requestedModelID = newModel.id
         followsDefaultModel = false
-        send(StreamJSONEncoder.setModel(newModel.token, requestID: nextRequestID()))
+        let requestID = nextRequestID()
+        // With no process to ask, the pick stands for the next launch.
+        guard send(StreamJSONEncoder.setModel(newModel.token, requestID: requestID)) else {
+            modelRequests.didFailToRequest()
+            return
+        }
+        modelRequests.didRequest(id: requestID)
+        pendingControlRequests[requestID] = .setModel(newModel, isUserChosen: isUserChosen)
     }
 
     /// Moves to the default `token` names. `model` follows once the reply
     /// says what it resolved to.
     func setDefaultModel(token: String) {
         let requestID = nextRequestID()
-        guard send(StreamJSONEncoder.setModel(token, requestID: requestID)) else { return }
+        guard send(StreamJSONEncoder.setModel(token, requestID: requestID)) else {
+            modelRequests.didFailToRequest()
+            return
+        }
         requestedModelID = token
         followsDefaultModel = true
-        pendingControlRequests[requestID] = .setDefaultModel
+        modelRequests.didRequest(id: requestID)
+        pendingControlRequests[requestID] = .setDefaultModel(token: token)
     }
 
     /// Asks the CLI to name the conversation.
@@ -1779,7 +1841,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         }
     }
 
-    /// No `set_effort` control request exists, so this rides `submit(text:)`
+    /// No control request sets effort, so this rides `submit(text:)`
     /// as an ordinary user turn — the same path a typed `/effort` command
     /// would take — which is why changing effort is visible as a message in
     /// the chat. The value is tracked here regardless, so the composer's
@@ -1790,14 +1852,19 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         pickedEffort = newEffort
         guard !hasExited else { return }
         let command: [UserContentBlock] = [.text(ModelEffortCommand.setEffort(newEffort))]
-        _ = submit(QueuedMessage(parts: [.user(command)], isSettingsCommand: true), midTurn: queuedMessageDelivery())
+        _ = submit(QueuedMessage(parts: [.plume(command)], isSettingsCommand: true), midTurn: queuedMessageDelivery())
     }
 
     func resolve(_ permission: PendingPermission, with decision: PermissionDecision) {
         pendingPermissions.removeAll { $0.id == permission.id }
+        if StartApprovals.raised(permission) {
+            startApprovals.settle(permission.id, decision)
+            reportPendingPermissions()
+            return
+        }
         if case .allow = decision, permission.toolName == PlumeMCPTool.startSession.qualifiedName,
            let toolUseID = permission.toolUseID {
-            userApprovedStarts.insert(toolUseID)
+            userApprovedStarts[toolUseID] = permission.startTerms
         }
         send(StreamJSONEncoder.permissionResponse(requestID: permission.id, decision: decision))
         reportPendingPermissions()
@@ -1821,9 +1888,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
 
     /// Whether the user allowed this `start_session` call from the
     /// permission prompt. Each approval answers once.
-    func takeUserApproval(ofStart toolUseID: String?) -> Bool {
-        guard let toolUseID else { return false }
-        return userApprovedStarts.remove(toolUseID) != nil
+    func takeUserApproval(ofStart toolUseID: String?) -> ChildSessionPermissions.Terms? {
+        toolUseID.flatMap { userApprovedStarts.removeValue(forKey: $0) }
     }
 
     /// Approves an `ExitPlanMode` call. Allowing the call only answers the
@@ -1886,6 +1952,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             if let reported = info.model, let recognized = AgentModel.recognizing(reported) {
                 // A `model` setting of "default" is reported back unresolved.
                 model = reported == "default" ? modelCatalog?.defaultModel ?? recognized : recognized
+                modelRequests.confirm(running: model)
             }
             if let reported = info.permissionMode { recordReportedMode(reported) }
 
@@ -2023,18 +2090,20 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             return
         }
         let name = request.toolName ?? "Tool"
+        let startTerms = mcpServer?.startTerms(toolName: name, input: request.input)
         pendingPermissions.append(PendingPermission(
             id: request.requestID,
             toolName: name,
             displayName: MCPToolLabel(toolName: name, serverName: request.mcpServerName)?.title ?? request.displayName ?? name,
             input: request.input,
             description: request.description,
-            decisionReason: request.decisionReason,
+            decisionReason: startTerms?.reason ?? request.decisionReason,
             toolUseID: request.toolUseID,
             agentID: request.agentID,
             interactive: InteractiveToolPayload.decoding(name: name, input: request.input),
             suggestions: request.permissionSuggestions,
-            mcpServerName: request.mcpServerName
+            mcpServerName: request.mcpServerName,
+            startTerms: startTerms
         ))
         reportPendingPermissions()
     }
@@ -2074,14 +2143,33 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             if pendingOffers.insert(toolUseID).inserted { reportPendingPermissions() }
             return
         }
-        guard pendingOffers.remove(toolUseID) != nil, !hasExited else { return }
+        guard pendingOffers.remove(toolUseID) != nil else { return }
+        reportWithdrawn(.questionAsked)
+    }
+
+    func askToStart(_ permission: PendingPermission) async -> StartApproval {
+        let answer = await startApprovals.answer(to: permission.id) {
+            pendingPermissions.append(permission)
+            reportPendingPermissions()
+        }
+        if answer == .withdrawn, pendingPermissions.contains(permission) {
+            pendingPermissions.removeAll { $0.id == permission.id }
+            reportWithdrawn(.permissionNeeded)
+        }
+        return answer
+    }
+
+    /// Reports the status after something of Plume's own that kept the tab at
+    /// `status` stopped waiting for the user.
+    private func reportWithdrawn(_ status: TaskStatus) {
+        guard !hasExited else { return }
         if Self.attentionStatus(for: pendingPermissions, hasPendingOffer: !pendingOffers.isEmpty) != nil || isWorking {
             reportPendingPermissions()
             return
         }
-        // A turn that ended while the offer waited reported its own status
-        // over the offer's, as an interrupt does, and that status stands.
-        guard statusEngine.ownStatus(forTab: tabID) == .questionAsked else { return }
+        // A turn that ended meanwhile reported its own status over this one,
+        // as an interrupt does, and that status stands.
+        guard statusEngine.ownStatus(forTab: tabID) == status else { return }
         reportStatus(statusUnlessContinuing(.awaitingReply), notifiable: false)
     }
 
@@ -2109,12 +2197,16 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             applyReportedCommands(in: response)
             modelCatalog = ClaudeModelCatalog(payload: response.payload)
             applyClaudeRemoteControlDefault(in: response)
-        case .setDefaultModel:
-            if followsDefaultModel, !response.isError,
-               let id = response.payload["model"]?.stringValue,
-               let reported = AgentModel.recognizing(id) {
-                model = reported
-            }
+        case .setModel(let requested, let isUserChosen):
+            applyModelReply(response, requested: ModelRequests.Selection(
+                model: requested, requestedID: requested.id, isUserChosen: isUserChosen
+            ))
+        case .setDefaultModel(let token):
+            let reported = response.payload["model"]?.stringValue.flatMap(AgentModel.recognizing)
+            if followsDefaultModel, !response.isError, let reported { model = reported }
+            applyModelReply(response, requested: ModelRequests.Selection(
+                model: reported, requestedID: token, followsDefault: true
+            ))
         case .remoteControl(let enabled, let userChosen):
             let isLatest = response.requestID == latestRemoteControlRequestID
             let chosen: RemoteControlIntent? = if !isLatest {
@@ -2149,6 +2241,19 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             }
             contextBreakdown = response.isError ? nil : ContextUsageBreakdown(payload: response.payload)
         }
+    }
+
+    private func applyModelReply(_ response: ControlResponse, requested: ModelRequests.Selection) {
+        if response.isError {
+            Log.agent.error("Model change refused: \(response.errorMessage ?? "unknown", privacy: .public)")
+        }
+        guard let accepted = modelRequests.applyReply(
+            requestID: response.requestID, selection: requested, isError: response.isError
+        ) else { return }
+        model = accepted.model
+        requestedModelID = accepted.requestedID
+        followsDefaultModel = accepted.followsDefault
+        onModelReverted?(accepted)
     }
 
     private func applyPermissionModeReply(_ response: ControlResponse, requested mode: PermissionMode) {
@@ -2239,7 +2344,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         lastError = nil
         turnRecovery.turnBegan()
         wasInterrupted = false
-        reportStatus(.working)
+        // A background subagent's request may still wait for the user.
+        reportStatus(Self.attentionStatus(for: pendingPermissions) ?? .working)
         endSubagentWakeHold()
         endBackgroundTaskWakeHold()
     }
@@ -2410,7 +2516,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     }
 
     private func finishTurn(_ result: TurnResult) {
-        retireSentMessagesAfterGrace()
+        retireSentMessagesAfterGrace(retiringFirstMessage: !result.isError && startFailure == nil)
         // Before the queue moves on, so they can ride its next message.
         reportMissedTurn(takeMessagesAwaitingToolCall())
         if wasInterrupted { returnToHost(queue.takeUnasked(), .undelivered) }
@@ -2442,7 +2548,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             if let id = lastAssistantMessageID {
                 TranscriptStore.shared.streamReportedLatestMessage(tabID: tabID, messageID: id)
             }
-            reportStatus(statusUnlessContinuing(.awaitingReply))
+            // A background subagent's request may still wait for the user.
+            reportStatus(Self.attentionStatus(for: pendingPermissions) ?? statusUnlessContinuing(.awaitingReply))
         }
         lastAssistantMessageID = nil
         wasInterrupted = false
@@ -2482,14 +2589,14 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// transcript carries an `ai-title` of its own, or `TitleStore` already
     /// ranks this tab's title as `.transcript` or `.reply`.
     private var hasGeneratedTitle: Bool {
-        if let path = TranscriptStore.shared.watchedPath(forTab: tabID),
-           SessionJSONLReader.latestAITitle(atPath: path) != nil {
-            return true
-        }
         switch TitleStore.shared.source(forTab: tabID) {
         case .transcript, .reply, .custom: return true
-        case .fallback, nil: return false
+        case .fallback, nil: break
         }
+        // Reads the whole transcript on the main actor, so only for a tab
+        // with no title yet, whose transcript is short.
+        guard let path = TranscriptStore.shared.watchedPath(forTab: tabID) else { return false }
+        return SessionJSONLReader.latestAITitle(atPath: path) != nil
     }
 
     /// What a plan calls itself, for titling from the plan rather than the
@@ -2537,6 +2644,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             && ChatStartFailure.refusesCut(error: errorLine)
         // Anything still pending will never be answered now.
         mcpServer?.cancelAllCalls()
+        startApprovals.withdrawAll()
         pendingPermissions.removeAll()
         failUnansweredSideQuestions()
         for case .withdraw(_, let completion) in pendingControlRequests.values { completion(nil) }
@@ -2638,7 +2746,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// id until it arrives. Replies to everything else are ignored.
     private enum PendingControlRequest {
         case initialize
-        case setDefaultModel
+        case setModel(AgentModel, isUserChosen: Bool)
+        case setDefaultModel(token: String)
         case remoteControl(enabled: Bool, userChosen: Bool)
         case generateSessionTitle
         case setPermissionMode(PermissionMode)
@@ -2773,25 +2882,27 @@ struct HostMessageTally: Equatable {
 struct QueuedMessage: Identifiable, Equatable {
     enum Part: Equatable {
         case user([UserContentBlock])
+        /// Plume's words, sent as the user's.
+        case plume([UserContentBlock])
         case host(HostMessage)
 
         var display: [UserContentBlock] {
             switch self {
-            case .user(let blocks): blocks
+            case .user(let blocks), .plume(let blocks): blocks
             case .host(let message): message.display
             }
         }
 
         var wire: [UserContentBlock] {
             switch self {
-            case .user(let blocks): blocks
+            case .user(let blocks), .plume(let blocks): blocks
             case .host(let message): message.wire
             }
         }
 
         var isAskedFor: Bool {
             switch self {
-            case .user: true
+            case .user, .plume: true
             case .host(let message): message.isFromParent
             }
         }
@@ -2838,11 +2949,19 @@ extension [QueuedMessage.Part] {
         compactMap { if case .host(let message) = $0 { message } else { nil } }
     }
 
-    /// What the user wrote, merged, or nil when they wrote none of it.
+    /// What goes as the user's words, merged, or nil when none of it does.
     var userBlocks: [UserContentBlock]? {
-        let written = compactMap { if case .user(let blocks) = $0 { blocks } else { nil } }
+        let written = compactMap { part -> [UserContentBlock]? in
+            switch part {
+            case .user(let blocks), .plume(let blocks): blocks
+            case .host: nil
+            }
+        }
         return written.isEmpty ? nil : written.mergedIntoOneTurn
     }
+
+    /// Whether the user wrote any of it.
+    var areUserWritten: Bool { contains { if case .user = $0 { true } else { false } } }
 
     /// Whether the user or the parent session sent any of them, rather than
     /// only another agent or Plume.

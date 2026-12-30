@@ -94,8 +94,12 @@ struct SimulatorGuestInputTests {
         SimulatorGuestInput(queue: queue, acceptTimeout: acceptTimeout, drainTimeout: .seconds(250), retryDelay: retryDelay, connect: guest.connect(_:onLost:))
     }
 
-    private func waitUntil(_ condition: () -> Bool) async {
-        for _ in 0..<2_000 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+    private func waitUntil(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
+        for _ in 0..<2_000 {
+            if condition() { return }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        Issue.record("Timed out waiting for a condition", sourceLocation: sourceLocation)
     }
 
     @Test func aTouchEndsOnTheScreenItBeganOn() async {

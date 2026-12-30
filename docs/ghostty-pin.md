@@ -58,8 +58,9 @@ line stripped out — see the next section for why that removal is mandatory.
 ## The `theme` directive must never reach libghostty
 
 `GhosttyRuntime` hands the controller **generated contents**, not the config
-file path, so `GhosttyConfigLoader.configContentsForGhostty(atPath:)` can strip
-every `theme = ...` line first. This is required, not cosmetic.
+file path, so `GhosttyConfigLoader.flattenedContentsForGhostty(_:)` can strip
+every `theme = ...` line from the expanded config first. This is required, not
+cosmetic.
 
 A split `theme = dark:X,light:Y` naming two *different* themes makes
 `Config.finalize()` insert `.theme` into the config's conditional set. Creating

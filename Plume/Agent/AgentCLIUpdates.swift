@@ -200,7 +200,7 @@ final class AgentCLIUpdates {
         }
         #endif
         return AgentCLIUpdates(backend: LiveAgentCLIUpdates()) {
-            await AgentCLIAvailability.shared.refresh()
+            TestHost.isRunning ? [] : await AgentCLIAvailability.shared.refresh()
         }
     }
 }

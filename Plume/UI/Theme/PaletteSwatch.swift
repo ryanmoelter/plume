@@ -90,7 +90,7 @@ struct CaptionedSwatch<Swatch: View>: View {
     }
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.xs) {
             swatch()
             if let captionColor {
                 Text(caption).font(.caption).foregroundStyle(captionColor)

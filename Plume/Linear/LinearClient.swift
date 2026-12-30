@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 nonisolated protocol LinearClient: Sendable {
     func fetchViewer() async throws -> LinearAccount
@@ -301,6 +302,7 @@ nonisolated enum LinearQuery {
         do {
             return try decoder.decode(Envelope<Payload>.self, from: data)
         } catch {
+            Log.app.error("Could not read a Linear response: \(error.logSummary, privacy: .public)")
             throw LinearError.failed("Linear sent a response Plume could not read.")
         }
     }

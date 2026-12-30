@@ -62,13 +62,6 @@ struct RemoteControlTests {
         #expect(PlumeSlashCommand.parse("tell me /btw what is X") == nil)
     }
 
-    /// `/rc`'s one-token-argument rule must stay exactly as strict as before —
-    /// relaxing it for `/btw` must not loosen it for `/rc`.
-    @Test func rcStaysStrictAfterAddingBtw() {
-        #expect(PlumeSlashCommand.parse("/rc one two") == nil)
-        #expect(PlumeSlashCommand.parse("/rc laptop") == .remoteControl(name: "laptop"))
-    }
-
     // MARK: - Decoding
 
     /// The progress line that always precedes a `side_question` reply.

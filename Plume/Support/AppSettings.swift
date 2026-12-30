@@ -137,6 +137,7 @@ final class AppSettings {
     nonisolated static let defaultKeepAwakeBatteryCutoffPercent = 20
 
     private let defaults: UserDefaults
+    private let claudeSettingsPath: String
 
     /// `defaults`' own persistent domain, so `resolveComposerSendKey` can look
     /// it up before this initializer writes anything into it. `UserDefaults`
@@ -146,9 +147,11 @@ final class AppSettings {
     init(
         defaults: UserDefaults = .standard,
         domainName: String = Bundle.main.bundleIdentifier ?? "",
+        claudeSettingsPath: String = ClaudeCodeSettingsResolver.defaultSettingsPath,
         initialAccentPaletteSlot: @MainActor () -> Int? = SystemAccent.paletteSlot
     ) {
         self.defaults = defaults
+        self.claudeSettingsPath = claudeSettingsPath
         self.dismissedMissingProviders = Set((defaults.stringArray(forKey: Key.dismissedMissingProviders) ?? []).compactMap(AgentProviderKind.init(rawValue:)))
         self.worktreeBasePath = defaults.string(forKey: Key.worktreeBasePath)
         let initialProvider = defaults.string(forKey: Key.providerID)
@@ -1387,7 +1390,17 @@ final class AppSettings {
     var resolvedDefaultPermissionMode: PermissionMode? {
         switch defaultPermissionMode {
         case .followClaudeCode:
-            return ClaudeCodeSettingsResolver.resolvedDefaultPermissionMode()
+            return ClaudeCodeSettingsResolver.resolvedDefaultPermissionMode(settingsPath: claudeSettingsPath)
+        default:
+            return defaultPermissionMode.permissionMode
+        }
+    }
+
+    /// The default a terminal tab inherits, which can be left to the CLI.
+    var terminalDefaultPermissionMode: PermissionMode? {
+        switch defaultPermissionMode {
+        case .followClaudeCode:
+            return ClaudeCodeSettingsResolver.terminalDefaultPermissionMode(settingsPath: claudeSettingsPath)
         default:
             return defaultPermissionMode.permissionMode
         }

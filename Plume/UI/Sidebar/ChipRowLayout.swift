@@ -13,7 +13,7 @@ struct ChipRowLayout: Layout {
         static let defaultValue = Part.chip
     }
 
-    static let spacing: CGFloat = 4
+    static let spacing: CGFloat = Spacing.xxs
 
     /// How many of the leading `chips` fit `room`, their count included.
     nonisolated static func shownCount(room: CGFloat, chips: [CGFloat], overflow: (_ hiddenCount: Int) -> CGFloat) -> Int {

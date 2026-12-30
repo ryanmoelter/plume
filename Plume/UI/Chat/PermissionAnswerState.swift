@@ -1,22 +1,29 @@
 import Foundation
 
-/// Selection state for an in-flight `AskUserQuestion`, keyed by question text.
+/// Selection state for a question card.
 ///
 /// Pure value logic so the view stays a renderer: the view holds one of these
 /// in `@State`, toggles options through it, and reads `isComplete` to decide
 /// whether submitting is allowed.
 struct PermissionAnswerState: Equatable {
-    /// Question text -> chosen option labels, in the order they were picked.
+    private let keyedByID: Bool
+
     private(set) var selections: [String: [String]] = [:]
-    /// Question text -> typed free-text answer. On a single-select question it
+    /// On a single-select question, a typed answer
     /// excludes `selections`; on a multi-select one it counts as one more
     /// selection alongside them.
     private(set) var freeText: [String: String] = [:]
 
-    init() {}
+    init(keyedByID: Bool = false) {
+        self.keyedByID = keyedByID
+    }
+
+    private func key(for question: InteractiveToolPayload.AskedQuestion) -> String {
+        keyedByID ? question.id : question.question
+    }
 
     func selectedLabels(for question: InteractiveToolPayload.AskedQuestion) -> [String] {
-        selections[question.question] ?? []
+        selections[key(for: question)] ?? []
     }
 
     func isSelected(_ label: String, for question: InteractiveToolPayload.AskedQuestion) -> Bool {
@@ -24,15 +31,16 @@ struct PermissionAnswerState: Equatable {
     }
 
     func freeText(for question: InteractiveToolPayload.AskedQuestion) -> String {
-        freeText[question.question] ?? ""
+        freeText[key(for: question)] ?? ""
     }
 
     /// Single-select replaces and clears free text; multi-select toggles and
     /// keeps it.
     mutating func toggle(_ label: String, for question: InteractiveToolPayload.AskedQuestion) {
+        let key = key(for: question)
         guard question.multiSelect else {
-            freeText[question.question] = nil
-            selections[question.question] = [label]
+            freeText[key] = nil
+            selections[key] = [label]
             return
         }
         var labels = selectedLabels(for: question)
@@ -41,13 +49,14 @@ struct PermissionAnswerState: Equatable {
         } else {
             labels.append(label)
         }
-        selections[question.question] = labels.isEmpty ? nil : labels
+        selections[key] = labels.isEmpty ? nil : labels
     }
 
     /// On a single-select question, typing clears any chosen option.
     mutating func setFreeText(_ text: String, for question: InteractiveToolPayload.AskedQuestion) {
-        if !question.multiSelect { selections[question.question] = nil }
-        freeText[question.question] = text.isEmpty ? nil : text
+        let key = key(for: question)
+        if !question.multiSelect { selections[key] = nil }
+        freeText[key] = text.isEmpty ? nil : text
     }
 
     private func isAnswered(_ question: InteractiveToolPayload.AskedQuestion) -> Bool {
@@ -59,8 +68,7 @@ struct PermissionAnswerState: Equatable {
         questions.allSatisfy(isAnswered)
     }
 
-    /// The wire shape: question text -> comma-separated option labels, with
-    /// any typed free text as the last entry.
+    /// Option labels and typed answers, keyed by question text or ID.
     func answers(for questions: [InteractiveToolPayload.AskedQuestion]) -> [String: String] {
         var answers: [String: String] = [:]
         for question in questions {
@@ -68,7 +76,7 @@ struct PermissionAnswerState: Equatable {
             let text = freeText(for: question).trimmingCharacters(in: .whitespacesAndNewlines)
             if !text.isEmpty { parts.append(text) }
             guard !parts.isEmpty else { continue }
-            answers[question.question] = parts.joined(separator: ", ")
+            answers[key(for: question)] = parts.joined(separator: ", ")
         }
         return answers
     }
@@ -83,7 +91,7 @@ struct PermissionAnswerState: Equatable {
 /// user's own rejection reason can be anything). `PendingPermissionDock`
 /// marks every denial with `rejectionPrefix` for exactly this reason — it is
 /// the one thing common to every rejection and no approval.
-enum PlanResolution {
+nonisolated enum PlanResolution {
     /// The fixed marker every denial message starts with, so a rejection is
     /// recognizable regardless of what the user typed as their reason.
     private static let rejectionPrefix = "Rejected:"

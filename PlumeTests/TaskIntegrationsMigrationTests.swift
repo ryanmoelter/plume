@@ -14,8 +14,8 @@ struct TaskIntegrationsMigrationTests {
     private let taskC = UUID(uuidString: "CCCCCCCC-0000-0000-0000-000000000000")!
     private let taskD = UUID(uuidString: "DDDDDDDD-0000-0000-0000-000000000000")!
     private let pins = [
-        PullRequestReference(owner: "ryanmoelter", repo: "plume", number: 10),
-        PullRequestReference(owner: "ryanmoelter", repo: "plume", number: 11),
+        PullRequestReference(owner: "sampleowner", repo: "plume", number: 10),
+        PullRequestReference(owner: "sampleowner", repo: "plume", number: 11),
     ]
 
     private func openFixture() throws -> (ModelContainer, URL) {

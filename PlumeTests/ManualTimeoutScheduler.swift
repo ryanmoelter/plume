@@ -20,6 +20,7 @@ nonisolated final class ManualTimeoutScheduler: TimeoutScheduler {
 
     private let state = Mutex(State())
 
+    var scheduledCount: Int { state.withLock { $0.nextID } }
     var pendingCount: Int { state.withLock { $0.pending.count } }
 
     func schedule(after delay: Duration, _ action: @escaping @Sendable () -> Void) -> @Sendable () -> Void {
@@ -71,6 +72,18 @@ nonisolated final class ManualTimeoutScheduler: TimeoutScheduler {
     func advanceOnceScheduled(by duration: Duration) async throws {
         await waitUntilScheduled()
         advance(by: duration)
+    }
+
+    /// Stands in for `Task.sleep`. Cancelling the task drops the timeout at once.
+    func sleep(for duration: Duration) async throws {
+        let (fired, continuation) = AsyncStream.makeStream(of: Void.self)
+        let cancel = schedule(after: duration) { continuation.finish() }
+        await withTaskCancellationHandler {
+            for await _ in fired {}
+        } onCancel: {
+            cancel()
+        }
+        try Task.checkCancellation()
     }
 }
 

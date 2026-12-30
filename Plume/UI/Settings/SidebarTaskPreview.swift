@@ -40,7 +40,7 @@ private struct SidebarTaskPreviewContent: View {
             SidebarIconTitle(
                 icon: icon(iconName, appearance: appearance, color: color(appearance.iconTint), twoTone: settings.sidebarTwoToneIcons),
                 iconMinWidth: SidebarMetrics.taskIconMinWidth,
-                spacing: 5
+                spacing: Spacing.xxs
             ) {
                 title(appearance: appearance, color: color(appearance.titleTint))
             }
@@ -48,11 +48,11 @@ private struct SidebarTaskPreviewContent: View {
                 .font(.caption)
                 .emphasis(.secondary)
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, Spacing.xxxs)
         .sidebarRow(isSelected: false, tintBar: color(appearance.barTint))
         .frame(width: SidebarTaskPreview.width)
-        .background(theme.colors.background ?? Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: 12))
-        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(theme.colors.divider) }
+        .background(theme.colors.background ?? Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: CornerRadius.large))
+        .overlay { RoundedRectangle(cornerRadius: CornerRadius.large).strokeBorder(theme.colors.divider) }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Sidebar preview")

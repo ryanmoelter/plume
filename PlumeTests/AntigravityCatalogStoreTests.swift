@@ -149,7 +149,7 @@ struct AntigravityCatalogStoreTests {
         #expect(store.defaultModel(for: tabID, workingDirectory: dir)?.id == "gemini-4-neon")
         #expect(store.efforts(for: tabID, workingDirectory: dir) == [.low, .medium, .high, .xhigh])
         #expect(store.defaultEffort(for: tabID, workingDirectory: dir) == .medium)
-        #expect(store.modes(for: tabID, workingDirectory: dir).map(\.id) == ["default", "accept-edits", "plan"])
+        #expect(store.modes(for: tabID, workingDirectory: dir).map(\.id) == ["default", "accept-edits", "auto", "plan"])
         #expect(store.model(for: tabID, workingDirectory: dir, id: "gemini-helium")?.label == "Gemini Helium")
     }
 
@@ -875,6 +875,8 @@ struct AntigravityCatalogStoreTests {
         ))
         client.receive(line: notificationLine)
 
+        #expect(session.model?.id == "gemini-4-hydrogen")
+        #expect(session.currentModePreset?.id == "plan")
         #expect(liveStore.models(for: liveTabID, workingDirectory: dir) == baselineModels)
         #expect(liveStore.efforts(for: liveTabID, workingDirectory: dir) == baselineEfforts)
         #expect(liveStore.modes(for: liveTabID, workingDirectory: dir) == baselineModes)

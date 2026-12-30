@@ -13,7 +13,7 @@ struct KeepAwakeDebugReadout: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 2)) { context in
             let sample = Sample.take(at: context.date)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Spacing.xxxs) {
                 row("SleepDisabled", sample.sleepDisabled)
                 row("Thermal", sample.thermal)
                 row("Power", power)
@@ -33,7 +33,7 @@ struct KeepAwakeDebugReadout: View {
     }
 
     private func row(_ label: String, _ value: String) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.xs) {
             Text(label).frame(width: 90, alignment: .leading)
             Text(value)
         }

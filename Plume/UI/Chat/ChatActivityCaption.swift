@@ -94,7 +94,7 @@ struct ChatActivityCaption: View, ThemedView {
                     CaptionPresenceSlot(presence: clockPresence, width: clockWidth) {
                         if let start = clockStart ?? shownClockStart {
                             Text(ElapsedTime.formatted(context.date.timeIntervalSince(start)))
-                                .padding(.leading, 4)
+                                .padding(.leading, Spacing.xxs)
                                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
                                     // A figure gaining a digit slides what follows over rather than pushing it.
                                     if clockWidth > 0, clockPresence > 0 {
@@ -156,9 +156,9 @@ struct ChatActivityCaption: View, ThemedView {
     }
 
     private static func line(_ line: Line) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Spacing.xxs) {
             if let symbol = line.glyph.symbol {
-                Image(systemName: symbol).hidden().padding(.trailing, 2)
+                Image(systemName: symbol).hidden().padding(.trailing, Spacing.xxxs)
             }
             Text(line.text).lineLimit(1)
             if let trailing = line.trailing {

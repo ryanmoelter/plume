@@ -18,19 +18,8 @@ struct MarkdownCacheTests {
         - one
         - two
         """
-        #expect(MarkdownCache.blocks(for: markdown) == MarkdownBlock.parse(markdown))
-    }
-
-    @Test func aTableRoundTripsThroughTheCache() {
-        let markdown = "| a | b |\n| :-- | --: |\n| 1 | 2 |"
-        #expect(MarkdownCache.blocks(for: markdown) == MarkdownBlock.parse(markdown))
-    }
-
-    @Test func aRepeatedLookupReturnsTheSameValue() {
-        let markdown = "# Title\n\nBody"
-        let first = MarkdownCache.blocks(for: markdown)
-        let second = MarkdownCache.blocks(for: markdown)
-        #expect(first == second)
+        // Parsed and stored, then read back.
+        for _ in 0..<2 { #expect(MarkdownCache.blocks(for: markdown) == MarkdownBlock.parse(markdown)) }
     }
 
     @Test func differentStringsGetDifferentResults() {
@@ -70,20 +59,14 @@ struct MarkdownCacheTests {
     /// Guards the reason the cache exists. Inline parsing measured ~0.083ms a
     /// block uncached, so a screenful re-parsed every body pass overran the
     /// frame budget on its own.
-    @Test func repeatedInlineParsingIsCheapAfterTheFirstPass() {
-        let paragraphs = (0..<200).map { "Paragraph \($0) with **bold** and `code` and a [link](https://example.com)." }
-
-        let cold = Date()
-        for text in paragraphs { _ = MarkdownCache.inline(text) }
-        let coldMs = Date().timeIntervalSince(cold) * 1000
-
-        let warm = Date()
+    @Test func repeatedInlineTextIsNotParsedAgain() {
+        let paragraphs = (0..<200).map { "Paragraph \($0) of \(UUID()) with **bold**." }
+        let before = MarkdownCache.inlineParses
         for _ in 0..<10 {
             for text in paragraphs { _ = MarkdownCache.inline(text) }
         }
-        let warmMsPerPass = Date().timeIntervalSince(warm) * 1000 / 10
-
-        #expect(warmMsPerPass < coldMs / 4, "cached pass \(warmMsPerPass)ms vs cold \(coldMs)ms")
+        // Other tests share the cache, so it can fill and start over partway.
+        #expect(MarkdownCache.inlineParses - before <= 2 * paragraphs.count)
     }
 
     @Test func styledInlineTintsCodeSpansAndLeavesProseAlone() {

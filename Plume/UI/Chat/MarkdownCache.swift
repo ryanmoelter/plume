@@ -23,6 +23,9 @@ enum MarkdownCache {
     private static var inlineCache: [String: AttributedString] = [:]
     private static var styledInlineCache: [StyledInlineKey: AttributedString] = [:]
     private static var chippedInlineCache: [ChippedInlineKey: StyledInline] = [:]
+    #if DEBUG
+    private(set) static var inlineParses = 0
+    #endif
 
     /// The chip's fill is applied at draw time, so unlike `StyledInlineKey`
     /// a light/dark switch needs no miss.
@@ -55,6 +58,9 @@ enum MarkdownCache {
     /// single newlines inside the block rather than collapsing them.
     static func inline(_ text: String) -> AttributedString {
         if let cached = inlineCache[text] { return cached }
+        #if DEBUG
+        inlineParses += 1
+        #endif
         let parsed = (try? AttributedString(markdown: text, options: AttributedString.MarkdownParsingOptions(
             interpretedSyntax: .inlineOnlyPreservingWhitespace
         ))) ?? AttributedString(text)

@@ -19,9 +19,11 @@ struct QuotaWindowSummary: Equatable {
     /// caller can bold it inside "Resets …" without reparsing the string.
     let reset: String?
 
+    var promotion: ClaudePromotion.Presentation?
+
     var lines: [String] {
         [title, "\(usagePercent)% used"]
-            + [elapsedPercent.map { "\($0)% of time elapsed" }, lastHeard, reset.map { "Resets \($0)" }]
+            + [elapsedPercent.map { "\($0)% of time elapsed" }, lastHeard, reset.map { "Resets \($0)" }, promotion?.text]
                 .compactMap { $0 }
     }
 
@@ -36,7 +38,8 @@ enum QuotaDescription {
         resetsAt: Date?,
         windowLength: TimeInterval?,
         receivedAt: Date?,
-        now: Date
+        now: Date,
+        promotion: ClaudePromotion.Presentation? = nil
     ) -> QuotaWindowSummary {
         let title = ([provider] + [timeframe].compactMap { $0 }).joined(separator: " ") + " quota"
         let usagePercent = Int((utilization * 100).rounded())
@@ -49,7 +52,7 @@ enum QuotaDescription {
                 : nil
         }
         let reset = resetsAt.map { QuotaFreshness.absoluteResetLabel(resetsAt: $0, now: now) }
-        return QuotaWindowSummary(title: title, usagePercent: usagePercent, elapsedPercent: elapsedPercent, lastHeard: lastHeard, reset: reset)
+        return QuotaWindowSummary(title: title, usagePercent: usagePercent, elapsedPercent: elapsedPercent, lastHeard: lastHeard, reset: reset, promotion: promotion)
     }
 
     /// `RelativeDateTimeFormatter`'s short form ("35 min. ago"). Only ever

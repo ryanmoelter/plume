@@ -94,11 +94,11 @@ struct ComposerChipTransitionHostedTests {
     }
 
     private static func alphas(_ rep: NSBitmapImageRep) -> [[CGFloat]] {
-        values(rep, \.alphaComponent)
+        values(rep, columns: 0..<rep.pixelsWide, rows: 0..<rep.pixelsHigh, \.alphaComponent)
     }
 
-    private static func values<Value>(_ rep: NSBitmapImageRep, _ value: (NSColor) -> Value) -> [[Value]] {
-        (0..<rep.pixelsHigh).map { y in (0..<rep.pixelsWide).map { x in value(rep.colorAt(x: x, y: y) ?? .clear) } }
+    private static func values<Value>(_ rep: NSBitmapImageRep, columns: Range<Int>, rows: Range<Int>, _ value: (NSColor) -> Value) -> [[Value]] {
+        rows.map { y in columns.map { x in value(rep.colorAt(x: x, y: y) ?? .clear) } }
     }
 
     @Test func aCaretEnteringAChipCapturesGlyphsAndHidesTheTextView() async throws {
@@ -132,7 +132,8 @@ struct ComposerChipTransitionHostedTests {
         return (inked, mismatched)
     }
 
-    private func renders<Value>(_ harness: Harness, _ value: (NSColor) -> Value) throws -> (live: [[Value]], overlay: [[Value]], rect: CGRect) {
+    /// `region`, in the text view's coordinates, limits what is read back.
+    private func renders<Value>(_ harness: Harness, in region: CGRect? = nil, _ value: (NSColor) -> Value) throws -> (live: [[Value]], overlay: [[Value]], rect: CGRect) {
         let view = harness.view
         // On whole points, which are also whole pixels of the text view.
         let rect = view.visibleRect.integral
@@ -158,7 +159,14 @@ struct ComposerChipTransitionHostedTests {
         try #require(overlay.layer).render(in: context.cgContext)
         context.flushGraphics()
 
-        return (Self.values(expected, value), Self.values(rendered, value), rect)
+        let read = rect.intersection(region?.integral ?? rect)
+        let columns = Int((read.minX - rect.minX) * scale)..<Int((read.maxX - rect.minX) * scale)
+        let rows = Int((read.minY - rect.minY) * scale)..<Int((read.maxY - rect.minY) * scale)
+        return (
+            Self.values(expected, columns: columns, rows: rows, value),
+            Self.values(rendered, columns: columns, rows: rows, value),
+            read
+        )
     }
 
     /// At their final values the pieces draw what the live text view draws,
@@ -197,9 +205,12 @@ struct ComposerChipTransitionHostedTests {
             guard let color = $0.usingColorSpace(.deviceRGB) else { return .zero }
             return SIMD4(color.redComponent, color.greenComponent, color.blueComponent, color.alphaComponent)
         }
-        let (live, got, rect) = try renders(harness, color)
+        let metrics = try #require(harness.view.markdownMetrics)
+        let chip = try #require(ComposerDecorations.rects(in: harness.view, metrics: metrics).referenceChips.first)
+        let chipRect = chip.rects.reduce(CGRect.null) { $0.union($1) }
+        let (live, got, rect) = try renders(harness, in: chipRect, color)
         harness.view.drawsChipWashes = false
-        let unwashed = try renders(harness, color).live
+        let unwashed = try renders(harness, in: chipRect, color).live
         harness.view.drawsChipWashes = true
         var washed = 0
         var dropped = 0
@@ -210,8 +221,6 @@ struct ComposerChipTransitionHostedTests {
                 if simd_distance(got[y][x], unwashed[y][x]) <= simd_distance(got[y][x], live[y][x]) { dropped += 1 }
             }
         }
-        let metrics = try #require(harness.view.markdownMetrics)
-        let chip = try #require(ComposerDecorations.rects(in: harness.view, metrics: metrics).referenceChips.first)
         let chipArea = chip.rects.reduce(0) { $0 + $1.width * $1.height }
         let scale = CGFloat(live[0].count) / rect.width
         // Less than the whole chip, whose icon and title cover some of it.

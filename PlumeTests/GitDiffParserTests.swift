@@ -20,14 +20,6 @@ struct GitDiffParserTests {
         ])
     }
 
-    @Test func numstatRecordsKeyRenamesByNewPathAndBinaryAsNil() {
-        let output = "3\t1\ta.txt\0" + "0\t0\t\0old name.txt\0new name.txt\0" + "-\t-\timage.png\0"
-        let counts = GitDiffParser.rawAndNumstat(output).numstat
-        #expect(counts["a.txt"] == .init(added: 3, removed: 1))
-        #expect(counts["new name.txt"] == .init(added: 0, removed: 0))
-        #expect(counts["image.png"] == .init(added: nil, removed: nil))
-    }
-
     @Test func summariesJoinStatusAndCounts() {
         let summaries = GitDiffParser.summaries(
             nameStatus: [

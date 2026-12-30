@@ -99,7 +99,7 @@ nonisolated final class ConversationSearchDatabase {
         let statement = try prepare("SELECT path, size, mtime, inode FROM files WHERE tab_id = ?")
         defer { sqlite3_finalize(statement) }
         bind(tabID.uuidString, at: 1, in: statement)
-        guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
+        guard try nextRow(statement) else { return nil }
         return ConversationSearchFileRecord(
             path: string(statement, 0),
             size: UInt64(bitPattern: sqlite3_column_int64(statement, 1)),
@@ -112,7 +112,7 @@ nonisolated final class ConversationSearchDatabase {
         let statement = try prepare("SELECT tab_id, path, size, mtime, inode FROM files")
         defer { sqlite3_finalize(statement) }
         var records: [UUID: ConversationSearchFileRecord] = [:]
-        while sqlite3_step(statement) == SQLITE_ROW {
+        while try nextRow(statement) {
             guard let id = UUID(uuidString: string(statement, 0)) else { continue }
             records[id] = ConversationSearchFileRecord(
                 path: string(statement, 1),
@@ -128,7 +128,7 @@ nonisolated final class ConversationSearchDatabase {
         let statement = try prepare("SELECT tab_id FROM files")
         defer { sqlite3_finalize(statement) }
         var ids: Set<UUID> = []
-        while sqlite3_step(statement) == SQLITE_ROW {
+        while try nextRow(statement) {
             if let id = UUID(uuidString: string(statement, 0)) { ids.insert(id) }
         }
         return ids
@@ -213,7 +213,7 @@ nonisolated final class ConversationSearchDatabase {
         bind(Self.phrase(query), at: 1, in: statement)
         sqlite3_bind_int(statement, 2, Int32(limit))
         var hits: [ConversationSearchRawHit] = []
-        while sqlite3_step(statement) == SQLITE_ROW {
+        while try nextRow(statement) {
             guard let tabID = UUID(uuidString: string(statement, 1)) else { continue }
             hits.append(ConversationSearchRawHit(
                 rowID: sqlite3_column_int64(statement, 0),
@@ -237,7 +237,7 @@ nonisolated final class ConversationSearchDatabase {
             sqlite3_bind_int64(statement, Int32(index + 1), rowID)
         }
         var texts: [Int64: String] = [:]
-        while sqlite3_step(statement) == SQLITE_ROW {
+        while try nextRow(statement) {
             texts[sqlite3_column_int64(statement, 0)] = string(statement, 1)
         }
         return texts
@@ -282,8 +282,10 @@ nonisolated final class ConversationSearchDatabase {
                 """)
             sqlite3_bind_int(statement, 1, virtual ? 1 : 0)
             var names: [String] = []
-            while sqlite3_step(statement) == SQLITE_ROW { names.append(string(statement, 0)) }
-            sqlite3_finalize(statement)
+            do {
+                defer { sqlite3_finalize(statement) }
+                while try nextRow(statement) { names.append(string(statement, 0)) }
+            }
             for name in names {
                 try execute("DROP TABLE IF EXISTS \"\(name.replacingOccurrences(of: "\"", with: "\"\""))\"")
             }
@@ -337,14 +339,14 @@ nonisolated final class ConversationSearchDatabase {
     private func tokenizerFoldsDiacritics() throws -> Bool? {
         let statement = try prepare("SELECT sql FROM sqlite_master WHERE name = 'entries_fts'")
         defer { sqlite3_finalize(statement) }
-        guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
+        guard try nextRow(statement) else { return nil }
         return string(statement, 0).contains("remove_diacritics")
     }
 
     private func userVersion() throws -> Int32 {
         let statement = try prepare("PRAGMA user_version")
         defer { sqlite3_finalize(statement) }
-        guard sqlite3_step(statement) == SQLITE_ROW else { return 0 }
+        guard try nextRow(statement) else { return 0 }
         return sqlite3_column_int(statement, 0)
     }
 
@@ -357,6 +359,9 @@ nonisolated final class ConversationSearchDatabase {
         var description: String { message }
 
         var isCorrupt: Bool { code == SQLITE_CORRUPT || code == SQLITE_NOTADB }
+
+        /// Whether the connection that met it can't be used again.
+        var breaksConnection: Bool { isCorrupt || code == SQLITE_IOERR || code == SQLITE_CANTOPEN }
     }
 
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
@@ -393,6 +398,16 @@ nonisolated final class ConversationSearchDatabase {
 
     private func step(_ statement: OpaquePointer?) throws {
         guard sqlite3_step(statement) == SQLITE_DONE else { throw lastError() }
+    }
+
+    /// False at the end of the rows. A failed read throws, since the rows so
+    /// far would otherwise pass for all of them.
+    private func nextRow(_ statement: OpaquePointer?) throws -> Bool {
+        switch sqlite3_step(statement) {
+        case SQLITE_ROW: true
+        case SQLITE_DONE: false
+        default: throw lastError()
+        }
     }
 
     private func bind(_ text: String, at index: Int32, in statement: OpaquePointer?) {

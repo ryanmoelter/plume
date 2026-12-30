@@ -45,13 +45,13 @@ enum HookSettingsWriter {
 
     /// Writes the settings file, returning its path.
     @discardableResult
-    static func write() throws -> URL {
-        try AppPaths.createDirectories()
+    static func write(to url: URL? = nil) throws -> URL {
+        if url == nil { try AppPaths.createDirectories() }
         let data = try JSONSerialization.data(
             withJSONObject: settingsJSON(),
             options: [.prettyPrinted, .sortedKeys]
         )
-        let url = AppPaths.hookSettingsFile
+        let url = url ?? AppPaths.hookSettingsFile
         try data.write(to: url, options: .atomic)
         return url
     }

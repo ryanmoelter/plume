@@ -564,26 +564,27 @@ struct AdditionalDirectoriesTests {
         #expect(!FolderEditingPolicy.canEdit(provider: .antigravity, transport: .terminal))
     }
 
-    @Test func plumeSlashCommandsExposeAddDirOnlyForAntigravity() {
+    @Test func plumeSlashCommandsExposeAddDirAndRCForAntigravity() {
         let antigravityCommands = PlumeSlashCommand.commands(
             for: .antigravity,
             hasConversation: true,
             hasLiveSession: true,
             reportedNames: []
         )
-        #expect(antigravityCommands.map(\.name) == ["add-dir"])
+        #expect(antigravityCommands.map(\.name) == ["rc", "add-dir"])
 
         let shadowed = PlumeSlashCommand.commands(
             for: .antigravity,
             hasConversation: true,
             hasLiveSession: true,
-            reportedNames: ["add-dir"]
+            reportedNames: ["rc", "add-dir"]
         )
         #expect(shadowed.isEmpty)
 
         #expect(PlumeSlashCommand.parse("/add-dir /tmp", for: .antigravity) == .addDirectory(path: "/tmp"))
         #expect(PlumeSlashCommand.parse("/add-dir", for: .antigravity) == .addDirectory(path: ""))
-        #expect(PlumeSlashCommand.parse("/rc", for: .antigravity) == nil)
+        #expect(PlumeSlashCommand.parse("/rc", for: .antigravity) == .remoteControl(name: nil))
+        #expect(PlumeSlashCommand.parse("/rc laptop", for: .antigravity) == .remoteControl(name: "laptop"))
         #expect(PlumeSlashCommand.parse("/btw hi", for: .antigravity) == nil)
         #expect(PlumeSlashCommand.parse("/cd /tmp", for: .antigravity) == nil)
     }

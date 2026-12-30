@@ -27,8 +27,8 @@ struct LinkedRequestChip: View, ThemedView {
         Button(action: expand) {
             RequestChipContent(model: model)
                 .imageScale(.small)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
+                .padding(.horizontal, Spacing.xs)
+                .padding(.vertical, Spacing.xxxs)
                 .background(isHovering ? colors.selection.opacity(0.2) : colors.surfaceTint, in: .capsule)
                 .contentShape(.capsule)
         }
@@ -58,13 +58,13 @@ struct RequestChipContent: View {
     var glyphEmphasis: Emphasis = .primary
 
     var body: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: Spacing.xxs) {
             leading
             Text(verbatim: model.label)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .fontWeight(model.isCurrent && boldsCurrent ? .semibold : nil)
-                .emphasis(model.isCurrent ? .primary : .secondary)
+                .sidebarEmphasis(model.isCurrent ? .primary : .secondary)
             if let summary = model.summary {
                 ForEach(PullRequestRowContent.trailing(summary), id: \.role) { PullRequestGlyphImage(glyph: $0, emphasis: glyphEmphasis) }
             }
@@ -135,7 +135,7 @@ struct LinkedRequestChips: View {
     let expand: () -> Void
 
     var body: some View {
-        FlowLayout(spacing: 4, lineSpacing: 4) {
+        FlowLayout(spacing: Spacing.xxs, lineSpacing: Spacing.xxs) {
             ForEach(chips) { LinkedRequestChip(model: $0, expand: expand) }
         }
         .padding(.leading, indent + InfoPaneLayout.iconColumnWidth + InfoPaneLayout.columnSpacing)
@@ -234,8 +234,8 @@ struct LinkedIssueChip: View, ThemedView {
         Button(action: expand) {
             IssueChipContent(issue: issue)
                 .imageScale(.small)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
+                .padding(.horizontal, Spacing.xs)
+                .padding(.vertical, Spacing.xxxs)
                 .background(isHovering ? colors.selection.opacity(0.2) : colors.surfaceTint, in: .capsule)
                 .contentShape(.capsule)
         }
@@ -267,11 +267,11 @@ struct IssueChipContent: View {
     let issue: InfoPaneFacts.LinearIssueFacts
 
     var body: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: Spacing.xxs) {
             glyph
             Text(verbatim: issue.identifier)
                 .lineLimit(1)
-                .emphasis(.secondary)
+                .sidebarEmphasis(.secondary)
         }
     }
 
@@ -296,7 +296,7 @@ struct LinkedIssueChips: View {
     let expand: () -> Void
 
     var body: some View {
-        FlowLayout(spacing: 4, lineSpacing: 4) {
+        FlowLayout(spacing: Spacing.xxs, lineSpacing: Spacing.xxs) {
             ForEach(issues) {
                 LinkedIssueChip(issue: $0.issue, requestLabel: requestLabel, showsBubble: showsBubble, actions: actions, expand: expand)
             }

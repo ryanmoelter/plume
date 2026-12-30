@@ -29,7 +29,7 @@ struct TaskRemoteControlTests {
         return task
     }
 
-    @Test(arguments: [AgentProviderKind.claudeCode, .codex])
+    @Test(arguments: [AgentProviderKind.claudeCode, .codex, .antigravity])
     func aSingleHeadlessAgentTabIsToggleable(provider: AgentProviderKind) {
         let task = makeTask(tabs: [(.agent, provider, .headless), (.terminal, .claudeCode, .terminal)])
         #expect(TaskRemoteControl.toggleableTab(in: task)?.id == task.orderedTabs.first?.id)
@@ -48,11 +48,6 @@ struct TaskRemoteControlTests {
 
     @Test func aTaskWithNoAgentTabIsNotToggleable() {
         let task = makeTask(tabs: [(.terminal, .claudeCode, .terminal)])
-        #expect(TaskRemoteControl.toggleableTab(in: task) == nil)
-    }
-
-    @Test func antigravityAgentTabIsNotToggleable() {
-        let task = makeTask(tabs: [(.agent, .antigravity, .headless)])
         #expect(TaskRemoteControl.toggleableTab(in: task) == nil)
     }
 }

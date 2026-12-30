@@ -7,6 +7,7 @@ struct LinearSettingsSection: View {
     @State private var isAdding = false
     @State private var addError: String?
     @State private var accountPendingRemoval: LinearAccount?
+    @State private var removalErrors: [String: String] = [:]
     @State private var accountShowingInfo: LinearAccount?
     @State private var showsStateColorPreview = false
     @State private var showsAddForm = false
@@ -27,7 +28,7 @@ struct LinearSettingsSection: View {
                 invoke: { settings.showsBareIssueIDsAsChips.toggle() }
             )
 
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: Spacing.s) {
                 Text("Workspaces")
                 ForEach(store.accounts.accounts) { account in
                     accountRow(account)
@@ -42,7 +43,7 @@ struct LinearSettingsSection: View {
             Picker(selection: $settings.linearStateColors) {
                 ForEach(LinearStateColorStrategy.allCases, id: \.self) { Text($0.label).tag($0) }
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: Spacing.xxs) {
                     Text("Issue state color mapping")
                     Button {
                         showsStateColorPreview = true
@@ -72,7 +73,7 @@ struct LinearSettingsSection: View {
             presenting: accountPendingRemoval
         ) { account in
             Button("Remove", role: .destructive) {
-                store.accounts.remove(orgID: account.orgID)
+                remove(account)
             }
         } message: { _ in
             Text("Plume deletes its stored API key for this workspace.")
@@ -86,8 +87,9 @@ struct LinearSettingsSection: View {
     static let createKeyURL = URL(string: "https://linear.app/settings/account/security")!
 
     private func accountRow(_ account: LinearAccount) -> some View {
-        let status = Self.statusLine(for: store.accountStatus(orgID: account.orgID))
-        return HStack(spacing: 8) {
+        let status = removalErrors[account.orgID].map { StatusLine(text: $0, isError: true) }
+            ?? Self.statusLine(for: store.accountStatus(orgID: account.orgID))
+        return HStack(spacing: Spacing.xs) {
             Button {
                 accountPendingRemoval = account
             } label: {
@@ -100,7 +102,7 @@ struct LinearSettingsSection: View {
             .plumeID(AccessibilityID.linearRemoveAccountButton, label: account.orgName, invoke: {
                 accountPendingRemoval = account
             })
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Spacing.xxxs) {
                 Text(account.orgName)
                 LinearViewerName(name: account.viewerName)
                     .font(.caption)
@@ -141,7 +143,7 @@ struct LinearSettingsSection: View {
     }
 
     private var addForm: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             HStack {
                 SecureField("Personal API key", text: $apiKey, prompt: Text("Personal API key"))
                     .labelsHidden()
@@ -169,14 +171,14 @@ struct LinearSettingsSection: View {
                     .font(.caption)
                     .foregroundStyle(.red)
             }
-            HStack(spacing: 4) {
+            HStack(spacing: Spacing.xxs) {
                 Image(systemName: "lock").imageScale(.small)
                 Text("Securely stored in your Keychain")
             }
             .font(.caption)
             .foregroundStyle(.secondary)
             Link(destination: Self.createKeyURL) {
-                HStack(spacing: 2) {
+                HStack(spacing: Spacing.xxxs) {
                     Text("Create a new API key")
                     Image(systemName: "arrow.up.right.square")
                 }
@@ -191,7 +193,7 @@ struct LinearSettingsSection: View {
         Button {
             showsAddForm = true
         } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.xs) {
                 Image(systemName: "plus").frame(width: Self.leadingIconWidth)
                 Text("Add")
             }
@@ -210,6 +212,15 @@ struct LinearSettingsSection: View {
         showsAddForm = false
     }
 
+    private func remove(_ account: LinearAccount) {
+        do {
+            try store.accounts.remove(orgID: account.orgID)
+            removalErrors[account.orgID] = nil
+        } catch {
+            removalErrors[account.orgID] = "Couldn’t delete this workspace’s API key, so it’s still connected. Check your Keychain and try again. (\(error.localizedDescription))"
+        }
+    }
+
     private func add() {
         guard canAdd else { return }
         let key = apiKey
@@ -217,9 +228,10 @@ struct LinearSettingsSection: View {
         addError = nil
         Task {
             do {
-                try await store.accounts.add(apiKey: key)
+                let account = try await store.accounts.add(apiKey: key)
                 apiKey = ""
                 showsAddForm = false
+                removalErrors[account.orgID] = nil
             } catch {
                 addError = error.localizedDescription
             }
@@ -254,7 +266,7 @@ struct LinearViewerName: View {
     let name: String
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: Spacing.xxxs) {
             Image(systemName: "person")
             Text(name)
         }

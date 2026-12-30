@@ -15,10 +15,12 @@ nonisolated struct ChildSessionStartParams: Decodable, Equatable {
     var presentation: String?
     var model: String?
     var effort: String?
+    var permissionMode: String?
 
     private enum CodingKeys: String, CodingKey {
         case parent, title, prompt, background, name, context, provider, presentation, model, effort
         case useWorktree = "use_worktree"
+        case permissionMode = "permission_mode"
     }
 }
 
@@ -237,7 +239,8 @@ enum ControlChildSessionCommands {
         for (key, value) in [
             ("title", params.title), ("prompt", params.prompt), ("background", params.background),
             ("name", params.name), ("context", params.context), ("provider", params.provider),
-            ("presentation", params.presentation), ("model", params.model), ("effort", params.effort)
+            ("presentation", params.presentation), ("model", params.model), ("effort", params.effort),
+            ("permission_mode", params.permissionMode)
         ] {
             if let value { arguments[key] = .string(value) }
         }
@@ -247,8 +250,9 @@ enum ControlChildSessionCommands {
         case .success(let parsed): request = parsed
         case .failure(let error): throw ControlError.badParams(error.message)
         }
-        // A driver stands in for the agent, not the user, so nothing here approves bypass.
-        switch await ChildSessionCoordinator.shared.startSession(request, from: parent, approvedByUser: false) {
+        // A driver stands in for the agent, not the user, so it approves
+        // nothing, and a start that has to ask waits for the card.
+        switch await ChildSessionCoordinator.shared.startSession(request, from: parent) {
         case .success(let message):
             let childID = ChildSessionFormats.startedSession(in: message).flatMap { UUID(uuidString: $0.sessionID) }
             return ChildSessionResult(parentTabID: parent.id, childTabID: childID, message: message)
@@ -384,7 +388,9 @@ enum ControlChildSessionCommands {
         let parent = try tab(params.parent, in: context)
         guard let taskID = params.taskID else { throw ControlError.badParams("name the proposal by its task_id") }
         let byUser = (params.by ?? .user) == .user
-        switch await ChildSessionCoordinator.shared.startProposal(taskID, from: parent, byUser: byUser) {
+        let request = try? ChildSessionProposalStore(json: parent.childProposalsJSON).proposal(id: taskID)?.request().get()
+        let shown = byUser ? request.map { ChildSessionCoordinator.shared.terms(for: $0, from: parent) } : nil
+        switch await ChildSessionCoordinator.shared.startProposal(taskID, from: parent, byUser: byUser, showing: shown) {
         case .success(let message):
             let sessionID = ChildSessionProposalStore(json: parent.childProposalsJSON).proposal(id: taskID)?.startedSessionID
             return ChildSessionResult(
@@ -411,7 +417,7 @@ enum ControlChildSessionCommands {
     /// `child-session.offers` once the offer is answered.
     static func offer(_ params: ChildSessionProposeParams, in context: ModelContext) throws -> ChildSessionResult {
         let parent = try tab(params.parent, in: context)
-        let request = ChildSessionCoordinator.shared.cardRequest(try request(params, initiation: .offer), from: parent).request
+        let request = try request(params, initiation: .offer)
         let toolUseID = params.toolUseID ?? ChildSessionCoordinator.mintOfferID()
         let coordinator = ChildSessionCoordinator.shared
         if let refusal = coordinator.raiseOffer(request, from: parent, toolUseID: toolUseID) {
@@ -436,7 +442,7 @@ enum ControlChildSessionCommands {
         return ChildSessionOffersResult(parentTabID: parent.id, offers: entries)
     }
 
-    static func answerOffer(_ params: ChildSessionOfferAnswerParams) throws -> ChildSessionResult {
+    static func answerOffer(_ params: ChildSessionOfferAnswerParams, in context: ModelContext) throws -> ChildSessionResult {
         guard let toolUseID = params.toolUseID else { throw ControlError.badParams("name the offer by its tool_use_id") }
         guard let answer = params.answer.flatMap(ChildSessionOfferAction.init(rawValue:)) else {
             throw ControlError.badParams("answer is new_session, do_it_here or withdraw")
@@ -446,7 +452,11 @@ enum ControlChildSessionCommands {
         guard offer.state == .pending || (answer == .withdraw && offer.result == nil) else {
             throw ControlError.badParams("the offer is \(offer.state.word), not pending")
         }
-        board.answer(toolUseID, answer)
+        let parent = TaskStore.openTab(offer.parentTabID, in: context)
+        board.answer(
+            toolUseID, answer,
+            showing: parent.map { ChildSessionCoordinator.shared.terms(for: offer.request, from: $0) }
+        )
         return ChildSessionResult(parentTabID: offer.parentTabID, childTabID: nil, message: "answered", taskID: toolUseID)
     }
 

@@ -41,11 +41,7 @@ struct PermissionRequestRow: View, ThemedView {
                     .chatTextColumn()
             }
             if let reason = permission.decisionReason, !reason.isEmpty {
-                Label(reason, systemImage: "exclamationmark.triangle")
-                    .font(typography.caption.font)
-                    .foregroundStyle(colors.warning)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .chatTextColumn()
+                DecisionCardCaution(text: reason)
             }
             inputFields
             if permission.decisions.isEmpty {
@@ -158,7 +154,7 @@ struct PermissionRequestRow: View, ThemedView {
 
     @ViewBuilder
     private func fieldRow(_ field: PermissionInputDetails.Field) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Spacing.xxxs) {
             Text(field.key)
                 .font(typography.caption.font)
                 .emphasis(.subtle)

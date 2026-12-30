@@ -1,4 +1,3 @@
-import ServiceManagement
 import SwiftData
 import SwiftUI
 
@@ -12,7 +11,7 @@ struct KeepAwakePanel: View {
     @Query private var tasks: [WorkTask]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Spacing.s) {
             LabeledContent("Keep awake") {
                 KeepAwakeModeMenu(selection: $settings.keepAwakeMode)
             }
@@ -24,7 +23,7 @@ struct KeepAwakePanel: View {
             if settings.keepAwakeMode != .never, !coordinator.reasons.isEmpty {
                 Divider()
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: Spacing.xxxs) {
                         ForEach(coordinator.reasons) { reason in
                             KeepAwakeReasonRow(reason: reason, title: title(for: reason)) {
                                 Notifier.shared.pendingRoute = Notifier.Route(
@@ -48,7 +47,7 @@ struct KeepAwakePanel: View {
                     Toggle("Even while on battery", isOn: $settings.keepsAwakeForRemoteControlOnBattery)
                         .help("Off, a session being driven remotely stops holding the Mac awake on battery.")
                         .padding(.leading, 20)
-                        .padding(.top, 8)
+                        .padding(.top, Spacing.xs)
                 }
                 .animation(.default, value: showsBatteryRemoteControl)
             }
@@ -64,7 +63,7 @@ struct KeepAwakePanel: View {
                         step: 5
                     )
                     .help("The hold releases once the battery drops to or below this percentage, unless it's charging.")
-                    .padding(.top, 12)
+                    .padding(.top, Spacing.s)
                 }
                 .animation(.default, value: settings.keepsAwakeOnBattery)
             }
@@ -84,14 +83,14 @@ struct KeepAwakePanel: View {
                     value: String(settings.keepsAwakeWithLidClosed),
                     setValue: { settings.keepsAwakeWithLidClosed = ($0 == "true" || $0 == "1") }
                 )
-                .disabled(!coordinator.lidOverrideStatus.canEngage)
-                .opacity(coordinator.lidOverrideStatus.canEngage ? 1 : 0.5)
+                .disabled(!allowsLidToggle)
+                .opacity(allowsLidToggle ? 1 : 0.5)
 
                 Reveal(progress: settings.keepsAwakeWithLidClosed ? 1 : 0) {
                     LabeledContent("Allow sleep when temperature is") {
                         ThermalCutoffMenu(selection: $settings.lidClosedThermalCutoff)
                     }
-                    .padding(.top, 12)
+                    .padding(.top, Spacing.s)
                 }
                 .animation(.default, value: settings.keepsAwakeWithLidClosed)
             }
@@ -107,7 +106,7 @@ struct KeepAwakePanel: View {
             }
             #endif
         }
-        .padding(12)
+        .padding(Spacing.s)
         .frame(width: 340)
         .plumeID(AccessibilityID.keepAwakePanel)
         .onAppear { coordinator.verifyLidHelper() }
@@ -128,43 +127,34 @@ struct KeepAwakePanel: View {
 
     @ViewBuilder
     private var lidClose: some View {
-        if guidance.offersInstall {
-            Button("Install Sleep Helper…") {
-                coordinator.installLidHelper()
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .plumeID(AccessibilityID.keepAwakeLidInstallButton)
-        } else if guidance.offersLoginItems {
-            Button("Open Login Items…") {
-                SMAppService.openSystemSettingsLoginItems()
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .plumeID(AccessibilityID.keepAwakeLidApprovalButton)
-        } else if guidance.offersRepair {
-            VStack(alignment: .leading, spacing: 6) {
+        let guidance = guidance
+        let hasButton = !guidance.actions.isEmpty || guidance.change != nil
+        if hasButton || guidance.note != nil {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
                 if let note = guidance.note {
                     Text(note)
                         .font(.callout)
-                        .foregroundStyle(ChatRole.danger(for: colorScheme))
+                        .foregroundStyle(
+                            guidance.isWarning
+                                ? AnyShapeStyle(ChatRole.danger(for: colorScheme))
+                                : AnyShapeStyle(Emphasis.secondary.textHierarchy)
+                        )
                         .fixedSize(horizontal: false, vertical: true)
                         .plumeID(AccessibilityID.keepAwakeLidNote)
                 }
-                Button("Repair Sleep Helper") {
-                    coordinator.reinstallLidHelper()
+                if hasButton {
+                    HStack(spacing: Spacing.xs) {
+                        SleepHelperButtons(actions: guidance.actions, change: guidance.change, namesHelper: true)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .plumeID(AccessibilityID.keepAwakeLidReinstallButton)
             }
-        } else if let note = guidance.note {
-            Text(note)
-                .font(.callout)
-                .emphasis(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .plumeID(AccessibilityID.keepAwakeLidNote)
         }
+    }
+
+    private var allowsLidToggle: Bool {
+        coordinator.lidOverrideStatus.allowsLidToggle(whileOn: settings.keepsAwakeWithLidClosed)
     }
 
     private var lidToggleIsOn: Bool {
@@ -172,39 +162,23 @@ struct KeepAwakePanel: View {
     }
 
     private var summary: Text {
-        switch settings.keepAwakeMode {
-        case .never:
+        switch KeepAwakeSummary.resolve(
+            mode: settings.keepAwakeMode,
+            isHolding: coordinator.isHolding,
+            override: coordinator.lidOverrideStatus,
+            offReason: coordinator.offReason,
+            hasReasons: !coordinator.reasons.isEmpty
+        ) {
+        case .mayNotSleep:
+            Text("Your Mac may not sleep").bold().foregroundStyle(ChatRole.danger(for: colorScheme))
+        case .keepingAwake:
+            // Warning, like the sidebar row: the Mac staying up is worth knowing.
+            Text("Keeping your Mac awake.").foregroundStyle(ChatRole.warning(for: colorScheme))
+        case .off:
             Text("Keep Awake is off.").foregroundStyle(Emphasis.secondary.textHierarchy)
-        case .always:
-            coordinator.isHolding ? holding : canSleep(notHoldingReason)
-        case .auto:
-            if coordinator.isHolding {
-                holding
-            } else if coordinator.reasons.isEmpty {
-                canSleep("No work happening.")
-            } else {
-                canSleep(notHoldingReason)
-            }
-        }
-    }
-
-    /// Warning, like the sidebar row: the Mac staying up is worth knowing.
-    private var holding: Text {
-        Text("Keeping your Mac awake.").foregroundStyle(ChatRole.warning(for: colorScheme))
-    }
-
-    private func canSleep(_ reason: String) -> Text {
-        (Text("Your Mac can sleep").bold() + Text(" • \(reason)")).foregroundStyle(Emphasis.secondary.textHierarchy)
-    }
-
-    /// Something wanted the Mac awake and it is still not held. On battery
-    /// that is the setting; otherwise the request itself failed, which the
-    /// panel should not dress up as a choice.
-    private var notHoldingReason: String {
-        switch coordinator.offReason {
-        case .battery: "Your Mac is on battery."
-        case .batteryLow(let percent): "Battery is at \(percent)%."
-        case .refused, nil: "macOS refused."
+        case .canSleep(let reason):
+            Text("\(Text("Your Mac can sleep").bold()) • \(reason)")
+                .foregroundStyle(Emphasis.secondary.textHierarchy)
         }
     }
 
@@ -214,12 +188,22 @@ struct KeepAwakePanel: View {
             : "Allow sleep below \(settings.keepAwakeBatteryCutoffPercent)%"
     }
 
+    /// Host-wide Remote Control reasons name the provider rather than whichever
+    /// representative tab happened to sort first.
+    static func remoteControlHostTitle(for session: (any AgentSession)?) -> String? {
+        if session is CodexSession { return "Codex Remote Control" }
+        if session is AntigravitySession { return "Antigravity Remote Control" }
+        return nil
+    }
+
     /// Falls back to the task's title, because a tab only has one once its
     /// agent has named the conversation.
     private func title(for reason: KeepAwakeReason) -> String {
         if reason.kind == .remoteControl,
-           AgentSessionManager.shared.existingSession(for: reason.tabID) is CodexSession {
-            return "Codex Remote Control"
+           let hostTitle = Self.remoteControlHostTitle(
+               for: AgentSessionManager.shared.existingSession(for: reason.tabID)
+           ) {
+            return hostTitle
         }
         if let tabTitle = TitleStore.shared.title(forTab: reason.tabID), !tabTitle.isEmpty {
             return tabTitle
@@ -237,7 +221,7 @@ private struct KeepAwakeReasonRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(spacing: Spacing.xs) {
                 icon
                     .frame(width: 16)
                 Text(title)
@@ -252,8 +236,8 @@ private struct KeepAwakeReasonRow: View {
                     .layoutPriority(-1)
                     .help(detail)
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
+            .padding(.horizontal, Spacing.xs)
+            .padding(.vertical, Spacing.rowEdge)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)

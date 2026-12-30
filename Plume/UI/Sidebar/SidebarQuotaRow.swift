@@ -45,11 +45,11 @@ struct SidebarQuotaRow: View, ThemedView {
         let windows = snapshot.flatMap { Self.hasWindows($0) ? $0 : nil }
         let isChecking = poller.status == .checking
 
-        HStack(alignment: .quotaFirstLine, spacing: 8) {
+        HStack(alignment: .quotaFirstLine, spacing: Spacing.xs) {
             AgentProviderIcon(provider: .claudeCode, size: 16)
                 // A row with nothing to say reads as quiet as one gone stale.
                 .opacity(rowIsStale || !(snapshot?.hasReading ?? false) ? colors.emphasis[.secondary] : 1)
-            SidebarQuotaFlow(horizontalSpacing: 8) {
+            SidebarQuotaFlow(horizontalSpacing: Spacing.xs) {
                 if let windows {
                     meters(windows, isStale: windowsAreStale)
                 }
@@ -77,8 +77,8 @@ struct SidebarQuotaRow: View, ThemedView {
         }
         .animation(QuotaTransition.animation, value: presence(snapshot, extras: extras))
         .font(typography.caption.font)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 5)
+        .padding(.horizontal, Spacing.s)
+        .padding(.vertical, Spacing.rowEdge)
         .padding(.horizontal, SidebarFooterMetrics.inset)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Claude account quota")
@@ -119,6 +119,8 @@ struct SidebarQuotaRow: View, ThemedView {
                     receivedAt: snapshot.receivedAt,
                     barWidth: StatuslineMeterWidth.sidebarShortQuota,
                     windowLength: QuotaWindowLength.fiveHour,
+                    promotion: quota.promotion?.presentation(window: fiveHour, length: QuotaWindowLength.fiveHour, now: quota.now),
+                    meterID: "sidebar-quota-five-hour-meter",
                     readingAlignment: .leading
                 )
                 .transition(.opacity)
@@ -133,6 +135,8 @@ struct SidebarQuotaRow: View, ThemedView {
                     receivedAt: snapshot.receivedAt,
                     barWidth: StatuslineMeterWidth.sidebarQuota,
                     windowLength: QuotaWindowLength.sevenDay,
+                    promotion: quota.promotion?.presentation(window: sevenDay, length: QuotaWindowLength.sevenDay, now: quota.now),
+                    meterID: "sidebar-quota-seven-day-meter",
                     readingAlignment: .leading
                 )
                 .transition(.opacity)
@@ -286,7 +290,7 @@ struct UsageCreditSection: View, ThemedView {
 
     var body: some View {
         let fraction = UsageCreditFormat.fraction(credit)
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Spacing.xxxs) {
             Text("Usage credits").font(.headline)
             if let fraction {
                 let pacing = UsageCreditFormat.pacing(credit, now: .now)
@@ -300,7 +304,7 @@ struct UsageCreditSection: View, ThemedView {
                     height: PacingMark.barHeight * 2
                 )
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 4)
+                .padding(.vertical, Spacing.xxs)
             }
             ForEach(UsageCreditFormat.detailLines(credit), id: \.self) { Text($0) }
                 .opacity(isStale ? colors.emphasis[.secondary] : 1)
@@ -317,7 +321,7 @@ struct SidebarQuotaFlow: Layout {
     /// wrapped line clears the meters.
     var verticalSpacing: CGFloat = SidebarQuotaFlow.wrappedLineSpacing
 
-    static let wrappedLineSpacing: CGFloat = 8
+    static let wrappedLineSpacing: CGFloat = Spacing.xs
 
     private struct Line {
         var indices: [Int] = []
@@ -490,7 +494,7 @@ struct SidebarCodexQuotaRow: View, ThemedView {
     @State private var quota = CodexQuotaStore.shared
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.xs) {
             AgentProviderIcon(provider: .codex, size: 16)
                 .opacity(quota.windows.isEmpty ? colors.emphasis[.secondary] : 1)
             if quota.windows.contains(where: { $0.usedPercent > 0 }) {
@@ -509,8 +513,8 @@ struct SidebarCodexQuotaRow: View, ThemedView {
         }
         .animation(QuotaTransition.animation, value: quota.windows.filter { $0.usedPercent > 0 }.map(\.id))
         .font(typography.caption.font)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 5)
+        .padding(.horizontal, Spacing.s)
+        .padding(.vertical, Spacing.rowEdge)
         .padding(.horizontal, SidebarFooterMetrics.inset)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Codex account quota")
@@ -524,7 +528,7 @@ struct SidebarAntigravityQuotaRow: View, ThemedView {
     @State private var quota = AntigravityQuotaStore.shared
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.xs) {
             AgentProviderIcon(provider: .antigravity, size: 16)
                 .opacity(quota.windows.isEmpty ? colors.emphasis[.secondary] : 1)
             if quota.hasDisplayableUsage {
@@ -557,8 +561,8 @@ struct SidebarAntigravityQuotaRow: View, ThemedView {
         }
         .animation(QuotaTransition.animation, value: quota.visibleWindows.map(\.id))
         .font(typography.caption.font)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 5)
+        .padding(.horizontal, Spacing.s)
+        .padding(.vertical, Spacing.rowEdge)
         .padding(.horizontal, SidebarFooterMetrics.inset)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Antigravity account quota")

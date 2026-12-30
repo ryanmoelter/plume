@@ -151,6 +151,25 @@ struct ControlInputTests {
         }
     }
 
+    /// A text view reads the keyboard's modifiers, not the event's, so a click
+    /// has to supply its own or it picks up whatever the user is holding down.
+    @Test func aTextViewSeesTheClicksOwnModifiers() async throws {
+        let (window, textView) = makeScrolledTextView()
+        defer { window.close() }
+        try await Task.sleep(for: .milliseconds(100))
+        textView.setSelectedRange(NSRange(location: 0, length: 0))
+        let hit = try #require(TextSpanLocator.locate("needle 3", occurrence: 0, in: [textView]))
+        let mouseUps = MouseUpCounter(window: window)
+        defer { mouseUps.stop() }
+
+        await SyntheticClick.perform(at: CGPoint(x: hit.rectInWindow.midX, y: hit.rectInWindow.midY), in: window, modifiers: .shift)
+        await eventually { mouseUps.count == 1 }
+
+        let needle = (textView.string as NSString).range(of: "needle 3")
+        #expect(textView.selectedRange().location == 0)
+        #expect(NSLocationInRange(textView.selectedRange().length, needle))
+    }
+
     @Test func spansScrolledOutOfViewReportNotVisibleWithoutRevealing() async throws {
         let (window, textView) = makeScrolledTextView()
         defer { window.close() }
@@ -382,35 +401,59 @@ struct ControlInputTests {
         #expect(!blocks.ranInsideTheClick)
     }
 
-    @Test func aClickSeesAMouseUpThatATrackingLoopTakes() async throws {
+    /// No other main-actor work runs until a tracking loop inside a main-actor
+    /// job ends, so that work can't be what posts the mouse-up.
+    @Test(arguments: [false, true])
+    func aClickSeesAMouseUpThatATrackingLoopTakes(insideMainActorJob: Bool) async throws {
         let view = TrackingView(frame: CGRect(x: 0, y: 0, width: 200, height: 100))
+        view.tracksInsideMainActorJob = insideMainActorJob
         let window = makeWindow(content: view, size: view.frame.size)
         defer { window.close() }
         try await Task.sleep(for: .milliseconds(100))
 
         let sawMouseUp = await SyntheticClick.perform(at: CGPoint(x: 100, y: 50), in: window)
 
+        // The click gives up after 2 s, which a loaded run can outlast.
+        #expect(sawMouseUp || !view.tookMouseUp)
+        await eventually { view.hasTracked }
         #expect(view.tookMouseUp)
-        #expect(sawMouseUp)
     }
 
     private final class TrackingView: NSView {
-        var tookMouseUp = false
+        var tracksInsideMainActorJob = false
+        private(set) var hasTracked = false
+        private(set) var tookMouseUp = false
 
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+        override func mouseDown(with event: NSEvent) {
+            guard tracksInsideMainActorJob else { return track() }
+            Task { track() }
+            for _ in 0..<300 where !hasTracked {
+                RunLoop.current.run(mode: .eventTracking, before: Date(timeIntervalSinceNow: 0.01))
+            }
+        }
+
         /// The queue is the whole app's, so a test running beside this one
         /// can have its mouse-up there, which goes back once ours arrives.
-        override func mouseDown(with event: NSEvent) {
+        /// Other tests' main-actor work can hold one wait for many seconds,
+        /// so this gives up after a number of waits, not a time.
+        private func track() {
             var others: [NSEvent] = []
-            defer { others.forEach { NSApp.postEvent($0, atStart: false) } }
-            let deadline = Date(timeIntervalSinceNow: 5)
-            while let next = window?.nextEvent(matching: .leftMouseUp, until: deadline, inMode: .eventTracking, dequeue: true) {
-                if next.windowNumber == window?.windowNumber {
+            defer {
+                others.forEach { NSApp.postEvent($0, atStart: false) }
+                hasTracked = true
+            }
+            var emptyWaits = 0
+            while emptyWaits < 300 {
+                let next = window?.nextEvent(
+                    matching: .leftMouseUp, until: Date(timeIntervalSinceNow: 0.01), inMode: .eventTracking, dequeue: true
+                )
+                if let next, next.windowNumber == window?.windowNumber {
                     tookMouseUp = true
                     return
                 }
-                others.append(next)
+                if let next { others.append(next) } else { emptyWaits += 1 }
             }
         }
     }

@@ -26,9 +26,14 @@ nonisolated final class FakeAndroidCLI: AndroidCLIRunning, @unchecked Sendable {
         lock.withLock { _answers[verb] = results }
     }
 
-    /// `verb` prints its answer's stdout, then runs until cancelled, like a `create` still waiting.
+    /// `verb` prints its answer's stdout, then runs until cancelled or resumed, like a `create`
+    /// still waiting.
     func hold(_ verb: String) {
         lock.withLock { _ = held.insert(verb) }
+    }
+
+    func resume(_ verb: String) {
+        lock.withLock { _ = held.remove(verb) }
     }
 
     /// `verb` waits up to a second for `other` to return before it answers.
@@ -50,9 +55,7 @@ nonisolated final class FakeAndroidCLI: AndroidCLIRunning, @unchecked Sendable {
             return first
         }
         if !result.stdout.isEmpty { onOutput?(result.stdout) }
-        if lock.withLock({ held.contains(verb) }) {
-            while true { try await Task.sleep(for: .milliseconds(5)) }
-        }
+        while lock.withLock({ held.contains(verb) }) { try await Task.sleep(for: .milliseconds(5)) }
         if let other = lock.withLock({ awaited[verb] }) {
             for _ in 0..<200 where !finished.contains(other) { try? await Task.sleep(for: .milliseconds(5)) }
         }
@@ -104,20 +107,22 @@ private func makeLedger() -> RemoteReservationLedger {
 }
 
 @MainActor
-private func waitUntil(_ condition: () -> Bool) async {
+private func waitUntil(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
     for _ in 0..<10_000 {
         if condition() { return }
         await Task.yield()
     }
+    Issue.record("Timed out waiting for a condition", sourceLocation: sourceLocation)
 }
 
 /// For work on detached tasks, which yielding the main actor doesn't advance.
 @MainActor
-private func waitUntilSoon(_ condition: () -> Bool) async {
-    for _ in 0..<400 {
+private func waitUntilSoon(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
+    for _ in 0..<2000 {
         if condition() { return }
         try? await Task.sleep(for: .milliseconds(5))
     }
+    Issue.record("Timed out waiting for a condition", sourceLocation: sourceLocation)
 }
 
 /// Covers a reservation's lifecycle against a fake `android` tool: the ledger records an id as
@@ -192,6 +197,23 @@ struct RemoteReservationTests {
         #expect(cli.verbs == ["disconnect", "remove"])
     }
 
+    @Test func aFailedReleaseRunsAgainWhenCalledAgain() async {
+        let cli = FakeAndroidCLI()
+        cli.answer("remove", failure("Error: timed out\n"), ok(""))
+        let ledger = makeLedger()
+        ledger.add(reservationID: "r1", projectID: "p")
+        let reservation = RemoteReservation(projectID: "p", model: nil, reservationID: "r1", cli: cli, ledger: ledger)
+
+        await reservation.release().value
+        #expect(!reservation.isReleased)
+        #expect(ledger.entries.map(\.reservationID) == ["r1"])
+
+        await reservation.release().value
+        #expect(cli.verbs == ["disconnect", "remove", "disconnect", "remove"])
+        #expect(reservation.isReleased)
+        #expect(ledger.entries.isEmpty)
+    }
+
     @Test func releaseToleratesAReservationThatAlreadyEnded() async {
         let cli = FakeAndroidCLI()
         cli.answer("disconnect", failure("No active connection found for reservation r1 in project p\n"))
@@ -201,7 +223,7 @@ struct RemoteReservationTests {
 
         let released = await RemoteReservation.release(reservationID: "r1", projectID: "p", cli: cli, ledger: ledger)
 
-        #expect(released)
+        #expect(released == .released)
         #expect(ledger.entries.isEmpty)
     }
 
@@ -213,7 +235,7 @@ struct RemoteReservationTests {
 
         let released = await RemoteReservation.release(reservationID: "r1", projectID: "p", cli: cli, ledger: ledger)
 
-        #expect(!released)
+        #expect(released == .failed("Error: Failed to obtain auth token: HTTP connect timed out"))
         #expect(ledger.entries.map(\.reservationID) == ["r1"])
     }
 
@@ -338,9 +360,42 @@ struct RemoteReservationTests {
 
         let released = await RemoteReservation.release(reservationID: "r1", projectID: "p", cli: cli, ledger: ledger, concurrently: true)
 
-        #expect(released)
+        #expect(released == .released)
         #expect(cli.finished == ["remove", "disconnect"])
         #expect(ledger.entries.isEmpty)
+    }
+
+    /// Holds the main actor from the release until the wait returns, as a quit does. A busy thread
+    /// pool or another test's release can outlast a short hold and prove nothing, so it tries again.
+    @Test func quittingTriesAFailingReleaseOnceWithoutTheMainActor() async {
+        var finishedWithoutMainActor = false
+        for _ in 0..<50 where !finishedWithoutMainActor {
+            let cli = FakeAndroidCLI()
+            cli.answer("remove", failure("Error: timed out\n"))
+            let ledger = makeLedger()
+            ledger.add(reservationID: "r1", projectID: "p")
+            let reservation = RemoteReservation(projectID: "p", model: nil, reservationID: "r1", cli: cli, ledger: ledger)
+
+            let release = reservation.release(concurrently: true)
+            finishedWithoutMainActor = terminationsFinishWhileBlocking(for: .milliseconds(100))
+            await release.value
+
+            #expect(reservation.releaseFailure == "Error: timed out")
+            #expect(cli.verbs.sorted() == ["disconnect", "remove"])
+            #expect(ledger.entries.map(\.reservationID) == ["r1"])
+            if !finishedWithoutMainActor { try? await Task.sleep(for: .milliseconds(100)) }
+        }
+        #expect(finishedWithoutMainActor)
+    }
+
+    /// Waits on a thread of its own, so that `awaitTerminations` can outlast the hold.
+    private func terminationsFinishWhileBlocking(for hold: DispatchTimeInterval) -> Bool {
+        let finished = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            RemoteReservation.awaitTerminations()
+            finished.signal()
+        }
+        return finished.wait(timeout: .now() + hold) == .success
     }
 
     @Test func quittingReleasesReservationsNoSessionHolds() async {
@@ -356,6 +411,115 @@ struct RemoteReservationTests {
     }
 }
 
+/// Reservations are billed, so a ledger that can't be decoded is kept for a person to read, never overwritten.
+struct RemoteReservationLedgerTests {
+    private let folder = FileManager.default.temporaryDirectory.appending(path: "ledger-\(UUID().uuidString)")
+    private let ledger: RemoteReservationLedger
+
+    init() throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        ledger = RemoteReservationLedger(fileURL: folder.appending(path: "remote-reservations.json"))
+    }
+
+    private func corrupt(_ text: String) throws {
+        try Data(text.utf8).write(to: ledger.fileURL)
+    }
+
+    private func backups() throws -> [String] {
+        try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "bak" }
+            .map { try String(contentsOf: $0, encoding: .utf8) }
+            .sorted()
+    }
+
+    @Test func aMissingFileIsAnEmptyLedger() throws {
+        #expect(ledger.entries.isEmpty)
+        ledger.add(reservationID: "new", projectID: "p")
+
+        #expect(ledger.entries.map(\.reservationID) == ["new"])
+        #expect(try backups().isEmpty)
+    }
+
+    @Test func addingToACorruptLedgerKeepsItsBytesAndRecordsTheNewEntry() throws {
+        try corrupt("{garbage")
+
+        ledger.add(reservationID: "new", projectID: "p")
+
+        #expect(try backups() == ["{garbage"])
+        #expect(ledger.entries == [.init(reservationID: "new", projectID: "p")])
+    }
+
+    @Test func aSecondCorruptionKeepsTheFirstBackup() throws {
+        try corrupt("{first")
+        ledger.add(reservationID: "a", projectID: "p")
+        try corrupt("{second")
+        ledger.add(reservationID: "b", projectID: "p")
+
+        #expect(try backups() == ["{first", "{second"])
+        #expect(ledger.entries.map(\.reservationID) == ["a", "b"])
+    }
+
+    @Test func sweepingACorruptLedgerSetsItAside() async throws {
+        try corrupt("{garbage")
+        let cli = FakeAndroidCLI()
+
+        await ledger.sweep(cli: cli)
+
+        #expect(cli.calls.isEmpty)
+        #expect(try backups() == ["{garbage"])
+    }
+
+    @Test func aLedgerThatCantBeReadIsLeftInPlace() throws {
+        let original = #"[{"reservationID":"old","projectID":"p"}]"#
+        try corrupt(original)
+        try setPermissions(0)
+
+        ledger.add(reservationID: "new", projectID: "p")
+        #expect(ledger.entries.map(\.reservationID) == ["new"])
+
+        try setPermissions(0o600)
+        #expect(try String(contentsOf: ledger.fileURL, encoding: .utf8) == original)
+        #expect(try backups().isEmpty)
+        #expect(ledger.entries.map(\.reservationID) == ["old", "new"])
+    }
+
+    @Test func aCorruptionKeepsWhatThisRunReserved() throws {
+        ledger.add(reservationID: "r1", projectID: "p")
+        try corrupt("{garbage")
+        ledger.add(reservationID: "r2", projectID: "p")
+
+        #expect(ledger.entries.map(\.reservationID) == ["r1", "r2"])
+        #expect(RemoteReservationLedger(fileURL: ledger.fileURL).entries.map(\.reservationID) == ["r1", "r2"])
+    }
+
+    /// Reading is enough to save them, so a crash straight after still leaves them for the next launch.
+    @Test func readingACorruptLedgerSavesWhatThisRunReserved() throws {
+        ledger.add(reservationID: "r1", projectID: "p")
+        try corrupt("{garbage")
+
+        #expect(ledger.entries.map(\.reservationID) == ["r1"])
+        #expect(RemoteReservationLedger(fileURL: ledger.fileURL).entries.map(\.reservationID) == ["r1"])
+    }
+
+    @Test func aReleasedEntryNeverComesBackFromMemory() async throws {
+        ledger.add(reservationID: "r1", projectID: "p")
+        ledger.add(reservationID: "r2", projectID: "p")
+        await ledger.sweep(cli: FakeAndroidCLI())
+        try corrupt("{garbage")
+        ledger.add(reservationID: "r3", projectID: "p")
+        #expect(ledger.entries.map(\.reservationID) == ["r3"])
+
+        try setPermissions(0)
+        ledger.remove(reservationID: "r3")
+        #expect(ledger.entries.isEmpty)
+        try setPermissions(0o600)
+    }
+
+    private func setPermissions(_ mode: Int) throws {
+        try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: ledger.fileURL.path)
+    }
+}
+
 /// A remote device tab: its reservation's lifecycle drives the session, closing or quitting
 /// releases it, and a tab from an earlier run never reconnects.
 @MainActor
@@ -366,11 +530,12 @@ struct RemoteDeviceSessionTests {
     private let idleSleeper = ManualSleeper()
     private let reservationSleeper = ManualSleeper()
     private let recorded = SessionRecorder()
+    private let clock = ManualClock()
 
     private func makeSession(target: DeviceTarget? = nil, details: RemoteDeviceDetails? = nil) -> DeviceSession {
         let adb = ListingBox(ADBListing(adbURL: URL(fileURLWithPath: "/sdk/platform-tools/adb"), devices: []))
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("remote-session-\(UUID().uuidString)")
-        let (fake, idleSleeper, reservationSleeper, recorded) = (fake, idleSleeper, reservationSleeper, recorded)
+        let (fake, idleSleeper, reservationSleeper, recorded, clock) = (fake, idleSleeper, reservationSleeper, recorded, clock)
         return DeviceSession(
             tabID: UUID(), target: target, displayName: "Pixel 6", remoteDetails: details,
             discovery: EmulatorDiscovery(directories: [directory]),
@@ -388,7 +553,7 @@ struct RemoteDeviceSessionTests {
                 recorded.reservationSleeps.withLock { $0.append(duration) }
                 await reservationSleeper.sleep(duration)
             },
-            now: { now },
+            now: { clock.now },
             recordReservation: { model in recorded.recents.withLock { $0.append(model) } }
         )
     }
@@ -460,7 +625,7 @@ struct RemoteDeviceSessionTests {
 
         session.close()
         session.close()
-        await session.reservation?.release().value
+        await waitUntilSoon { ledger.entries.isEmpty }
 
         #expect(cli.verbs == ["create", "connect", "disconnect", "remove"])
     }
@@ -470,7 +635,7 @@ struct RemoteDeviceSessionTests {
 
         session.terminate()
         session.terminate()
-        await session.reservation?.release().value
+        await waitUntilSoon { ledger.entries.isEmpty && cli.finished.contains("disconnect") }
 
         #expect(cli.verbs.prefix(2) == ["create", "connect"])
         #expect(cli.verbs.dropFirst(2).sorted() == ["disconnect", "remove"])
@@ -479,9 +644,8 @@ struct RemoteDeviceSessionTests {
     @Test func quittingRetriesAReleaseThatFailed() async {
         let session = await reservedSession()
         cli.answer("remove", failure("Error: timed out\n"), ok(""))
-        let reservation = session.reservation
         session.endReservation()
-        await reservation?.release().value
+        await session.releaseFollowUp?.value
 
         #expect(ledger.entries.map(\.reservationID) == ["r1"])
         let manager = DeviceSessionManager()
@@ -576,17 +740,277 @@ struct RemoteDeviceSessionTests {
     @Test func endingTheReservationReleasesItAndKeepsTheDevice() async {
         let session = await reservedSession()
 
-        let reservation = session.reservation
         var reported: [DeviceTarget?] = []
         session.onDeviceChange = { target, _ in reported.append(target) }
         session.endReservation()
-        await reservation?.release().value
+        #expect(session.state == .endingReservation)
+        #expect(!session.canEndReservation)
+        #expect(reported.isEmpty)
+        await session.releaseFollowUp?.value
 
         #expect(session.state == .needsDevice)
         #expect(session.target == nil)
         #expect(session.reservation == nil)
+        #expect(session.endedReservationName == nil)
+        #expect(session.releaseAnnouncement == nil)
         #expect(reported.count == 1 && reported[0] == nil)
         #expect(cli.verbs == ["create", "connect", "disconnect", "remove"])
+    }
+
+    @Test func aFailedEndShowsWhyAndCanBeRetried() async {
+        let session = await reservedSession()
+        cli.answer("remove", failure("Error: timed out\n"), ok(""))
+        var targets: [DeviceTarget?] = []
+        session.onDeviceChange = { target, _ in targets.append(target) }
+
+        session.endReservation()
+        await session.releaseFollowUp?.value
+        #expect(session.state == .releaseFailed("Error: timed out"))
+        #expect(session.canEndReservation)
+        #expect(session.target == .remote(reservationID: "r1"))
+        #expect(session.releaseFailures.isEmpty)
+        #expect(session.releaseAnnouncement?.text.hasPrefix("Couldn't end the reservation for Pixel 6.") == true)
+        #expect(targets.isEmpty)
+
+        session.endReservation()
+        #expect(session.state == .endingReservation)
+        await session.releaseFollowUp?.value
+        #expect(ledger.entries.isEmpty)
+        #expect(cli.verbs.filter { $0 == "remove" }.count == 2)
+        #expect(session.state == .needsDevice)
+        #expect(!session.canEndReservation)
+        #expect(session.endedReservationName == "Pixel 6")
+        #expect(session.releaseAnnouncement?.text == "Reservation for Pixel 6 ended.")
+
+        session.reserve(pixel6, projectID: "p")
+        #expect(session.endedReservationName == nil)
+        session.close()
+    }
+
+    /// Coming back would cancel a pairing sheet or a VM claim the picker started.
+    @Test func aFailedEndNeverTakesThePickerBack() async throws {
+        let session = await reservedSession()
+        cli.answer("remove", failure("Error: timed out\n"))
+        session.endReservation()
+        session.changeDevice()
+        #expect(session.state == .needsDevice)
+        await session.releaseFollowUp?.value
+
+        #expect(session.state == .needsDevice)
+        #expect(session.target == nil)
+        let failure = try #require(session.releaseFailures.first)
+        #expect(session.releaseFailures.count == 1)
+        #expect(failure.name == "Pixel 6")
+        #expect(failure.message == "Couldn't end the reservation for Pixel 6. You may still be charged until it ends by itself at "
+            + at(22, 51).formatted(date: .omitted, time: .shortened) + ".")
+        #expect(session.releaseAnnouncement?.text == failure.message)
+        #expect(cli.verbs.filter { $0 == "remove" }.count == 1)
+    }
+
+    @Test func changingDeviceAfterAFailedEndTriesAgain() async {
+        let session = await reservedSession()
+        cli.answer("remove", failure("Error: timed out\n"), ok(""))
+        session.endReservation()
+        await session.releaseFollowUp?.value
+
+        session.changeDevice()
+        #expect(session.state == .needsDevice)
+        await session.releaseFollowUp?.value
+
+        #expect(ledger.entries.isEmpty)
+        #expect(session.releaseFailures.isEmpty)
+        #expect(session.endedReservationName == "Pixel 6")
+    }
+
+    @Test func aNoticeStaysOneEntryUntilARetrySucceeds() async throws {
+        let session = await reservedSession()
+        cli.answer("remove", failure("Error: timed out\n"), failure("Error: offline\n"), ok(""))
+        session.endReservation()
+        session.changeDevice()
+        await session.releaseFollowUp?.value
+        let notice = try #require(session.releaseFailures.first)
+        session.releaseAnnouncement = nil
+
+        session.retryRelease(notice)
+        #expect(notice.isEnding)
+        session.retryRelease(notice)
+        await session.releaseFollowUp?.value
+        #expect(!notice.isEnding)
+        #expect(session.releaseFailures.map(\.id) == [notice.id])
+        #expect(notice.reservation.releaseFailure == "Error: offline")
+        #expect(session.releaseAnnouncement?.text == notice.message)
+        #expect(cli.verbs.filter { $0 == "remove" }.count == 2)
+
+        session.retryRelease(notice)
+        await session.releaseFollowUp?.value
+        #expect(session.releaseFailures.isEmpty)
+        #expect(session.state == .needsDevice)
+        #expect(session.endedReservationName == "Pixel 6")
+        #expect(session.releaseAnnouncement?.text == "Reservation for Pixel 6 ended.")
+    }
+
+    @Test func aNoticeGoesWhenItsReservationExpires() async {
+        let session = await reservedSession()
+        await waitUntil { reservationSleeper.pending == 1 }
+        cli.answer("remove", failure("Error: timed out\n"))
+        session.endReservation()
+        session.changeDevice()
+        await session.releaseFollowUp?.value
+        #expect(session.releaseFailures.count == 1)
+        await waitUntil { recorded.reservationSleeps.withLock { $0.last } == .seconds(15 * 60) }
+
+        clock.now = at(22, 51)
+        reservationSleeper.fire()
+        await waitUntil { session.releaseFailures.isEmpty }
+        #expect(session.releaseAnnouncement == nil)
+    }
+
+    @Test func aNoticeOutlastsAnExtensionThatFinishedAfterIt() async {
+        let session = await reservedSession()
+        cli.answer("extend", ok("Reservation extended. New expire time: 11:06\u{202F}PM\n"))
+        cli.answer("remove", failure("Error: timed out\n"))
+        cli.hold("extend")
+        let reservation = session.reservation
+        session.extendReservation()
+        await waitUntilSoon { cli.verbs.contains("extend") }
+        session.endReservation()
+        session.changeDevice()
+        await session.releaseFollowUp?.value
+        await waitUntil { recorded.reservationSleeps.withLock { $0.last } == .seconds(15 * 60) }
+        cli.resume("extend")
+        await waitUntilSoon { reservation?.expiresAt == at(23, 6) }
+
+        clock.now = at(22, 51)
+        let sleeps = recorded.reservationSleeps.withLock { $0.count }
+        reservationSleeper.fire()
+        await waitUntil { session.releaseFailures.isEmpty || recorded.reservationSleeps.withLock { $0.count } > sleeps }
+        #expect(session.releaseFailures.count == 1)
+        #expect(session.releaseAnnouncement != nil)
+
+        clock.now = at(23, 6)
+        reservationSleeper.fire()
+        await waitUntil { session.releaseFailures.isEmpty }
+    }
+
+    @Test func aFailureForAnExpiredReservationIsNotANotice() async {
+        let expired = ok("New reservation created with id r1. Reservation ends at 10:30\u{202F}PM\n")
+        let session = await reservedSession(created: expired)
+        cli.answer("remove", failure("Error: timed out\n"))
+        session.endReservation()
+        session.changeDevice()
+        await session.releaseFollowUp?.value
+
+        #expect(session.releaseFailures.isEmpty)
+        #expect(ledger.entries.map(\.reservationID) == ["r1"])
+    }
+
+    @Test func closingTheTabRetriesItsNotices() async {
+        let session = await reservedSession()
+        cli.answer("remove", failure("Error: timed out\n"), ok(""))
+        session.endReservation()
+        session.changeDevice()
+        await session.releaseFollowUp?.value
+
+        session.close()
+        await waitUntilSoon { ledger.entries.isEmpty }
+        #expect(cli.verbs.filter { $0 == "remove" }.count == 2)
+    }
+
+    /// A second report would drop a claim the tab took up since.
+    @Test func aRetriedReleaseReportsTheEndOnce() async {
+        let session = await reservedSession()
+        cli.answer("remove", failure("Error: timed out\n"), ok(""))
+        var events: [DeviceSession.ReservationEvent] = []
+        session.onReservationEvent = { events.append($0) }
+
+        session.endReservation()
+        await session.releaseFollowUp?.value
+        session.endReservation()
+        await session.releaseFollowUp?.value
+
+        #expect(ledger.entries.isEmpty)
+        #expect(events == [.ended(reservationID: "r1")])
+    }
+
+    @Test func aRetriedReleaseAfterAFailedCreateReportsOnlyTheFailure() async throws {
+        cli.answer("create", AndroidCLIResult(status: 1, stdout: "New reservation created with id r1. Reservation ends at 10:51 PM\n", stderr: "Error: gave up"))
+        cli.answer("remove", failure("Error: timed out\n"), ok(""))
+        let session = makeSession()
+        var events: [DeviceSession.ReservationEvent] = []
+        session.onReservationEvent = { events.append($0) }
+
+        session.reserve(pixel6, projectID: "p")
+        await waitUntilSoon { !session.releaseFailures.isEmpty }
+        #expect(session.state == .reservationFailed("Error: gave up"))
+        #expect(!session.canEndReservation)
+        session.retryRelease(try #require(session.releaseFailures.first))
+        await session.releaseFollowUp?.value
+
+        #expect(ledger.entries.isEmpty)
+        #expect(session.state == .reservationFailed("Error: gave up"))
+        #expect(session.endedReservationName == nil)
+        #expect(events == [.failed("Error: gave up")])
+    }
+
+    @Test func aFailedEndLeavesATabThatMovedOnAlone() async throws {
+        let session = await reservedSession()
+        cli.answer("remove", failure("Error: timed out\n"))
+        cli.answer("create", ok("New reservation created with id r2. Reservation ends at 10:51\u{202F}PM\n"))
+        session.endReservation()
+        session.changeDevice()
+        session.reserve(pixel6, projectID: "p")
+        await session.releaseFollowUp?.value
+        await waitUntilSoon { session.state == .connected }
+
+        #expect(session.target == .remote(reservationID: "r2"))
+        #expect(ledger.entries.map(\.reservationID).sorted() == ["r1", "r2"])
+
+        session.dismissReleaseFailure(try #require(session.releaseFailures.first))
+        #expect(session.releaseFailures.isEmpty)
+    }
+
+    @Test func aFailedReleaseAfterTheServiceEndedItIsNotShown() async {
+        cli.answer("list", finishedRow)
+        cli.answer("remove", failure("Error: timed out\n"))
+        let session = await reservedSession()
+        await waitUntil { reservationSleeper.pending == 1 }
+        reservationSleeper.fire()
+        await waitUntil { session.releaseFollowUp != nil }
+        await session.releaseFollowUp?.value
+
+        #expect(session.reservation?.releaseFailure == "Error: timed out")
+        #expect(session.state == .reservationEnded)
+        #expect(!session.canEndReservation)
+        #expect(session.releaseFailures.isEmpty)
+    }
+
+    @Test func aClosedTabIsNotBroughtBackByAFailedRelease() async {
+        let session = await reservedSession()
+        cli.answer("remove", failure("Error: timed out\n"))
+        var targets: [DeviceTarget?] = []
+        session.onDeviceChange = { target, _ in targets.append(target) }
+
+        session.close()
+        await session.releaseFollowUp?.value
+
+        #expect(session.reservation?.releaseFailure == "Error: timed out")
+        #expect(targets.isEmpty)
+        #expect(session.state != .releaseFailed("Error: timed out"))
+        #expect(session.releaseFailures.isEmpty)
+        #expect(ledger.entries.map(\.reservationID) == ["r1"])
+    }
+
+    @Test func quittingAfterAFailedEndTriesOnceMore() async {
+        let session = await reservedSession()
+        cli.answer("remove", failure("Error: timed out\n"))
+        session.endReservation()
+        await waitUntilSoon { session.state == .releaseFailed("Error: timed out") }
+
+        let manager = DeviceSessionManager()
+        manager.register(session)
+        manager.terminateAll(ledger: ledger, cli: cli)
+        await waitUntilSoon { cli.finished.filter { $0 == "remove" }.count == 2 }
+        #expect(ledger.entries.map(\.reservationID) == ["r1"])
     }
 
     @Test func endingWhileReservingStopsTheCreateAndReleasesWhatItPrinted() async {
@@ -597,15 +1021,91 @@ struct RemoteDeviceSessionTests {
         await waitUntilSoon { !ledger.entries.isEmpty }
         #expect(session.canEndReservation)
 
-        let reservation = session.reservation
         session.endReservation()
-        await reservation?.release().value
+        #expect(session.state == .endingReservation)
+        await session.releaseFollowUp?.value
 
         #expect(session.state == .needsDevice)
         #expect(cli.verbs == ["create", "disconnect", "remove"])
         #expect(ledger.entries.isEmpty)
         #expect(recorded.recents.withLock { $0.isEmpty })
     }
+
+    @Test func aFailedEndWhileReservingStillKnowsWhenChargesStop() async throws {
+        cli.answer("create", ok("New reservation created with id r1. Reservation ends at 10:51\u{202F}PM\n"))
+        cli.answer("remove", failure("Error: timed out\n"))
+        cli.hold("create")
+        let session = makeSession()
+        session.reserve(pixel6, projectID: "p")
+        await waitUntilSoon { !ledger.entries.isEmpty }
+
+        session.endReservation()
+        session.changeDevice()
+        await session.releaseFollowUp?.value
+        let notice = try #require(session.releaseFailures.first)
+        #expect(notice.reservation.expiresAt == at(22, 51))
+
+        await waitUntil { reservationSleeper.pending == 1 }
+        clock.now = at(22, 51)
+        reservationSleeper.fire()
+        await waitUntil { session.releaseFailures.isEmpty }
+    }
+
+    /// Read without its "PM", the time would look past and hide the notice.
+    @Test func anEndTimeCutOffMidLineIsNotTrusted() async throws {
+        cli.answer("create", ok("New reservation created with id r1. Reservation ends at 10:51"))
+        cli.answer("remove", failure("Error: timed out\n"))
+        cli.hold("create")
+        let session = makeSession()
+        session.reserve(pixel6, projectID: "p")
+        await waitUntilSoon { cli.verbs.contains("create") }
+
+        session.endReservation()
+        session.changeDevice()
+        await session.releaseFollowUp?.value
+
+        let notice = try #require(session.releaseFailures.first)
+        #expect(notice.reservation.expiresAt == nil)
+    }
+
+    @Test func endingWhileReconnectingReturnsToThePicker() async {
+        let session = await reservedSession()
+        cli.hold("list")
+        session.locate()
+        await waitUntilSoon { cli.verbs.contains("list") }
+
+        session.endReservation()
+        await session.releaseFollowUp?.value
+
+        #expect(session.state == .needsDevice)
+        #expect(ledger.entries.isEmpty)
+    }
+
+    @Test func aFailedEndWhileReconnectingShowsWhy() async {
+        let session = await reservedSession()
+        cli.answer("remove", failure("Error: timed out\n"))
+        cli.hold("list")
+        session.locate()
+        await waitUntilSoon { cli.verbs.contains("list") }
+
+        session.endReservation()
+        await session.releaseFollowUp?.value
+
+        #expect(session.state == .releaseFailed("Error: timed out"))
+        #expect(session.releaseFailures.isEmpty)
+    }
+
+    @Test func theChargeWarningNamesTheEndOnlyWhileItIsAhead() {
+        #expect(ReleaseCopy.charges(minutesLeft: 14) == "You may still be charged until it ends by itself in 14 min.")
+        #expect(ReleaseCopy.charges(minutesLeft: 0) == "You may still be charged until it expires.")
+        #expect(ReleaseCopy.charges(minutesLeft: nil) == "You may still be charged until it expires.")
+        #expect(ReleaseCopy.charges(untilTime: nil) == "You may still be charged until it expires.")
+    }
+}
+
+@MainActor
+private final class ManualClock {
+    var now = at(22, 36)
 }
 
 /// What a session reported through its hooks.

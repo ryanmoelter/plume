@@ -189,7 +189,7 @@ struct AntigravityQuotaPopover: View, ThemedView {
     var alertTab: TaskTab?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             ForEach(Array(summaries.enumerated()), id: \.offset) { index, summary in
                 if index > 0 { Divider() }
                 QuotaSummarySection(summary: summary)
@@ -214,7 +214,7 @@ struct AntigravityCreditsSection: View, ThemedView {
     let credits: AntigravityCredits
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Spacing.xxxs) {
             Text("Credits").font(.headline)
             if let plan = credits.planName, !plan.isEmpty {
                 Text("Plan: ") + Text(plan).bold()

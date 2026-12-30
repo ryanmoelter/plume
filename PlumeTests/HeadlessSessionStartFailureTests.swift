@@ -54,7 +54,8 @@ struct HeadlessSessionStartFailureTests {
             permissionMode: nil,
             resumeSessionID: "session-1",
             settingsPath: nil,
-            fork: HeadlessCommand.Fork(newSessionID: "session-2", cutAfterMessageUUID: "cut")
+            fork: HeadlessCommand.Fork(newSessionID: "session-2", cutAfterMessageUUID: "cut"),
+            spawn: { _, _, _, _ in }
         )
         session.failToLaunch(reason: "something the classifier has never seen")
 

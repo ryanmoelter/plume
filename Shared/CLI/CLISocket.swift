@@ -12,6 +12,8 @@ nonisolated enum CLISocket {
     static let pathEnvironmentKey = "PLUME_SOCKET"
     static let tabIDEnvironmentKey = "PLUME_TAB_ID"
     static let taskIDEnvironmentKey = "PLUME_TASK_ID"
+    /// Proves that a request comes from the tab it names. Never print or log it.
+    static let tabSecretEnvironmentKey = "PLUME_TAB_SECRET"
     /// Set for a subagent, whose `PLUME_TAB_ID` names the tab hosting it.
     static let subagentEnvironmentKey = "PLUME_SUBAGENT"
     /// Codex sets it on every command it runs in its sandbox.

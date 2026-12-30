@@ -49,6 +49,20 @@ struct CodexTerminalMonitorTests {
         #expect(!launch.command.contains("bypass-hook-trust"))
     }
 
+    /// The value is a TOML string, so a quote in a custom profile's name must
+    /// not end it.
+    @Test func aPermissionProfileStaysInsideItsTOMLString() {
+        let launch = CodexProvider().launchCommand(
+            firstMessage: nil, resumeSessionID: nil, taskID: nil, tabID: nil,
+            permissionMode: "a\"\nsandbox_mode=\"danger\\\u{7F}"
+        )
+        #expect(launch.command.contains(#"permissions="a\"\u000Asandbox_mode=\"danger\\\u007F""#))
+        let plain = CodexProvider().launchCommand(
+            firstMessage: nil, resumeSessionID: nil, taskID: nil, tabID: nil, permissionMode: ":workspace"
+        )
+        #expect(plain.command.contains(#"permissions=":workspace""#))
+    }
+
     @Test func unloadedThreadsReleaseBackgroundInventory() async {
         let tracker = BackgroundTaskTracker()
         let tab = UUID()

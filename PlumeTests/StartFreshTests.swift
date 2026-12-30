@@ -38,6 +38,8 @@ struct StartFreshTests {
         TaskStore.startFresh(tab)
 
         #expect(tab.agentSessionID == nil)
+        // A resume of the same session assigns this path again, and
+        // `.onChange` sees a change only if it was nil in between.
         #expect(tab.sessionJSONLPath == nil)
         #expect(TitleStore.shared.title(forTab: tab.id) == nil)
         #expect(TitleStore.shared.source(forTab: tab.id) == nil)
@@ -240,27 +242,6 @@ struct StartFreshTests {
         session.setRemoteControl(enabled: true)
 
         #expect(tab.remoteControlIntent == nil)
-    }
-
-    /// Without nilling `sessionJSONLPath`, a resume picker choosing the same
-    /// session Start Fresh discarded would assign the identical path it
-    /// already had, which SwiftUI's `.onChange` reads as no change at all —
-    /// the watch it exists to re-register would never fire.
-    @Test func nillingTheTranscriptPathMakesAResumeOfTheSameSessionARealChange() throws {
-        let context = try context()
-        let task = TaskStore.createTask(in: context, siblings: [])
-        let tab = try #require(task.tabs.first)
-        defer { forgetSharedState(of: tab) }
-        let path = "/tmp/session-abc.jsonl"
-        tab.agentSessionID = "session-abc"
-        tab.sessionJSONLPath = path
-
-        TaskStore.startFresh(tab)
-        let pathBeforeResume = tab.sessionJSONLPath
-        tab.sessionJSONLPath = path
-
-        #expect(pathBeforeResume == nil)
-        #expect(pathBeforeResume != tab.sessionJSONLPath)
     }
 
     /// `HeadlessSession` spawns no process until `start(...)` runs, so

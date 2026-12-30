@@ -19,7 +19,7 @@ nonisolated enum ClaudeDesktopCandidateBuilder {
                 workingDirectoryPath: directory.isEmpty ? nil : directory,
                 agentSessionID: cliSessionID,
                 sessionJSONLPath: nil,
-                permissionMode: permissionMode(session.permissionMode)
+                permissionMode: session.permissionMode.map(PermissionMode.recognizingChoice)
             )]
         } ?? []
 
@@ -32,12 +32,6 @@ nonisolated enum ClaudeDesktopCandidateBuilder {
             workspace: ImportWorkspacePlan(branchName: nonEmpty(session.branch)),
             rejection: directory.isEmpty ? .noWorkingDirectory : tabs.isEmpty ? .nothingToImport : nil
         )
-    }
-
-    /// The desktop app calls the default mode `default`; Plume calls it manual.
-    static func permissionMode(_ raw: String?) -> PermissionMode? {
-        guard let raw else { return nil }
-        return raw == "default" ? .manual : PermissionMode(rawValue: raw)
     }
 
     private static func title(for session: ClaudeDesktopSession, sessionID: String, directory: String) -> String {

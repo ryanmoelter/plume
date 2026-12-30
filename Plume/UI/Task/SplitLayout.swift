@@ -45,7 +45,23 @@ struct SplitLayout: Equatable {
         ]
     }
 
-    var isSplit: Bool { panes.count > 1 }
+    private(set) var maximizedPane: Int?
+
+    var visiblePanes: [Int] {
+        maximizedPane.map { [$0] } ?? Array(panes.indices)
+    }
+
+    /// Keep both indices so tab switch snapshots still address the original pane.
+    func maximizing(_ index: Int?) -> SplitLayout {
+        guard let index, isSplit, panes.indices.contains(index) else { return self }
+        var frames = panes
+        frames[index] = Pane(x: 0, width: width)
+        var result = SplitLayout(panes: frames, width: width, minimumPaneWidth: minimumPaneWidth)
+        result.maximizedPane = index
+        return result
+    }
+
+    var isSplit: Bool { panes.count > 1 && maximizedPane == nil }
 
     var dividerX: CGFloat? {
         isSplit ? panes[0].x + panes[0].width : nil
@@ -77,24 +93,10 @@ struct SplitLayout: Equatable {
         )
     }
 
-    /// A frame of this split opening. `narrowingPane` starts at the full
-    /// width; the other keeps its final width and starts past the edge.
-    func opening(narrowingPane: Int, progress: CGFloat) -> SplitLayout {
-        guard isSplit, progress < 1 else { return self }
-        let final = panes[0].width
-        let start = narrowingPane == 0 ? width : -Self.dividerWidth
-        let divider = (start + (final - start) * max(0, progress)).rounded()
-        let trailingX = divider + Self.dividerWidth
-        let frames = narrowingPane == 0
-            ? [Pane(x: 0, width: divider), Pane(x: trailingX, width: panes[1].width)]
-            : [Pane(x: divider - final, width: final), Pane(x: trailingX, width: width - trailingX)]
-        return SplitLayout(panes: frames, width: width, minimumPaneWidth: minimumPaneWidth)
-    }
+    var dropBoundary: CGFloat { dividerX ?? (width / 2).rounded() }
 
-    /// The side a drop at `x` lands on: the pane under it while split,
-    /// otherwise the half, where a new pane would open.
     func side(forX x: CGFloat) -> TaskStore.SplitSide {
-        x < (dividerX ?? width / 2) ? .left : .right
+        x < dropBoundary ? .left : .right
     }
 
     private static func leadingWidth(fraction: Double, width: CGFloat, minimumPaneWidth: CGFloat) -> CGFloat {

@@ -91,7 +91,7 @@ Every launch passes `--effort`: the user's pick for the tab, or else Settings �
 
 The flag outlives a model that ignores it, so Plume passes the effort unchanged on every model and lets the CLI lower it. The composer shows the level the CLI lowers to, the highest supported one below, and hides its effort control on a model that takes none. The environment variable still beats the flag.
 
-`/effort <level>` runs in the CLI itself: its result has `num_turns` 0 and no cost, and it changes only that session. It survives `set_model` too, so Plume sends it once. A process forgets it on exit, so Plume records a typed `/effort <level>` as the tab's pick, as its effort menu does, and the next launch passes it. Other arguments, such as `auto` and `ultracode`, go to the CLI unrecorded.
+No control request sets effort, so Plume changes it on a running process by sending `/effort <level>`. The command runs in the CLI itself: its result has `num_turns` 0 and no cost, and it changes only that session. It survives `set_model` too, so Plume sends it once. A process forgets it on exit, so Plume records a typed `/effort <level>` as the tab's pick, as its effort menu does, and the next launch passes it. Other arguments, such as `auto` and `ultracode`, go to the CLI unrecorded.
 
 Plume doesn't read the user's own Claude Code effort, and the flag overrides it. That effort isn't one value: `modelSettings` holds a level per model, project and managed files can set `effortLevel`, and the CLI ignores a user-level `effortLevel` on Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2 and newer ([settings reference](https://code.claude.com/docs/en/settings-reference.md#effortlevel)).
 
@@ -113,7 +113,7 @@ Full IDs of Opus 4.7 and later, Sonnet 5 and later, and Fable 5 and later are 1M
 
 **What an alias means can change without a CLI update.** The server supplies the catalog. During one afternoon 2.1.355 first resolved `opus` to `claude-opus-5-5`, with 5.6 not yet the default, and minutes later to `claude-opus-5-6`. Plume's static aliases are only a fallback for a missing catalog.
 
-- **`set_model` is stricter than `--model`.** `set_model` with `haiku[1m]` fails with `alias_1m_unsupported`, though `--model haiku[1m]` runs Haiku 5.5.
+- **`set_model` is stricter than `--model`.** `set_model` with `haiku[1m]` fails with `alias_1m_unsupported`, though `--model haiku[1m]` runs Haiku 5.5. `HeadlessSession` moves the picker before the reply, so on an error reply to the latest `set_model` it returns to the last model the CLI accepted (`ModelRequests`).
 - **The presets in More carry no `[1m]`.** `recognizing(_:)` strips the suffix before matching, so a stored `claude-opus-5[1m]` lands on the bare entry. `nominalContextWindow` holds the windows above.
 - **The fallback picker sends `alias[1m]` for Opus and Sonnet** and plain `fable`/`haiku`. Its rows show the bare family name until a session reports the resolved model. The live catalog supplies both the selection token and the resolved version.
 - **The reply to `initialize` carries the model catalog under `models`.** `list_models` returned the same catalog on 2.1.325. Each entry carries a `value` to send as the selection, a `displayName`, and an optional `resolvedModel` that names the version behind an alias. The picker loads the catalog in the tab's trusted working directory before the first turn, without session persistence, hooks, or configured MCP servers. A running session uses its own initialize reply.
@@ -609,13 +609,17 @@ The CLI answers before any user message, so the request costs no inference. The 
 ```
 
 - `utilization` and `percent` are 0–100. Amounts are minor units of `currency`.
-- `ClaudeUsageParser` reads `rate_limits`: the Fable window from the `weekly_scoped` row of `limits[]` whose model is Fable, else from `model_scoped[]`, and the credit from `spend`, else `extra_usage`. `rate_limits` carries many more keys, most of them null; the parser ignores them. `QuotaStore` keeps taking the 5h and 7d windows from the stream.
+- `ClaudeUsageParser` reads the 5h and 7d windows from `five_hour` and `seven_day` in `rate_limits`. `QuotaStore` keeps a newer stream reading if one arrived during the poll. The parser reads Fable from the `weekly_scoped` row of `limits[]` whose model is Fable, then falls back to `model_scoped[]` or `seven_day_overage_included`. It reads credit from `spend` or `extra_usage`.
 - **A login that reports no usage gets `"rate_limits_available": false` and `"rate_limits": null`.** An API key, Bedrock, Vertex, or a login without the profile scope all do. Plume treats that as nothing to show, not as a failure, and asks again only hourly. Only that explicit `false` means unavailable; a reply missing `rate_limits` for any other reason is a failed poll.
 - A refusal arrives as an error-shaped response (below).
 - The run takes `--no-session-persistence`, `--strict-mcp-config` and `--settings '{"disableAllHooks":true}'`, and runs in `usage/` under Plume's Application Support folder. Without a user message the CLI writes no transcript even without the first flag (checked against `~/.claude/projects`), but the user's `SessionStart` hooks do fire, and MCP servers would start, so the run turns both off.
 - `LoginShellCommand.childEnvironment(removing:)` drops `CLAUDECODE` and `CLAUDE_CODE_CHILD_SESSION`, so a Plume launched from inside Claude Code doesn't pass that session's markers on.
 
 `ClaudeUsagePoller` polls every 20 minutes, with a doubling backoff after a failure, capped at an hour, and hourly for a login that reports no usage. While a 5h or 7d window is full, or the account is using overage, the end of any Claude turn polls too, at most every 2 minutes, since credits are being spent then. The Settings ▸ Agents toggle turns it off.
+
+The poll also checks Claude Code’s cached `tengu_rate_limit_promo_notices` in `~/.claude.json`. The notice gives a multiplier and a Pacific deadline without a year. Plume accepts a deadline within the next 31 days and remembers when it first saw the notice. A missing, unrecognized or expired notice hides the promotion without affecting the usage reading.
+
+For Claude’s 5h and 7d windows, Plume subtracts the window length from the reset time. If the window began before Plume saw the notice, it shows no promotion. If the window ends after the deadline, Plume says “Up to” and omits the notch. Otherwise the notch marks the normal limit. A full window shows neither the notch nor the message.
 
 ## Session titles — `generate_session_title`
 

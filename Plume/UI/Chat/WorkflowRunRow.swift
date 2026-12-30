@@ -87,7 +87,7 @@ struct WorkflowRunRow: View, ThemedView {
                         .emphasis(.subtle)
                         .lineLimit(1)
                         .padding(.leading, columns.leadingWashInset)
-                        .padding(.top, 4)
+                        .padding(.top, Spacing.xxs)
                 }
                 ForEach(phase.agents) { agent in
                     SubagentRow(

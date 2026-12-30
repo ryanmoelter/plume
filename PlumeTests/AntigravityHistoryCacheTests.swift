@@ -277,6 +277,25 @@ struct AntigravityHistoryCacheTests {
         #expect(await cache.load(tabID: tabID, sessionID: "sess")?.orderedEntries == [kept])
     }
 
+    /// An entry whose ID expands under JSON escaping (`"`, `/`, `\`) must not
+    /// slip past the per-entry size filter and empty the history.
+    @Test(.hangGuard) func anOversizedEntryWithEscapedIDCharactersDoesNotEmptyTheHistory() async throws {
+        let directory = try directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var limits = AntigravityHistoryCache.Limits()
+        limits.maximumFileBytes = 1_000
+        let cache = AntigravityHistoryCache(directory: directory, debounce: .neverInATest, limits: limits)
+        let tabID = UUID()
+        let kept = assistantEntry("assistant-1", text: "kept")
+        // 150 slashes/quotes expand to 300 bytes each time the ID is encoded (3x total: entry, order, key).
+        let escapedID = String(repeating: "/\"", count: 75)
+        let hugeEscaped = assistantEntry(escapedID, text: String(repeating: "x", count: 80))
+        await cache.schedule(tabID: tabID, snapshot: .init(sessionID: "sess", entries: [kept, hugeEscaped]))
+        await cache.flush(tabID: tabID)
+
+        #expect(await cache.load(tabID: tabID, sessionID: "sess")?.orderedEntries == [kept])
+    }
+
     /// Messages that alone fill the file make room for the newest image and
     /// the unanswered one, losing the oldest messages instead.
     @Test func imagesKeepRoomWhenTheTextFillsTheFile() async throws {

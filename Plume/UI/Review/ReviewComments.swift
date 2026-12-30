@@ -177,6 +177,7 @@ nonisolated final class ReviewDraftStore: Sendable {
 
     let directory: URL
     private let writeDelay: Duration
+    private let beforeWrite: @Sendable () async -> Void
     private let queue = DispatchQueue(label: "ReviewDraftStore", qos: .utility)
     private let pending = OSAllocatedUnfairLock<[String: PendingWrite]>(initialState: [:])
 
@@ -187,9 +188,15 @@ nonisolated final class ReviewDraftStore: Sendable {
         let url: URL
     }
 
-    init(directory: URL, writeDelay: Duration = .milliseconds(400)) {
+    /// `beforeWrite` runs once a save's delay is over, so a test can hold it there.
+    init(
+        directory: URL,
+        writeDelay: Duration = .milliseconds(400),
+        beforeWrite: @escaping @Sendable () async -> Void = {}
+    ) {
         self.directory = directory
         self.writeDelay = writeDelay
+        self.beforeWrite = beforeWrite
     }
 
     nonisolated func file(forKey key: String) -> URL {
@@ -207,29 +214,36 @@ nonisolated final class ReviewDraftStore: Sendable {
         }
     }
 
-    nonisolated func save(_ comments: [ReviewComment], key: String) {
+    @discardableResult
+    nonisolated func save(_ comments: [ReviewComment], key: String) -> Task<Void, Never> {
         let url = file(forKey: key)
         let directory = directory
         let delay = writeDelay
+        let beforeWrite = beforeWrite
         let queue = queue
         let pending = pending
         let token = UUID()
-        let task = Task.detached(priority: .utility) {
-            try? await Task.sleep(for: delay)
-            guard !Task.isCancelled else { return }
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                queue.async {
-                    Self.write(comments, to: url, in: directory)
-                    continuation.resume()
+        // Scheduled under the lock, so the write always finds its own entry.
+        return pending.withLock { writes in
+            let task = Task.detached(priority: .utility) {
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled else { return }
+                await beforeWrite()
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    queue.async {
+                        defer { continuation.resume() }
+                        // A save past its delay can reach the queue after a later one.
+                        guard pending.withLock({ $0[key]?.token == token }) else { return }
+                        Self.write(comments, to: url, in: directory)
+                        pending.withLock { writes in
+                            if writes[key]?.token == token { writes[key] = nil }
+                        }
+                    }
                 }
             }
-            pending.withLock { writes in
-                if writes[key]?.token == token { writes[key] = nil }
-            }
-        }
-        pending.withLock { writes in
             writes[key]?.task.cancel()
             writes[key] = PendingWrite(token: token, task: task, comments: comments, url: url)
+            return task
         }
     }
 
@@ -241,14 +255,15 @@ nonisolated final class ReviewDraftStore: Sendable {
 
     /// Writes every scheduled save now, blocking, for app termination.
     nonisolated func flushNow() {
-        let writes = pending.withLock { writes in
-            defer { writes = [:] }
-            return Array(writes.values)
-        }
-        for write in writes { write.task.cancel() }
-        let directory = directory
         queue.sync {
-            for write in writes { Self.write(write.comments, to: write.url, in: directory) }
+            let writes = pending.withLock { writes in
+                defer { writes = [:] }
+                return Array(writes.values)
+            }
+            for write in writes {
+                write.task.cancel()
+                Self.write(write.comments, to: write.url, in: directory)
+            }
         }
     }
 
@@ -292,13 +307,15 @@ enum ReviewCommentDelivery {
     enum BatchState: Equatable {
         case queued
         case delivered
-        /// Taken off the queue, or its session is gone, so nothing says it
-        /// reached the agent.
+        /// Taken off the queue, or the queue is gone with its session, so
+        /// nothing says it reached the agent.
         case notDelivered
     }
 
     static func state(of batch: ReviewModel.SentBatch, in task: WorkTask) -> BatchState {
-        guard let session = AgentSessionManager.shared.existingSession(for: batch.tabID) else { return .notDelivered }
+        guard let session = AgentSessionManager.shared.existingSession(for: batch.tabID),
+              session.queueWithdrawals.queueID == batch.queueID
+        else { return .notDelivered }
         return state(of: batch, queued: session.queuedMessages, withdrawn: session.withdrawnQueuedMessages)
     }
 
@@ -328,14 +345,14 @@ enum ReviewCommentDelivery {
         queued.firstIndex(of: batch.blocks.normalized)
     }
 
-    static func send(_ model: ReviewModel, in task: WorkTask) {
+    static func send(_ model: ReviewModel, in task: WorkTask, preflight: ClaudePreflight = .live) {
         guard case .ready(let tab, var session) = target(in: task), model.openEditorBlocker == nil else { return }
         model.commitOpenEditors()
         let written = model.writtenComments
         let text = ReviewCommentBatch.message(written)
         let blocks: [UserContentBlock] = [.text(text)]
         if session.hasExited {
-            guard let resumed = AgentLauncher.relaunchHeadless(task: task, tab: tab) else { return }
+            guard let resumed = AgentLauncher.relaunchHeadless(task: task, tab: tab, preflight: preflight) else { return }
             session = resumed
         }
         switch session.submit(blocks: blocks) {
@@ -344,6 +361,7 @@ enum ReviewCommentDelivery {
         case .queued:
             model.markQueued(.init(
                 tabID: tab.id,
+                queueID: session.queueWithdrawals.queueID,
                 blocks: blocks,
                 commentIDs: Set(written.map(\.id)),
                 withdrawnBefore: session.withdrawnQueuedMessages.count
@@ -381,7 +399,7 @@ struct ReviewCommentBar<Action: View>: View, ThemedView {
 
     var body: some View {
         let written = model.savedCommentCount
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.xs) {
             if written > 0 {
                 Text(written == 1 ? "1 comment" : "\(written) comments")
                     .font(typography.caption.font)
@@ -438,7 +456,7 @@ struct AgentCommentAction: View, ThemedView {
         let written = model.writtenComments.count
         let batchState = model.queuedBatch.map { ReviewCommentDelivery.state(of: $0, in: task) }
         let queued = batchState == .queued
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.xs) {
             if queued {
                 Text("Queued")
                     .font(typography.caption.font)
@@ -492,13 +510,13 @@ struct ReviewCommentEditor: View, ThemedView {
     }
 
     private func card(_ comment: ReviewComment) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+            HStack(spacing: Spacing.xs) {
                 Text("Pending")
                     .font(typography.caption.font.weight(.semibold))
                     .foregroundStyle(colors.attention)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1)
+                    .padding(.horizontal, Spacing.xs)
+                    .padding(.vertical, Spacing.xxxs)
                     .background(colors.attention.opacity(0.15), in: .capsule)
                 Text(label(comment))
                     .font(typography.caption.font)
@@ -529,17 +547,17 @@ struct ReviewCommentEditor: View, ThemedView {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(8)
-        .background(colors.attention.opacity(0.08), in: .rect(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(colors.attention.opacity(0.3)))
+        .padding(Spacing.xs)
+        .background(colors.attention.opacity(0.08), in: .rect(cornerRadius: CornerRadius.medium))
+        .overlay(RoundedRectangle(cornerRadius: CornerRadius.medium).stroke(colors.attention.opacity(0.3)))
         .padding(.leading, ReviewDocumentMetrics.gutterWidth)
-        .padding(.trailing, 12)
-        .padding(.vertical, 4)
+        .padding(.trailing, Spacing.s)
+        .padding(.vertical, Spacing.xxs)
     }
 
     private func editor(_ text: String, comment: ReviewComment) -> some View {
         let label = label(comment)
-        return VStack(alignment: .trailing, spacing: 6) {
+        return VStack(alignment: .trailing, spacing: Spacing.xs) {
             ReviewDraftTextField(
                 text: text,
                 font: NSFont.systemFont(ofSize: CGFloat(AppSettings.defaultChatFontSize)),
@@ -553,15 +571,15 @@ struct ReviewCommentEditor: View, ThemedView {
                         .font(typography.body.font)
                         .emphasis(.subtle)
                         .padding(.leading, 5)
-                        .padding(.top, 2)
+                        .padding(.top, Spacing.xxxs)
                         .allowsHitTesting(false)
                 }
             }
-            .padding(4)
-            .background(colors.background ?? Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 4))
-            .overlay(RoundedRectangle(cornerRadius: 4).stroke(colors.divider))
+            .padding(Spacing.xxs)
+            .background(colors.background ?? Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: CornerRadius.small))
+            .overlay(RoundedRectangle(cornerRadius: CornerRadius.small).stroke(colors.divider))
             .plumeID(AccessibilityID.reviewCommentField, label: label, value: text, setValue: { model.setEditingText($0, for: id) })
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.xs) {
                 Text("⌘↩ to save, Esc to cancel")
                     .font(typography.caption.font)
                     .emphasis(.subtle)

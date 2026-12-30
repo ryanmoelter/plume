@@ -71,7 +71,7 @@ struct VMTabView: View {
                 Text(actionError)
                     .font(.caption)
                     .foregroundStyle(.red)
-                    .padding(8)
+                    .padding(Spacing.xs)
                     .plumeID(AccessibilityID.vmActionError, value: actionError)
             }
         }
@@ -83,7 +83,7 @@ struct VMTabView: View {
     private func toolbar(_ slot: VMManager.Slot) -> some View {
         let lease = slot.lease
         let canReset = lease == nil && (slot.state == .idle || slot.state == .failed) && !isResetting
-        return HStack(spacing: 12) {
+        return HStack(spacing: Spacing.s) {
             Text(slot.key)
                 .font(.callout.monospaced().weight(.semibold))
                 .plumeID(AccessibilityID.vmToolbarSlot, value: slot.key)
@@ -106,7 +106,7 @@ struct VMTabView: View {
                     .foregroundStyle(.secondary)
                     .plumeID(AccessibilityID.vmToolbarExpiry, value: lease.expiresAt.ISO8601Format())
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: Spacing.xs)
             Toggle("Capture system keys", isOn: $capturesSystemKeys)
                 .toggleStyle(.checkbox)
                 .help("Send ⌘Tab, ⌘Space and other system shortcuts to the VM")
@@ -135,8 +135,8 @@ struct VMTabView: View {
         }
         .font(.callout)
         .controlSize(.small)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.horizontal, Spacing.s)
+        .padding(.vertical, Spacing.xs)
         .alert(
             "Force release \(slot.key)?",
             isPresented: Binding(get: { forceReleaseLease != nil }, set: { if !$0 { forceReleaseLease = nil } }),
@@ -163,7 +163,7 @@ struct VMTabView: View {
         case .picker:
             EmptyView()
         case .idle:
-            VStack(spacing: 10) {
+            VStack(spacing: Spacing.s) {
                 Text("\(slot.key) is stopped.")
                     .foregroundStyle(.secondary)
                 Button("Start") { claim(slot.number) }
@@ -171,26 +171,26 @@ struct VMTabView: View {
                     .disabled(isResetting)
             }
         case .booting(_, let state):
-            VStack(spacing: 10) {
+            VStack(spacing: Spacing.s) {
                 ProgressView().controlSize(.small)
                 Text(Self.bootText(state))
                     .foregroundStyle(.secondary)
             }
             .plumeID(AccessibilityID.vmBootProgress, value: state.rawValue)
         case .stopping:
-            VStack(spacing: 10) {
+            VStack(spacing: Spacing.s) {
                 ProgressView().controlSize(.small)
                 Text("Stopping…").foregroundStyle(.secondary)
             }
             .plumeID(AccessibilityID.vmBootProgress, value: VMSlotState.stopping.rawValue)
         case .resetting:
-            VStack(spacing: 10) {
+            VStack(spacing: Spacing.s) {
                 ProgressView().controlSize(.small)
                 Text("Resetting…").foregroundStyle(.secondary)
             }
             .plumeID(AccessibilityID.vmBootProgress, value: VMSlotState.resetting.rawValue)
         case .failed(_, let message, _):
-            VStack(spacing: 10) {
+            VStack(spacing: Spacing.s) {
                 Text(message)
                     .multilineTextAlignment(.center)
                     .textSelection(.enabled)

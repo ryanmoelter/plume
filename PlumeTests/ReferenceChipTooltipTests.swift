@@ -139,20 +139,45 @@ struct ComposerReferenceToolTipTests {
         #expect(toolTip?.text == "/repo/Plume/App/X.swift")
     }
 
+    /// Records what a view is asked to register, which AppKit offers no way
+    /// to read back.
+    private final class ToolTipView: NSView {
+        var registered: [(tag: NSView.ToolTipTag, rect: NSRect, userData: UnsafeMutableRawPointer?)] = []
+        private var nextTag = 1
+
+        override func addToolTip(_ rect: NSRect, owner: Any, userData data: UnsafeMutableRawPointer?) -> NSView.ToolTipTag {
+            defer { nextTag += 1 }
+            registered.append((nextTag, rect, data))
+            return nextTag
+        }
+
+        override func removeToolTip(_ tag: NSView.ToolTipTag) {
+            registered.removeAll { $0.tag == tag }
+        }
+    }
+
+    private func chip(path: String, rects: [NSRect]) -> ComposerDecorations.ReferenceChip {
+        ComposerDecorations.ReferenceChip(
+            range: NSRange(location: 0, length: 2), rects: rects, iconRect: .zero, glyph: .symbol("doc"),
+            tint: .labelColor, wash: .clear, toolTip: .init(target: .file(path: path), directory: "/repo")
+        )
+    }
+
     @Test func eachLineOfAChipGetsATooltipRect() {
         let owner = ComposerReferenceToolTips()
-        let view = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
-        let toolTip = ComposerReferenceChip.ToolTip(target: .file(path: "/repo/a"), directory: "/repo")
-        let chip = ComposerDecorations.ReferenceChip(
-            range: NSRange(location: 0, length: 2),
-            rects: [NSRect(x: 0, y: 0, width: 40, height: 16), NSRect(x: 0, y: 16, width: 20, height: 16)],
-            iconRect: .zero, glyph: .symbol("doc"), tint: .labelColor, wash: .clear, toolTip: toolTip
-        )
-        owner.update([chip], in: view)
-        let first = UnsafeMutableRawPointer(bitPattern: 1)
-        let second = UnsafeMutableRawPointer(bitPattern: 2)
-        #expect(owner.view(view, stringForToolTip: 0, point: .zero, userData: first) == "/repo/a")
-        #expect(owner.view(view, stringForToolTip: 0, point: .zero, userData: second) == "/repo/a")
+        let view = ToolTipView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        let lines = [NSRect(x: 0, y: 0, width: 40, height: 16), NSRect(x: 0, y: 16, width: 20, height: 16)]
+        let shown = {
+            view.registered.map { owner.view(view, stringForToolTip: $0.tag, point: .zero, userData: $0.userData) }
+        }
+
+        owner.update([chip(path: "/repo/a", rects: lines)], in: view)
+        #expect(view.registered.map(\.rect) == lines)
+        #expect(shown() == ["/repo/a", "/repo/a"])
+
+        owner.update([chip(path: "/repo/b", rects: [lines[1]])], in: view)
+        #expect(view.registered.map(\.rect) == [lines[1]])
+        #expect(shown() == ["/repo/b"])
         #expect(owner.view(view, stringForToolTip: 0, point: .zero, userData: UnsafeMutableRawPointer(bitPattern: 3)) == "")
     }
 }

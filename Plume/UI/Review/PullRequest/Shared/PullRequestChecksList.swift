@@ -21,7 +21,7 @@ struct PullRequestChecksList: View, ThemedView {
 
     private func row(_ entry: CheckListEntry) -> some View {
         let glyph = CheckListContent.glyph(for: entry)
-        let content = HStack(spacing: 6) {
+        let content = HStack(spacing: Spacing.xs) {
             PullRequestGlyphImage(glyph: glyph)
             Text(entry.name)
                 .lineLimit(1)
@@ -56,13 +56,13 @@ struct PullRequestChecksSummaryLine: View, ThemedView {
     let summary: ChecksSummary
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.xs) {
             if let glyph = PullRequestChipContent.checkGlyph(summary.rollup) {
                 PullRequestGlyphImage(glyph: glyph)
             } else {
                 Image(systemName: "circle.dashed").emphasis(.subtle)
             }
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: Spacing.xxxs) {
                 Text(summary.headline)
                     .emphasis(.primary)
                 Text(summary.countText)

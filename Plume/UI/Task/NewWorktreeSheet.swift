@@ -45,10 +45,10 @@ struct NewWorktreeSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Spacing.base) {
             Text("New Worktree").font(.headline)
 
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
                 Text("Branch").font(.callout).foregroundStyle(.secondary)
                 TextField("Branch name", text: $branchName)
                     .textFieldStyle(.roundedBorder)
@@ -85,7 +85,7 @@ struct NewWorktreeSheet: View {
                     .disabled(!canCreate)
             }
         }
-        .padding(20)
+        .padding(Spacing.l)
         .frame(width: 480)
         // Chrome, not chat: the sheet is presented from the statusline, which
         // sits under the conversation's ambient font, and inherits it without
@@ -109,7 +109,7 @@ struct NewWorktreeSheet: View {
     /// which keeps the common case to one field.
     @ViewBuilder
     private var location: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Location").font(.callout).foregroundStyle(.secondary)
                 Spacer()

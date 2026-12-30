@@ -12,6 +12,14 @@ final class CodexAppServerClient {
         case notRunning
         case exited(status: Int32, message: String?)
         case server(code: Int, message: String)
+
+        /// The server no longer has the thread in memory, so nothing in it
+        /// is running.
+        var isThreadNotLoaded: Bool {
+            guard case .server(_, let message) = self else { return false }
+            return message.localizedCaseInsensitiveContains("thread") &&
+                (message.localizedCaseInsensitiveContains("not found") || message.localizedCaseInsensitiveContains("not loaded"))
+        }
     }
 
     private enum ModelCatalogFailure: Error { case malformedPage, repeatedCursor }
@@ -22,8 +30,24 @@ final class CodexAppServerClient {
     var usesSharedServer: Bool { sharedServer != nil }
     var sharedRemoteControl: CodexRemoteControl? { sharedServer?.remoteControl }
 
+    #if DEBUG
+    /// Replaces the real app-server for every session and probe created while it is set.
+    static var debugClientFactory: (@MainActor () -> CodexAppServerClient)?
+    #endif
+
     static func sharedSessionClient() -> CodexAppServerClient {
-        CodexAppServerClient(sharedServer: .shared)
+        #if DEBUG
+        if let debugClientFactory { return debugClientFactory() }
+        #endif
+        return CodexAppServerClient(sharedServer: .shared)
+    }
+
+    /// Nil in a test host that set no client of its own.
+    static func makeProbeClient() -> CodexAppServerClient? {
+        #if DEBUG
+        if let debugClientFactory { return debugClientFactory() }
+        #endif
+        return TestHost.isRunning ? nil : sharedSessionClient()
     }
 
     init(sharedServer: CodexSharedAppServer) {

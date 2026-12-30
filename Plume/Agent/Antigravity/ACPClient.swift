@@ -45,13 +45,14 @@ final class ACPClient {
         return ACPClient()
     }
 
-    static func makeProbeClient() -> ACPClient {
+    /// Nil in a test host that set no client of its own.
+    static func makeProbeClient() -> ACPClient? {
         #if DEBUG
         if let client = debugClientFactory?() ?? FakeACPBackend.makeClient(ephemeral: true) {
             return client
         }
         #endif
-        return ACPClient()
+        return TestHost.isRunning ? nil : ACPClient()
     }
 
     private var process: AgentProcess?

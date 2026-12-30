@@ -49,6 +49,13 @@ nonisolated enum PermissionMode: String, CaseIterable, Identifiable {
     static func recognizing(_ reported: String) -> PermissionMode? {
         reported == "default" ? .manual : PermissionMode(rawValue: reported)
     }
+
+    /// For a mode someone chose in Claude Code. One Plume doesn't offer, such
+    /// as `dontAsk`, becomes Manual: a fallback to a default could allow more
+    /// than they did.
+    static func recognizingChoice(_ recorded: String) -> PermissionMode {
+        recognizing(recorded) ?? .manual
+    }
 }
 
 nonisolated extension AgentPermissionPreset {
@@ -59,8 +66,9 @@ nonisolated extension AgentPermissionPreset {
 
     static let antigravityDefault = AgentPermissionPreset(id: "default", label: "Default")
     static let antigravityAcceptEdits = AgentPermissionPreset(id: "accept-edits", label: "Accept Edits")
+    static let antigravityAuto = AgentPermissionPreset(id: "auto", label: "Auto")
     static let antigravityPlan = AgentPermissionPreset(id: "plan", label: "Plan")
-    static let antigravityPresets = [antigravityDefault, antigravityAcceptEdits, antigravityPlan]
+    static let antigravityPresets = [antigravityDefault, antigravityAcceptEdits, antigravityAuto, antigravityPlan]
 
     static func offeredCodexProfiles(_ profiles: [AgentPermissionPreset], showsFullAccess: Bool) -> [AgentPermissionPreset] {
         profiles.filter { $0.id != codexDangerFullAccess.id || showsFullAccess }

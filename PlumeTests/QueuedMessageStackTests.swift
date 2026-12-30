@@ -75,11 +75,44 @@ struct QueuedMessageStackTests {
         ) {}
     }
 
-    private func settle() async throws {
-        for _ in 0..<10 {
+    /// Everything these tests read that a layout pass or an animation moves.
+    private struct Layout: Equatable {
+        /// Sorted, because a chip scrolled out of view keeps an old frame.
+        var chips: [String]
+        var frames: [CGRect]
+        var heights: [CGFloat]
+        var document: CGRect?
+        var visible: CGRect?
+        var fade: String?
+    }
+
+    private var layout: Layout {
+        let scrollView = stackScrollView
+        let fade = ControlRegistry.shared.entries(id: AccessibilityID.waitingMessagesFade).map(\.entry).first { $0.window === window }
+        return Layout(
+            chips: chips.compactMap(\.label).sorted(), frames: chips.map(\.frame), heights: model.heights,
+            document: scrollView?.documentView?.frame, visible: scrollView?.documentVisibleRect, fade: fade?.currentValue
+        )
+    }
+
+    /// Waits until the model's chips are the ones on screen and nothing has
+    /// moved for `stillPasses` layout passes.
+    private func settle(sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        let stillPasses = 6
+        var last: Layout?
+        var still = 0
+        for _ in 0..<1000 {
             window.contentView?.layoutSubtreeIfNeeded()
-            try await Task.sleep(for: .milliseconds(40))
+            let current = layout
+            still = current == last && current.chips == model.items.map(\.control.label).sorted() ? still + 1 : 0
+            if still == stillPasses { return }
+            last = current
+            // Animations and scrolls move on the run loop, which a busy main
+            // actor can keep from turning between two passes.
+            await withCheckedContinuation { continuation in AfterCommit.perform { continuation.resume() } }
+            try await Task.sleep(for: .milliseconds(16))
         }
+        Issue.record("The stack never settled", sourceLocation: sourceLocation)
     }
 
     /// The heights the stack took while `change` settled.
@@ -154,7 +187,7 @@ struct QueuedMessageStackTests {
         // Clear of the fade over the chips above it, and with nothing above, at the edge.
         let start = chips.first?.label == chip.label ? 0 : ScrollEdgeFade.height(inViewportOf: maxHeight)
         #expect((start...start + 6).contains(chip.frame.minY - viewport.minY), sourceLocation: sourceLocation)
-        let above = chips.prefix { $0.label != chip.label }.map { $0.frame.height + 6 }.reduce(0, +)
+        let above = chips.prefix { $0.label != chip.label }.map { $0.frame.height + Spacing.xs }.reduce(0, +)
         let offset = try #require(stackScrollView).documentVisibleRect.minY
         #expect((start...start + 6).contains(above - offset), sourceLocation: sourceLocation)
     }
@@ -436,7 +469,7 @@ struct QueuedMessageStackTests {
     private func expectInView(_ label: String, sourceLocation: SourceLocation = #_sourceLocation) throws {
         let height = try #require(chips.first { $0.label == label }).frame.height
         let index = try #require(model.items.firstIndex { $0.control.label == label })
-        let above = chips.prefix(index).map { $0.frame.height + 6 }.reduce(0, +)
+        let above = chips.prefix(index).map { $0.frame.height + Spacing.xs }.reduce(0, +)
         let visible = try #require(stackScrollView).documentVisibleRect
         let content = try #require(stackScrollView?.documentView).frame.height
         let fade = ScrollEdgeFade(
@@ -734,8 +767,8 @@ struct QueuedMessageStackTests {
         window.setContentSize(CGSize(width: width, height: 600))
         model.items = [item("From an agent"), ownItem("Mine")]
         try await settle()
-        let contentWidth = Snapshot.fixedTheme(.light).dimensions.contentWidth
+        let panelWidth = Snapshot.fixedTheme(.light).dimensions.composerPanelWidth
         #expect(try #require(chips.first).frame.minX == 0)
-        #expect(try #require(chips.last).frame.maxX == width - max(0, width - contentWidth) / 2)
+        #expect(try #require(chips.last).frame.maxX == width - max(0, width - panelWidth) / 2)
     }
 }

@@ -5,7 +5,7 @@ import os
 /// One headless Antigravity ACP conversation driving a Plume tab.
 @MainActor
 @Observable
-final class AntigravitySession: AgentSession {
+final class AntigravitySession: AgentSession, StartApprovalAsking {
     let tabID: UUID
     var taskID: UUID
     let client: ACPClient
@@ -13,6 +13,7 @@ final class AntigravitySession: AgentSession {
     let catalogStore: AntigravityCatalogStore
     let subagentStore: AntigravitySubagentStore
     let backgroundTaskTracker: AntigravityBackgroundTaskTracker
+    let remoteControl: AntigravityRemoteControl
     private let statusEngine: StatusEngine
     private let backgroundTasks: BackgroundTaskTracker
     let brainBaseDirectory: URL
@@ -64,9 +65,10 @@ final class AntigravitySession: AgentSession {
     private(set) var queue: [QueuedMessage] = []
     var queuedMessages: [[UserContentBlock]] { queue.map(\.display) }
     var queuedMessageIDs: [UUID] { queue.map(\.id) }
-    private(set) var withdrawnQueuedMessages: [[UserContentBlock]] = []
+    var queueWithdrawals = QueueWithdrawals()
 
     var mcpServer: PlumeMCPServer?
+    @ObservationIgnored private let startApprovals = StartApprovals()
     var childSessionInstructions: String?
     private var mcpBridge: PlumeMCPHTTPBridge?
     var unreadHostMessages: [HostMessage] { queue.flatMap { $0.parts.hosts } }
@@ -89,6 +91,7 @@ final class AntigravitySession: AgentSession {
 
     let supportsPlanApproval = true
     let supportsSendNow = false
+    var isRemotelyControlled: Bool { !hasExited && remoteControl.isAvailableForRemoteAccess }
 
     private(set) var latestPlanMarkdown: String?
     private(set) var latestPlanFilePath: String?
@@ -99,6 +102,9 @@ final class AntigravitySession: AgentSession {
     /// The working directory and `--add-dir` paths this session launched with.
     private(set) var launchDirectory: String?
     private(set) var launchAdditionalDirectories: [String] = []
+    /// The `--add-dir` paths last confirmed by a ready process for this
+    /// conversation, carried across restarts until the new process becomes ready.
+    private(set) var appliedAdditionalDirectories: [String] = []
     /// True while a restart waits for the session to go idle, and after one
     /// failed to launch, until a later idle moment retries it.
     private(set) var isRestartPending = false
@@ -125,10 +131,22 @@ final class AntigravitySession: AgentSession {
 
     private var hasStartedHandshake = false
     private var hasUserSubmitted = false
-    private var queuePaused = false
+    /// IDs of queued messages paused by Stop or an error turn. Tracked per
+    /// message so inserting and then removing a new message leaves the paused
+    /// message paused.
+    private var pausedMessageIDs: Set<UUID> = []
     private var sendsQueueAsOneTurn = false
     private var hasPendingPlanFeedback = false
     private var promptSequence = 0
+
+    private var isNextQueuedMessagePaused: Bool {
+        guard let firstID = queue.first?.id else { return false }
+        return pausedMessageIDs.contains(firstID)
+    }
+
+    private func pauseQueue() {
+        pausedMessageIDs.formUnion(queue.map(\.id))
+    }
 
     private var modelConfigID: String?
     private var effortConfigID: String?
@@ -141,7 +159,12 @@ final class AntigravitySession: AgentSession {
     private var confirmedModel: AgentModel?
     private var confirmedEffort: AgentEffort?
     private var confirmedModePreset: AgentPermissionPreset?
+    /// Nil until the agent reports a mode, and in one Plume doesn't recognize.
+    var confirmedPermissionMode: PermissionMode? {
+        confirmedModePreset.flatMap { Self.permissionMode(forModeID: $0.id) }
+    }
     private var lastNonPlanModePreset: AgentPermissionPreset?
+    private var requestedNonPlanModeID: String?
 
     private var modelMutationGeneration = 0
     private var settledModelGeneration = 0
@@ -166,6 +189,7 @@ final class AntigravitySession: AgentSession {
         catalogStore: AntigravityCatalogStore = .shared,
         subagentStore: AntigravitySubagentStore = .shared,
         backgroundTaskTracker: AntigravityBackgroundTaskTracker = .shared,
+        remoteControl: AntigravityRemoteControl = .shared,
         statusEngine: StatusEngine = .shared,
         backgroundTasks: BackgroundTaskTracker = .shared,
         brainBaseDirectory: URL = AntigravitySession.defaultBrainBaseDirectory
@@ -178,6 +202,7 @@ final class AntigravitySession: AgentSession {
         self.catalogStore = catalogStore
         self.subagentStore = subagentStore
         self.backgroundTaskTracker = backgroundTaskTracker
+        self.remoteControl = remoteControl
         self.statusEngine = statusEngine
         self.backgroundTasks = backgroundTasks
         self.brainBaseDirectory = brainBaseDirectory
@@ -222,6 +247,9 @@ final class AntigravitySession: AgentSession {
     ) {
         guard !hasStartedHandshake else { return }
         hasStartedHandshake = true
+        if requestedNonPlanModeID == nil, let modeID, Self.permissionMode(forModeID: modeID) != .plan {
+            requestedNonPlanModeID = modeID
+        }
         self.onConversationUsed = onConversationUsed
         self.onMessagesNotSaved = onMessagesNotSaved
         self.keepsConversation = keepsConversation
@@ -352,6 +380,11 @@ final class AntigravitySession: AgentSession {
                 desiredModel = desiredModel ?? replacementSettings.model
                 desiredModeID = desiredModeID ?? replacementSettings.modeID
                 desiredEffort = desiredEffort ?? replacementSettings.effort
+                if requestedNonPlanModeID == nil,
+                   let modeID = desiredModeID,
+                   Self.permissionMode(forModeID: modeID) != .plan {
+                    requestedNonPlanModeID = modeID
+                }
             }
             if latestPlanFilePath == nil, let restoredPlanPath = itemStore.planFilePath(forTab: tabID) {
                 latestPlanFilePath = restoredPlanPath
@@ -386,7 +419,9 @@ final class AntigravitySession: AgentSession {
                 }
                 if let targetModeID = desiredModeID {
                     desiredModeID = nil
-                    if !targetModeID.isEmpty, targetModeID != confirmedModePreset?.id {
+                    let isOffered = availableModes.contains { $0.id == targetModeID }
+                    // An older `agy` lacks some modes and would only refuse them.
+                    if isOffered, targetModeID != confirmedModePreset?.id {
                         updateCurrentMode(targetModeID)
                         modeMutationGeneration += 1
                         await applyModeID(targetModeID, sessionID: resolvedID, generation: modeMutationGeneration)
@@ -412,9 +447,12 @@ final class AntigravitySession: AgentSession {
             }
 
             guard !hasExited, !Task.isCancelled else { return }
+            settleModeToReturnToAfterPlan()
+            appliedAdditionalDirectories = launchAdditionalDirectories
             isReady = true
+            remoteControl.refreshIfNeeded()
             if firePendingRestartIfIdle() { return }
-            if !isWorking && (queue.isEmpty || queuePaused) {
+            if !isWorking && (queue.isEmpty || isNextQueuedMessagePaused) {
                 workingSince = nil
                 statusEngine.setStatus(.awaitingReply, taskID: taskID, tabID: tabID)
             }
@@ -701,6 +739,9 @@ final class AntigravitySession: AgentSession {
 
     func refuseRestart(_ refusal: HeadlessRestart.Refusal) {
         restartRefusal = refusal
+        if refusal.isPermanent {
+            cancelPendingRestart()
+        }
     }
 
     func dismissRestartRefusal() {
@@ -727,6 +768,7 @@ final class AntigravitySession: AgentSession {
                 clearPendingRestart()
                 return true
             }
+            guard pendingRestart != nil else { return false }
             hasFailedRestart = true
         }
         guard !isObservingForRestart else { return false }
@@ -763,12 +805,13 @@ final class AntigravitySession: AgentSession {
         guard probe.wire.hasContent || message.display.hasContent else { return .queued }
         if message.parts.userBlocks != nil {
             hasUserSubmitted = true
+            restartRefusal = nil
         }
 
         guard isReady, !isWorking, !isRestarting, !hasExited, let sessionID else {
-            if queuePaused, !isWorking, !hasExited {
-                queuePaused = false
-                queue.insert(message, at: 0)
+            if !isWorking, !hasExited,
+               let firstPausedIndex = queue.firstIndex(where: { pausedMessageIDs.contains($0.id) }) {
+                queue.insert(message, at: firstPausedIndex)
             } else {
                 queue.append(message)
             }
@@ -776,7 +819,7 @@ final class AntigravitySession: AgentSession {
             return .queued
         }
 
-        queuePaused = false
+        pausedMessageIDs.removeAll()
         sendTurn(parts: message.parts, sessionID: sessionID)
         return .sent
     }
@@ -785,22 +828,46 @@ final class AntigravitySession: AgentSession {
         queue.append(contentsOf: messages)
     }
 
-    /// Whether the queue waits, and whether it goes out as one turn, outlive
-    /// the process a restart replaces.
+    /// Queue and folder state carried across a restart or reconnect, captured
+    /// before `stop()` tears down the previous session.
+    struct InheritedState {
+        let pausedMessageIDs: Set<UUID>
+        let sendsQueueAsOneTurn: Bool
+        let appliedAdditionalDirectories: [String]
+    }
+
+    func capturedInheritedState() -> InheritedState {
+        InheritedState(
+            pausedMessageIDs: pausedMessageIDs,
+            sendsQueueAsOneTurn: sendsQueueAsOneTurn,
+            appliedAdditionalDirectories: isReady ? launchAdditionalDirectories : appliedAdditionalDirectories
+        )
+    }
+
+    func inherit(_ state: InheritedState) {
+        pausedMessageIDs = state.pausedMessageIDs
+        sendsQueueAsOneTurn = state.sendsQueueAsOneTurn
+        if !isReady {
+            appliedAdditionalDirectories = state.appliedAdditionalDirectories
+        }
+    }
+
+    /// Whether the queue waits, whether it goes out as one turn, and which
+    /// folders were last applied outlive the process a restart replaces.
     func inheritQueueState(from previous: AntigravitySession) {
-        queuePaused = previous.queuePaused
-        sendsQueueAsOneTurn = previous.sendsQueueAsOneTurn
+        inherit(previous.capturedInheritedState())
     }
 
     @discardableResult
     func removeQueuedMessage(at index: Int, _ reason: HostMessageReturn) -> [UserContentBlock]? {
         guard queue.indices.contains(index) else { return nil }
         let removed = queue.remove(at: index)
+        pausedMessageIDs.remove(removed.id)
         if queue.isEmpty {
             sendsQueueAsOneTurn = false
             hasPendingPlanFeedback = false
         }
-        withdrawnQueuedMessages.append(removed.display)
+        queueWithdrawals.record(removed.display, reason)
         if !isWorking, !hasPendingParentBrief { workingSince = nil }
         if !removed.parts.hosts.isEmpty { onHostMessagesReturned?(removed.parts.hosts, reason) }
         return removed.parts.userBlocks
@@ -830,8 +897,9 @@ final class AntigravitySession: AgentSession {
             queue.append(QueuedMessage(parts: [.user(normalized)]))
         }
         guard !queue.isEmpty else { return }
+        restartRefusal = nil
         sendsQueueAsOneTurn = true
-        queuePaused = false
+        pausedMessageIDs.removeAll()
         if isWorking {
             interrupt()
         } else {
@@ -840,6 +908,7 @@ final class AntigravitySession: AgentSession {
     }
 
     func interrupt() {
+        startApprovals.withdrawAll()
         guard isWorking, !hasExited, let sessionID else { return }
         hasPendingPlanFeedback = false
         client.notify("session/cancel", params: ACPRPC.sessionCancelParams(sessionID: sessionID))
@@ -849,13 +918,16 @@ final class AntigravitySession: AgentSession {
 
     private func sendTurn(parts: [QueuedMessage.Part], sessionID: String) {
         var turn = OutgoingTurn(parts: parts)
-        if turn.userBlocks != nil, let preamble = userMessagePreamble?() {
+        if turn.parts.areUserWritten, let preamble = userMessagePreamble?() {
             turn.preamble = [preamble]
         }
         let shown = turn.transcriptBlocks
         activeMessageID = shown.hasContent
             ? itemStore.recordUserMessage(tabID: tabID, blocks: shown, written: turn.userBlocks, sent: turn.wire)
             : nil
+        if activeMessageID != nil, startFailure == nil {
+            PendingFirstMessageStore.shared.forget(tabID: tabID)
+        }
         if turn.userBlocks != nil {
             recordFallbackTitleIfNeeded(from: turn.display.plainText)
             hasUserSubmitted = true
@@ -874,10 +946,9 @@ final class AntigravitySession: AgentSession {
 
         lastError = nil
         turnProgress = nil
-        restartRefusal = nil
         isWorking = true
         if workingSince == nil { workingSince = .now }
-        statusEngine.setStatus(.working, taskID: taskID, tabID: tabID)
+        reportPendingPermissions()
 
         var promptBlocks = ACPRPC.promptBlocks(from: turn.wire, supportsImages: supportsImages)
         if promptBlocks.isEmpty {
@@ -925,7 +996,7 @@ final class AntigravitySession: AgentSession {
         }
         isWorking = false
         workingSince = nil
-        cancelPendingPermissions()
+        cancelPendingPermissions(keepingStartApprovals: true)
         AntigravityUsagePoller.shared.turnEnded()
 
         let stopReason = response.stopReason ?? "end_turn"
@@ -951,8 +1022,8 @@ final class AntigravitySession: AgentSession {
                 askedTurnFollows: false,
                 replyID: reply.id
             )
-            statusEngine.setStatus(.awaitingReply, taskID: taskID, tabID: tabID)
-            queuePaused = false
+            reportPendingPermissions()
+            pausedMessageIDs.removeAll()
             hasPendingPlanFeedback = false
             if firePendingRestartIfIdle() {
                 onTurnFinished?(outcome)
@@ -970,14 +1041,14 @@ final class AntigravitySession: AgentSession {
             statusEngine.setStatus(.interrupted, taskID: taskID, tabID: tabID)
             if sendsQueueAsOneTurn || hasPendingPlanFeedback {
                 hasPendingPlanFeedback = false
-                queuePaused = false
+                pausedMessageIDs.removeAll()
                 if firePendingRestartIfIdle() {
                     onTurnFinished?(outcome)
                     return
                 }
                 flushQueue()
             } else {
-                queuePaused = true
+                pauseQueue()
                 returnUnaskedMessages()
                 if firePendingRestartIfIdle() {
                     onTurnFinished?(outcome)
@@ -994,7 +1065,7 @@ final class AntigravitySession: AgentSession {
                 askedTurnFollows: false,
                 replyID: nil
             )
-            queuePaused = true
+            pauseQueue()
             sendsQueueAsOneTurn = false
             statusEngine.setStatus(.error, taskID: taskID, tabID: tabID, notifiable: hasUserSubmitted)
             _ = firePendingRestartIfIdle()
@@ -1006,9 +1077,9 @@ final class AntigravitySession: AgentSession {
                 askedTurnFollows: false,
                 replyID: reply.id
             )
-            queuePaused = true
+            pauseQueue()
             sendsQueueAsOneTurn = false
-            statusEngine.setStatus(.awaitingReply, taskID: taskID, tabID: tabID)
+            reportPendingPermissions()
             _ = firePendingRestartIfIdle()
         }
         onTurnFinished?(outcome)
@@ -1022,9 +1093,9 @@ final class AntigravitySession: AgentSession {
         }
         isWorking = false
         workingSince = nil
-        cancelPendingPermissions()
+        cancelPendingPermissions(keepingStartApprovals: true)
 
-        queuePaused = true
+        pauseQueue()
         sendsQueueAsOneTurn = false
         let reply = lastAssistantReplySinceTurnStart()
         let isCancellation = error is CancellationError
@@ -1080,17 +1151,20 @@ final class AntigravitySession: AgentSession {
             hasPendingPlanFeedback = false
             return
         }
-        guard isReady, !queuePaused, !hasExited, !isWorking, !isRestarting, let sessionID else {
+        guard isReady, !isNextQueuedMessagePaused, !hasExited, !isWorking, !isRestarting, let sessionID else {
             return
         }
         hasPendingPlanFeedback = false
         let nextParts: [QueuedMessage.Part]
         if sendsQueueAsOneTurn {
             sendsQueueAsOneTurn = false
+            pausedMessageIDs.removeAll()
             nextParts = queue.flatMap(\.parts)
             queue.removeAll()
         } else {
-            nextParts = queue.removeFirst().parts
+            let next = queue.removeFirst()
+            pausedMessageIDs.remove(next.id)
+            nextParts = next.parts
         }
         let probe = OutgoingTurn(parts: nextParts)
         guard probe.wire.hasContent || probe.display.hasContent else {
@@ -1134,6 +1208,7 @@ final class AntigravitySession: AgentSession {
         permissionMode = resolvedMode
         if resolvedMode != .plan {
             lastNonPlanModePreset = preset
+            requestedNonPlanModeID = preset.id
         }
         modeMutationGeneration += 1
         let generation = modeMutationGeneration
@@ -1241,6 +1316,7 @@ final class AntigravitySession: AgentSession {
                 return
             } catch {
                 guard !hasExited, !Task.isCancelled, generation == modeMutationGeneration else { return }
+                if Self.isConnectionLoss(error) { return }
                 Log.agent.error("Antigravity set_config_option(mode) failed: \(error.localizedDescription, privacy: .public)")
             }
         }
@@ -1261,9 +1337,18 @@ final class AntigravitySession: AgentSession {
             }
         } catch {
             guard !hasExited, !Task.isCancelled, generation == modeMutationGeneration else { return }
+            if Self.isConnectionLoss(error) { return }
             settledModeGeneration = generation
             Log.agent.error("Antigravity session/set_mode failed: \(error.localizedDescription, privacy: .public)")
             revertToConfirmedMode()
+        }
+    }
+
+    private nonisolated static func isConnectionLoss(_ error: Error) -> Bool {
+        guard let failure = error as? ACPClient.Failure else { return false }
+        switch failure {
+        case .notRunning, .exited: return true
+        case .server: return false
         }
     }
 
@@ -1364,6 +1449,16 @@ final class AntigravitySession: AgentSession {
         }
     }
 
+    /// The server's own mode reports during the handshake overwrite what the
+    /// launch or the user asked for.
+    private func settleModeToReturnToAfterPlan() {
+        if let requested = availableModes.first(where: { $0.id == requestedNonPlanModeID }) {
+            lastNonPlanModePreset = requested
+        } else if !availableModes.contains(where: { $0.id == lastNonPlanModePreset?.id }) {
+            lastNonPlanModePreset = nil
+        }
+    }
+
     private func resolvedModePreset(for modeID: String) -> AgentPermissionPreset {
         availableModes.first(where: { $0.id == modeID })
             ?? AgentPermissionPreset(id: modeID, label: modeID)
@@ -1371,7 +1466,7 @@ final class AntigravitySession: AgentSession {
 
     private func revertToConfirmedMode() {
         currentModePreset = confirmedModePreset
-        permissionMode = confirmedModePreset.flatMap { Self.permissionMode(forModeID: $0.id) }
+        permissionMode = confirmedPermissionMode
     }
 
     private func updateCurrentMode(_ modeID: String) {
@@ -1404,6 +1499,12 @@ final class AntigravitySession: AgentSession {
     }
 
     private func resolvePermission(_ permission: PendingPermission, with decision: PermissionDecision) -> Bool {
+        if StartApprovals.raised(permission) {
+            pendingPermissions.removeAll { $0.id == permission.id }
+            startApprovals.settle(permission.id, decision)
+            reportPendingPermissions()
+            return true
+        }
         if let entry = elicitationRequests.removeValue(forKey: permission.id) {
             pendingPermissions.removeAll { $0.id == permission.id }
             switch decision {
@@ -1496,7 +1597,7 @@ final class AntigravitySession: AgentSession {
             hasPendingPlanFeedback = true
             return
         }
-        queuePaused = false
+        pausedMessageIDs.removeAll()
         hasPendingPlanFeedback = false
         sendTurn(parts: [.user(blocks)], sessionID: sessionID)
     }
@@ -1513,9 +1614,32 @@ final class AntigravitySession: AgentSession {
         resolve(permission, with: .deny(message: ""))
     }
 
-    private func cancelPendingPermissions() {
+    func askToStart(_ permission: PendingPermission) async -> StartApproval {
+        let answer = await startApprovals.answer(to: permission.id) {
+            pendingPermissions.append(permission)
+            reportPendingPermissions()
+        }
+        if answer == .withdrawn, pendingPermissions.contains(permission) {
+            pendingPermissions.removeAll { $0.id == permission.id }
+            reportStartWithdrawn()
+        }
+        return answer
+    }
+
+    private func reportStartWithdrawn() {
+        guard !hasExited else { return }
+        if isWorking || !pendingPermissions.isEmpty { return reportPendingPermissions() }
+        // A turn that ended meanwhile reported its own status, which stands.
+        guard statusEngine.ownStatus(forTab: tabID) == .permissionNeeded else { return }
+        statusEngine.setStatus(.awaitingReply, taskID: taskID, tabID: tabID, notifiable: false)
+    }
+
+    /// Withdraws every request, or at a turn's end only the agent's own: a
+    /// start Plume asks about waits as long as its call does.
+    private func cancelPendingPermissions(keepingStartApprovals: Bool = false) {
+        if !keepingStartApprovals { startApprovals.withdrawAll() }
         let active = pendingPermissions
-        pendingPermissions.removeAll()
+        pendingPermissions.removeAll { !keepingStartApprovals || !StartApprovals.raised($0) }
         let requestIDs = permissionRequestIDs
         permissionRequestIDs.removeAll()
         permissionOptionsByID.removeAll()
@@ -1807,9 +1931,11 @@ final class AntigravitySession: AgentSession {
         promptSequence += 1
 
         mcpServer?.cancelAllCalls()
+        startApprovals.withdrawAll()
         stopMCPBridge()
 
         let wasWorking = isWorking
+        let wasReady = isReady
         itemStore.restoreReplay(tabID: tabID)
         itemStore.finishAssistantTurn(tabID: tabID)
         Task { [itemStore, tabID] in
@@ -1831,8 +1957,9 @@ final class AntigravitySession: AgentSession {
         isWorking = false
         workingSince = nil
         isReady = false
-        queuePaused = true
-        sendsQueueAsOneTurn = false
+        if wasReady {
+            sendsQueueAsOneTurn = false
+        }
         desiredModel = nil
         desiredModeID = nil
         desiredEffort = nil
@@ -1953,6 +2080,10 @@ final class AntigravitySession: AgentSession {
     }
 
     // MARK: - Helpers
+
+    func waitForBrainPlanDiscovery() async {
+        await brainPlanDiscoveryTask?.value
+    }
 
     private func scheduleBrainPlanDiscoveryIfNeeded(for sessionID: String) {
         guard latestPlanFilePath == nil, itemStore.planFilePath(forTab: tabID) == nil else {
@@ -2080,7 +2211,7 @@ final class AntigravitySession: AgentSession {
         case .manual: return AgentPermissionPreset.antigravityDefault.id
         case .acceptEdits: return AgentPermissionPreset.antigravityAcceptEdits.id
         case .plan: return AgentPermissionPreset.antigravityPlan.id
-        case .auto: return "auto"
+        case .auto: return AgentPermissionPreset.antigravityAuto.id
         case .bypassPermissions: return "bypassPermissions"
         }
     }

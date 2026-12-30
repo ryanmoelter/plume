@@ -54,10 +54,13 @@ else
   cp "$APPCAST" "$SITE_APPCAST" || fail "copy failed"
   SHORT_VERSION="$(sed -n 's:.*<sparkle\:shortVersionString>\(.*\)</sparkle\:shortVersionString>.*:\1:p' "$SITE_APPCAST" | head -1)"
   git add "$SITE_APPCAST"
+  # Straight onto main, where every commit is signed.
+  SIGN=()
+  if git config user.signingkey >/dev/null; then SIGN=(-S); fi
   if [ -n "${CO_AUTHOR:-}" ]; then
-    git commit -q -m "Publish the ${SHORT_VERSION:-new} appcast" -m "Co-Authored-By: $CO_AUTHOR" || fail "commit failed"
+    git commit -q ${SIGN[@]+"${SIGN[@]}"} -m "Publish the ${SHORT_VERSION:-new} appcast" -m "Co-Authored-By: $CO_AUTHOR" || fail "commit failed"
   else
-    git commit -q -m "Publish the ${SHORT_VERSION:-new} appcast" || fail "commit failed"
+    git commit -q ${SIGN[@]+"${SIGN[@]}"} -m "Publish the ${SHORT_VERSION:-new} appcast" || fail "commit failed"
   fi
 fi
 

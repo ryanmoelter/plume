@@ -280,7 +280,13 @@ struct ComposerHostedTypingTests {
     @Test func typingInAScrolledComposerKeepsItsPlace() async throws {
         let harness = try await Self.makeHarness()
         defer { harness.close() }
-        try await harness.type("intro\r- one\rtwo\rthree\rfour\r\r1. a\rb\rc\rd\r\r> q\rr\rs\r\rpara\rpara\rpara\rlast")
+        let text = "intro\n- one\n- two\n- three\n- four\n\n1. a\n2. b\n3. c\n4. d\n\n> q\n> r\n> s\n\npara\npara\npara\nlast"
+        harness.draft.markdown = text
+        for _ in 0..<200 where harness.view.string != text { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(harness.view.string == text)
+        harness.view.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+        harness.window.layoutIfNeeded()
+        harness.view.scrollRangeToVisible(harness.view.selectedRange())
         let clip = try #require(harness.view.enclosingScrollView?.contentView)
         let scrolledTo = clip.bounds.origin.y
         #expect(scrolledTo > 0)

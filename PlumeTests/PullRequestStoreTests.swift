@@ -183,7 +183,7 @@ struct PullRequestStoreTests {
     /// A network round trip against a rate-limited API cannot poll at
     /// `GitStateStore`'s pace.
     @Test func thePollIsFarSlowerThanTheGitStatePoll() {
-        #expect(PullRequestStore.pollInterval >= 60)
+        #expect(PullRequestStore.pollInterval >= 2 * GitStateStore.pollInterval)
     }
 }
 

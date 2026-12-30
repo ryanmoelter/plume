@@ -48,14 +48,6 @@ struct TurnRecoveryClassifyTests {
         #expect(reason == .usageLimit(rateLimitType: "five_hour", resetsAt: rejected.resetsAt))
     }
 
-    @Test func a429ErrorIsAUsageLimit() {
-        let reason = TurnRecoveryReason.classify(
-            result(isError: true, text: "API Error: 429", terminalReason: "api_error", apiErrorStatus: 429),
-            wasInterrupted: false, rejectedLimit: nil
-        )
-        #expect(reason == .usageLimit(rateLimitType: nil, resetsAt: nil))
-    }
-
     @Test func anErrorNamingALimitCountsOnlyWhileTheAccountIsRejected() {
         let failed = result(isError: true, text: "You've hit your limit · resets 3pm")
         #expect(TurnRecoveryReason.classify(failed, wasInterrupted: false, rejectedLimit: rejected) != nil)

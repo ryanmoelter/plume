@@ -28,7 +28,7 @@ struct ChatFindOverlay: View, ThemedView {
 
     private nonisolated static let space = "plume.chat.find"
     /// Room left between the bar and a match scrolled up to it.
-    private static let matchGap: CGFloat = 8
+    private static let matchGap: CGFloat = Spacing.xs
 
     var body: some View {
         let isFocused = paneFocus?.isFocused ?? true
@@ -111,7 +111,7 @@ private struct ChatFindBar: View, ThemedView {
     let glass: Glass
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.xs) {
             Image(systemName: "magnifyingglass")
                 .emphasis(.secondary)
             ChatFindField(model: model, query: model.query, focusRequest: model.focusRequest)
@@ -139,8 +139,8 @@ private struct ChatFindBar: View, ThemedView {
             }
         }
         .font(.callout)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .padding(.horizontal, Spacing.s)
+        .padding(.vertical, Spacing.xs)
         .glassEffect(glass, in: .capsule)
         #if DEBUG
         .background {

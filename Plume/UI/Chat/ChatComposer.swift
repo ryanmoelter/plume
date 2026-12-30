@@ -52,6 +52,7 @@ struct ChatComposer: View, ThemedView {
     @Environment(\.theme) var theme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reducesMotion
+    @Environment(\.paneResizeWidth) private var paneResizeWidth
     @State private var settings = AppSettings.shared
     @State private var drafts = DraftStore.shared
     @State private var commandMemory = SlashCommandMemory.shared
@@ -417,7 +418,7 @@ struct ChatComposer: View, ThemedView {
     /// past the panel's edge on the side it opens toward when nothing else
     /// sits there.
     private var suggestionPanelOverhang: EdgeInsets {
-        let inset = ComposerPanelMetrics.suggestionTextInset(contentInset: dimensions.panelContentInset)
+        let inset = ComposerPanelMetrics.suggestionTextInset()
         return EdgeInsets(
             top: opensUp && !hasContentAbove ? inset : 0,
             leading: inset,
@@ -435,6 +436,7 @@ struct ChatComposer: View, ThemedView {
     }
 
     var body: some View {
+        let animatesHeight = paneResizeWidth == nil && settings.animateTypedText
         VStack(spacing: 0) {
             // A composer pinned to the bottom grows its panel upward from the
             // field; one anchored to the top grows it downward.
@@ -455,9 +457,9 @@ struct ChatComposer: View, ThemedView {
             }
 
             ComposerFieldStack(
-                animation: ComposerHeightMotion.editAnimation(reducesMotion: reducesMotion, animatesTypedText: settings.animateTypedText),
-                crossfadeAnimation: ComposerHeightMotion.crossfadeAnimation(reducesMotion: reducesMotion, animatesTypedText: settings.animateTypedText),
-                slideAnimation: ComposerHeightMotion.slideAnimation(reducesMotion: reducesMotion, animatesTypedText: settings.animateTypedText),
+                animation: ComposerHeightMotion.editAnimation(reducesMotion: reducesMotion, animatesTypedText: animatesHeight),
+                crossfadeAnimation: ComposerHeightMotion.crossfadeAnimation(reducesMotion: reducesMotion, animatesTypedText: animatesHeight),
+                slideAnimation: ComposerHeightMotion.slideAnimation(reducesMotion: reducesMotion, animatesTypedText: animatesHeight),
                 growsUp: opensUp
             ) {
                 if let aboveField {
@@ -531,12 +533,6 @@ struct ChatComposer: View, ThemedView {
                     activeMention: autocomplete.mention.isPresented ? autocomplete.mention.query?.range : nil,
                     accessibilityIdentifier: AccessibilityID.composerField
                 )
-                // Its own line-fragment padding already covers part of the
-                // composer's inset, so the first glyph lands over the control
-                // strip's left edge rather than beside it. Its vertical inset
-                // comes from its own `textContainerInset`, not from here.
-                .padding(.horizontal, -Self.lineFragmentPadding)
-                .plumeID(AccessibilityID.composerField)
             } controls: {
                 HStack(spacing: dimensions.panelContentInset) {
                     if !isCommandMode {
@@ -589,9 +585,6 @@ struct ChatComposer: View, ThemedView {
         .onChange(of: suggestionPanel) { old, new in
             trackClosingPanel(from: old, to: new)
         }
-        // The composer's whole content sits at one inset from the glass
-        // edge, on every side — the text view's own correction above is what
-        // keeps its glyphs level with the controls below it.
         .padding(dimensions.composerFieldInset)
         // On the root, whose frame is the glass's: the text area clips its
         // own content while its height animates.
@@ -673,9 +666,6 @@ struct ChatComposer: View, ThemedView {
         }
     }
 
-    /// `NSTextView` draws its first glyph one line-fragment padding in from
-    /// its frame, which the composer's own inset has to account for.
-    private static let lineFragmentPadding: CGFloat = 5
     private nonisolated static let rootSpace = "ChatComposer.root"
     private static let suggestionPanelAnimation = Animation.easeOut(duration: 0.18)
 
@@ -793,7 +783,7 @@ struct ChatComposer: View, ThemedView {
     /// Says what the composer will do with what is being typed. Its button
     /// leaves the mode, as Delete in an empty field does.
     private var commandModeChip: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Spacing.xxs) {
             Image(systemName: "terminal")
                 .font(typography.caption.font)
             Text("bash command")
@@ -882,6 +872,12 @@ struct ChatComposer: View, ThemedView {
                     autocomplete.slash.dismiss()
                 }
             case .remoteControl(let name):
+                if let antigravity = headlessSession as? AntigravitySession {
+                    guard !antigravity.hasExited else { return }
+                    let remote = antigravity.remoteControl
+                    Task { await remote.setEnabled(!remote.isAvailableForRemoteAccess, name: name) }
+                    return
+                }
                 if tab.reconnectsRemoteControlOnResume(session: headlessSession) {
                     tab.cancelRemoteControlOnResume()
                     return
@@ -1019,7 +1015,7 @@ struct ChatComposer: View, ThemedView {
     }
 
     private func composerErrorRow(_ error: String, id: String) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Spacing.xxs) {
             Image(systemName: "exclamationmark.triangle")
                 .font(typography.caption.font)
             Text(error)

@@ -14,6 +14,7 @@ struct TabStripView: View {
     /// The tab each pane shows.
     let shown: Set<UUID>
     let showsAgentProviders: Bool
+    let toggleMaximize: () -> Void
 
     @Query(sort: \WorkTask.orderIndex) private var allTasks: [WorkTask]
 
@@ -36,7 +37,7 @@ struct TabStripView: View {
     /// The strip's top-left corner in the global space.
     @State private var stripOrigin: CGPoint = .zero
 
-    private static let chipSpacing: CGFloat = 6
+    private static let chipSpacing: CGFloat = Spacing.xs
     private nonisolated static let coordinateSpace = "tabStrip"
 
     private func addTab(_ kind: TabKind) {
@@ -126,10 +127,25 @@ struct TabStripView: View {
                 newTabMenu(paneLabel: paneLabel)
             }
 
-            Spacer()
+            Spacer(minLength: 0)
+
+            if let paneLabel {
+                let maximized = TaskStore.maximizedPane(in: task) == pane
+                let title = maximized ? "Restore Split" : "Maximize Pane"
+                Button(action: toggleMaximize) {
+                    Image(systemName: maximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help(title)
+                .accessibilityLabel(title)
+                .plumeID(AccessibilityID.maximizePaneButton, label: paneLabel, value: title, invoke: toggleMaximize)
+            }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+        .padding(.horizontal, Spacing.xs)
+        .padding(.vertical, Spacing.xs)
         .plumeID(AccessibilityID.tabStrip, label: paneLabel)
         .coordinateSpace(.named(Self.coordinateSpace))
         .background(alignment: .topLeading) {
@@ -471,7 +487,7 @@ private struct TabChip: View {
     }
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: Spacing.xxs) {
             if isDetachedChild {
                 Image(systemName: "arrow.turn.down.right")
                     .font(.callout)
@@ -581,9 +597,9 @@ private struct TabChip: View {
         .animation(IconTransition<String, EmptyView>.change, value: backgroundStatus?.status)
         .animation(IconTransition<String, EmptyView>.change, value: unseenHelp != nil)
         .foregroundStyle(themeForeground ?? .primary)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background { TabChipWash(kind: TabChipWashKind(isSelected: isSelected, isShown: isShown), cornerRadius: 6) }
+        .padding(.horizontal, Spacing.xs)
+        .padding(.vertical, Spacing.xxs)
+        .background { TabChipWash(kind: TabChipWashKind(isSelected: isSelected, isShown: isShown), cornerRadius: CornerRadius.medium) }
         .contentShape(.rect)
         // A press on the close button would otherwise switch to the tab it closes.
         .onPress { if !isHoveringClose { select() } }
@@ -861,7 +877,7 @@ private struct IssueTabLabel: View {
 
         let title = state?.issueTitle
         let fullLabel = title.map { "\(identifier) — \($0)" } ?? identifier
-        HStack(spacing: 5) {
+        HStack(spacing: Spacing.xs) {
             Text(identifier).layoutPriority(1)
             if let title {
                 Text(title).foregroundStyle(.secondary)
@@ -900,7 +916,7 @@ private struct TabChildrenToggle: View {
 
     var body: some View {
         Button(action: toggle) {
-            HStack(spacing: 2) {
+            HStack(spacing: Spacing.xxxs) {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .bold))
                     .rotationEffect(.degrees(isCollapsed ? 0 : 180))
@@ -913,9 +929,9 @@ private struct TabChildrenToggle: View {
             }
             .animation(reduceMotion ? nil : HomeSectionReveal.chevron, value: isCollapsed)
             .foregroundStyle(accent)
-            .padding(.horizontal, 4)
+            .padding(.horizontal, Spacing.xxs)
             .frame(minWidth: 18, minHeight: 22)
-            .background(accent.opacity(isHovering ? 0.18 : 0), in: .rect(cornerRadius: 5))
+            .background(accent.opacity(isHovering ? 0.18 : 0), in: .rect(cornerRadius: CornerRadius.medium))
             .contentShape(.rect)
         }
         .buttonStyle(.plain)

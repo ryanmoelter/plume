@@ -91,14 +91,14 @@ private struct ReviewDetailPaneContent: View, ThemedView {
                         invoke: { changedOnly.toggle() }
                     )
             }
-            .padding(.horizontal, 10)
-            .padding(.top, 6)
+            .padding(.horizontal, Spacing.s)
+            .padding(.top, Spacing.xs)
             HStack {
                 ReviewBasePicker(model: model)
                 Spacer()
             }
-            .padding(.horizontal, 10)
-            .padding(.bottom, 6)
+            .padding(.horizontal, Spacing.s)
+            .padding(.bottom, Spacing.xs)
             Divider()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -107,7 +107,7 @@ private struct ReviewDetailPaneContent: View, ThemedView {
                         self.row(row, summary: summaries[row.node.path])
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, Spacing.xxs)
             }
         }
         .onAppear { model.retain() }
@@ -138,7 +138,7 @@ private struct ReviewDetailPaneContent: View, ThemedView {
                 ReviewNavigation.open(path: node.path, in: task, context: context)
             }
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: Spacing.xxs) {
                 Image(systemName: node.isDirectory ? (row.isExpanded ? "chevron.down" : "chevron.right") : "doc")
                     .font(.system(size: 9))
                     .frame(width: 12)
@@ -146,7 +146,7 @@ private struct ReviewDetailPaneContent: View, ThemedView {
                 Text(node.name)
                     .lineLimit(1)
                     .foregroundStyle(change.map { ReviewChangeBadge.color(for: $0, in: colors) } ?? (changedBelow != nil ? colors.foreground : colors.foreground.opacity(0.6)))
-                Spacer(minLength: 4)
+                Spacer(minLength: Spacing.xxs)
                 if let change {
                     if let summary { ReviewChangeMagnitudeView(file: summary) }
                     ReviewChangeBadge(kind: change)
@@ -157,14 +157,14 @@ private struct ReviewDetailPaneContent: View, ThemedView {
                 }
             }
             .font(typography.caption.font)
-            .padding(.leading, CGFloat(row.depth) * 12 + 6)
-            .padding(.trailing, 8)
-            .padding(.vertical, 2)
+            .padding(.leading, CGFloat(row.depth) * Spacing.s + Spacing.xs)
+            .padding(.trailing, Spacing.xs)
+            .padding(.vertical, Spacing.xxxs)
             .contentShape(.rect)
-            .background(isSelected ? colors.selection : .clear, in: .rect(cornerRadius: 4))
+            .background(isSelected ? colors.selection : .clear, in: .rect(cornerRadius: CornerRadius.small))
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 4)
+        .padding(.horizontal, Spacing.xxs)
         .plumeID(
             AccessibilityID.reviewTreeRow,
             label: node.path,

@@ -106,6 +106,11 @@ struct ClaudeDesktopImportTests {
         #expect(candidate.tabs.first?.permissionMode == .manual)
     }
 
+    @Test func anUnrecognizedPermissionModeBecomesManual() {
+        let session = ClaudeDesktopSession(sessionID: "local_a", cliSessionID: "c", cwd: "/tmp/x", permissionMode: "dontAsk")
+        #expect(ClaudeDesktopCandidateBuilder.candidate(for: session)?.tabs.first?.permissionMode == .manual)
+    }
+
     @Test func aSessionWithNoFolderOrConversationIsRefused() throws {
         let noFolder = ClaudeDesktopSession(sessionID: "local_a", cliSessionID: "c", cwd: nil)
         #expect(ClaudeDesktopCandidateBuilder.candidate(for: noFolder)?.rejection == .noWorkingDirectory)

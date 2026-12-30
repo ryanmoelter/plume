@@ -9,6 +9,8 @@ actor ConversationSearchIndex {
     private var database: ConversationSearchDatabase?
     /// Set after a failed open. Until then, search is unavailable.
     private var retryOpenAfter: ContinuousClock.Instant?
+    /// Called when a damaged index closes, since it may come back empty.
+    private var onDamage: (@Sendable () -> Void)?
 
     nonisolated static let openRetryInterval = Duration.seconds(30)
 
@@ -19,50 +21,67 @@ actor ConversationSearchIndex {
         self.url = url
     }
 
+    func setOnDamage(_ handler: @escaping @Sendable () -> Void) {
+        onDamage = handler
+    }
+
     var foldsDiacritics: Bool { openDatabase()?.foldsDiacritics ?? false }
 
     func fileRecords() -> [UUID: ConversationSearchFileRecord] {
-        (try? openDatabase()?.fileRecords()) ?? [:]
+        perform("Reading the search index") { try $0.fileRecords() } ?? [:]
     }
 
-    func store(tabID: UUID, file: ConversationSearchFileRecord?, entries: [ConversationSearchEntry]) {
-        do {
-            try openDatabase()?.replace(tabID: tabID, file: file, entries: entries)
-        } catch {
-            Log.search.error("Indexing tab \(tabID, privacy: .public) failed: \(String(describing: error), privacy: .public)")
-        }
+    /// Whether the rows were written. A tab whose store failed keeps its old
+    /// record, so the next refresh tries it again.
+    @discardableResult
+    func store(tabID: UUID, file: ConversationSearchFileRecord?, entries: [ConversationSearchEntry]) -> Bool {
+        perform("Indexing tab \(tabID)") { try $0.replace(tabID: tabID, file: file, entries: entries) } != nil
     }
 
     /// Drops every tab not in `tabIDs`.
     func prune(keeping tabIDs: Set<UUID>) {
-        guard let database = openDatabase() else { return }
-        do {
+        perform("Pruning the search index") { database in
             let stale = try database.indexedTabIDs().subtracting(tabIDs)
             if !stale.isEmpty { try database.remove(tabIDs: stale) }
-        } catch {
-            Log.search.error("Pruning the search index failed: \(String(describing: error), privacy: .public)")
         }
     }
 
     func indexedTabIDs() -> Set<UUID> {
-        (try? openDatabase()?.indexedTabIDs()) ?? []
+        perform("Reading the search index") { try $0.indexedTabIDs() } ?? []
     }
 
     /// `tabs` in the order title matches list their tasks.
     /// Title matches still publish when the database can't be searched.
     func search(_ query: String, tabs: [ConversationSearchTab]) -> ConversationSearchResults {
-        let database = openDatabase()
-        var hits: [ConversationSearchRawHit] = []
-        do {
-            hits = try database?.matches(query, limit: Self.hitLimit) ?? []
-        } catch {
-            Log.search.error("Search failed: \(String(describing: error), privacy: .public)")
-        }
+        let hits = perform("Search") { try $0.matches(query, limit: Self.hitLimit) } ?? []
         var results = ConversationSearchGrouping.group(hits, query: query, tabs: tabs) { rowIDs in
-            (try? database?.texts(rowIDs: rowIDs)) ?? [:]
+            perform("Reading search hits") { try $0.texts(rowIDs: rowIDs) } ?? [:]
         }
         results.isTruncated = hits.count >= Self.hitLimit
         return results
+    }
+
+    /// Nil when the database can't be opened or `body` throws.
+    @discardableResult
+    private func perform<Result>(_ action: String, _ body: (ConversationSearchDatabase) throws -> Result) -> Result? {
+        guard let database = openDatabase() else { return nil }
+        do {
+            return try body(database)
+        } catch {
+            Log.search.error("\(action, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+            if let error = error as? ConversationSearchDatabase.DatabaseError { discardConnection(after: error) }
+            return nil
+        }
+    }
+
+    /// An I/O error or damaged file outlasts the call that met it, so the
+    /// next call opens the index again. A lock or a full disk doesn't.
+    private func discardConnection(after error: ConversationSearchDatabase.DatabaseError) {
+        guard error.breaksConnection else { return }
+        database = nil
+        // Opening reads too little of the file to notice most damage.
+        if error.isCorrupt { ConversationSearchDatabase.deleteFiles(at: url) }
+        onDamage?()
     }
 
     private func openDatabase() -> ConversationSearchDatabase? {
@@ -136,16 +155,17 @@ nonisolated enum ConversationSearchIndexer {
             case .unchanged:
                 break
             case .missing:
-                await index.store(tabID: tab.tabID, file: .missing(lookedAt: now), entries: [])
-                if record?.isMissing == false { stats.removed += 1 }
+                let isStored = await index.store(tabID: tab.tabID, file: .missing(lookedAt: now), entries: [])
+                if isStored, record?.isMissing == false { stats.removed += 1 }
             case .read(let path, let fingerprint):
                 guard let data = try? Data(contentsOf: URL(filePath: path), options: .mappedIfSafe) else { break }
                 let entries = ConversationSearchText.entries(of: TranscriptParser.parse(data).messages)
-                await index.store(
+                if await index.store(
                     tabID: tab.tabID, file: ConversationSearchFileRecord(path: path, fingerprint: fingerprint), entries: entries
-                )
-                stats.indexed += 1
-                stats.messages += entries.count
+                ) {
+                    stats.indexed += 1
+                    stats.messages += entries.count
+                }
             }
             await progress(stats.checked)
         }
@@ -176,14 +196,13 @@ nonisolated enum ConversationSearchIndexer {
                 modifiedAt: 0,
                 fileNumber: UInt64(bitPattern: Int64(hash.finalize()))
             )
-            if fingerprint != record {
-                await index.store(tabID: tabID, file: fingerprint, entries: entries)
+            if fingerprint != record, await index.store(tabID: tabID, file: fingerprint, entries: entries) {
                 stats.indexed += 1
                 stats.messages += entries.count
             }
         } else if record?.isMissing != true {
-            await index.store(tabID: tabID, file: .missing(lookedAt: now), entries: [])
-            if record != nil { stats.removed += 1 }
+            let isStored = await index.store(tabID: tabID, file: .missing(lookedAt: now), entries: [])
+            if isStored, record != nil { stats.removed += 1 }
         }
     }
 

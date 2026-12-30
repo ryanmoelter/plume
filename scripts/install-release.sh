@@ -219,8 +219,14 @@ echo "--- version ---"
 /usr/libexec/PlistBuddy -c Print "$DEST/Contents/Info.plist" \
   | grep -i 'CFBundleShortVersionString\|CFBundleVersion'
 echo "--- codesign ---"
-codesign --verify --deep --strict "$DEST" && echo "ok"
-xcrun stapler validate "$DEST" | tail -1
+NOT_NOTARIZED=""
+codesign --verify --deep --strict "$DEST" || {
+  # Detached, so nobody sees the log, and Plume stays closed.
+  osascript -e 'display notification "The installed copy is damaged. Run install-release.sh again." with title "Plume install failed"' || true
+  fail "the installed bundle's signature doesn't verify — don't open it, run this script again"
+}
+echo "ok"
+xcrun stapler validate "$DEST" | tail -1 || NOT_NOTARIZED=1
 echo "--- sleep helper ---"
 codesign -d --verbose=2 "$DEST/Contents/MacOS/$HELPER_NAME" 2>&1 \
   | grep -iE '^Identifier=|Authority=Developer ID|flags='
@@ -281,5 +287,8 @@ fi
 echo "--- store moved aside, or faults? (expect none) ---"
 /usr/bin/log show --predicate 'subsystem == "com.ryanmoelter.Plume"' --last 2m --info 2>/dev/null \
   | grep -i 'store.*bak\|fault' || echo "none"
+
+# Last, so a ticket that doesn't validate still brings back the Plume that ran this.
+[ -z "$NOT_NOTARIZED" ] || fail "the installed bundle has no valid notarization ticket — run this script again"
 
 echo "=== done $(date) ==="

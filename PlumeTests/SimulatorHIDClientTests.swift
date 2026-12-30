@@ -116,8 +116,12 @@ struct SimulatorHIDClientTests {
         try SimulatorHIDClient(device: simulator, functions: IndigoMessage.builders, capsLock: capsLock, acceptTimeout: .seconds(250))
     }
 
-    private func waitUntil(_ condition: () -> Bool) async {
-        for _ in 0..<2_000 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+    private func waitUntil(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
+        for _ in 0..<2_000 {
+            if condition() { return }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        Issue.record("Timed out waiting for a condition", sourceLocation: sourceLocation)
     }
 
     /// Each key's usage, positive as it goes down and negative as it comes up.

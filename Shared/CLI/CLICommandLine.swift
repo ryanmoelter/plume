@@ -58,7 +58,7 @@ nonisolated enum CLICommandLine {
         Commands:
           notify <title> [body]     Send a desktop notification for this tab
           presence [--json]         Print whether the Mac is awake, asleep or locked
-          quota [--json]            Print the Claude 5h and 7d quota Plume last heard
+          quota [--json]            Suggest a provider and show cached quota readings
           quota watch [--at 70,90] [--quiet]
                                     Alert this agent as its quota runs down, waking
                                     it if it is idle, until the shortest window
@@ -78,7 +78,7 @@ nonisolated enum CLICommandLine {
                                     --quiet waits for its next turn instead
           wt <command>              Manage worktrees (`plume wt help`)
           stack <command>           Manage stacked branches (`plume stack help`)
-          devices <command>         Lease Android devices between agents (`plume devices help`)
+          devices <command>         Lease devices and VMs between agents (`plume devices help`)
           init zsh [--aliases] [--alias NAME]
                                     Print zsh completions, for `eval "$(plume init zsh)"`;
                                     --aliases adds a bare `wt`, whose `wt switch` cds,

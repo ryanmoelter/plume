@@ -65,9 +65,9 @@ struct PullRequestMergeBox: View, ThemedView {
 
     private func bannerView(_ banner: MergeBoxState.Banner) -> some View {
         let glyph = PullRequestChipContent.finishedGlyph(banner == .merged ? .merged : .closed)
-        return HStack(spacing: 8) {
+        return HStack(spacing: Spacing.xs) {
             if let glyph { PullRequestGlyphImage(glyph: glyph).font(typography.bodyLarge.font) }
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Spacing.xxxs) {
                 Text(banner == .merged ? "Merged" : "Closed")
                     .font(typography.body.semibold)
                 Text(banner == .merged
@@ -78,13 +78,13 @@ struct PullRequestMergeBox: View, ThemedView {
             }
             Spacer(minLength: 0)
         }
-        .padding(12)
+        .padding(Spacing.s)
     }
 
     private var checksSection: some View {
         let summary = ChecksSummary(detail.checks)
         let toggle = { showsChecks.toggle() }
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: Spacing.xs) {
             Button(action: toggle) {
                 HStack {
                     PullRequestChecksSummaryLine(summary: summary)
@@ -102,32 +102,32 @@ struct PullRequestMergeBox: View, ThemedView {
             .disabled(summary.total == 0)
             if showsChecks {
                 PullRequestChecksList(checks: detail.checks)
-                    .padding(.leading, 22)
+                    .padding(.leading, Spacing.l)
             }
         }
-        .padding(12)
+        .padding(Spacing.s)
     }
 
     private func statusLine(_ line: MergeBoxState.StatusLine) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Spacing.xs) {
             Image(systemName: line.tone.symbol)
                 .foregroundStyle(line.tone.glyphTint.color(for: colorScheme))
             Text(line.text).emphasis(.primary)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, Spacing.s)
+        .padding(.vertical, Spacing.xs)
     }
 
     private func actions(_ state: MergeBoxState) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.xs) {
             if detail.state == .open {
                 mergeControl(state)
             }
             Spacer(minLength: 0)
             if state.canClose {
                 Button(action: close) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: Spacing.xxs) {
                         if isClosing { ProgressView().controlSize(.mini) }
                         Text("Close Pull Request")
                     }
@@ -137,7 +137,7 @@ struct PullRequestMergeBox: View, ThemedView {
             }
             if state.canReopen {
                 Button(action: reopen) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: Spacing.xxs) {
                         if isClosing { ProgressView().controlSize(.mini) }
                         Text("Reopen Pull Request")
                     }
@@ -146,7 +146,7 @@ struct PullRequestMergeBox: View, ThemedView {
                 .disabled(isClosing)
             }
         }
-        .padding(12)
+        .padding(Spacing.s)
     }
 
     @ViewBuilder
@@ -155,7 +155,7 @@ struct PullRequestMergeBox: View, ThemedView {
         let request = { pendingMerge = method }
         HStack(spacing: 0) {
             Button(action: request) {
-                HStack(spacing: 4) {
+                HStack(spacing: Spacing.xxs) {
                     if isMerging { ProgressView().controlSize(.mini) }
                     Text(method.buttonTitle)
                 }
@@ -184,7 +184,7 @@ struct PullRequestMergeBox: View, ThemedView {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .padding(.leading, 6)
+                .padding(.leading, Spacing.xs)
                 .help("Choose how to merge")
                 .plumeMenuItems(AccessibilityID.prMergeMethod, state.methods, label: \.rawValue) { chosenMethod = $0 }
                 .disabled(!state.canMerge || isMerging)
@@ -230,12 +230,12 @@ struct PullRequestCommentComposer: View, ThemedView {
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             ZStack(alignment: .topLeading) {
                 TextEditor(text: Bindable(drafts).comment)
                     .font(typography.body.font)
                     .scrollContentBackground(.hidden)
-                    .padding(6)
+                    .padding(Spacing.xs)
                     .frame(minHeight: 80, maxHeight: 240)
                     .fixedSize(horizontal: false, vertical: true)
                     .plumeID(AccessibilityID.prCommentField, value: text, setValue: { [drafts] in drafts.comment = $0 })
@@ -244,14 +244,14 @@ struct PullRequestCommentComposer: View, ThemedView {
                     Text("Leave a comment")
                         .font(typography.body.font)
                         .emphasis(.subtle)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, Spacing.xs + 5)
+                        .padding(.vertical, Spacing.xs)
                         .allowsHitTesting(false)
                 }
             }
-            .background(colors.surface(.backgroundTint).opacity(0.4), in: .rect(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(colors.divider))
-            HStack(spacing: 8) {
+            .background(colors.surface(.backgroundTint).opacity(0.4), in: .rect(cornerRadius: CornerRadius.medium))
+            .overlay(RoundedRectangle(cornerRadius: CornerRadius.medium).strokeBorder(colors.divider))
+            HStack(spacing: Spacing.xs) {
                 if let error {
                     Text(error)
                         .font(typography.caption.font)
@@ -260,7 +260,7 @@ struct PullRequestCommentComposer: View, ThemedView {
                 }
                 Spacer(minLength: 0)
                 Button(action: send) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: Spacing.xxs) {
                         if isSending { ProgressView().controlSize(.mini) }
                         Text("Comment")
                     }

@@ -27,7 +27,7 @@ struct MarkdownDetailsView: View, ThemedView {
     var body: some View {
         DisclosureGroup(isExpanded: $isExpanded) {
             detailsBody
-                .padding(.top, 4)
+                .padding(.top, Spacing.xxs)
         } label: {
             InlineMarkdownText(source: summary)
                 .font(prose.body.semibold)

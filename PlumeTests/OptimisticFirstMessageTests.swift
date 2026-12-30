@@ -187,4 +187,30 @@ struct OptimisticFirstMessageTests {
         )
         #expect(pending.isSettled(by: [arrived]))
     }
+
+    /// A first turn merged with another queued message joins them with a blank
+    /// line, so exact equality misses even once the turn is in the transcript.
+    @Test func mergedFirstTurnSettlesThePendingMessage() {
+        let brief = ChildSessionFormats.firstMessage(
+            prompt: "Fix the bug",
+            background: "Parent context here.",
+            notesFolder: "/tmp/notes"
+        )
+        let pending = OptimisticFirstMessage(text: brief)
+        let merged = userMessage("\(brief)\n\nAlso check the tests")
+
+        #expect(pending.isSettled(by: [merged]))
+        let rendered = OptimisticChatReconciler.messages(
+            transcript: [merged, assistantMessage("Done")],
+            pending: pending
+        )
+        #expect(!rendered.contains { $0.id == OptimisticFirstMessage.messageID })
+    }
+
+    @Test func nonParagraphPrefixOrAssistantEchoDoesNotSettleMergedMatch() {
+        let pending = OptimisticFirstMessage(text: "Fix the bug")
+
+        #expect(!pending.isSettled(by: [userMessage("Fix the bug tomorrow")]))
+        #expect(!pending.isSettled(by: [assistantMessage("Fix the bug\n\nSure thing")]))
+    }
 }

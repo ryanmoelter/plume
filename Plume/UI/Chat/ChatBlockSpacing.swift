@@ -128,13 +128,13 @@ enum ChatBlockSpacing {
     }
 
     /// Gap between two blocks inside one bubble, its "Show more" row included.
-    static let bubbleBlockSpacing: CGFloat = 8
+    static let bubbleBlockSpacing: CGFloat = Spacing.xs
 
     /// Gap between two blocks of a notice message, from `noticeBody`'s stack.
-    static let noticeBlockSpacing: CGFloat = 6
+    static let noticeBlockSpacing: CGFloat = Spacing.xs
 
     /// Space a notice message pays above its first block and below its last.
-    static let noticeVerticalPadding: CGFloat = 4
+    static let noticeVerticalPadding: CGFloat = Spacing.xxs
 
     /// Gap above one block, by the role of the message holding it. Only the
     /// assistant's blocks vary with what sits above them; the other two roles

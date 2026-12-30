@@ -10,7 +10,7 @@ nonisolated struct ReferenceChipMetrics {
     var iconGap: CGFloat { fontSize * 0.25 }
     var brandGap: CGFloat { fontSize * 0.2 }
     var padding: CGFloat { fontSize * 0.25 }
-    var cornerRadius: CGFloat { 4 }
+    var cornerRadius: CGFloat { CornerRadius.small }
     static let accentWash = 0.1
     /// A filled logo reads heavier than an outlined symbol of the same size.
     static let brandScale = 0.8

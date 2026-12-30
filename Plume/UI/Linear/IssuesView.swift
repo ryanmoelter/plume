@@ -93,7 +93,7 @@ private struct IssuesList: View, ThemedView {
             VStack(spacing: 0) {
                 listColumn(header(account))
                     .plumeID("issues-list-controls")
-                    .padding(.top, 40)
+                    .padding(.top, Spacing.xxl)
                 ScrollViewReader { proxy in
                     ScrollView {
                         listColumn(
@@ -104,7 +104,7 @@ private struct IssuesList: View, ThemedView {
                                 if rows.isEmpty, state.listError == nil {
                                     Text(emptyMessage)
                                         .emphasis(.secondary)
-                                        .padding(.vertical, 8)
+                                        .padding(.vertical, Spacing.xs)
                                 }
                                 ForEach(rows) { row in
                                     if state.sort == .updated {
@@ -120,16 +120,17 @@ private struct IssuesList: View, ThemedView {
                                     Button(state.loading ? "Loading…" : "Load More", action: state.loadMore)
                                         .buttonStyle(.borderless)
                                         .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 8)
+                                        .padding(.vertical, Spacing.xs)
                                         .plumeID("issues-load-more", invoke: state.loadMore)
                                         .disabled(state.loading)
                                 }
                             }
                             .environment(\.infoPaneRowWash, InfoPaneRowWash(
-                                inset: ReviewQueueRow.horizontalPadding, cornerRadius: SidebarMetrics.selectionCornerRadius
+                                inset: ReviewQueueRow.horizontalPadding, verticalInset: ReviewQueueRow.verticalPadding,
+                                cornerRadius: SidebarMetrics.selectionCornerRadius
                             ))
                         )
-                        .padding(.bottom, 40)
+                        .padding(.bottom, Spacing.xxl)
                     }
                     .modifier(IssueLoadReveal(loading: state.loadingFirstPage, label: "Loading issues"))
                     .onMoveCommand { direction in
@@ -148,7 +149,7 @@ private struct IssuesList: View, ThemedView {
     }
 
     private func listError(_ error: String) -> some View {
-        Text(error).emphasis(.secondary).padding(.vertical, 8)
+        Text(error).emphasis(.secondary).padding(.vertical, Spacing.xs)
             .plumeID("issues-error", label: "List", value: error)
     }
 
@@ -170,7 +171,7 @@ private struct IssuesList: View, ThemedView {
     }
 
     private func header(_ account: LinearAccount) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             HStack {
                 Text("Issues").font(typography.bodyLarge.font)
                     .accessibilityAddTraits(.isHeader)
@@ -206,13 +207,13 @@ private struct IssuesList: View, ThemedView {
             }
         }
         .font(typography.body.font)
-        .padding(.bottom, 8)
+        .padding(.bottom, Spacing.xs)
     }
 
     private var sortControls: some View {
         let direction = state.descending ? "Descending" : "Ascending"
         let reverse = { state.descending.toggle() }
-        return HStack(spacing: 4) {
+        return HStack(spacing: Spacing.xxs) {
             IssuesMenu(
                 id: "issues-sort", title: "Sort by", selectedID: state.sort.rawValue,
                 items: IssueSort.allCases.map { .init(id: $0.rawValue, title: $0.rawValue) },
@@ -227,15 +228,15 @@ private struct IssuesList: View, ThemedView {
     }
 
     private var filters: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Spacing.xxs) {
             ForEach(LinearBrowserFilter.allCases, id: \.self) { filter in
                 let selected = filter == state.filter
                 Button { state.choose(filter) } label: {
                     Text(filter.title)
                         .font(.callout.weight(selected ? .semibold : .regular))
                         .lineLimit(1)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
+                        .padding(.horizontal, Spacing.xs)
+                        .padding(.vertical, Spacing.xxs)
                         .background(.primary.opacity(selected ? 0.1 : 0), in: Capsule())
                         .contentShape(Rectangle())
                 }
@@ -247,7 +248,7 @@ private struct IssuesList: View, ThemedView {
                 )
             }
         }
-        .padding(3)
+        .padding(Spacing.xxs)
         .background(.primary.opacity(0.04), in: Capsule())
     }
 
@@ -267,7 +268,7 @@ private struct IssuesList: View, ThemedView {
                         .help(issue.stateName)
                 }
                 .font(typography.caption.font)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Spacing.xxxs) {
                     Text(issue.title)
                         .font(typography.body.font)
                         .lineLimit(1)
@@ -276,7 +277,7 @@ private struct IssuesList: View, ThemedView {
                         .emphasis(.secondary)
                         .lineLimit(1)
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: Spacing.xxs)
                 if priorityTitle != nil {
                     IssuePropertyMenu.Icon.priority(row.priority).label
                         .font(typography.caption.font)

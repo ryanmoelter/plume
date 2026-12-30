@@ -390,7 +390,7 @@ struct TaskRowView: View {
         VStack(alignment: .leading, spacing: Self.lineSpacing) {
             // Above the title's line, so the task's badge stays beside the title.
             if let starter = titleMark?.starter {
-                SidebarIconTitle(icon: icon(isInactive: isInactive).map { AnyView($0.hidden()) }, iconMinWidth: SidebarMetrics.taskIconMinWidth, spacing: 5) {
+                SidebarIconTitle(icon: icon(isInactive: isInactive).map { AnyView($0.hidden()) }, iconMinWidth: SidebarMetrics.taskIconMinWidth, spacing: Spacing.xxs) {
                     starterLine(
                         starter,
                         label: TitleStore.shared.displayTitle(for: task),
@@ -402,7 +402,7 @@ struct TaskRowView: View {
                 }
                 .transition(.rowLine(change))
             }
-            HStack(alignment: .top, spacing: 6) {
+            HStack(alignment: .top, spacing: 0) {
                 VStack(alignment: .leading, spacing: Self.lineSpacing) {
                     title(
                         provider: titleProvider,
@@ -422,7 +422,7 @@ struct TaskRowView: View {
                             .transition(.rowLine(change))
                     }
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: Spacing.xxs)
                 StatusBadge(
                     status: status,
                     workStartedAt: StatusEngine.shared.workStarted(forTask: task.id),
@@ -448,7 +448,7 @@ struct TaskRowView: View {
             }
 
             if let progress, let step = progress.sidebarStep {
-                HStack(spacing: 4) {
+                HStack(spacing: Spacing.xxs) {
                     Text(step.text).lineLimit(1)
                     Text(progress.count).monospacedDigit().fixedSize()
                 }
@@ -468,7 +468,7 @@ struct TaskRowView: View {
         }
         .rowLines(change)
         .agentGroupBars(isEnabled: hasSeveralAgents, style: barStyle(groups))
-        .padding(.vertical, 2)
+        .padding(.vertical, Spacing.xxxs)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilityLabel(
@@ -575,9 +575,9 @@ struct TaskRowView: View {
         SidebarIconTitle(
             icon: icon(isInactive: isInactive),
             iconMinWidth: SidebarMetrics.taskIconMinWidth,
-            spacing: 5
+            spacing: Spacing.xxs
         ) {
-            HStack(spacing: 4) {
+            HStack(spacing: Spacing.xxs) {
                 if isDetachedChild {
                     detachedChildMarker(label: TitleStore.shared.displayTitle(for: task))
                 }
@@ -609,7 +609,7 @@ struct TaskRowView: View {
     private func detachedChildMarker(label: String) -> some View {
         Image(systemName: "arrow.turn.down.right")
             .imageScale(.small)
-            .emphasis(.secondary)
+            .sidebarEmphasis(.secondary)
             .help("Started by a session that is elsewhere")
             .plumeID(AccessibilityID.taskAgentChildMarker, label: label, value: "detached")
     }
@@ -621,7 +621,7 @@ struct TaskRowView: View {
         FadeWipeText(starter.text, key: key) {
             Text($0)
                 .font(.caption)
-                .emphasis(.secondary)
+                .sidebarEmphasis(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
@@ -633,7 +633,7 @@ struct TaskRowView: View {
         Image(systemName: "iphone")
             .font(font)
             .imageScale(.small)
-            .emphasis(.secondary)
+            .sidebarEmphasis(.secondary)
             .help("Holds \(summary)")
             .plumeID(AccessibilityID.taskDeviceLeaseBadge, label: label, value: summary)
     }
@@ -695,7 +695,7 @@ struct TaskRowView: View {
     private static let lineSpacing: CGFloat = 1
     /// Separates an agent group from what is above it. It sits outside the
     /// group's bar but inside its header's click and hover target.
-    private static let agentHeaderGap: CGFloat = 3
+    private static let agentHeaderGap: CGFloat = Spacing.xxs
 
     /// What the row's agent groups need to draw and answer clicks, each group
     /// named by its header's line index.
@@ -761,6 +761,7 @@ struct TaskRowView: View {
             .sidebarStackMember(look.stack, hasChipRow: line.hasChipRow, spacing: Self.lineSpacing) { offset in
                 lineIDs.indices.contains(index + offset) ? lineIDs[index + offset] : ""
             }
+            .environment(\.raisesSidebarText, groups.isEmphasized(index))
             .animation(AgentGroupBar.fade, value: groups.isEmphasized(index))
             .agentGroupMember(groups.nesting[index])
             .sidebarSelectionWashMember(groups.isWashed(index), group: groups.washed)
@@ -804,7 +805,7 @@ struct TaskRowView: View {
     /// Folding never changes the selected tab, so the toggle claims its click
     /// from the row.
     private func agentCapToggle(title: String, symbol: String) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Spacing.xxs) {
             Image(systemName: symbol)
                 .imageScale(.small)
                 .fontWeight(isHoveringCapToggle ? .bold : .regular)
@@ -872,7 +873,7 @@ struct TaskRowView: View {
     }
 
     private func agentHeaderTitleLine(_ header: TaskRowDetails.AgentHeader, wipeKey: String, titleEmphasis: Emphasis, isBold: Bool) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Spacing.xxs) {
             if header.isDetachedChild {
                 detachedChildMarker(label: header.label)
             }
@@ -898,7 +899,7 @@ struct TaskRowView: View {
                 deviceLeaseIcon(heldDevices, label: header.label, font: nil)
             }
             let hasBadge = !StatusBadge.isBlank(status: header.status, isUnread: header.isUnread)
-            Spacer(minLength: hasBadge ? 4 : 0)
+            Spacer(minLength: hasBadge ? Spacing.xxs : 0)
             if hasBadge {
                 StatusBadge(
                     status: header.status,
@@ -923,13 +924,12 @@ struct TaskRowView: View {
         icons: ProjectLineIcons?,
         groups: AgentGroupState
     ) -> some View {
-        let emphasis: Emphasis = groups.isEmphasized(index) ? .primary : .secondary
         switch line {
         case .text(let text):
             FadeWipeText(text, key: wipeKey) {
                 Text($0)
                     .font(.caption)
-                    .emphasis(.secondary)
+                    .sidebarEmphasis(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -943,11 +943,11 @@ struct TaskRowView: View {
                 isEmphasized: groups.isEmphasized(index)
             )
         case .project(let name):
-            HStack(spacing: 4) {
+            HStack(spacing: Spacing.xxs) {
                 FadeWipeText(name, key: wipeKey) {
                     Text($0)
                         .font(.caption)
-                        .emphasis(emphasis)
+                        .sidebarEmphasis(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -969,22 +969,22 @@ struct TaskRowView: View {
                 value: TaskRowDetails.controlValue(line, owner: owner)
             )
         case .branch(let branch, let isWorktree, let companion):
-            HStack(spacing: 4) {
+            HStack(spacing: Spacing.xxs) {
                 if isWorktree {
                     Image(systemName: "tree")
                         .font(.caption)
                         .imageScale(.small)
-                        .emphasis(emphasis)
+                        .sidebarEmphasis(.secondary)
                 }
                 FadeWipeText(branch, key: wipeKey) {
                     Text($0)
                         .font(.caption)
-                        .emphasis(emphasis)
+                        .sidebarEmphasis(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
                 if let companion {
-                    PullRequestChip(state: companion, emphasis: emphasis, forge: ForgeKind.none, symbolWeight: .bold, changeKey: wipeKey)
+                    PullRequestChip(state: companion, emphasis: .secondary, forge: ForgeKind.none, symbolWeight: .bold, changeKey: wipeKey)
                 }
             }
             .plumeID(

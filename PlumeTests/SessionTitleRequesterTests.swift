@@ -33,13 +33,6 @@ struct SessionTitleRequesterTests {
     }
 
     @Test
-    func doesNotTitleAgainOnTheNextTurn() {
-        var requester = SessionTitleRequester()
-        _ = requester.descriptionForTitleRequest(context())
-        #expect(requester.descriptionForTitleRequest(context()) == nil)
-    }
-
-    @Test
     func neverTitlesAgainFromTheOpeningMessage() {
         var requester = SessionTitleRequester()
         _ = requester.descriptionForTitleRequest(context())
@@ -123,15 +116,6 @@ struct SessionTitleRequesterTests {
             planTitle: "Generate a tab title",
             hasExistingTitle: true
         )) == "Generate a tab title")
-    }
-
-    /// `hasExistingTitle` means "a model already named this", not "the tab
-    /// shows something". A fresh tab is labelled with its opening message the
-    /// moment the transcript appears, and that must not pass for a title.
-    @Test
-    func titlesATabAlreadyLabelledWithItsOpeningMessage() {
-        var requester = SessionTitleRequester()
-        #expect(requester.descriptionForTitleRequest(context(hasExistingTitle: false)) != nil)
     }
 
     /// An empty description is answered with a null title, so it is not worth

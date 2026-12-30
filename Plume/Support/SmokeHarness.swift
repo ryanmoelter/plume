@@ -11,6 +11,8 @@ import SwiftUI
 /// `PLUME_SEED_CODEX_HISTORY=1` gives the last seeded task a saved Codex chat.
 /// `PLUME_SEED_SIDEBAR_FIXTURES=1` seeds the sidebar fixture group; `linear`
 /// seeds only its Linear tasks.
+/// `PLUME_FAKE_CLAUDE=1` seeds a chat backed by a fake `claude`, with the cards
+/// that need a live agent, and selects it.
 /// `PLUME_SEED_CHILD_SESSIONS=<cases>` seeds one task per comma-separated
 /// case of child sessions nested in the sidebar row, and selects the first:
 /// `nested`, `two-top`, `cap`, `detached`, or `all` for every case. Each row
@@ -32,6 +34,10 @@ enum SmokeHarness {
             let groups = (try? context.fetch(FetchDescriptor<TaskGroup>(sortBy: [SortDescriptor(\.orderIndex)]))) ?? []
             SidebarFixtures.seed(in: context, existingGroups: groups)
         }
+        if environment["PLUME_FAKE_CLAUDE"] == "1", let task = AgentCardFixtures.seed(in: context) {
+            selection.wrappedValue = task.id
+        }
+
         if let spec = environment["PLUME_SEED_CHILD_SESSIONS"],
            let first = ChildSessionFixtures.seed(spec, in: context).first {
             selection.wrappedValue = first.id

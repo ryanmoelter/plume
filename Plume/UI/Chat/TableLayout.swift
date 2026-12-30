@@ -101,7 +101,7 @@ nonisolated struct TableLayout: Layout {
     /// Shrinking takes from the widest column first, which keeps a table's
     /// narrow columns — a count, a price — intact and wraps the prose column
     /// that has room to give.
-    private func fitted(_ ideal: [CGFloat], into available: CGFloat?) -> [CGFloat] {
+    func fitted(_ ideal: [CGFloat], into available: CGFloat?) -> [CGFloat] {
         let total = ideal.reduce(0, +)
         guard let available, total > available else { return ideal }
 

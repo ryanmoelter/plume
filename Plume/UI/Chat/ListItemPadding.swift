@@ -105,11 +105,29 @@ extension View {
         }
     }
 
+    /// Gives the composer panel, or a card stacked on it, its column. See
+    /// `Dimensions.composerPanelWidth`.
+    func composerPanelColumn() -> some View {
+        modifier(ComposerPanelColumn())
+    }
+
     /// Clamps text to reading measure inside a container that is itself
     /// wider. A card may take the bleed column, but the prose in it still
     /// wraps at the same measure as prose anywhere else.
     func chatTextColumn() -> some View {
         modifier(ChatTextColumn())
+    }
+}
+
+private struct ComposerPanelColumn: ViewModifier, ThemedView {
+    @Environment(\.theme) var theme
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: dimensions.composerPanelWidth)
+            .padding(.horizontal, dimensions.horizontalBleedPadding)
+            .frame(maxWidth: .infinity)
     }
 }
 

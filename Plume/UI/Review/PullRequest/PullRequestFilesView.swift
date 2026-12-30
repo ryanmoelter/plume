@@ -57,7 +57,7 @@ struct PullRequestFilesView: View {
     }
 
     private var noClone: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: Spacing.s) {
             Image(systemName: "externaldrive.badge.questionmark")
                 .font(.largeTitle)
                 .foregroundStyle(.secondary)
@@ -74,12 +74,12 @@ struct PullRequestFilesView: View {
                     .plumeID(AccessibilityID.prFilesRetry, invoke: retry)
             }
         }
-        .padding(24)
+        .padding(Spacing.l)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func failed(_ message: String) -> some View {
-        VStack(spacing: 10) {
+        VStack(spacing: Spacing.s) {
             Text("Couldn't load the files")
                 .font(.headline)
             Text(message)
@@ -94,7 +94,7 @@ struct PullRequestFilesView: View {
                     .plumeID(AccessibilityID.prFilesOpenOnGitHub, invoke: openFilesOnGitHub)
             }
         }
-        .padding(24)
+        .padding(Spacing.l)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -140,8 +140,8 @@ private struct PullRequestFilesLoaded: View, ThemedView {
             model.leadingContent = isEmpty ? nil : { [reviewing, model] in
                 AnyView(
                     PullRequestStaleDrafts(reviewing: reviewing, model: model)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
+                        .padding(.horizontal, Spacing.s)
+                        .padding(.vertical, Spacing.xs)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(.quaternary)
                 )
@@ -154,7 +154,7 @@ private struct PullRequestFilesLoaded: View, ThemedView {
     }
 
     private var toolbar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.xs) {
             ReviewFileListToggle()
             ReviewLayoutSwitch()
             Text(summary)
@@ -164,7 +164,7 @@ private struct PullRequestFilesLoaded: View, ThemedView {
                 .truncationMode(.tail)
                 .layoutPriority(-1)
                 .plumeID(AccessibilityID.prFilesSummary, value: summary)
-            Spacer(minLength: 4)
+            Spacer(minLength: Spacing.xxs)
             staleDraftsButton
             hideResolvedToggle
                 .fixedSize()
@@ -172,8 +172,8 @@ private struct PullRequestFilesLoaded: View, ThemedView {
                 PullRequestSubmitReviewButton(reviewing: reviewing, session: session, model: model)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.horizontal, Spacing.s)
+        .padding(.vertical, Spacing.xs)
     }
 
     @ViewBuilder
@@ -227,21 +227,21 @@ private struct PullRequestFilesLoaded: View, ThemedView {
 
     private func newCommitsStrip(_ detail: PullRequestDetail) -> some View {
         let reload = { session.reload(detail, candidates: candidates) }
-        return HStack(spacing: 8) {
+        return HStack(spacing: Spacing.xs) {
             Image(systemName: "arrow.triangle.2.circlepath")
                 .foregroundStyle(colors.attention)
             Text(session.placementError ?? "New commits were pushed. This diff shows \(session.shownHeadOid.map { String($0.prefix(7)) } ?? "an older head").")
                 .lineLimit(2)
                 .truncationMode(.tail)
                 .plumeID(AccessibilityID.prNewCommitsError, value: session.placementError)
-            Spacer(minLength: 8)
+            Spacer(minLength: Spacing.xs)
             Button("Reload", action: reload)
                 .buttonStyle(.borderless)
                 .plumeID(AccessibilityID.prNewCommitsReload, value: String(detail.headRefOid.prefix(7)), invoke: reload)
         }
         .font(.caption)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 5)
+        .padding(.horizontal, Spacing.s)
+        .padding(.vertical, Spacing.xs)
         .background(.quaternary)
     }
 
@@ -280,15 +280,15 @@ private struct PullRequestInlineThread: View, ThemedView {
         if let thread = reviewing.detail?.thread(id: id) {
             PullRequestThreadView(thread: thread, reviewing: reviewing, compact: true)
                 .overlay {
-                    RoundedRectangle(cornerRadius: 6)
+                    RoundedRectangle(cornerRadius: CornerRadius.medium)
                         .strokeBorder(colors.attention, lineWidth: 2)
                         .opacity(session.highlightedThreadID == id ? 1 : 0)
                         .animation(.easeOut(duration: 0.3), value: session.highlightedThreadID)
                         .allowsHitTesting(false)
                 }
                 .padding(.leading, ReviewDocumentMetrics.gutterWidth)
-                .padding(.trailing, 12)
-                .padding(.vertical, 4)
+                .padding(.trailing, Spacing.s)
+                .padding(.vertical, Spacing.xxs)
         }
     }
 }
@@ -353,28 +353,28 @@ private struct PullRequestReviewForm: View, ThemedView {
 
     var body: some View {
         let drafts = model.writtenComments.count
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Spacing.s) {
             Text("Finish your review")
                 .font(.headline)
             TextEditor(text: $summary)
                 .font(typography.body.font)
                 .frame(width: 360, height: 90)
                 .scrollContentBackground(.hidden)
-                .padding(4)
-                .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 4))
-                .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color(nsColor: .separatorColor)))
+                .padding(Spacing.xxs)
+                .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: CornerRadius.small))
+                .overlay(RoundedRectangle(cornerRadius: CornerRadius.small).stroke(Color(nsColor: .separatorColor)))
                 .overlay(alignment: .topLeading) {
                     if summary.isEmpty {
                         Text("Leave a summary (optional)")
                             .foregroundStyle(.tertiary)
-                            .padding(.leading, 9)
-                            .padding(.top, 4)
+                            .padding(.leading, Spacing.xxs + 5)
+                            .padding(.top, Spacing.xxs)
                             .allowsHitTesting(false)
                     }
                 }
                 .disabled(isSubmitting)
                 .plumeID(AccessibilityID.prReviewSummaryField, value: summary, setValue: { summary = $0 })
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
                 ForEach(PullRequestReviewEvent.allCases, id: \.self) { choice in
                     eventRow(choice)
                 }
@@ -399,7 +399,7 @@ private struct PullRequestReviewForm: View, ThemedView {
                 Button("Cancel") { isPresented = false }
                     .disabled(isSubmitting)
                 Button(action: submit) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: Spacing.xxs) {
                         if isSubmitting { ProgressView().controlSize(.mini) }
                         Text("Submit review")
                     }
@@ -411,7 +411,7 @@ private struct PullRequestReviewForm: View, ThemedView {
                 .disabled(blocker != nil || isSubmitting)
             }
         }
-        .padding(14)
+        .padding(Spacing.s)
         .frame(width: 388)
         .plumeID(AccessibilityID.prReviewForm, value: event.rawValue)
     }
@@ -420,10 +420,10 @@ private struct PullRequestReviewForm: View, ThemedView {
         let reason = choice.unavailableReason(canReview: canReview, isAuthor: isAuthor)
         let select = { if reason == nil { event = choice } }
         return Button(action: select) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
                 Image(systemName: event == choice ? "largecircle.fill.circle" : "circle")
                     .foregroundStyle(event == choice ? AnyShapeStyle(.tint) : AnyShapeStyle(reason == nil ? .secondary : .tertiary))
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: Spacing.xxxs) {
                     Text(choice.title)
                         .font(typography.body.font.weight(.medium))
                         .foregroundStyle(reason == nil ? .primary : .secondary)
@@ -481,7 +481,7 @@ private struct PullRequestStaleDrafts: View, ThemedView {
 
     var body: some View {
         let stale = model.staleComments
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             Label(
                 stale.count == 1 ? "1 comment needs a new place — the code changed" : "\(stale.count) comments need a new place — the code changed",
                 systemImage: "exclamationmark.triangle"
@@ -511,15 +511,15 @@ private struct PullRequestStaleDraftRow: View, ThemedView {
         let label = Self.location(comment)
         let delete = { model.deleteComment(comment.id) }
         let copy = { Self.copy(comment) }
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Spacing.xxs) {
             Text(header)
                 .font(typography.caption.font)
                 .emphasis(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let snippet {
                 DiffHunkSnippet(lines: snippet)
-                    .padding(.vertical, 2)
-                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(colors.divider))
+                    .padding(.vertical, Spacing.xxxs)
+                    .overlay(RoundedRectangle(cornerRadius: CornerRadius.small).stroke(colors.divider))
             } else if let first = comment.quote.first {
                 Text(first.trimmingCharacters(in: .whitespaces))
                     .font(.system(.caption, design: .monospaced))
@@ -531,10 +531,10 @@ private struct PullRequestStaleDraftRow: View, ThemedView {
                 .font(typography.body.font)
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
+            HStack(spacing: Spacing.xs) {
                 if PullRequestFilesLogic.originalCommitSubmission(comment) != nil {
                     Button(action: post) {
-                        HStack(spacing: 4) {
+                        HStack(spacing: Spacing.xxs) {
                             if isPosting { ProgressView().controlSize(.mini) }
                             Text("Post on Original Commit")
                         }

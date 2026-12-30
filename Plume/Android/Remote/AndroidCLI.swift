@@ -64,6 +64,9 @@ nonisolated final class AndroidCLI: AndroidCLIRunning, @unchecked Sendable {
     /// A GUI launch has no shell PATH, so this asks the login shell, then tries the usual install
     /// paths. Only a found tool is cached, so installing one shows up on the next check.
     func locate(refresh: Bool = false) async -> URL? {
+        #if DEBUG
+        if FakeDeviceStreaming.active != nil { return FakeDeviceStreaming.toolURL }
+        #endif
         if !refresh, let cached = lock.withLock({ cachedLocation }) { return cached }
         let found = await Task.detached(priority: .userInitiated) { [discover] in discover() }.value
         lock.withLock { cachedLocation = found }
@@ -75,6 +78,11 @@ nonisolated final class AndroidCLI: AndroidCLIRunning, @unchecked Sendable {
         timeout: Duration,
         onOutput: (@Sendable (String) -> Void)?
     ) async throws -> AndroidCLIResult {
+        #if DEBUG
+        if let fake = FakeDeviceStreaming.active {
+            return try await fake.run(arguments, timeout: timeout, onOutput: onOutput)
+        }
+        #endif
         guard let executable = await locate() else { throw AndroidCLIError.notInstalled }
         var environment = ProcessInfo.processInfo.environment
         if let sdk = await AndroidSDKLocator.locate().sdk {

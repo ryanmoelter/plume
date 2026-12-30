@@ -32,7 +32,7 @@ enum TurnCutOff {
         recovery.recordTurnInFlight = { since in markers.record(since, tabID: tabID) }
         recovery.send = { [weak session, weak tab] prompt in
             guard let session else { return }
-            let continuing = QueuedMessage(parts: [.user([.text(prompt)])], isRecoveryContinue: true)
+            let continuing = QueuedMessage(parts: [.plume([.text(prompt)])], isRecoveryContinue: true)
             guard session.hasExited, let tab else {
                 session.submit(continuing)
                 return

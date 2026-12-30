@@ -28,9 +28,17 @@ final class AntigravityBackgroundTaskTracker {
         var kind: Kind
     }
 
+    private enum Recurrence: Equatable {
+        case unlimited
+        case bounded(remaining: Int)
+    }
+
     private struct TabState {
         var pendingCalls: [String: PendingCall] = [:]
         var entries: [String: BackgroundTaskTracker.Entry] = [:]
+        /// Tracks recurring cron schedules keyed by task ID so firing
+        /// notifications keep unlimited or not-yet-exhausted schedules alive.
+        var recurringSchedules: [String: Recurrence] = [:]
         /// Accumulates consecutive `user_message_chunk` fragments so a
         /// completion notification split across chunks is still recognized.
         var pendingMessageBuffer: String = ""
@@ -40,7 +48,9 @@ final class AntigravityBackgroundTaskTracker {
         let state: TabState?
     }
 
-    private static let maxMessageBufferLength = 8_192
+    private nonisolated static let maxMessageBufferLength = 8_192
+    private nonisolated static let maxExtractedTextLength = 8_192
+    private nonisolated static let maxBackgroundCommandScanLength = 4_096
 
     private let tracker: BackgroundTaskTracker
     private let now: () -> Date
@@ -119,18 +129,58 @@ final class AntigravityBackgroundTaskTracker {
         guard !text.isEmpty else { return }
         guard var state = tabs[tabID], !state.entries.isEmpty else { return }
 
-        state.pendingMessageBuffer.append(text)
-        if state.pendingMessageBuffer.count > Self.maxMessageBufferLength {
-            state.pendingMessageBuffer = String(state.pendingMessageBuffer.suffix(Self.maxMessageBufferLength))
+        let boundedChunk = Self.boundedPrefix(text, maxUTF8Bytes: Self.maxMessageBufferLength)
+        state.pendingMessageBuffer.append(boundedChunk)
+        if state.pendingMessageBuffer.utf8.count > Self.maxMessageBufferLength {
+            state.pendingMessageBuffer = Self.boundedSuffix(
+                state.pendingMessageBuffer,
+                maxUTF8Bytes: Self.maxMessageBufferLength
+            )
         }
 
         let matches = Self.retiredTaskMatches(inMessageText: state.pendingMessageBuffer)
         var changed = false
         var lastConsumedEnd: String.Index?
         for match in matches {
-            if state.entries.removeValue(forKey: match.id) != nil {
+            guard let entry = state.entries[match.id] else { continue }
+            lastConsumedEnd = match.endIndex
+            if match.isFiring, let recurrence = state.recurringSchedules[match.id] {
+                switch recurrence {
+                case .unlimited:
+                    state.entries[match.id] = BackgroundTaskTracker.Entry(
+                        id: entry.id,
+                        kind: entry.kind,
+                        description: entry.description,
+                        startedAt: now(),
+                        expiresAt: entry.expiresAt,
+                        outputPath: entry.outputPath,
+                        derivesOutputPath: entry.derivesOutputPath
+                    )
+                    changed = true
+                case .bounded(let remaining):
+                    let next = remaining - 1
+                    if next > 0 {
+                        state.recurringSchedules[match.id] = .bounded(remaining: next)
+                        state.entries[match.id] = BackgroundTaskTracker.Entry(
+                            id: entry.id,
+                            kind: entry.kind,
+                            description: entry.description,
+                            startedAt: now(),
+                            expiresAt: entry.expiresAt,
+                            outputPath: entry.outputPath,
+                            derivesOutputPath: entry.derivesOutputPath
+                        )
+                        changed = true
+                    } else {
+                        state.recurringSchedules.removeValue(forKey: match.id)
+                        state.entries.removeValue(forKey: match.id)
+                        changed = true
+                    }
+                }
+            } else {
+                state.recurringSchedules.removeValue(forKey: match.id)
+                state.entries.removeValue(forKey: match.id)
                 changed = true
-                lastConsumedEnd = match.endIndex
             }
         }
         if let lastConsumedEnd {
@@ -242,9 +292,15 @@ final class AntigravityBackgroundTaskTracker {
             return
         }
 
-        let outputText = Self.outputText(from: update)
-        guard let outputText,
-              let backgrounded = Self.parseBackgroundedCommand(from: outputText)
+        let maxScanLength = Self.maxBackgroundCommandScanLength + 1
+        let rawOutputText = Self.extractText(from: update["rawOutput"], maxLength: maxScanLength).trimmedNonEmpty
+        if let rawOutputText, Self.isCompletedCommandWrapper(rawOutputText) {
+            tabs[tabID] = state
+            return
+        }
+        let contentText = Self.extractText(from: update["content"], maxLength: maxScanLength).trimmedNonEmpty
+        guard let backgrounded = rawOutputText.flatMap(Self.parseBackgroundedCommand(from:))
+            ?? contentText.flatMap(Self.parseBackgroundedCommand(from:))
         else {
             tabs[tabID] = state
             return
@@ -351,6 +407,15 @@ final class AntigravityBackgroundTaskTracker {
             outputPath: nil,
             derivesOutputPath: false
         )
+        if cronExpression != nil {
+            if let maxIterations, maxIterations > 0 {
+                state.recurringSchedules[taskID] = .bounded(remaining: maxIterations)
+            } else {
+                state.recurringSchedules[taskID] = .unlimited
+            }
+        } else {
+            state.recurringSchedules.removeValue(forKey: taskID)
+        }
         tabs[tabID] = state
         publish(tabID: tabID)
     }
@@ -392,6 +457,7 @@ final class AntigravityBackgroundTaskTracker {
         switch action {
         case "kill":
             if status == .done, let targetID = taskID ?? Self.extractScheduleTaskID(from: update) {
+                state.recurringSchedules.removeValue(forKey: targetID)
                 changed = state.entries.removeValue(forKey: targetID) != nil
             }
 
@@ -399,8 +465,10 @@ final class AntigravityBackgroundTaskTracker {
             let targetID = taskID ?? Self.extractScheduleTaskID(from: update)
             if let targetID, state.entries[targetID] != nil {
                 if status == .done, Self.statusOutputIndicatesTerminal(update: update, text: outputText) {
+                    state.recurringSchedules.removeValue(forKey: targetID)
                     changed = state.entries.removeValue(forKey: targetID) != nil
                 } else if status == .error, let outputText, Self.textIndicatesNotFound(outputText) {
+                    state.recurringSchedules.removeValue(forKey: targetID)
                     changed = state.entries.removeValue(forKey: targetID) != nil
                 }
             }
@@ -410,10 +478,12 @@ final class AntigravityBackgroundTaskTracker {
                 switch Self.parseListResult(update: update, text: outputText) {
                 case .empty:
                     state.entries.removeAll()
+                    state.recurringSchedules.removeAll()
                     changed = true
                 case .runningIDs(let runningIDs):
                     let before = state.entries.count
                     state.entries = state.entries.filter { runningIDs.contains($0.key) }
+                    state.recurringSchedules = state.recurringSchedules.filter { runningIDs.contains($0.key) }
                     changed = state.entries.count != before
                 case .unparseable:
                     break
@@ -442,47 +512,150 @@ final class AntigravityBackgroundTaskTracker {
 
     // MARK: - Parsing Helpers
 
-    /// Extracts plain text from an ACP `content` / `rawOutput` `JSONValue`.
-    nonisolated static func extractText(from value: JSONValue?) -> String {
-        guard let value, value != .null else { return "" }
+    /// Extracts plain text from an ACP `content` / `rawOutput` `JSONValue`,
+    /// bounded to `maxLength` UTF-8 bytes so large payloads never serialize or
+    /// scan megabytes on the main actor.
+    nonisolated static func extractText(
+        from value: JSONValue?,
+        maxLength: Int = maxExtractedTextLength
+    ) -> String {
+        guard maxLength > 0, let value, value != .null else { return "" }
+        var buffer = ""
+        var remaining = maxLength
+        appendExtractedText(from: value, into: &buffer, remaining: &remaining)
+        return buffer
+    }
+
+    private nonisolated static func appendExtractedText(
+        from value: JSONValue,
+        into buffer: inout String,
+        remaining: inout Int
+    ) {
+        guard remaining > 0 else { return }
         switch value {
         case .string(let text):
-            return text
+            appendBounded(text, into: &buffer, remaining: &remaining)
         case .array(let array):
-            return array.map { extractText(from: $0) }.filter { !$0.isEmpty }.joined(separator: "\n")
+            for item in array {
+                guard remaining > 0 else { break }
+                var piece = ""
+                var pieceRemaining = remaining
+                appendExtractedText(from: item, into: &piece, remaining: &pieceRemaining)
+                guard !piece.isEmpty else { continue }
+                if !buffer.isEmpty {
+                    guard remaining > 1 else { break }
+                    buffer.append("\n")
+                    remaining -= 1
+                }
+                let appended = boundedPrefix(piece, maxUTF8Bytes: remaining)
+                buffer.append(appended)
+                remaining -= appended.utf8.count
+            }
         case .object(let fields):
             if let inner = fields["content"] {
-                let text = extractText(from: inner)
-                if !text.isEmpty { return text }
+                let startCount = buffer.utf8.count
+                appendExtractedText(from: inner, into: &buffer, remaining: &remaining)
+                if buffer.utf8.count > startCount { return }
             }
             if let text = fields["text"]?.stringValue {
-                return text
+                appendBounded(text, into: &buffer, remaining: &remaining)
+                return
             }
             if let resourceText = fields["resource"]?["text"]?.stringValue {
-                return resourceText
+                appendBounded(resourceText, into: &buffer, remaining: &remaining)
+                return
             }
             if let output = fields["output"]?.stringValue {
-                return output
+                appendBounded(output, into: &buffer, remaining: &remaining)
+                return
             }
+            // Only serialize compact JSON objects; skip multi-kilobyte blobs on @MainActor.
+            var budget = remaining
+            guard fitsJSONBudget(value, remaining: &budget) else { return }
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.withoutEscapingSlashes]
-            guard let data = try? encoder.encode(value) else { return "" }
-            return String(decoding: data, as: UTF8.self)
+            guard let data = try? encoder.encode(value) else { return }
+            let encoded = String(decoding: data, as: UTF8.self)
+            appendBounded(encoded, into: &buffer, remaining: &remaining)
         case .number, .bool, .null:
-            return ""
+            break
         }
     }
 
-    private nonisolated static func outputText(from update: JSONValue) -> String? {
+    private nonisolated static func appendBounded(_ text: String, into buffer: inout String, remaining: inout Int) {
+        guard remaining > 0, !text.isEmpty else { return }
+        let slice = boundedPrefix(text, maxUTF8Bytes: remaining)
+        buffer.append(slice)
+        remaining -= slice.utf8.count
+    }
+
+    private nonisolated static func fitsJSONBudget(_ value: JSONValue, remaining: inout Int) -> Bool {
+        guard remaining > 0 else { return false }
+        switch value {
+        case .string(let text):
+            remaining -= text.utf8.count + 2
+            return remaining >= 0
+        case .number:
+            remaining -= 8
+            return remaining >= 0
+        case .bool, .null:
+            remaining -= 5
+            return remaining >= 0
+        case .array(let items):
+            remaining -= 2
+            guard remaining >= 0 else { return false }
+            for item in items {
+                guard fitsJSONBudget(item, remaining: &remaining) else { return false }
+                remaining -= 1
+                guard remaining >= 0 else { return false }
+            }
+            return true
+        case .object(let fields):
+            remaining -= 2
+            guard remaining >= 0 else { return false }
+            for (key, child) in fields {
+                remaining -= key.utf8.count + 4
+                guard remaining >= 0, fitsJSONBudget(child, remaining: &remaining) else { return false }
+            }
+            return true
+        }
+    }
+
+    private nonisolated static func boundedPrefix(_ text: String, maxUTF8Bytes: Int) -> String {
+        guard maxUTF8Bytes > 0 else { return "" }
+        if text.utf8.count <= maxUTF8Bytes { return text }
+        var index = text.utf8.index(text.utf8.startIndex, offsetBy: maxUTF8Bytes)
+        while index > text.startIndex && index.samePosition(in: text) == nil {
+            index = text.utf8.index(before: index)
+        }
+        return String(text[..<index])
+    }
+
+    private nonisolated static func boundedSuffix(_ text: String, maxUTF8Bytes: Int) -> String {
+        guard maxUTF8Bytes > 0 else { return "" }
+        if text.utf8.count <= maxUTF8Bytes { return text }
+        var index = text.utf8.index(text.utf8.endIndex, offsetBy: -maxUTF8Bytes)
+        while index < text.endIndex && index.samePosition(in: text) == nil {
+            index = text.utf8.index(after: index)
+        }
+        return String(text[index...])
+    }
+
+    private nonisolated static func outputText(
+        from update: JSONValue,
+        maxLength: Int = maxExtractedTextLength
+    ) -> String? {
         var parts: [String] = []
-        if let rawOutput = update["rawOutput"], rawOutput != .null {
-            let extracted = extractText(from: rawOutput)
+        var remaining = maxLength
+        if let rawOutput = update["rawOutput"], rawOutput != .null, remaining > 0 {
+            let extracted = extractText(from: rawOutput, maxLength: remaining)
             if let text = extracted.trimmedNonEmpty {
                 parts.append(text)
+                remaining -= text.utf8.count
             }
         }
-        if let content = update["content"], content != .null {
-            let extracted = extractText(from: content)
+        if let content = update["content"], content != .null, remaining > 0 {
+            let extracted = extractText(from: content, maxLength: remaining)
             if let text = extracted.trimmedNonEmpty, !parts.contains(text) {
                 parts.append(text)
             }
@@ -520,20 +693,21 @@ final class AntigravityBackgroundTaskTracker {
             .first { !$0.isEmpty } ?? text
     }
 
+    private nonisolated static let subagentOrWorkflowToolNames: Set<String> = [
+        "invoke_subagent", "run_workflow", "send_message", "manage_subagents",
+    ]
+
     private nonisolated static func isSubagentOrWorkflowTool(rawName: String?, title: String?) -> Bool {
-        switch rawName {
-        case "invoke_subagent", "run_workflow", "send_message", "manage_subagents":
-            return true
-        default:
-            break
+        if let rawName, !rawName.isEmpty {
+            return subagentOrWorkflowToolNames.contains(rawName)
         }
-        guard let title else { return false }
-        return title.contains("invoke_subagent")
-            || title.hasPrefix("subagent:")
-            || title.contains("run_workflow")
-            || title.hasPrefix("workflow:")
-            || title.contains("send_message")
-            || title.contains("manage_subagents")
+        guard let title, !title.isEmpty else { return false }
+        if title.hasPrefix("subagent:") || title.hasPrefix("workflow:") {
+            return true
+        }
+        return subagentOrWorkflowToolNames.contains { name in
+            title == name || title.hasPrefix("\(name):")
+        }
     }
 
     private nonisolated static func taskStatus(fromToolStatus raw: String?) -> TaskStatus? {
@@ -549,26 +723,61 @@ final class AntigravityBackgroundTaskTracker {
     // MARK: - Backgrounded Command Output Parsing
 
     private nonisolated static let backgroundCommandIDRegex = try! NSRegularExpression(
-        pattern: #"(?i)background\s+task\s+with\s+(?:task\s+)?id\s*[:=]?\s*["'`]?([^\s"'`,;)\]]+)"#
+        pattern: #"(?i)^(?:tool\s+is\s+running\s+as\s+a\s+)?background\s+task\s+with\s+(?:task\s+)?id\s*[:=]?\s*["'`]?([^\s"'`,;)\]]+)"#
     )
 
     private nonisolated static let taskLogsRegex = try! NSRegularExpression(
         pattern: #"(?i)task\s+logs\s+are\s+available\s+at\s*:\s*(\S+)"#
     )
 
+    private nonisolated static func isCompletedCommandWrapper(_ text: String) -> Bool {
+        let lowered = text.lowercased()
+        return lowered.contains("command exited with") || lowered.contains("command output:")
+    }
+
     nonisolated static func parseBackgroundedCommand(from text: String) -> (taskID: String, logPath: String?)? {
-        let range = NSRange(text.startIndex..., in: text)
-        guard let match = backgroundCommandIDRegex.firstMatch(in: text, range: range),
-              let idRange = Range(match.range(at: 1), in: text)
+        let wasTruncated = text.utf8.count > maxBackgroundCommandScanLength
+        let scanned = boundedPrefix(text, maxUTF8Bytes: maxBackgroundCommandScanLength)
+        let trimmed = scanned.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        let header: String
+        let hasLogOutputSection: Bool
+        if let logSectionRange = trimmed.range(of: "\nLog output:", options: .caseInsensitive) {
+            header = String(trimmed[..<logSectionRange.lowerBound])
+            hasLogOutputSection = true
+        } else {
+            header = trimmed
+            hasLogOutputSection = false
+        }
+
+        if hasLogOutputSection {
+            let headerLines = header.split(whereSeparator: \.isNewline)
+                .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            guard headerLines.count <= 5 else { return nil }
+        } else {
+            if wasTruncated { return nil }
+            let nonEmptyLines = header.split(whereSeparator: \.isNewline)
+                .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            guard nonEmptyLines.count <= 20 else { return nil }
+        }
+
+        if isCompletedCommandWrapper(header) {
+            return nil
+        }
+
+        let range = NSRange(header.startIndex..., in: header)
+        guard let match = backgroundCommandIDRegex.firstMatch(in: header, range: range),
+              let idRange = Range(match.range(at: 1), in: header)
         else { return nil }
 
-        let taskID = stripTrailingPunctuation(String(text[idRange]))
+        let taskID = stripTrailingPunctuation(String(header[idRange]))
         guard !taskID.isEmpty else { return nil }
 
         var logPath: String?
-        if let logMatch = taskLogsRegex.firstMatch(in: text, range: range),
-           let rawLogRange = Range(logMatch.range(at: 1), in: text) {
-            let candidate = stripTrailingPunctuation(String(text[rawLogRange]))
+        if let logMatch = taskLogsRegex.firstMatch(in: header, range: range),
+           let rawLogRange = Range(logMatch.range(at: 1), in: header) {
+            let candidate = stripTrailingPunctuation(String(header[rawLogRange]))
             logPath = AntigravityTranscriptParser.localPath(fromURIOrPath: candidate)
         }
         return (taskID: taskID, logPath: logPath)
@@ -841,23 +1050,32 @@ final class AntigravityBackgroundTaskTracker {
     // MARK: - Completion Notification Parsing
 
     private nonisolated static let notificationRetirementRegex = try! NSRegularExpression(
-        pattern: #"(?i)\b(?:(?:background\s+)?task(?:\s+id\s*:?)?|timer(?:\s+id\s*:?)?|schedule(?:\s+id\s*:?)?|cron(?:\s+id\s*:?)?)\s+["'`]?([A-Za-z0-9._:/-]+)["'`]?\s+(?:has\s+(?:been\s+)?|was\s+)?(?:finished|completed|exited|cancelled|canceled|killed|stopped|failed|fired|expired|ended|terminated)\b"#
+        pattern: #"(?i)\b(?:(?:background\s+)?task(?:\s+id\s*:?)?|timer(?:\s+id\s*:?)?|schedule(?:\s+id\s*:?)?|cron(?:\s+id\s*:?)?)\s+["'`]?([A-Za-z0-9._:/-]+)["'`]?\s+(?:has\s+(?:been\s+)?|was\s+)?(finished|completed|exited|cancelled|canceled|killed|stopped|failed|fired|triggered|expired|ended|terminated)\b"#
     )
+
+    private struct NotificationMatch {
+        let id: String
+        let isFiring: Bool
+        let endIndex: String.Index
+    }
 
     nonisolated static func retiredTaskIDs(inMessageText text: String) -> [String] {
         retiredTaskMatches(inMessageText: text).map(\.id)
     }
 
-    private nonisolated static func retiredTaskMatches(inMessageText text: String) -> [(id: String, endIndex: String.Index)] {
+    private nonisolated static func retiredTaskMatches(inMessageText text: String) -> [NotificationMatch] {
         let range = NSRange(text.startIndex..., in: text)
-        var matches: [(id: String, endIndex: String.Index)] = []
+        var matches: [NotificationMatch] = []
         for match in notificationRetirementRegex.matches(in: text, range: range) {
             guard let idRange = Range(match.range(at: 1), in: text),
+                  let verbRange = Range(match.range(at: 2), in: text),
                   let fullRange = Range(match.range, in: text)
             else { continue }
             let id = stripTrailingPunctuation(String(text[idRange]))
+            let verb = text[verbRange].lowercased()
+            let isFiring = verb == "fired" || verb == "triggered"
             if !id.isEmpty {
-                matches.append((id: id, endIndex: fullRange.upperBound))
+                matches.append(NotificationMatch(id: id, isFiring: isFiring, endIndex: fullRange.upperBound))
             }
         }
         return matches

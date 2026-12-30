@@ -125,7 +125,7 @@ enum ComposerControlsMetrics {
     static let iconWidth: CGFloat = 15
     /// The chevron a segment draws after its label.
     static let chevronWidth: CGFloat = 13
-    static let iconToLabelGap: CGFloat = 4
+    static let iconToLabelGap: CGFloat = Spacing.xxs
 
     static func segmentWidth(label: String) -> CGFloat {
         iconWidth + iconToLabelGap + CGFloat(label.count) * glyphWidth + chevronWidth
@@ -165,6 +165,11 @@ struct ComposerSegmentLabel: View, ThemedView {
         case menu
     }
 
+    static let iconGap = "  "
+    static var menuIndicator: Text {
+        Text(" ") + Text(Image(systemName: "chevron.down")).font(.system(size: 9, weight: .semibold))
+    }
+
     let systemImage: String
     let text: String
     var showsText = true
@@ -191,14 +196,13 @@ struct ComposerSegmentLabel: View, ThemedView {
     private var label: Text {
         var result = Text("\(Image(systemName: systemImage))")
         if showsText {
-            result = result + Text("  ") + Text(text)
+            result = result + Text(Self.iconGap) + Text(text)
         }
         switch indicator {
         case .none:
             break
         case .menu:
-            result = result + Text(" ")
-                + Text(Image(systemName: "chevron.down")).font(.system(size: 9, weight: .semibold))
+            result = result + Self.menuIndicator
         }
         return result
     }
@@ -329,12 +333,12 @@ private struct ModelSegmentLabel: View, ThemedView {
     let height: CGFloat
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 0) {
+            // The side bearing an SF Symbol has in the other controls.
             AgentProviderIcon(provider: provider, size: 12)
-            if showsText { text }
-            Image(systemName: "chevron.down")
-                .font(.system(size: 9, weight: .semibold))
-                .accessibilityHidden(true)
+                .padding(.trailing, 1)
+            (showsText ? Text(ComposerSegmentLabel.iconGap) + text : Text(verbatim: ""))
+                + ComposerSegmentLabel.menuIndicator
         }
         .foregroundStyle(foreground)
         .lineLimit(1)
@@ -351,7 +355,7 @@ private struct CustomModelIDField: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             Text("Model ID").font(.caption)
             TextField("Model ID", text: $id)
                 .textFieldStyle(.roundedBorder)
@@ -364,7 +368,7 @@ private struct CustomModelIDField: View {
                     .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(12)
+        .padding(Spacing.s)
     }
 
     private func submit() {

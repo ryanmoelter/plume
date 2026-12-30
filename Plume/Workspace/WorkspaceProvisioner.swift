@@ -251,12 +251,27 @@ nonisolated enum WorkspaceProvisioner {
     /// `--force` is what lets this proceed at all once the tree is dirty:
     /// without it git refuses. The caller is expected to have asked about
     /// anything `uncommittedChanges(in:)` reports, since nothing here can be
-    /// recovered afterwards.
+    /// recovered afterwards. Throws `BranchDeletionError` when only the
+    /// branch is left.
     static func removeWorktree(repository: String, path: String, branch: String?, deleteBranch: Bool) throws {
         let gitDirectory = ProjectRoot.repositoryDirectory(forRoot: repository)
         try GitRunner.run(["worktree", "remove", "--force", path], in: gitDirectory)
         if deleteBranch, let branch {
-            try GitRunner.run(["branch", "-D", branch], in: gitDirectory)
+            do {
+                try GitRunner.run(["branch", "-D", branch], in: gitDirectory)
+            } catch {
+                throw BranchDeletionError(branch: branch, reason: error.localizedDescription)
+            }
+        }
+    }
+
+    /// The worktree is gone, but git kept its branch.
+    nonisolated struct BranchDeletionError: LocalizedError {
+        let branch: String
+        let reason: String
+
+        var errorDescription: String? {
+            "Plume removed the worktree, but couldn’t remove its branch “\(branch)”.\n\n\(reason)"
         }
     }
 }

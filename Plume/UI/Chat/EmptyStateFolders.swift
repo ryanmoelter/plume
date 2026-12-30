@@ -8,7 +8,7 @@ struct EmptyStateFolders: View, ThemedView {
     let tab: TaskTab
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             Menu {
                 AddFolderMenuItems(
                     linked: tab.additionalDirectories,
@@ -45,7 +45,7 @@ struct EmptyStateFolders: View, ThemedView {
     private func chip(_ path: String) -> some View {
         let name = (path as NSString).lastPathComponent
         let remove = { AdditionalDirectoryStore.remove(path, from: tab) }
-        return HStack(spacing: 4) {
+        return HStack(spacing: Spacing.xxs) {
             Image(systemName: "folder")
                 .emphasis(.secondary)
             Text(name)
@@ -61,8 +61,8 @@ struct EmptyStateFolders: View, ThemedView {
             .accessibilityLabel("Remove \(name)")
             .plumeID(AccessibilityID.emptyStateFolderRemoveButton, label: path, invoke: remove)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
+        .padding(.horizontal, Spacing.xs)
+        .padding(.vertical, Spacing.xxxs)
         .background(colors.surfaceTint, in: .capsule)
         .help(FolderActions.abbreviated(path))
         .plumeID(AccessibilityID.emptyStateFolderChip, label: path)

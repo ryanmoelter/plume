@@ -416,6 +416,7 @@ nonisolated struct FakeGitHubServerTests {
 /// The `PullRequestReviewing` side: loading, the store's write contract,
 /// and the knobs.
 @MainActor
+@Suite(.hangGuard)
 struct FakePullRequestReviewingTests {
     private func reviewing(_ name: String = "rich", knobs: FakePullRequestReviewing.Knobs = .init()) -> FakePullRequestReviewing {
         FakePullRequestReviewing(
@@ -438,13 +439,19 @@ struct FakePullRequestReviewingTests {
         #expect(failing.state == .failed("Could not resolve to a PullRequest with the number of 12."))
 
         let loading = reviewing("loading")
-        Task { await loading.refresh() }
-        for _ in 0..<500 where !loading.isRefreshing {
-            try await Task.sleep(for: .milliseconds(10))
+        let clock = ManualTimeoutScheduler()
+        loading.sleep = { try? await clock.sleep(for: $0) }
+        let refresh = Task { await loading.refresh() }
+        for _ in 1...3 {
+            try await clock.advanceOnceScheduled(by: .seconds(3600))
         }
-        #expect(loading.isRefreshing)
-        try await Task.sleep(for: .milliseconds(200))
+        await clock.waitUntilScheduled()
         #expect(loading.state == .loading && loading.isRefreshing)
+        loading.cancelRefresh()
+        await waitForObservedCondition { !loading.isRefreshing }
+        try #require(!loading.isRefreshing)
+        await refresh.value
+        #expect(clock.pendingCount == 0)
     }
 
     @Test func aWriteRefetchesAndARefusalSetsLastError() async throws {
@@ -473,11 +480,16 @@ struct FakePullRequestReviewingTests {
     }
 
     @Test func aSecondReviewWhileOneSendsIsRefused() async throws {
-        let fake = reviewing(knobs: .init(environment: ["PLUME_PR_FAKE_DELAY_MS": "200"]))
+        let fake = reviewing()
         await fake.refresh()
+        fake.knobs.delay = .milliseconds(200)
+        let clock = ManualTimeoutScheduler()
+        fake.sleep = { try? await clock.sleep(for: $0) }
         async let first: Void = fake.addComment("one")
-        try await Task.sleep(for: .milliseconds(20))
+        await clock.waitUntilScheduled()
+        fake.knobs.delay = .zero
         await #expect(throws: GitHubGraphQLError(message: "The last one is still sending.")) { try await fake.addComment("two") }
+        clock.advance(by: .milliseconds(200))
         try await first
     }
 

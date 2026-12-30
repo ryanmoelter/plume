@@ -13,7 +13,7 @@ struct QuotaAlertToggle: View, ThemedView {
     private var isOn: Bool { coordinator.isWatching(tab) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Spacing.xxxs) {
             Toggle("Alert this agent", isOn: Binding(get: { isOn }, set: { coordinator.setWatching($0, tab) }))
                 .toggleStyle(.checkbox)
                 .controlSize(.small)

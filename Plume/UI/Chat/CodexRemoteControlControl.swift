@@ -64,7 +64,7 @@ struct CodexRemoteControlPanel: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Spacing.base) {
             Text("Codex Remote Control (Beta)").font(.headline)
             Text("Remote access applies to the Codex host, including its conversations and local tools. It is not limited to this chat.")
                 .foregroundStyle(.secondary)
@@ -98,9 +98,9 @@ struct CodexRemoteControlPanel: View {
                         } else if pairing.expiresAt <= context.date {
                             Text("Pairing code expired. Generate a new code.").foregroundStyle(.secondary)
                         } else if let link = CodexPairingLink.url(code: pairing.pairingCode, expiresAt: pairing.expiresAt, now: context.date) {
-                            HStack(alignment: .top, spacing: 14) {
+                            HStack(alignment: .top, spacing: Spacing.base) {
                                 CodexPairingQRCode(url: link)
-                                VStack(alignment: .leading, spacing: 10) {
+                                VStack(alignment: .leading, spacing: Spacing.xs) {
                                     Button("Copy Pairing Link") {
                                         guard let current = remote.pairing,
                                               let url = CodexPairingLink.url(code: current.pairingCode, expiresAt: current.expiresAt, claimed: remote.pairingClaimed) else { return }
@@ -157,7 +157,7 @@ struct CodexRemoteControlPanel: View {
             }
             HStack { Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.defaultAction) }
         }
-        .padding(20)
+        .padding(Spacing.l)
         .frame(width: 470)
         .task {
             await remote.refresh()

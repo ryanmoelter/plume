@@ -28,7 +28,7 @@ struct MentionAutocompleteView: View, ThemedView {
     }
 
     private func row(_ index: Int, _ candidate: MentionCandidate) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.xs) {
             switch candidate {
             case .filter(let filter):
                 Text(filter.token)

@@ -85,17 +85,6 @@ struct VMTabTests {
         #expect(VMTabChoice.tab(for: 2, among: []) == nil)
     }
 
-    @Test func thePickerClaimsTheSlotItAsksFor() async throws {
-        let manager = VMManager(backend: FakeVMBackend())
-        #expect(try await manager.claim(owner: .label("a"), worktree: nil, branch: nil, preferred: 2).slot == 2)
-        await #expect(throws: VMManager.Failure.notOwner(key: "vm:2", holder: "a")) {
-            try await manager.claim(owner: .label("b"), worktree: nil, branch: nil, preferred: 2)
-        }
-        await #expect(throws: VMManager.Failure.holdsOther(held: "vm:2", wanted: "vm:1")) {
-            try await manager.claim(owner: .label("a"), worktree: nil, branch: nil, preferred: 1)
-        }
-    }
-
     @Test func aVMThatWontStopIsNotClaimable() {
         var stuck = slot(.failed)
         stuck.stillRunning = true
@@ -166,5 +155,26 @@ struct VMTabTests {
         #expect(back.kind == .device)
         #expect(back.vmSlot == 0)
         #expect(task.orderedTabs.map(\.id) == order)
+    }
+
+    /// Left behind, it would show in place of the picker.
+    @Test func changingSlotForgetsTheDeviceTheTabShowedBefore() throws {
+        let container = try ModelContainer(
+            for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),
+            configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
+        )
+        let context = ModelContext(container)
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let tab = TaskStore.addTab(to: task, kind: .device, in: context)
+        tab.setDevice(.remote(reservationID: "r1"), displayName: "Pixel 6")
+        tab.setRemoteDetails(RemoteDeviceDetails(projectID: "p", model: "oriole/31"))
+
+        TaskStore.showVM(slot: 1, in: tab)
+        #expect(tab.deviceTarget == nil)
+        #expect(tab.title == nil)
+        tab.setDevice(.remote(reservationID: "r1"), displayName: "Pixel 6")
+        TaskStore.showDevicePicker(in: tab)
+        #expect(tab.deviceTarget == nil)
+        #expect(tab.remoteDetails == nil)
     }
 }

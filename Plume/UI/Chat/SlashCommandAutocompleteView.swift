@@ -32,7 +32,7 @@ struct SlashCommandAutocompleteView: View, ThemedView {
     }
 
     private func row(_ index: Int, _ command: SlashCommand) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.xs) {
             Text("\(tokenPrefix)\(command.name)")
                 .font(typography.caption.monoMedium)
             if command.isPlumeProvided {

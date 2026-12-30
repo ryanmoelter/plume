@@ -39,6 +39,25 @@ struct CodexQuotaStoreTests {
         #expect(store.isStale(other, now: now))
     }
 
+    @Test func unlabeledUpdateFillsEmptyCodexBucketWithoutRefreshingModelQuota() throws {
+        let store = CodexQuotaStore()
+        store.record(.object(["rateLimitsByLimitId": .object([
+            "codex": .object([:]),
+            "spark": .object(["primary": window(10)])
+        ])]), at: start)
+        let now = start.addingTimeInterval(QuotaFreshness.staleAfter + 1)
+        store.record(.object(["rateLimits": .object(["primary": window(25)])]), at: now)
+        let codex = try #require(store.windows.first { $0.bucketID == "codex" })
+        let spark = try #require(store.windows.first { $0.bucketID == "spark" })
+        #expect(store.receivedAt(for: codex) == now)
+        #expect(store.receivedAt(for: spark) == start)
+        let report = QuotaReport(
+            sources: .init(claude: QuotaStore(), codex: store, antigravity: AntigravityQuotaStore()),
+            installed: [.codex], readsClaudeUsage: false, now: now
+        )
+        #expect(QuotaSuggestion.evaluate(report, now: now).provider == nil)
+    }
+
     @Test func missingPayloadDoesNotRefreshAndExplicitNullRemovesWindow() throws {
         let store = CodexQuotaStore()
         store.record(.object(["rateLimits": .object(["primary": window(40)])]), at: start)
@@ -57,5 +76,23 @@ struct CodexQuotaStoreTests {
         #expect(QuotaFreshness.pacing(resetsAt: value.resetsAt, now: start.addingTimeInterval(9000), window: Double(value.durationMinutes ?? 0) * 60) == 0.5)
         #expect(QuotaFreshness.pacing(resetsAt: value.resetsAt, now: start.addingTimeInterval(18001), window: 18000) == nil)
         #expect(store.windows.first?.usedPercent == 60)
+    }
+
+    @Test func sparseWindowWithoutUsageKeepsTheReadingStale() throws {
+        let store = CodexQuotaStore()
+        store.record(.object(["rateLimits": .object(["primary": window(0)])]), at: start)
+        let now = start.addingTimeInterval(QuotaFreshness.staleAfter + 1)
+        store.record(.object(["rateLimits": .object(["primary": .object([:])])]), at: now)
+
+        let reading = try #require(store.windows.first)
+        #expect(reading.usedPercent == 0)
+        #expect(store.receivedAt(for: reading) == start)
+        let report = QuotaReport(
+            sources: .init(claude: QuotaStore(), codex: store, antigravity: AntigravityQuotaStore()),
+            installed: [.codex], readsClaudeUsage: false, now: now
+        )
+        let suggestion = QuotaSuggestion.evaluate(report, now: now)
+        #expect(suggestion.provider == nil)
+        #expect(suggestion.reason.contains("Codex 5h quota is unknown (no fresh reading)"))
     }
 }

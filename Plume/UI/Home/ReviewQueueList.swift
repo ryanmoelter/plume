@@ -92,7 +92,7 @@ struct ReviewQueueList: View, ThemedView {
             let groups = Self.groups(of: queue)
             if queue.hasNothingToReview, store.failureMessage == nil {
                 message("Nothing to review.", id: AccessibilityID.homeReviewsEmptyState)
-                    .padding(.bottom, 8)
+                    .padding(.bottom, Spacing.xs)
             }
             let showsOwner = (settings.projectsConfiguration.reviewQueueOwnerPrefix ?? .auto)
                 .showsOwner(amongNamesWithOwner: store.repositories.map(\.nameWithOwner))
@@ -107,7 +107,7 @@ struct ReviewQueueList: View, ThemedView {
                     store.isStale ? "Couldn't refresh reviews: \(failure)" : "Some reviews couldn't load: \(failure)",
                     id: AccessibilityID.homeReviewsError
                 )
-                .padding(.top, 8)
+                .padding(.top, Spacing.xs)
             }
         } else if store.queue != nil, store.failureMessage == nil {
             message("Nothing to review.", id: AccessibilityID.homeReviewsEmptyState)
@@ -194,7 +194,8 @@ private struct ReviewQueueGroupView: View, ThemedView {
         }
         .padding(.horizontal, ReviewQueueRow.horizontalPadding)
         .environment(\.infoPaneRowWash, InfoPaneRowWash(
-            inset: ReviewQueueRow.horizontalPadding, cornerRadius: SidebarMetrics.selectionCornerRadius
+            inset: ReviewQueueRow.horizontalPadding, verticalInset: ReviewQueueRow.verticalPadding,
+            cornerRadius: SidebarMetrics.selectionCornerRadius
         ))
         .onChange(of: storedExpansion) { _, stored in
             if stored != isShown { isShown = stored }
@@ -211,7 +212,9 @@ private struct ReviewQueueGroupView: View, ThemedView {
 /// column, its status right after the title, and the info pane's open mark
 /// and actions menu at the trailing edge.
 struct ReviewQueueRow: View, ThemedView {
-    static let horizontalPadding: CGFloat = 10
+    static let horizontalPadding: CGFloat = Spacing.s
+    /// Two lines to a row, so the rows stand further apart than a pane's.
+    static let verticalPadding: CGFloat = Spacing.xs
 
     let row: ReviewQueue.Row
     let group: ReviewQueue.Group
@@ -244,13 +247,13 @@ struct ReviewQueueRow: View, ThemedView {
                     PullRequestGlyphImage(glyph: PullRequestRowContent.leading(summary))
                 }
                 .font(typography.caption.font)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                VStack(alignment: .leading, spacing: Spacing.xxxs) {
+                    HStack(alignment: .firstTextBaseline, spacing: Spacing.xxs) {
                         Text(pull.entry.title)
                             .font(typography.body.font)
                             .lineLimit(1)
                             .truncationMode(.tail)
-                        HStack(spacing: 4) {
+                        HStack(spacing: Spacing.xxs) {
                             ForEach(PullRequestRowContent.trailing(summary), id: \.self) { glyph in
                                 PullRequestGlyphImage(glyph: glyph)
                             }
@@ -264,7 +267,7 @@ struct ReviewQueueRow: View, ThemedView {
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: Spacing.xxs)
                 Image(systemName: openSymbol)
                     .foregroundStyle(colors.selection)
                     .font(typography.caption.font)
@@ -306,7 +309,7 @@ struct ReviewQueueRow: View, ThemedView {
         .foregroundStyle(Emphasis.subtle.textHierarchy)
         .plumeHover { isHoveringMenu = $0 }
         .padding(-OverlaidControlWash.inset)
-        .padding(.bottom, InfoPaneLayout.rowVerticalPadding)
+        .padding(.bottom, Self.verticalPadding)
         .help("Pull Request Actions")
         .plumeID(AccessibilityID.homeReviewRowMenu, label: label)
         .background { RowMenuItemRegistrations(entries: menuEntries, label: label) }

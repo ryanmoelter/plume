@@ -547,7 +547,9 @@ struct ChatTurnFoldMotionTests {
         controller.update(ChatListInputs(pieces: open, arrivals: Set(work.map(\.id))))
         layOut(controller)
         let ease = try #require(controller.heightEase(of: "a0/0"))
-        #expect(abs(ease.duration - HomeSectionReveal.expandDuration(count: work.count)) < 0.5)
+        let opening = HomeSectionReveal.expandDuration(count: work.count)
+        // The last row starts to fade by the time the space has opened.
+        #expect((opening...opening + HomeSectionReveal.rowFadeDuration).contains(ease.duration), "\(ease.duration)")
         var lastTotal: CGFloat = 0
         for step in 0..<20 {
             controller.runAnimationFrame(at: ease.start + ease.duration * Double(step) / 20)

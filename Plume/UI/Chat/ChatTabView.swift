@@ -14,7 +14,7 @@ struct ChatTabView: View, ThemedView {
     @Environment(\.theme) var theme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.splitOpeningStep) private var splitOpeningStep
+    @Environment(\.paneResizeWidth) private var paneResizeWidth
     @Environment(\.modelContext) private var modelContext
     @Environment(\.contentReadinessOwner) private var readinessOwner
     @State private var settings = AppSettings.shared
@@ -323,9 +323,13 @@ struct ChatTabView: View, ThemedView {
                 guard let owner, owner.isLive else { return ChildSessionProposalStore() }
                 return ChildSessionProposalStoreCache.shared.store(for: owner)
             },
-            start: { [weak owner] id in
+            terms: { [weak owner] request in
+                guard let owner, owner.isLive else { return nil }
+                return ChildSessionCoordinator.shared.terms(for: request, from: owner)
+            },
+            start: { [weak owner] id, terms in
                 guard let owner, owner.isLive else { return }
-                Task { _ = await ChildSessionCoordinator.shared.startProposal(id, from: owner, byUser: true) }
+                Task { _ = await ChildSessionCoordinator.shared.startProposal(id, from: owner, byUser: true, showing: terms) }
             },
             dismiss: { [weak owner] id in
                 guard let owner, owner.isLive else { return }
@@ -425,6 +429,27 @@ struct ChatTabView: View, ThemedView {
         (headlessSession as? AntigravitySession).flatMap { $0.hasExited ? nil : $0 }
     }
 
+    static func antigravityFolderRowsInput(
+        session: AntigravitySession,
+        workingDirectory: String?,
+        added: [String]
+    ) -> FolderRowsInput {
+        let usesApplied = session.isRestartPending
+            || session.isRestarting
+            || !session.isReady
+            || AdditionalDirectories.needsRestart(
+                launched: session.appliedAdditionalDirectories,
+                stored: added,
+                launchDirectory: session.launchDirectory
+            )
+        return FolderRowsInput(
+            workingDirectory: workingDirectory,
+            launchDirectory: session.launchDirectory,
+            added: added,
+            launched: usesApplied ? session.appliedAdditionalDirectories : nil
+        )
+    }
+
     private var folderRowsInput: FolderRowsInput {
         if let codex = headlessSession as? CodexSession, !codex.hasExited {
             return FolderRowsInput(
@@ -434,12 +459,11 @@ struct ChatTabView: View, ThemedView {
                 launched: codex.hasPendingAdditionalDirectories ? codex.appliedAdditionalDirectories : nil
             )
         }
-        if let antigravity = liveAntigravitySession {
-            return FolderRowsInput(
+        if let antigravity = headlessSession as? AntigravitySession {
+            return Self.antigravityFolderRowsInput(
+                session: antigravity,
                 workingDirectory: gitDirectory,
-                launchDirectory: antigravity.launchDirectory,
-                added: tab.additionalDirectories,
-                launched: antigravity.isRestartPending ? antigravity.launchAdditionalDirectories : nil
+                added: tab.additionalDirectories
             )
         }
         let live = liveClaudeSession
@@ -894,7 +918,7 @@ struct ChatTabView: View, ThemedView {
         let isTrustQuestion = if case .trustDirectory = failure?.remedy { true } else { false }
         return ChatErrorBannerLayout(stacksWhenNarrow: !isTrustQuestion) {
             Label {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: Spacing.xxs) {
                     Text(shown)
                         .textSelection(.enabled)
                         .plumeID(AccessibilityID.chatErrorBanner, value: shown)
@@ -926,9 +950,9 @@ struct ChatTabView: View, ThemedView {
             }
         }
         .font(.callout)
-        .padding(10)
-        .background(.regularMaterial, in: .rect(cornerRadius: 10))
-        .listItemPadding(vertical: false)
+        .padding(Spacing.s)
+        .background(.regularMaterial, in: .rect(cornerRadius: CornerRadius.large))
+        .composerPanelColumn()
     }
 
     /// The floating bottom chrome: any queued messages, waiting their turn
@@ -958,7 +982,7 @@ struct ChatTabView: View, ThemedView {
             RestartRefusalToast(tabID: tab.id)
                 .listItemPadding(vertical: false)
             TurnRecoveryBanner(tabID: tab.id, onSwitchToManual: switchToManualMode)
-                .listItemPadding(vertical: false)
+                .composerPanelColumn()
             if !commandRuns.isEmpty {
                 commandRunsView
             }
@@ -973,7 +997,7 @@ struct ChatTabView: View, ThemedView {
                         { session.cancelSideQuestion(exchange.id) }
                     }
                 )
-                .listItemPadding(vertical: false)
+                .composerPanelColumn()
             }
             VStack(spacing: 0) {
                 QueuedMessageStack(
@@ -1112,14 +1136,14 @@ struct ChatTabView: View, ThemedView {
     }
 
     private var commandRunsView: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: Spacing.xs) {
             ForEach(commandRuns) { run in
                 CommandRunChip(run: run) {
                     CommandModeRuns.shared.cancel(run.id, tabID: tab.id, session: headlessSession)
                 }
             }
         }
-        .listItemPadding(vertical: false)
+        .composerPanelColumn()
     }
 
     private func retireSentRuns(queued: Set<String>) {
@@ -1129,13 +1153,14 @@ struct ChatTabView: View, ThemedView {
         }
     }
 
-    /// The bottom chrome as one floating panel, content width like the prose
-    /// above it: the plan dock bar when a plan is docked, then the composer,
-    /// then the session facts under it. One glass surface carries all three.
-    /// A closed plan opens from the info pane instead.
+    /// The bottom chrome as one floating panel: the plan dock bar when a plan
+    /// is docked, then the composer, then the session facts under it. One glass
+    /// surface carries all three. A closed plan opens from the info pane
+    /// instead.
     private func composerPanel(transcript: Transcript) -> some View {
         let isDocked = planPresentation.hiddenForm == .dockBar
         let progress = composerProgress(paneShowsSteps: infoPaneShowsProgressSteps)
+        let animatesProgress = paneResizeWidth == nil && !reduceMotion
         return VStack(spacing: 0) {
             if hasPlan, isDocked {
                 planDockBar(path: planFilePath)
@@ -1161,9 +1186,9 @@ struct ChatTabView: View, ThemedView {
             Divider()
             statuslineFooter(transcript: transcript)
         }
-        .animation(reduceMotion ? nil : InfoPaneLayout.sectionAnimation, value: progress != nil)
+        .animation(animatesProgress ? InfoPaneLayout.sectionAnimation : nil, value: progress != nil)
         .glassEffect(planGlass, in: .rect(cornerRadius: dimensions.panelCornerRadius))
-        .listItemPadding(vertical: false)
+        .composerPanelColumn()
         .padding(.bottom, dimensions.panelInset)
     }
 
@@ -1325,11 +1350,11 @@ struct ChatTabView: View, ThemedView {
 
     private func planPanel(path: String?) -> some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
+            HStack(spacing: Spacing.s) {
                 // The whole row dismisses, not just the trailing chevron;
                 // close stays a sibling so it isn't a nested button.
                 Button(action: dismissPlanPanel) {
-                    HStack(spacing: 12) {
+                    HStack(spacing: Spacing.s) {
                         Text(path.map { ($0 as NSString).lastPathComponent } ?? "Proposed plan")
                             .font(.headline)
                         Spacer()
@@ -1340,16 +1365,16 @@ struct ChatTabView: View, ThemedView {
                 .plumeID(AccessibilityID.planTitleRow)
                 hidePlanButton
             }
-            .padding(12)
+            .padding(Spacing.s)
             Divider()
             PlanDocumentView(markdown: displayedPlanMarkdown)
             planFooter
         }
         .environment(\.chatFontSize, CGFloat(settings.chatFontSize))
         .plumeTheme(bodySize: CGFloat(settings.chatFontSize))
-        .glassEffect(planGlass, in: .rect(cornerRadius: dimensions.panelCornerRadius))
+        .glassEffect(planGlass, in: .rect(cornerRadius: CornerRadius.overlay))
         .listItemPadding(bleed: true)
-        .padding(.vertical, dimensions.panelInset)
+        .padding(.vertical, Spacing.xs)
     }
 
     /// One button for leaving the plan, whose form follows what leaving it
@@ -1394,9 +1419,9 @@ struct ChatTabView: View, ThemedView {
             }
         }
         .chatTextColumn()
-        .padding(.top, 16)
-        .padding(.bottom, 12)
-        .padding(.horizontal, 12)
+        .padding(.top, Spacing.base)
+        .padding(.bottom, Spacing.s)
+        .padding(.horizontal, Spacing.s)
     }
 
     /// Feedback and the two decisions, right-aligned with Approve last —
@@ -1411,7 +1436,7 @@ struct ChatTabView: View, ThemedView {
     /// it, and it is the only way to reach approve-with-feedback.
     @ViewBuilder
     private var planApprovalOptions: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Spacing.xxs) {
             HStack(alignment: .center, spacing: DecisionCard.nestedPadding) {
                 feedbackField
                 ReservedWidthButton(
@@ -1517,13 +1542,13 @@ struct ChatTabView: View, ThemedView {
     }
 
     private func planDockBar(path: String?) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.xs) {
             // The whole row expands, so the target is the bar rather than just
             // the chevron; close stays a sibling so it isn't a nested button.
             Button {
                 planPresentation = .expanded
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: Spacing.xs) {
                     Image(systemName: "doc.text")
                         .emphasis(.secondary)
                     if let title = displayedPlanMarkdown.flatMap(PlanSummary.title(of:)) {
@@ -1577,8 +1602,8 @@ struct ChatTabView: View, ThemedView {
     /// is nothing on disk to read them from yet.
     private func conversationView(messages: [ChatMessage], linearLinks: [LinkedLinearIssue]) -> some View {
         let transcript = transcript ?? Transcript()
-        let geometry = splitOpeningStep.map(sideInfoPaneGeometry(during:)) ?? sideInfoPaneGeometry
-        let isSplitOpening = splitOpeningStep != nil
+        let geometry = sideInfoPaneGeometry(width: paneResizeWidth ?? conversationWidth.observed)
+        let animatesReserve = paneResizeWidth == nil && !reduceMotion
         return ChatMessageList(
             messages: messages,
             status: status,
@@ -1589,7 +1614,6 @@ struct ChatTabView: View, ThemedView {
             onOpenPlan: hasPlan ? { openPlan() } : nil,
             topInset: geometry.chatTopInset,
             trailingReserve: geometry.chatTrailingReserve,
-            isSplitOpening: isSplitOpening,
             topTrailingReserve: geometry.isPinned ? 0 : collapsedInfoPaneSize.width + geometry.trailingInset,
             sidePane: sideInfoPane(geometry: geometry, linearLinks: linearLinks),
             stage: surfaceStage,
@@ -1611,19 +1635,17 @@ struct ChatTabView: View, ThemedView {
             if surfaceStage.mountsComposer {
                 bottomChrome(transcript: transcript)
                     .padding(.trailing, reserve)
-                    .animation(isSplitOpening || reduceMotion ? nil : .easeOut(duration: 0.22), value: reserve)
+                    .animation(animatesReserve ? .easeOut(duration: 0.22) : nil, value: reserve)
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-            let redraws = !sideInfoPaneGeometry(width: width)
+            let redraws = paneResizeWidth == nil && !sideInfoPaneGeometry(width: width)
                 .drawsSame(as: sideInfoPaneGeometry(width: conversationWidth.value))
             conversationWidth.update(width, redraws: redraws)
             Self.lastConversationWidth = width
         }
-        // Held while a split opens, so both ends of the reserve are decided
-        // from the form the pane had before it.
-        .onChange(of: isSplitOpening ? nil : geometry.isPinned) { _, isPinned in
-            guard let isPinned, conversationWidth.value > 0, settings.infoPaneState == .expanded else { return }
+        .onChange(of: geometry.isPinned) { _, isPinned in
+            guard (paneResizeWidth ?? conversationWidth.value) > 0, settings.infoPaneState == .expanded else { return }
             setShowsInfoPaneBeside(isPinned)
         }
     }
@@ -1640,29 +1662,11 @@ struct ChatTabView: View, ThemedView {
         settings.infoPaneState = .expanded
     }
 
-    private var sideInfoPaneGeometry: InfoPaneLayout.SideGeometry {
-        sideInfoPaneGeometry(width: conversationWidth.observed)
-    }
-
-    /// Decided for the width the pane settles at, so the info pane changes
-    /// form once. A pane that closes does so along with the split.
-    private func sideInfoPaneGeometry(during step: SplitOpeningStep) -> InfoPaneLayout.SideGeometry {
-        var geometry = sideInfoPaneGeometry(width: step.finalWidth)
-        let start = sideInfoPaneGeometry(width: step.startWidth)
-        geometry.chatTrailingReserve = start.chatTrailingReserve
-            + (geometry.chatTrailingReserve - start.chatTrailingReserve) * step.progress
-        if start.isPinned, !geometry.isPinned {
-            geometry.paneWidth = start.paneWidth
-            geometry.openness = 1 - step.progress
-        }
-        return geometry
-    }
-
     private func sideInfoPaneGeometry(width: CGFloat) -> InfoPaneLayout.SideGeometry {
         InfoPaneLayout.side(
             width: width,
             gap: dimensions.panelInset,
-            chatColumnWidth: dimensions.contentWidth + chatEdgePadding,
+            chatColumnWidth: dimensions.composerPanelWidth + dimensions.horizontalBleedPadding * 2,
             comfortableChatWidth: max(
                 dimensions.comfortableContentWidth + chatEdgePadding,
                 WindowMetrics.paneMinimumWidth
@@ -1685,7 +1689,7 @@ struct ChatTabView: View, ThemedView {
             facts: infoPaneFacts(linearLinks: linearLinks),
             glass: planGlass,
             geometry: geometry,
-            maxPaneWidth: { sideInfoPaneGeometry(width: conversationWidth.value).maxPaneWidth },
+            maxPaneWidth: { sideInfoPaneGeometry(width: paneResizeWidth ?? conversationWidth.value).maxPaneWidth },
             bottomInset: floatingPanelHeight,
             onCollapsedSize: { size in
                 collapsedInfoPaneSize = size
@@ -1766,29 +1770,9 @@ struct ChatTabView: View, ThemedView {
               let cutAfter = transcript.parentByMessageID[target]
         else { return }
         let newSessionID = UUID().uuidString.lowercased()
-        let newTab = TaskStore.addTab(to: task, kind: .agent, pane: tab.paneIndex, in: modelContext)
-        newTab.workspace = TabDirectoryStore.shared.currentWorkspace(of: tab)
-        newTab.transport = .headless
-        newTab.agentSessionID = newSessionID
-        newTab.inheritMove(from: tab, parentSessionID: resumeSessionID, forkSessionID: newSessionID)
-        try? modelContext.save()
-        // Derived here, because `persistHeadlessSessionID` only derives it for
-        // an id it has not already seen — and the fork's id is recorded above,
-        // before the CLI reports it. Without the path the tab watches nothing,
-        // so its transcript is never read and the composer stays disabled.
-        if let workingDirectory = TabDirectoryStore.shared.directory(for: newTab) {
-            newTab.sessionJSONLPath = SessionJSONLReader.resolvedTranscriptPath(
-                workingDirectory: workingDirectory,
-                sessionID: newSessionID
-            )
-        }
-        newTab.model = tab.model
-        newTab.isModelUserChosen = tab.isModelUserChosen
-        newTab.permissionMode = tab.permissionMode
-        newTab.effort = tab.effort
-        newTab.isEffortUserChosen = tab.isEffortUserChosen
-        newTab.additionalDirectories = tab.additionalDirectories
-        newTab.integrationsData = tab.integrationsData
+        let newTab = Self.prepareFork(
+            from: tab, in: task, resumeSessionID: resumeSessionID, newSessionID: newSessionID, context: modelContext
+        )
         // The fork writes no transcript until its first turn, so it opens on
         // the conversation it was cut from rather than on an empty tab.
         InheritedForkHistory.shared.adopt(from: transcript, cutBefore: target, tabID: newTab.id)
@@ -1802,6 +1786,28 @@ struct ChatTabView: View, ThemedView {
                 cutAfterMessageUUID: cutAfter
             )
         )
+    }
+
+    static func prepareFork(
+        from tab: TaskTab, in task: WorkTask, resumeSessionID: String, newSessionID: String, context modelContext: ModelContext
+    ) -> TaskTab {
+        let newTab = TaskStore.addTab(to: task, kind: .agent, provider: tab.provider, pane: tab.paneIndex, in: modelContext)
+        newTab.workspace = TabDirectoryStore.shared.currentWorkspace(of: tab)
+        newTab.transport = .headless
+        newTab.inheritMove(from: tab, parentSessionID: resumeSessionID, forkSessionID: newSessionID)
+        // A freshly minted id has no transcript to search for yet.
+        AgentLauncher.recordSessionID(newSessionID, on: newTab) {
+            SessionJSONLReader.transcriptPath(workingDirectory: $0, sessionID: $1)
+        }
+        newTab.model = tab.model
+        newTab.isModelUserChosen = tab.isModelUserChosen
+        newTab.permissionMode = tab.permissionMode
+        newTab.effort = tab.effort
+        newTab.isEffortUserChosen = tab.isEffortUserChosen
+        newTab.additionalDirectories = tab.additionalDirectories
+        newTab.integrationsData = tab.integrationsData
+        modelContext.saveOrLog("a forked tab")
+        return newTab
     }
 
     /// The composer stays mounted once a session exists, disabled rather than
@@ -1821,10 +1827,22 @@ struct ChatTabView: View, ThemedView {
                 VStack(spacing: dimensions.panelContentInset) {
                     RestartRefusalToast(tabID: tab.id)
                         .listItemPadding(vertical: false)
-                    emptyStateComposer(isComposerEnabled: isComposerEnabled)
+                    VStack(spacing: 0) {
+                        QueuedMessageStack(
+                            items: queuedMessageItems,
+                            maxHeight: QueuedMessageStack.maxHeight(
+                                inChatOfHeight: chatHeight, composerHeight: composerHeight
+                            ),
+                            bottomSpacing: dimensions.panelContentInset
+                        )
+                        .listItemPadding(bleed: true, vertical: false)
+                        emptyStateComposer(isComposerEnabled: isComposerEnabled)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
+                    }
                 }
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { chatHeight = $0 }
     }
 
     private func emptyStateComposer(isComposerEnabled: Bool) -> some View {
@@ -1841,6 +1859,9 @@ struct ChatTabView: View, ThemedView {
                     isVisible: isVisible,
                     isFocused: isFocused,
                     hasContentAbove: progress != nil,
+                    editQueuedMessageIndex: $editQueuedMessageIndex,
+                    withdrawnMessageToEdit: $withdrawnMessageToEdit,
+                    sendNowRequested: $sendNowRequested,
                     onLaunch: { [pendingFirstMessages, tabID = tab.id] in
                         pendingFirstMessages.set(OptimisticFirstMessage(text: $0), forTab: tabID)
                     }
@@ -1849,13 +1870,13 @@ struct ChatTabView: View, ThemedView {
             }
             .animation(reduceMotion ? nil : InfoPaneLayout.sectionAnimation, value: progress != nil)
             .glassEffect(planGlass, in: .rect(cornerRadius: dimensions.panelCornerRadius))
-            .listItemPadding(vertical: false)
+            .composerPanelColumn()
             .padding(.bottom, dimensions.panelInset)
         }
     }
 
     private func emptyStateContent(isComposerEnabled: Bool) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: Spacing.s) {
             Spacer()
             // The composer's own column, so the sentence is as wide as the
             // panel below it and shares its leading edge rather than running
@@ -1881,7 +1902,7 @@ struct ChatTabView: View, ThemedView {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, dimensions.composerFieldInset)
-            .listItemPadding(vertical: false)
+            .composerPanelColumn()
             Spacer()
         }
         .frame(maxWidth: .infinity)
@@ -1913,7 +1934,7 @@ struct ChatTabView: View, ThemedView {
     }
 
     private func agentErrorState(_ message: String) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: Spacing.s) {
             Spacer()
             Image(systemName: "exclamationmark.triangle")
                 .font(.system(size: 28))
@@ -1946,7 +1967,7 @@ struct ChatTabView: View, ThemedView {
     /// headless transport can't surface the real folder-trust prompt, so the
     /// user grants trust here or answers the prompt in a terminal tab.
     private func untrustedDirectoryState(path: String) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: Spacing.s) {
             Spacer()
             Image(systemName: "lock.trianglebadge.exclamationmark")
                 .font(.system(size: 28))
@@ -1972,7 +1993,7 @@ struct ChatTabView: View, ThemedView {
     /// process's own last stderr line, which is the only account of what
     /// happened.
     private func startFailureState(_ failure: ChatStartFailure) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: Spacing.s) {
             Spacer()
             Image(systemName: "exclamationmark.triangle")
                 .font(.system(size: 28))
@@ -2000,7 +2021,7 @@ struct ChatTabView: View, ThemedView {
                     .frame(maxWidth: 360)
             }
             if !failure.replacesConversation { heldMessagesNotice }
-            HStack(spacing: 12) {
+            HStack(spacing: Spacing.s) {
                 // The CLI would usually refuse the fork again, so this offers
                 // to drop the empty fork tab instead.
                 if failure.replacesInheritedHistory {
@@ -2234,14 +2255,13 @@ private struct CommandRunChip: View, ThemedView {
                 outputPreview
             }
         }
-        .padding(10)
-        .glassEffect(Glass.regular.tint(colors.surfaceTint), in: .rect(cornerRadius: 10))
-        .frame(maxWidth: dimensions.contentWidth, alignment: .trailing)
+        .padding(Spacing.s)
+        .glassEffect(Glass.regular.tint(colors.surfaceTint), in: .rect(cornerRadius: CornerRadius.large))
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
     private var commandLine: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
             status
             Text(run.command)
                 .font(typography.body.font.monospaced())
@@ -2291,6 +2311,6 @@ private struct CommandRunChip: View, ThemedView {
             .lineLimit(1)
             .truncationMode(.middle)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 6)
+            .padding(.top, Spacing.xs)
     }
 }

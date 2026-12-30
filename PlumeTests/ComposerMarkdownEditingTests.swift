@@ -100,6 +100,134 @@ struct ComposerMarkdownEditingTests {
         #expect(run(ComposerMarkdownEditing.newline, "1. a\n  short|") == nil)
     }
 
+    @Test func returnOnAParentNestsAsFirstChild() {
+        #expect(run(ComposerMarkdownEditing.newline, "- Parent|\n  - Child") == "- Parent\n  - |\n  - Child")
+        #expect(run(ComposerMarkdownEditing.newline, "- Parent|\n  * Child") == "- Parent\n  * |\n  * Child")
+        #expect(run(ComposerMarkdownEditing.newline, "1. Parent|\n   - Child\n2. Next") == "1. Parent\n   - |\n   - Child\n2. Next")
+    }
+
+    @Test func returnOnAParentCopiesTaskChildUnchecked() {
+        #expect(run(ComposerMarkdownEditing.newline, "- Parent|\n  - [x] Done") == "- Parent\n  - [ ] |\n  - [x] Done")
+        #expect(run(ComposerMarkdownEditing.newline, "- [x] Parent|\n  * [x] Done") == "- [x] Parent\n  * [ ] |\n  * [x] Done")
+    }
+
+    @Test func returnOnAParentWithOrderedChildrenStartsAndRenumbersThem() {
+        #expect(
+            run(ComposerMarkdownEditing.newline, "- Parent|\n  1. First\n  2. Second")
+                == "- Parent\n  1. |\n  2. First\n  3. Second"
+        )
+        #expect(
+            run(ComposerMarkdownEditing.newline, "- Parent|\n  3) First\n  4) Second")
+                == "- Parent\n  3) |\n  4) First\n  5) Second"
+        )
+        #expect(
+            run(ComposerMarkdownEditing.newline, "1. Parent|\n   1. First\n   2. Second\n2. Next")
+                == "1. Parent\n   1. |\n   2. First\n   3. Second\n2. Next"
+        )
+    }
+
+    @Test func returnOnAParentInAQuoteKeepsTheQuote() {
+        #expect(run(ComposerMarkdownEditing.newline, "> - Parent|\n>   - Child") == "> - Parent\n>   - |\n>   - Child")
+        #expect(run(ComposerMarkdownEditing.newline, ">- Parent|\n>  - Child") == ">- Parent\n>  - |\n>  - Child")
+        #expect(
+            run(ComposerMarkdownEditing.newline, "> > - Parent|\n> >   1. First\n> >   2. Second")
+                == "> > - Parent\n> >   1. |\n> >   2. First\n> >   3. Second"
+        )
+        #expect(run(ComposerMarkdownEditing.newline, "> - Parent|\n  - Outside") == "> - Parent\n> - |\n  - Outside")
+    }
+
+    @Test func returnMidParentCarriesRestIntoFirstChild() {
+        #expect(run(ComposerMarkdownEditing.newline, "- Par|ent\n  - Child") == "- Par\n  - |ent\n  - Child")
+        #expect(
+            run(ComposerMarkdownEditing.newline, "- Par|ent\n  1. First\n  2. Second")
+                == "- Par\n  1. |ent\n  2. First\n  3. Second"
+        )
+    }
+
+    @Test func returnAtStartOfParentKeepsParentAboveChildren() {
+        #expect(run(ComposerMarkdownEditing.newline, "- |Parent\n  - Child") == "- \n- |Parent\n  - Child")
+        #expect(
+            run(ComposerMarkdownEditing.newline, "1. |Parent\n   - Child\n2. Next")
+                == "1. \n2. |Parent\n   - Child\n3. Next"
+        )
+    }
+
+    @Test func returnOnAParentAcrossBlankLinesAndDepths() {
+        #expect(run(ComposerMarkdownEditing.newline, "- Parent|\n\n  - Child") == "- Parent\n  - |\n\n  - Child")
+        #expect(
+            run(ComposerMarkdownEditing.newline, "- Parent|\n\n  1. First\n  2. Second")
+                == "- Parent\n  1. |\n\n  2. First\n  3. Second"
+        )
+        #expect(run(ComposerMarkdownEditing.newline, "> - Parent|\n>\n>   - Child") == "> - Parent\n>   - |\n>\n>   - Child")
+        #expect(
+            run(ComposerMarkdownEditing.newline, "- Grand\n  - Parent|\n    - Child")
+                == "- Grand\n  - Parent\n    - |\n    - Child"
+        )
+        #expect(
+            run(ComposerMarkdownEditing.newline, "- Grand|\n  1. Parent\n     1. Child\n  2. Aunt")
+                == "- Grand\n  1. |\n  2. Parent\n     1. Child\n  3. Aunt"
+        )
+    }
+
+    @Test func returnOnAnEmptyParentKeepsCurrentBehavior() {
+        #expect(run(ComposerMarkdownEditing.newline, "- |\n  - Child") == "|\n  - Child")
+        #expect(run(ComposerMarkdownEditing.newline, "- a\n  - |\n    - c") == "- a\n- |\n  - c")
+    }
+
+    @Test func returnOnAnItemWithOnlyIndentedTextOrCodeAddsASibling() {
+        #expect(run(ComposerMarkdownEditing.newline, "- Parent|\n  more") == "- Parent\n- |\n  more")
+        #expect(run(ComposerMarkdownEditing.newline, "- Parent|\n  ```\n  x\n  ```") == "- Parent\n- |\n  ```\n  x\n  ```")
+        #expect(
+            run(ComposerMarkdownEditing.newline, "- Parent|\n  ```\n  - not a child\n  ```")
+                == "- Parent\n- |\n  ```\n  - not a child\n  ```"
+        )
+    }
+
+    @Test func returnOnAParentWithIndentedTextOrCodeBeforeChildrenNests() {
+        #expect(
+            run(ComposerMarkdownEditing.newline, "- Parent|\n  more\n  - Child")
+                == "- Parent\n  - |\n  more\n  - Child"
+        )
+        #expect(
+            run(ComposerMarkdownEditing.newline, "- Parent|\n  ```\n  - not a child\n  ```\n  - Child")
+                == "- Parent\n  - |\n  ```\n  - not a child\n  ```\n  - Child"
+        )
+    }
+
+    @Test func returnOnAParentWithAnIndentedQuoteBeforeChildrenNests() {
+        #expect(
+            run(ComposerMarkdownEditing.newline, "- Parent|\n  > note\n  - Child")
+                == "- Parent\n  - |\n  > note\n  - Child"
+        )
+        #expect(
+            run(ComposerMarkdownEditing.newline, "1. Parent|\n   > note\n   - Child")
+                == "1. Parent\n   - |\n   > note\n   - Child"
+        )
+        #expect(
+            run(ComposerMarkdownEditing.newline, "- Parent|\n  > - quoted\n  - Child")
+                == "- Parent\n  - |\n  > - quoted\n  - Child"
+        )
+        #expect(
+            run(ComposerMarkdownEditing.newline, "> - Parent|\n>   > note\n>   - Child")
+                == "> - Parent\n>   - |\n>   > note\n>   - Child"
+        )
+    }
+
+    @Test func returnOnAParentBeforeUnindentedOrQuotedOnlyItemsAddsASibling() {
+        #expect(
+            run(ComposerMarkdownEditing.newline, "- Parent|\n> note\n  - Child")
+                == "- Parent\n- |\n> note\n  - Child"
+        )
+        #expect(
+            run(ComposerMarkdownEditing.newline, "- Parent|\n  > - quoted")
+                == "- Parent\n- |\n  > - quoted"
+        )
+        #expect(
+            run(ComposerMarkdownEditing.newline, "> - Parent|\n> > note\n>   - Child")
+                == "> - Parent\n> - |\n> > note\n>   - Child"
+        )
+    }
+
     // MARK: - Tab
 
     @Test func tabIndentsToTheItemAbove() {

@@ -178,6 +178,29 @@ struct ClaudeUsageTests {
         #expect(calls.withLock { $0 } == 1)
     }
 
+    @Test func promotionHistorySurvivesAnAbsentReadingAndRelaunch() async throws {
+        let (settings, cleanup) = try scratchSettings()
+        defer { cleanup() }
+        let suite = "PromotionHistory-\(UUID().uuidString)"
+        let defaults = try #require(ScratchDefaults.make(suiteName: suite))
+        defer { ScratchDefaults.remove(suite) }
+        let promotion = ClaudePromotion(startsAt: start, endsAt: start.addingTimeInterval(3600), multiplier: 2, label: "2x")
+        let store = QuotaStore(defaults: defaults)
+        let poller = ClaudeUsagePoller(store: store, settings: settings, fetch: { _ in .failed }, readPromotion: { _, _ in promotion })
+        await poller.pollIfDue()
+        #expect(store.promotion == promotion)
+        let reopened = QuotaStore(defaults: defaults, now: promotion.endsAt)
+        let missing = ClaudeUsagePoller(store: reopened, settings: settings, fetch: { _ in .failed }, readPromotion: { _, prior in
+            #expect(prior == promotion)
+            return nil
+        })
+        await missing.pollIfDue()
+        #expect(reopened.promotion == nil)
+        #expect(QuotaStore(defaults: defaults).lastPromotion == promotion)
+        poller.setEnabled(false)
+        #expect(store.promotion == nil)
+    }
+
     @Test func withoutClaudeCodeNothingIsFetched() async throws {
         let (settings, cleanup) = try scratchSettings()
         defer { cleanup() }
@@ -396,10 +419,13 @@ struct ClaudeUsageTests {
             calls.withLock { $0 += 1 }
             return .reading(ClaudeUsageReading())
         })
-        await poller.pollIfDue()
         store.record(RateLimitInfo(fiveHour: window(0.5), sevenDay: window(0.5), isUsingOverage: false), at: Date())
         await poller.pollAtTurnEnd()
-        #expect(calls.withLock { $0 } == 1, "under the limits a turn end adds no poll")
+        #expect(calls.withLock { $0 } == 0)
+
+        store.record(RateLimitInfo(fiveHour: window(1), sevenDay: window(0.5), isUsingOverage: true), at: Date())
+        await poller.pollAtTurnEnd()
+        #expect(calls.withLock { $0 } == 1)
     }
 
     // MARK: Store

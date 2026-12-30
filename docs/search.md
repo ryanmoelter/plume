@@ -22,6 +22,7 @@ Entering and leaving search swaps the task list, Home and Reviews for the result
 - The query is quoted as one FTS5 phrase, so operators like `AND` or `*` are plain text.
 - `PRAGMA user_version` holds `schemaVersion`. A mismatch drops and recreates the tables inside the open connection, and the next refresh refills them from the transcripts. Bump `schemaVersion` whenever the schema or the indexed text changes.
 - Only a corrupt file (`SQLITE_CORRUPT` or `SQLITE_NOTADB`) is deleted and rebuilt. The connection waits up to 5 seconds for a lock, so a second instance of the same build can share the index. Any other failure to open leaves the files alone: search is unavailable, and the index tries to open again after 30 seconds.
+- An I/O error or a corrupt file met while the index is open closes the connection, and the next call opens it again. A corrupt file is deleted first. A full refresh then refills the index, at most once every 30 seconds. A store that fails isn't counted as indexed, and the next refresh tries that tab again.
 - `ConversationSearchIndex` is an actor around the database. `ConversationSearchIndexer.refresh` reads and parses transcripts outside the actor, so a search runs while indexing is in progress.
 - `ConversationSearchService.shared` owns the index and its refreshes for the whole app. Each main window holds its own `ConversationSearchModel`: query, results, selection, focus and navigation. ⇧⌘F focuses the key window's field, and a refresh re-runs every window's search.
 

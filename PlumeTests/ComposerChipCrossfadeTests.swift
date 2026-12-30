@@ -643,7 +643,7 @@ struct ComposerChipCrossfadeTests {
     @Test func typingDuringAChipsEaseMovesTheHeightOnFromWhereItIs() async throws {
         let harness = try await harness()
         defer { harness.close() }
-        harness.draft.crossfadeAnimation = .easeInOut(duration: 2)
+        harness.draft.crossfadeAnimation = .easeInOut(duration: 0.6)
         try await harness.layOut()
         try await start(harness, growing: true)
         let end = harness.sample().fieldTop

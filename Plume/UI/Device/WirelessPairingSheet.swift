@@ -29,7 +29,7 @@ struct WirelessPairingSheet: View {
     @State private var entersAddressManually = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: Spacing.base) {
             Text("Pair over Wi-Fi").font(.title3.weight(.semibold))
             Picker("Pairing method", selection: $mode) {
                 ForEach(Mode.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -51,7 +51,7 @@ struct WirelessPairingSheet: View {
                     .plumeID(AccessibilityID.wirelessPairingCancelButton, invoke: close)
             }
         }
-        .padding(24)
+        .padding(Spacing.l)
         .frame(width: 440)
         .onAppear { pairing.startQRCode() }
         .onDisappear { pairing.cancel() }
@@ -73,7 +73,7 @@ struct WirelessPairingSheet: View {
     @ViewBuilder
     private var qrContent: some View {
         if pairing.phase == .mdnsUnavailable {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
                 Text("adb can't discover devices on this network, so it would never see the QR code scanned. Pair with a code instead.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -81,7 +81,7 @@ struct WirelessPairingSheet: View {
                     .plumeID(AccessibilityID.wirelessPairingUseCodeButton) { mode = .pairingCode }
             }
         } else {
-            HStack(alignment: .top, spacing: 16) {
+            HStack(alignment: .top, spacing: Spacing.base) {
                 PairingQRCode(payload: pairing.qr.payload)
                 instructions(
                     "On the device, open Settings ▸ Developer options ▸ Wireless debugging ▸ Pair device with QR code, then scan this code."
@@ -91,7 +91,7 @@ struct WirelessPairingSheet: View {
     }
 
     private var codeContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Spacing.s) {
             instructions(
                 "On the device, open Settings ▸ Developer options ▸ Wireless debugging ▸ Pair device with pairing code, then enter what it shows."
             )
@@ -128,7 +128,7 @@ struct WirelessPairingSheet: View {
         case .nothingFound where pairing.pairingServices.isEmpty:
             hint("No device found. On the device, open Wireless debugging ▸ Pair device with pairing code, or enter the IP address & port it shows.")
         default:
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Spacing.xxs) {
                 ForEach(pairing.pairingServices, id: \.self) { service in
                     pairingServiceRow(service)
                 }
@@ -142,7 +142,7 @@ struct WirelessPairingSheet: View {
             HStack {
                 Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(selected ? Color.accentColor : .secondary)
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: Spacing.xxxs) {
                     Text(pairing.displayName(of: service))
                     Text(service.address).font(.caption).foregroundStyle(.secondary)
                 }
@@ -165,7 +165,7 @@ struct WirelessPairingSheet: View {
     }
 
     private var connectAddressField: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Spacing.xxs) {
             Text("Enter the IP address & port shown on the phone's Wireless debugging screen.")
                 .fixedSize(horizontal: false, vertical: true)
             TextField("IP address & port", text: $connectAddress, prompt: Text(connectAddressPrompt))
@@ -182,7 +182,7 @@ struct WirelessPairingSheet: View {
     }
 
     private func instructions(_ text: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             Text(text)
             Text("The device and this Mac must be on the same Wi-Fi network.")
                 .foregroundStyle(.secondary)
@@ -202,7 +202,7 @@ struct WirelessPairingSheet: View {
         case .connecting:
             progress("Paired. Connecting…")
         case .pairedNotConnected(let message):
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
                 Text(message)
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
@@ -214,7 +214,7 @@ struct WirelessPairingSheet: View {
                     .disabled(connectAddress.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         case .failed(let message):
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
                 Text(message)
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
@@ -228,7 +228,7 @@ struct WirelessPairingSheet: View {
     }
 
     private func progress(_ text: String) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Spacing.xs) {
             ProgressView().controlSize(.small)
             Text(text).foregroundStyle(.secondary)
         }
@@ -292,7 +292,7 @@ private struct PairingQRCode: View {
             }
         }
         .frame(width: 168, height: 168)
-        .clipShape(.rect(cornerRadius: 8))
+        .clipShape(.rect(cornerRadius: CornerRadius.medium))
         .plumeID(AccessibilityID.wirelessPairingQRCode, value: image == nil ? "loading" : payload)
         .task(id: payload) {
             image = nil

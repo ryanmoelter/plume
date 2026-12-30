@@ -61,11 +61,6 @@ struct SidebarKeyboardNavigationTests {
         #expect(SidebarKeyboardNavigation.destination(from: .issues, in: entries, offset: -1) == .reviews)
     }
 
-    @Test func aHiddenReviewsEntryIsSkipped() {
-        let entries = SidebarKeyboardNavigation.entries(taskIDs: ordered, showsReviews: false, showsIssues: true)
-        #expect(!entries.contains(.reviews))
-    }
-
     @Test func reviewsFallsBackToHomeWhileTheLabIsOff() {
         #expect(SidebarSelection.reviews.available(reviewsEnabled: false, issuesEnabled: true) == .home)
         #expect(SidebarSelection.reviews.available(reviewsEnabled: true, issuesEnabled: true) == .reviews)

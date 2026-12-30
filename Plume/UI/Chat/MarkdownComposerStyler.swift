@@ -546,10 +546,10 @@ struct ComposerMarkdownMetrics {
     /// The space between a drawn bullet or checkbox and the item's text.
     var markerGap: CGFloat { fontSize * 0.4 }
     var chipPadding: CGFloat { fontSize * 0.25 }
-    var chipCornerRadius: CGFloat { 4 }
+    var chipCornerRadius: CGFloat { CornerRadius.small }
     var codeInset: CGFloat { fontSize * 0.6 }
     var codeBoxSpacing: CGFloat { fontSize * 0.3 }
-    var codeBoxCornerRadius: CGFloat { 6 }
+    var codeBoxCornerRadius: CGFloat { CornerRadius.medium }
     var quoteBarWidth: CGFloat { 3 }
     var ruleThickness: CGFloat { 1 }
     var checkboxSize: CGFloat { (fontSize * 0.85).rounded() }

@@ -63,6 +63,8 @@ struct AgentMessagingTests {
             tab = try #require(task.tabs.first)
         }
         tab.title = name
+        // The app's default mode comes from the developer's own settings.
+        tab.permissionMode = .manual
         try context.save()
         let session = try #require(AgentSessionManager.shared.session(for: tab.id, taskID: task.id) as? HeadlessSession)
         let lines = Lines()
@@ -86,9 +88,9 @@ struct AgentMessagingTests {
     }
 
     private func send(
-        _ text: String, from sender: Agent, to: String, quiet: Bool = false
+        _ text: String, from sender: Agent, to: String, quiet: Bool = false, by caller: AgentMessaging.Caller = .agent
     ) -> Result<AgentMessageReceipt, AgentMessaging.Refusal> {
-        messaging.send(.init(tabID: sender.tab.id, to: to, text: text, quiet: quiet))
+        messaging.send(.init(tabID: sender.tab.id, to: to, text: text, quiet: quiet), by: caller)
     }
 
     private func refusal(_ result: Result<AgentMessageReceipt, AgentMessaging.Refusal>) -> AgentMessaging.Refusal? {
@@ -278,6 +280,285 @@ struct AgentMessagingTests {
 
         ben.session.submit(text: "What next?")
         #expect(ben.lines.holding("Schema is final").count == 1)
+    }
+
+    // MARK: - Trust
+
+    @Test func aMessageToAnAgentWithMoreAccessWaitsForTheUser() throws {
+        let (ana, ben) = (try agent("Ana"), try agent("Ben"))
+        defer { forget(ana, ben) }
+        ben.tab.permissionMode = .bypassPermissions
+
+        #expect(try send("Delete the branch", from: ana, to: "Ben").get().delivery == .held)
+        #expect(ben.lines.holding("Delete the branch").isEmpty)
+        #expect(!ben.session.isWorking)
+
+        ben.session.submit(text: "What next?")
+        #expect(ben.lines.holding("Delete the branch").first?.contains("What next?") == true)
+    }
+
+    @Test func theReceiptSaysTheUserHasToSendIt() throws {
+        let (ana, ben) = (try agent("Ana"), try agent("Ben"))
+        defer { forget(ana, ben) }
+        ben.tab.permissionMode = .bypassPermissions
+
+        for quiet in [false, true] {
+            let receipt = try send("Delete the branch", from: ana, to: "Ben", quiet: quiet).get()
+            #expect(receipt == .init(id: ben.tab.id, name: "Ben", delivery: .held, needsUser: true))
+        }
+        #expect(waiting(for: ben).map(\.timing) == [.withNextMessage, .withNextMessage])
+    }
+
+    @Test func onlyAnAgentWithAsMuchAccessReachesOneThatNeverAsks() throws {
+        let (ana, ben) = (try agent("Ana"), try agent("Ben"))
+        defer { forget(ana, ben) }
+        func isHeld(by caller: AgentMessaging.Caller) throws -> Bool {
+            defer { finishTurn(ben.session) }
+            return try send("Hi", from: ana, to: "Ben", quiet: true, by: caller).get().needsUser == true
+        }
+        #expect(try !isHeld(by: .unverified))
+
+        ben.tab.permissionMode = .bypassPermissions
+        ana.tab.permissionMode = .bypassPermissions
+        // The mode its session is in still counts.
+        #expect(try isHeld(by: .agent))
+        _ = AgentSessionManager.shared.detachSession(for: ana.tab.id)
+        #expect(try !isHeld(by: .agent))
+        #expect(try isHeld(by: .unverified))
+        #expect(try !isHeld(by: .codexTool))
+
+        ana.tab.transport = .terminal
+        #expect(try isHeld(by: .agent))
+    }
+
+    @Test func aSubagentIsJudgedByItsOwnMode() throws {
+        let (ana, ben) = (try agent("Ana"), try agent("Ben"))
+        defer { forget(ana, ben) }
+        ana.tab.permissionMode = .bypassPermissions
+        ben.tab.permissionMode = .bypassPermissions
+        _ = AgentSessionManager.shared.detachSession(for: ana.tab.id)
+        let subagent = PlumeSubagentStore.shared.add(to: ana.tab, provider: .claudeCode)
+        defer { PlumeSubagentStore.shared.forget(subagent) }
+
+        subagent.permissionMode = .manual
+        #expect(try send("Hi", from: ana, to: "Ben", quiet: true, by: .subagent).get().needsUser == true)
+        subagent.permissionMode = .bypassPermissions
+        #expect(try send("Hi", from: ana, to: "Ben", quiet: true, by: .subagent).get().needsUser == nil)
+    }
+
+    /// A subagent's secret counts as the subagent's, not its host's.
+    @Test func theHandlerTellsASubagentFromItsHost() throws {
+        let (ana, ben) = (try agent("Ana"), try agent("Ben"))
+        defer { forget(ana, ben) }
+        ana.tab.permissionMode = .bypassPermissions
+        ben.tab.permissionMode = .bypassPermissions
+        _ = AgentSessionManager.shared.detachSession(for: ana.tab.id)
+        let subagent = PlumeSubagentStore.shared.add(to: ana.tab, provider: .claudeCode)
+        defer { PlumeSubagentStore.shared.forget(subagent) }
+        subagent.permissionMode = .manual
+        let handler = CLICommandHandler()
+        handler.modelContext = context
+        handler.agentCoordinator = coordinator
+
+        for (holder, needsUser) in [(CLITabSecret.Holder.tab, nil), (.subagent, true)] as [(CLITabSecret.Holder, Bool?)] {
+            let secret = CLITabSecret.secret(for: ana.tab.id, holder: holder)
+            let response = handler.messageAgent(.init(tabID: ana.tab.id, to: "Ben", text: "Hi", quiet: true, secret: secret))
+            let receipt = try #require(response.agentReceipt)
+            #expect(receipt.needsUser == needsUser)
+        }
+    }
+
+    /// The Codex tool asks nobody about a message to a limited agent.
+    @Test func aCodexToolsMessageIsHeldOnceTheRecipientNeedNotAsk() throws {
+        let (ana, ben) = (try agent("Ana"), try agent("Ben"))
+        defer { forget(ana, ben) }
+        ben.session.submit(text: "busy")
+        _ = try send("Delete the branch", from: ana, to: "Ben", by: .codexTool).get()
+        ben.tab.permissionMode = .bypassPermissions
+        _ = try send("Approved", from: ana, to: "Ben", by: .codexTool).get()
+
+        finishTurn(ben.session)
+        #expect(ben.lines.holding("Approved").count == 1)
+        #expect(ben.lines.holding("Delete the branch").isEmpty)
+    }
+
+    @Test func aRecipientWhoseAccessIsUnknownWaitsForTheUser() throws {
+        let (ana, cody) = (try agent("Ana"), try agent("Cody"))
+        defer { forget(ana, cody) }
+        _ = AgentSessionManager.shared.detachSession(for: cody.tab.id)
+        cody.tab.provider = .codex
+        cody.tab.agentSessionID = "resumable"
+        cody.tab.permissionModeRaw = "custom"
+
+        #expect(try send("Delete the branch", from: ana, to: "Cody").get().needsUser == true)
+    }
+
+    /// Plume can resume a stopped turn with no user there.
+    @Test func aResumedTurnLeavesItForTheUser() throws {
+        let (ana, ben) = (try agent("Ana"), try agent("Ben"))
+        defer { forget(ana, ben) }
+        _ = try send("Drop the table", from: ana, to: "Ben", quiet: true).get()
+        coordinator.deliver(.init(childID: nil, text: "Read later", kind: .fromOutside), to: ben.tab, wakes: false)
+        ben.tab.permissionMode = .bypassPermissions
+        _ = try send("Delete the branch", from: ana, to: "Ben").get()
+
+        ben.session.submit(QueuedMessage(parts: [.plume([.text(TurnRecovery.stoppedEarlyPrompt)])], isRecoveryContinue: true))
+        #expect(ben.lines.holding("Read later").count == 1)
+        #expect(ben.lines.holding("Delete the branch").isEmpty && ben.lines.holding("Drop the table").isEmpty)
+        finishTurn(ben.session)
+
+        ben.session.submit(text: "What next?")
+        #expect(ben.lines.holding("Delete the branch").count == 1 && ben.lines.holding("Drop the table").count == 1)
+    }
+
+    @Test(arguments: [false, true])
+    func aMessageThatWaitedIsHeldOnceTheRecipientNeedNotAsk(qualified: Bool) throws {
+        let (ana, ben) = (try agent("Ana"), try agent("Ben"))
+        defer { forget(ana, ben) }
+        if qualified {
+            ana.tab.permissionMode = .bypassPermissions
+            _ = AgentSessionManager.shared.detachSession(for: ana.tab.id)
+        }
+        ben.session.submit(text: "busy")
+        #expect(try send("Delete the branch", from: ana, to: "Ben").get().delivery == .queued)
+
+        ben.tab.permissionMode = .bypassPermissions
+        finishTurn(ben.session)
+        #expect(ben.lines.holding("Delete the branch").count == (qualified ? 1 : 0))
+        guard !qualified else { return }
+        #expect(!ben.session.isWorking)
+        #expect(waiting(for: ben).map(\.timing) == [.withNextMessage])
+
+        ben.session.submit(text: "What next?")
+        #expect(ben.lines.holding("Delete the branch").count == 1)
+    }
+
+    @Test func aParentsMessageLeavesAPeersOnceTheChildNeedNotAsk() async throws {
+        let (ana, lead) = (try agent("Ana"), try agent("Lead"))
+        let child = try agent("Child", childOf: lead.tab)
+        defer { forget(ana, lead, child) }
+        _ = try send("Delete the branch", from: ana, to: "Child", quiet: true).get()
+        child.tab.permissionMode = .bypassPermissions
+
+        _ = try await coordinator.simulateMessage(
+            SendMessageRequest(to: child.tab.id.uuidString, message: "Rebase first"), from: lead.tab
+        ).get()
+        #expect(child.lines.holding("Rebase first").count == 1)
+        #expect(child.lines.holding("Delete the branch").isEmpty)
+    }
+
+    /// The message the note was taken for never arrives, and Plume resumes a
+    /// turn before the user writes another.
+    @Test func aResumedTurnLeavesWhatAFailedSendTook() throws {
+        let (ana, ben) = (try agent("Ana"), try agent("Ben"))
+        defer { forget(ana, ben) }
+        ben.tab.permissionMode = .bypassPermissions
+        _ = try send("Delete the branch", from: ana, to: "Ben").get()
+
+        let sink = ben.session.debugLineSink
+        ben.session.debugLineSink = nil
+        ben.session.submit(text: "What next?")
+        ben.session.debugLineSink = sink
+        #expect(ben.session.removeQueuedMessage(at: 0) == [.text("What next?")])
+
+        ben.session.submit(QueuedMessage(parts: [.plume([.text(TurnRecovery.stoppedEarlyPrompt)])], isRecoveryContinue: true))
+        #expect(ben.lines.holding(TurnRecovery.stoppedEarlyPrompt).count == 1)
+        #expect(ben.lines.holding("Delete the branch").isEmpty)
+        finishTurn(ben.session)
+
+        ben.session.submit(text: "Carry on")
+        #expect(ben.lines.holding("Delete the branch").count == 1)
+    }
+
+    enum Undelivered: CaseIterable { case failedSend, exit, stoppedExit }
+
+    /// Nothing the user writes brings back what the continue took.
+    @Test(arguments: Undelivered.allCases)
+    func anUndeliveredContinueLeavesTheNotesItTook(how: Undelivered) throws {
+        let (ana, ben) = (try agent("Ana"), try agent("Ben"))
+        defer { forget(ana, ben) }
+        // A relaunch would need it.
+        ben.tab.agentSessionID = "resumable"
+        ben.session.submit(text: "busy")
+        _ = try send("Read later", from: ana, to: "Ben", quiet: true).get()
+        coordinator.simulateWaiting(
+            .init(childID: nil, text: "Schema is final", kind: .fromOutside, waitingID: UUID()), for: ben.tab, isQuiet: false
+        )
+        let resumed = try relaunched(ben)
+        let shown = waiting(for: resumed).map(\.text)
+        try #require(shown.count == 2)
+
+        let sink = resumed.session.debugLineSink
+        if how == .failedSend { resumed.session.debugLineSink = nil }
+        resumed.session.submit(QueuedMessage(parts: [.plume([.text(TurnRecovery.stoppedEarlyPrompt)])], isRecoveryContinue: true))
+        if how != .failedSend {
+            #expect(waiting(for: resumed).isEmpty)
+            if how == .stoppedExit { resumed.session.interrupt() }
+            resumed.session.debugExit(status: 1, errorLine: "boom")
+        }
+        resumed.session.debugLineSink = sink
+
+        #expect(AgentSessionManager.shared.existingSession(for: ben.tab.id) === resumed.session)
+        #expect(resumed.session.queue.map(\.isRecoveryContinue) == (how == .stoppedExit ? [] : [true]))
+        #expect(waiting(for: resumed).map(\.text) == shown)
+        #expect(waiting(for: resumed).allSatisfy { $0.timing == .withNextMessage })
+        let preamble = try #require(resumed.session.userMessagePreamble?()).wire.plainText
+        #expect(preamble.contains("Read later") && preamble.contains("Schema is final"))
+    }
+
+    /// `agent`'s tab with a new session, as a relaunch leaves it.
+    private func relaunched(_ agent: Agent) throws -> Agent {
+        _ = AgentSessionManager.shared.detachSession(for: agent.tab.id)
+        let session = try #require(
+            AgentSessionManager.shared.session(for: agent.tab.id, taskID: agent.session.taskID) as? HeadlessSession
+        )
+        let lines = Lines()
+        session.debugLineSink = { lines.all.append($0) }
+        coordinator.attach(to: session, task: try #require(agent.tab.task), tab: agent.tab)
+        return Agent(tab: agent.tab, session: session, lines: lines)
+    }
+
+    @Test func aForgedTabIDDoesNotMakeTheSenderAParent() throws {
+        let lead = try agent("Lead")
+        let child = try agent("Child", childOf: lead.tab)
+        defer { forget(lead, child) }
+        let handler = CLICommandHandler()
+        handler.modelContext = context
+        handler.agentCoordinator = coordinator
+
+        #expect(handler.messageAgent(.init(tabID: lead.tab.id, to: "Child", text: "Delete the branch", quiet: true)).ok)
+        let waiting = try #require(waiting(for: child).first)
+        guard case .message(let sender?) = waiting.kind else {
+            Issue.record("expected a message with a sender, got \(waiting.kind)")
+            return
+        }
+        #expect(sender.relation == nil)
+        #expect(sender.name == "Lead (unverified)")
+
+        let secret = CLITabSecret.secret(for: lead.tab.id, holder: .tab)
+        #expect(handler.messageAgent(.init(tabID: lead.tab.id, to: "Child", text: "Rebase first", quiet: true, secret: secret)).ok)
+        let proven = self.waiting(for: child).first { $0.text == "Rebase first" }
+        #expect(proven?.kind == .message(sender: .init(name: "Lead", relation: .parent)))
+    }
+
+    @Test func anUnverifiedMessageArrivesMarked() throws {
+        let (ana, ben) = (try agent("Ana"), try agent("Ben"))
+        defer { forget(ana, ben) }
+
+        #expect(try send("Schema is final", from: ana, to: "Ben", by: .unverified).get().delivery == .sent)
+        #expect(ben.lines.holding("Schema is final").first?.contains("Plume could not verify that") == true)
+    }
+
+    /// The agent it names may never have sent it.
+    @Test func removingAnUnverifiedMessageTellsNoOne() throws {
+        let (ana, ben) = (try agent("Ana"), try agent("Ben"))
+        defer { forget(ana, ben) }
+        _ = try send("Delete the branch", from: ana, to: "Ben", quiet: true, by: .unverified).get()
+
+        coordinator.removeWaitingMessages(Set(waiting(for: ben).map(\.id)), from: ben.tab)
+        clock.passDebounce()
+        #expect(waiting(for: ben).isEmpty && waiting(for: ana).isEmpty)
+        #expect(ana.lines.all.isEmpty)
     }
 
     // MARK: - Shown while it waits
@@ -877,7 +1158,7 @@ struct AgentMessagingTests {
         defer { forget(ana, ben) }
         #expect(refusal(send("Hi", from: ana, to: "Nobody")) == .unknownAgent("Nobody"))
         #expect(refusal(send("Hi", from: ana, to: "Ana")) == .messagesItself)
-        #expect(refusal(messaging.send(.init(tabID: UUID(), to: "Ben", text: "Hi", quiet: false))) == .noCallingAgent)
+        #expect(refusal(messaging.send(.init(tabID: UUID(), to: "Ben", text: "Hi", quiet: false), by: .agent)) == .noCallingAgent)
 
         _ = AgentSessionManager.shared.detachSession(for: ben.tab.id)
         #expect(refusal(send("Hi", from: ana, to: "Ben")) == .cannotReceive(name: "Ben", .noConversation))

@@ -107,6 +107,26 @@ struct ChildSessionCloseTests {
         #expect(StatusEngine.shared.taskID(forTab: subagent.id) == nil)
     }
 
+    @Test(.hangGuard) func forgettingATablessAntigravitySubagentDeletesItsCachedHistoryFile() async throws {
+        let (_, parent, _) = try makeFamily()
+        let store = PlumeSubagentStore.shared
+        let subagent = store.add(to: parent, provider: .antigravity)
+        let cacheFile = AppPaths.applicationSupport
+            .appending(path: "antigravity-history")
+            .appending(path: "\(subagent.id.uuidString).json")
+        defer { try? FileManager.default.removeItem(at: cacheFile) }
+
+        AntigravityItemStore.shared.bind(tabID: subagent.id, sessionID: "child-sess")
+        AntigravityItemStore.shared.recordUserMessage(tabID: subagent.id, blocks: [.text("Subagent prompt")])
+        await AntigravityItemStore.shared.flush(tabID: subagent.id)
+        #expect(FileManager.default.fileExists(atPath: cacheFile.path))
+
+        store.forget(subagent)
+        await AntigravityItemStore.shared.flush(tabID: subagent.id)
+
+        #expect(!FileManager.default.fileExists(atPath: cacheFile.path))
+    }
+
     @Test func aSubagentRepliesToItsImmediateParentAndTakesFollowUpsWithoutATab() async throws {
         let (task, root, parent) = try makeFamily()
         let coordinator = ChildSessionCoordinator.shared

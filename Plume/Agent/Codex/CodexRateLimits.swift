@@ -141,7 +141,7 @@ struct CodexRateLimits: Equatable {
         buckets[key] = bucket
     }
 
-    private var fallbackBucketID: String? {
+    var fallbackBucketID: String? {
         if buckets["codex"] != nil { return "codex" }
         guard buckets.count == 1 else { return nil }
         return buckets.values.first?.bucketID

@@ -121,6 +121,34 @@ The matching turn's completion cancels correlated requests. A server resolution
 or disconnect removes the request, and closing the tab cancels its outstanding
 elicitations. Form values stay in the active prompt and are not cached.
 
+### Asynchronous questions
+
+With `codex-cli 0.180.0`, the experimental schema also defines questions on
+an `agentMessage` item. In a sample of 84 Plume rollouts, all 11 completed
+question items had `delivery: "async"`, `phase: "final_answer"` and bullet
+lists in the text. The corresponding tool was `request_user_input_async`.
+The item arrives via `item/completed` without a server request ID.
+
+Each entry in `questions` carries a `title` and an optional array of option
+strings. Plume shows the question card only for live structured questions.
+It never infers a question from Markdown or reopens a card from history.
+The agent can keep working. Answering sends the titles and answers as user
+text through `turn/steer` during work or `turn/start` after completion.
+An answer that starts a turn carries the notes that wait for the user's next
+message only if the user typed some of it. Picked options carry none.
+Dismissal sends nothing. Neither path changes Codex's tool availability,
+collaboration mode or the blocking `item/tool/requestUserInput` protocol.
+
+Answering a question leaves a pending plan available in the live session.
+History records the answer as an ordinary user message. On reconnect the
+usual plan recovery rule applies, so a plan preceding that reply stays closed.
+
+For an offline check, launch Debug Plume with
+`PLUME_CODEX_ASYNC_QUESTION_FIXTURE="$PWD/scripts/debug/codex-async-question-fixture.py"`.
+Send `active` in a new headless Codex tab, then pick a color and type a name.
+The fixture confirms it received the answer during the turn. In another new
+tab, send `idle` to check the same questions after the turn ends.
+
 ## Plume dynamic tools
 
 Plume registers `plume_presence` in `thread/start.dynamicTools`. It accepts
@@ -268,6 +296,21 @@ CLI runs can also expose `collabAgentToolCall`; its `receiverThreadIds`,
 A reference can target the root thread, such as when a child messages its
 parent. The item stays in the source thread's transcript, and discovery
 excludes the root thread ID.
+
+A child's own turn and status events say whether it is working. An
+`interacted` activity doesn't: `send_message` queues text for the child without
+starting a turn, so on a finished child it is the last event Codex sends.
+`followup_task` reports the same `interacted`, and the child's `turn/started`
+follows it. Measured with codex-cli 0.180.0.
+
+While any child counts as working, `CodexSession` also reads each one's
+`thread/read` status every 15 seconds. A lost completion therefore clears
+from the server's answer: `idle`, or a "thread not loaded" error once the server
+has unloaded the child. A live `interacted` prompts one such read too, which
+finds a follow-up whose `turn/started` was lost, if its turn has begun by then.
+A turn or status event that arrives during a read wins over it. Child output
+alone doesn't.
+
 Recovery scans the parent's paginated item history for both forms, reads child
 metadata with `thread/read` and `includeTurns: false`, then loads the child via
 paginated `thread/items/list`. It must never use `thread/resume`, which would

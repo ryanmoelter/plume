@@ -21,7 +21,7 @@ final class CodexCatalogStore {
     }
 
     func discoverModels(workingDirectory: String?) async -> [JSONValue]? {
-        let client = CodexAppServerClient.sharedSessionClient()
+        guard let client = CodexAppServerClient.makeProbeClient() else { return nil }
         do {
             try client.start(workingDirectory: workingDirectory, environment: LoginShellCommand.sharedPlumeEnvironment())
             let timeout = Task {

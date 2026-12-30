@@ -35,7 +35,7 @@ struct MainWindow: View {
     @State private var tabPendingStartFresh: TaskTab?
     @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
     @State private var pendingWorktreeRemoval: WorktreeRemovalPrompt.PendingRemoval?
-    @State private var worktreeRemovalError: String?
+    @State private var worktreeRemovalError: WorktreeRemovalPrompt.Failure?
     @State private var pendingLiveAgentRemoval: PendingLiveAgentRemoval?
     /// Read only by the column-width modifiers, so a resize re-runs them
     /// rather than this whole view.
@@ -162,7 +162,9 @@ struct MainWindow: View {
             NotificationAudience(
                 isAppActive: NSApp.isActive,
                 selectedTaskID: selection?.taskID,
-                onScreenTabIDs: Set(selectedTask?.paneTabIDs ?? []),
+                onScreenTabIDs: Set(selectedTask.map {
+                    TabVisibility.onScreen($0.paneTabIDs, maximizedPane: TaskStore.maximizedPane(in: $0))
+                } ?? []),
                 focusedTabID: selectedTask?.selectedTabID
             )
         }
@@ -550,8 +552,8 @@ struct MainWindow: View {
             of: task,
             deleteBranch: deleteBranch,
             in: context,
-            onError: { message in
-                worktreeRemovalError = message
+            onError: { error in
+                worktreeRemovalError = .init(error, verb: verb)
                 pendingWorktreeRemoval = nil
             },
             finish: {
@@ -590,6 +592,10 @@ struct MainWindow: View {
                   tab.agentSessionID != sessionID
             else { return }
             tab.agentSessionID = sessionID
+        }
+        AgentEventMonitor.shared.onPermissionModeReported = { tabID, reported in
+            guard let tab = tasks.lazy.flatMap(\.tabs).first(where: { $0.id == tabID }) else { return }
+            AgentLauncher.recordReportedPermissionMode(reported, on: tab)
         }
         AgentEventMonitor.shared.onSessionCleared = { tabID, clearedSessionID in
             // Never fires for a launch's backlog replay — `AgentEventMonitor`
@@ -657,7 +663,8 @@ struct MainWindow: View {
                 if let source = tab.restorableTitleSource { TitleStore.shared.seedSource(source, forTab: tab.id) }
                 switch (tab.provider, tab.transport) {
                 case (.claudeCode, .terminal):
-                    AgentEventMonitor.shared.watch(taskID: task.id, tabID: tab.id)
+                    // Every new window runs this, with processes already running.
+                    AgentEventMonitor.shared.restoreWatching(taskID: task.id, tabID: tab.id)
                 case (.claudeCode, .headless), (.codex, _), (.antigravity, _):
                     // The stream carries status directly once resumed; hook
                     // events are a Claude Code TUI concern, and Codex / Antigravity

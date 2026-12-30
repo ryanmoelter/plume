@@ -22,6 +22,10 @@ actor AntigravityHistoryCache {
             order.compactMap { entries[$0] }
         }
 
+        var latestUnreadToken: String? {
+            order.last.flatMap { entries[$0]?.unreadToken }
+        }
+
         init(
             sessionID: String,
             updatedAt: Date = Date(),
@@ -242,7 +246,9 @@ actor AntigravityHistoryCache {
     ) -> [AntigravityItemStore.Entry] {
         // An entry's ID is written twice more, as its key and in the order.
         func size(_ entry: AntigravityItemStore.Entry) -> Int {
-            ((try? encoder.encode(entry).count) ?? 0) + 2 * entry.id.utf8.count + 8
+            let entryBytes = (try? encoder.encode(entry).count) ?? (budget + 1)
+            let idBytes = (try? encoder.encode(entry.id).count) ?? (entry.id.utf8.count + 2)
+            return entryBytes + 2 * idBytes + 4
         }
         var fitted = entries.map { $0.withoutImageData ?? $0 }
         let sizes = fitted.map(size)
